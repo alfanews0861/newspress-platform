@@ -1,0 +1,13 @@
+{
+  "name": "newspress-news-wire-relay",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lightweight India (asia-south1) HTTP relay for NewsPress Wire Worker when target news sites geo-block US GCE IPs.",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}

@@ -61,6 +61,7 @@ export interface NewsArticle {
   state?: string;
   eventDateTime?: string;
   sourceType?: string;
+  sourceUrl?: string;
   tags: string[];
   coverImageUrl?: string;
   coverImageCaption?: string;
@@ -69,6 +70,12 @@ export interface NewsArticle {
   hasPhotography?: boolean;
   imageCaption?: string;
   isBreaking?: boolean;
+  newsScore?: number;
+  publicInterestScore?: number;
+  editorialStance?: 'pro_government' | 'anti_government' | 'public_interest' | 'opposition_voice' | 'neutral' | string;
+  politicalParty?: string;
+  targetPageHint?: number;
+  editorialTags?: string[];
   
   // Phase 2 Originality & Submission Architecture
   reporterDeclaration?: ReporterDeclaration;
@@ -107,6 +114,31 @@ export interface NewsArticle {
     discrepancySummary?: string;
     verifiedFactsCount?: number;
     unverifiedFactsCount?: number;
+  };
+
+  // Pre-computed pagination & pixel footprint profile
+  layoutMetrics?: {
+    computedAt: string;
+    script: 'te' | 'en' | 'indic';
+    charCount: number;
+    hasImage: boolean;
+    recommendedHeadlinePx: {
+      col1: number;
+      col2: number;
+      col3: number;
+      col4: number;
+    };
+    estimatedHeightPx: {
+      col1: number;
+      col2: number;
+      col3: number;
+      col4: number;
+    };
+    photoBoundsPx?: {
+      minH: number;
+      defaultH: number;
+      maxH: number;
+    };
   };
 
   publishedAt?: string;

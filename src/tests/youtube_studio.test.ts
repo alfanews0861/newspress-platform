@@ -294,6 +294,100 @@ async function runTests() {
   assert(!!hindiThumb.blob, 'Hindi AI Thumbnail generated with valid Blob');
   assert(hindiThumb.dataUrl.startsWith('data:image/jpeg;base64,'), 'Thumbnail output formatted as base64 JPEG data URL');
 
+  console.log('\n11. YouTube OAuth Token Auto-Refresh, Deduplication & Reconnect State:');
+  const prevFetch = global.fetch;
+  let refreshCalls = 0;
+  let refreshMode: 'succeed_after_503' | 'invalid_grant' = 'succeed_after_503';
+
+  (global as any).fetch = async (url: string | URL | Request, init?: RequestInit) => {
+    const urlStr = url.toString();
+    if (urlStr.includes('action=refresh_token')) {
+      refreshCalls++;
+      if (refreshMode === 'succeed_after_503') {
+        if (refreshCalls === 1) {
+          return new Response(JSON.stringify({ error: 'temporarily_unavailable' }), { status: 503 });
+        }
+        return new Response(
+          JSON.stringify({
+            access_token: 'fresh_access_token_xyz',
+            expires_in: 3600,
+            refresh_token: 'rotated_refresh_token_999',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          error: 'invalid_grant',
+          error_description: 'Token has been expired or revoked.',
+          requiresReconnect: true,
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } }
+      );
+    }
+    return prevFetch(url, init);
+  };
+
+  try {
+    // Save channel with expired accessToken and valid refreshToken
+    YouTubeService.saveConnectedAccount({
+      isConnected: true,
+      channelId: 'UC_AUTO_REFRESH_TEST',
+      channelTitle: 'Test Broadcast Network',
+      accessToken: 'stale_access_token',
+      refreshToken: 'perm_refresh_token_123',
+      tokenExpiresAt: Date.now() - 60_000,
+    });
+
+    // Concurrent calls should deduplicate into a single refresh cycle (with 503 retry -> 2 HTTP calls total)
+    const [tok1, tok2] = await Promise.all([
+      YouTubeService.getValidAccessToken(),
+      YouTubeService.getValidAccessToken(),
+    ]);
+    assert(tok1 === 'fresh_access_token_xyz' && tok2 === 'fresh_access_token_xyz', 'Concurrent getValidAccessToken calls deduplicate and retry transient 503');
+    assert(refreshCalls === 2, `Expected 2 HTTP calls (1 transient 503 + 1 retry), got ${refreshCalls}`);
+
+    const afterRefreshAcc = YouTubeService.getConnectedAccount();
+    assert(afterRefreshAcc.refreshToken === 'rotated_refresh_token_999', 'Rotated refresh token persisted automatically');
+    assert(afterRefreshAcc.needsReconnect === false, 'needsReconnect cleared on successful refresh');
+
+    // Re-saving same channel without refreshToken must preserve existing refreshToken
+    YouTubeService.saveConnectedAccount({
+      isConnected: true,
+      channelId: 'UC_AUTO_REFRESH_TEST',
+      channelTitle: 'Test Broadcast Network',
+      accessToken: 'newer_access_token',
+      tokenExpiresAt: Date.now() + 3600_000,
+    });
+    assert(
+      YouTubeService.getConnectedAccount().refreshToken === 'rotated_refresh_token_999',
+      'Existing refreshToken preserved when re-saving same channelId without refreshToken'
+    );
+
+    // Permanent invalid_grant should mark needsReconnect=true without hanging/retrying
+    refreshMode = 'invalid_grant';
+    refreshCalls = 0;
+    YouTubeService.saveConnectedAccount({
+      isConnected: true,
+      channelId: 'UC_AUTO_REFRESH_TEST',
+      channelTitle: 'Test Broadcast Network',
+      accessToken: 'expired_access_token',
+      refreshToken: 'revoked_refresh_token',
+      tokenExpiresAt: Date.now() - 60_000,
+    });
+    let reconnectErrorThrown = false;
+    try {
+      await YouTubeService.getValidAccessToken();
+    } catch {
+      reconnectErrorThrown = true;
+    }
+    assert(reconnectErrorThrown, 'Throws clear reconnect error on permanent invalid_grant');
+    assert(refreshCalls === 1, 'Does not retry permanent invalid_grant (1 attempt only)');
+    assert(YouTubeService.getConnectedAccount().needsReconnect === true, 'Account flagged needsReconnect=true on invalid_grant');
+  } finally {
+    (global as any).fetch = prevFetch;
+  }
+
   console.log(`\n=== Verification Results: ${passed}/${total} assertions passed ===\n`);
   if (passed === total) {
     console.log('🎉 ALL YOUTUBE STUDIO TESTS PASSED SUCCESSFULLY!');

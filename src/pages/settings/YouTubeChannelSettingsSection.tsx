@@ -39,7 +39,7 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Badge } from '../../components/ui/Badge';
-import { YouTubeService } from '../../services/youtubeService';
+import { YouTubeService, YOUTUBE_ACCOUNT_UPDATED_EVENT } from '../../services/youtubeService';
 import { AIVideoEditorialService } from '../../services/aiVideoEditorialService';
 import { VideoCompositorService } from '../../services/videoCompositorService';
 import { saveMediaBlob, loadMediaBlob, deleteMediaBlob } from '../../utils/mediaBlobStore';
@@ -67,6 +67,9 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
   // File upload refs/states
   const [introFileName, setIntroFileName] = useState<string>(settings.introVideoFileName || '');
   const [outroFileName, setOutroFileName] = useState<string>(settings.outroVideoFileName || '');
+  const [lowerThirdBannerFileName, setLowerThirdBannerFileName] = useState<string>(
+    settings.lowerThirdBannerFileName || ''
+  );
   const [playingSampleActorId, setPlayingSampleActorId] = useState<string | null>(null);
   const [loadingSampleActorId, setLoadingSampleActorId] = useState<string | null>(null);
   const [voiceSampleError, setVoiceSampleError] = useState<string | null>(null);
@@ -147,14 +150,28 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
     }
   };
 
+  // Keep connected channel state synchronized and proactively verify/refresh session on mount
+  useEffect(() => {
+    const syncAccountState = () => {
+      setAccount(YouTubeService.getConnectedAccount());
+      setAccountsList(YouTubeService.getConnectedAccountsList());
+    };
+    window.addEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, syncAccountState);
+    YouTubeService.ensureFreshTokenSilently().then(syncAccountState).catch(() => {});
+    return () => {
+      window.removeEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, syncAccountState);
+    };
+  }, []);
+
   // Rehydrate saved Intro, Outro, and Animated Logo blobs from IndexedDB so previews survive page refresh
   useEffect(() => {
     let active = true;
     (async () => {
-      const [introBlob, outroBlob, animatedLogoBlob] = await Promise.all([
+      const [introBlob, outroBlob, animatedLogoBlob, lowerThirdBannerBlob] = await Promise.all([
         loadMediaBlob('youtube_intro_video_blob'),
         loadMediaBlob('youtube_outro_video_blob'),
         loadMediaBlob('youtube_animated_logo_blob'),
+        loadMediaBlob('youtube_lower_third_banner_blob'),
       ]);
       if (!active) return;
 
@@ -162,15 +179,18 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
       const introUrl = introBlob ? URL.createObjectURL(introBlob) : undefined;
       const outroUrl = outroBlob ? URL.createObjectURL(outroBlob) : undefined;
       const logoVideoUrl = animatedLogoBlob ? URL.createObjectURL(animatedLogoBlob) : undefined;
+      const lowerThirdBannerUrl = lowerThirdBannerBlob ? URL.createObjectURL(lowerThirdBannerBlob) : undefined;
       if (introUrl) createdUrls.push(introUrl);
       if (outroUrl) createdUrls.push(outroUrl);
       if (logoVideoUrl) createdUrls.push(logoVideoUrl);
+      if (lowerThirdBannerUrl) createdUrls.push(lowerThirdBannerUrl);
       hydratedUrlsRef.current = createdUrls;
 
       setSettings((prev) => ({
         ...prev,
         introVideoUrl: introUrl,
         outroVideoUrl: outroUrl,
+        lowerThirdBannerUrl,
         watermark: {
           ...prev.watermark,
           ...(animatedLogoBlob && logoVideoUrl
@@ -373,6 +393,24 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
     }
   };
 
+  const handleLowerThirdBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await saveMediaBlob('youtube_lower_third_banner_blob', file);
+      const url = URL.createObjectURL(file);
+      setLowerThirdBannerFileName(file.name);
+      setSettings((prev) => {
+        const updated = {
+          ...prev,
+          lowerThirdBannerUrl: url,
+          lowerThirdBannerFileName: file.name,
+        };
+        YouTubeService.saveSettings(updated);
+        return updated;
+      });
+    }
+  };
+
   const handleSave = () => {
     setIsSaving(true);
     YouTubeService.saveSettings(settings);
@@ -393,14 +431,24 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
               <Youtube className="w-8 h-8" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-xl font-bold text-neutral-900 dark:text-white">
                   YouTube Channel Connection
                 </h3>
                 {account.isConnected ? (
-                  <Badge variant="emerald" className="flex items-center gap-1 font-semibold">
-                    <CheckCircle2 className="w-3.5 h-3.5" /> Connected
-                  </Badge>
+                  account.needsReconnect ? (
+                    <Badge variant="default" className="bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 border-red-300 flex items-center gap-1 font-semibold">
+                      <AlertCircle className="w-3.5 h-3.5" /> Reconnect Required
+                    </Badge>
+                  ) : !account.refreshToken && !account.hasRefreshToken ? (
+                    <Badge variant="default" className="bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 flex items-center gap-1 font-semibold">
+                      <AlertCircle className="w-3.5 h-3.5" /> 1-Hour Session
+                    </Badge>
+                  ) : (
+                    <Badge variant="emerald" className="flex items-center gap-1 font-semibold">
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Connected
+                    </Badge>
+                  )
                 ) : (
                   <Badge variant="default" className="text-neutral-500 font-semibold">
                     Not Connected
@@ -417,21 +465,33 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             {account.isConnected ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  onClick={handleConnectChannel}
-                  disabled={isConnecting}
-                  variant="outline"
-                  className="text-xs font-semibold text-neutral-700 dark:text-neutral-200"
-                >
-                  <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isConnecting ? 'animate-spin' : ''}`} />
-                  {isConnecting ? 'Connecting...' : '+ Add Another Channel'}
-                </Button>
+                {(account.needsReconnect || (!account.refreshToken && !account.hasRefreshToken)) ? (
+                  <Button
+                    size="sm"
+                    onClick={handleConnectChannel}
+                    disabled={isConnecting}
+                    className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+                  >
+                    <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isConnecting ? 'animate-spin' : ''}`} />
+                    {isConnecting ? 'Reconnecting...' : 'Reconnect YouTube Channel'}
+                  </Button>
+                ) : (
+                  <Button
+                    size="sm"
+                    onClick={handleConnectChannel}
+                    disabled={isConnecting}
+                    variant="outline"
+                    className="text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer"
+                  >
+                    <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isConnecting ? 'animate-spin' : ''}`} />
+                    {isConnecting ? 'Connecting...' : 'Reconnect / Add Channel'}
+                  </Button>
+                )}
                 <Button
                   variant="outline"
                   size="sm"
                   onClick={() => handleDisconnectChannel()}
-                  className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold"
+                  className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold cursor-pointer"
                 >
                   <Trash2 className="w-4 h-4 mr-1" /> Disconnect All
                 </Button>
@@ -448,6 +508,35 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Session Reconnect / Token Health Notice */}
+        {account.isConnected && (account.needsReconnect || (!account.refreshToken && !account.hasRefreshToken)) && (
+          <div className="mt-4 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-200">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-bold">
+                  {account.needsReconnect
+                    ? 'YouTube Channel Re-Authorization Needed'
+                    : 'Auto-Refresh Token Unavailable'}
+                </p>
+                <p className="leading-relaxed">
+                  {account.reconnectReason ||
+                    'Your Google OAuth session expired or was revoked. Click "Reconnect YouTube Channel" to restore automatic background refresh.'}
+                </p>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              onClick={handleConnectChannel}
+              disabled={isConnecting}
+              className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+            >
+              <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isConnecting ? 'animate-spin' : ''}`} />
+              {isConnecting ? 'Reconnecting...' : 'Reconnect YouTube Channel'}
+            </Button>
+          </div>
+        )}
 
         {/* 1-Click Zero-Tech Guarantee Banner */}
         {!account.isConnected && (
@@ -1607,6 +1696,73 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
             )}
             {outroFileName && <p className="text-[11px] text-neutral-500 mt-2 font-mono truncate">{outroFileName}</p>}
           </div>
+        </div>
+
+        {/* Optional Lower-Third Sponsor Banner Ad */}
+        <div className="mt-4 p-4 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/50 dark:bg-neutral-800/20">
+          <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
+            <div>
+              <span className="text-sm font-bold text-neutral-900 dark:text-white flex items-center gap-1.5">
+                <ImageIcon className="w-4 h-4 text-amber-600" /> Lower-Third Sponsor Banner Ad (Optional)
+              </span>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 mt-0.5">
+                Recommended Size: <strong>1920 × 148 px</strong> (16:9 Horizontal) or <strong>1080 × 148 px</strong> (9:16 Vertical). Any uploaded image size automatically stretches to fit 1920 × 148 px without changing the lower-third bar height.
+              </p>
+              <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-0.5 font-medium">
+                Schedule: Displays Banner Ad for 10 seconds, then Headlines for 20 seconds (30s repeating cycle). If left empty, Headlines run continuously.
+              </p>
+            </div>
+            {settings.lowerThirdBannerUrl && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await deleteMediaBlob('youtube_lower_third_banner_blob');
+                  const updated = {
+                    ...settings,
+                    lowerThirdBannerUrl: undefined,
+                    lowerThirdBannerFileName: undefined,
+                  };
+                  setLowerThirdBannerFileName('');
+                  setSettings(updated);
+                  YouTubeService.saveSettings(updated);
+                }}
+                className="text-xs text-red-600 hover:underline cursor-pointer font-semibold"
+              >
+                Remove Banner
+              </button>
+            )}
+          </div>
+
+          {settings.lowerThirdBannerUrl ? (
+            <div className="space-y-1.5">
+              <div className="w-full max-w-3xl h-[62px] rounded-lg overflow-hidden border border-neutral-300 dark:border-neutral-700 bg-black">
+                <img
+                  src={settings.lowerThirdBannerUrl}
+                  alt="Lower-Third Sponsor Banner Preview"
+                  className="w-full h-full object-fill"
+                />
+              </div>
+              {lowerThirdBannerFileName && (
+                <p className="text-[11px] text-neutral-500 font-mono truncate">{lowerThirdBannerFileName}</p>
+              )}
+            </div>
+          ) : (
+            <label className="h-24 rounded-lg border-2 border-dashed border-neutral-300 dark:border-neutral-700 flex flex-col items-center justify-center cursor-pointer hover:border-amber-500 p-3 transition">
+              <Upload className="w-6 h-6 text-neutral-400 mb-1" />
+              <span className="text-xs font-semibold text-neutral-700 dark:text-neutral-300">
+                Upload Lower-Third Banner Ad (PNG, JPG, WEBP)
+              </span>
+              <span className="text-[10px] text-neutral-400 mt-0.5">
+                Target Slot: 1920 × 148 px (auto-fits any uploaded size)
+              </span>
+              <input
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onChange={handleLowerThirdBannerUpload}
+                className="hidden"
+              />
+            </label>
+          )}
         </div>
       </Card>
 

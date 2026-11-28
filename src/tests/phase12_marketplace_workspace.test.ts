@@ -26,6 +26,7 @@ import { marketplaceLicenseViewService } from '../services/marketplaceLicenseVie
 import { marketplaceAnalyticsService } from '../services/marketplaceAnalyticsService';
 import { marketplaceAccessControlService } from '../services/marketplaceAccessControlService';
 import { exclusivityValidationService } from '../services/exclusivityValidationService';
+import { getWireImageProxyUrl } from '../utils/urlSafety';
 import { MOCK_NEWS_ARTICLES, MOCK_REPORTER_PROFILES } from '../services/mockDataService';
 import { MarketplaceListing, LicenseType, MarketplacePurchase } from '../types/marketplace';
 import { LedgerTransaction } from '../types/billing';
@@ -487,6 +488,147 @@ async function runPhase12Tests() {
 
   // Test 60: Category breakdown in analytics
   assert(analytics.categoryBreakdown.length > 0, 'Category breakdown analytics generated');
+
+  // --- FREE WIRE PREVIEW, PHOTO PROXY & ADJACENT SNIPPETS (Tests 61-65) ---
+  console.log('\n--- SECTION 11: FREE WIRE FULL ACCESS & ADJACENT NAVIGATION ---');
+
+  marketplaceService.upsertLiveWireListings([
+    {
+      listingId: 'lst_wire_test_te_1',
+      newsId: 'news_wire_test_te_1',
+      reporterId: 'wire_syndication_desk',
+      reporterName: 'NewsPress Wire Desk',
+      reporterByline: 'Wire Desk',
+      sourceTenantId: 'newspress_syndication_wire',
+      title: 'First Free Telugu Wire Dispatch',
+      shortDescription: 'Short lead snippet for first free dispatch.',
+      category: 'Politics',
+      language: 'te',
+      district: 'Hyderabad',
+      state: 'Telangana',
+      publishedAt: '2026-11-25T10:00:00.000Z',
+      listingType: 'STANDARD',
+      pricingModel: 'SUBSCRIPTION_ENTITLEMENT',
+      price: 0,
+      currency: 'INR',
+      includedInSubscription: true,
+      sourceType: 'WIRE_FEED',
+      featuredImageUrl: 'https://assets.eenadu.net/featureimages/680X310/sample-1.webp',
+      imageCaption: 'Dispatch lead photograph',
+      licenseOptions: ['DIGITAL_AND_PRINT'],
+      availability: 'AVAILABLE',
+      status: 'ACTIVE',
+      wordCount: 140,
+      hasPhotography: true,
+      photoCount: 1,
+      createdAt: '2026-11-25T10:00:00.000Z',
+      updatedAt: '2026-11-25T10:00:00.000Z',
+    },
+    {
+      listingId: 'lst_wire_test_te_2',
+      newsId: 'news_wire_test_te_2',
+      reporterId: 'wire_syndication_desk',
+      reporterName: 'NewsPress Wire Desk',
+      reporterByline: 'Wire Desk',
+      sourceTenantId: 'newspress_syndication_wire',
+      title: 'Second Free Telugu Wire Dispatch',
+      shortDescription: 'Short lead snippet for second free dispatch.',
+      category: 'Politics',
+      language: 'te',
+      district: 'Vijayawada',
+      state: 'Andhra Pradesh',
+      publishedAt: '2026-11-25T11:00:00.000Z',
+      listingType: 'STANDARD',
+      pricingModel: 'SUBSCRIPTION_ENTITLEMENT',
+      price: 0,
+      currency: 'INR',
+      includedInSubscription: true,
+      sourceType: 'WIRE_FEED',
+      featuredImageUrl: 'https://assets.eenadu.net/featureimages/680X310/sample-2.webp',
+      licenseOptions: ['DIGITAL_AND_PRINT'],
+      availability: 'AVAILABLE',
+      status: 'ACTIVE',
+      wordCount: 180,
+      hasPhotography: true,
+      photoCount: 1,
+      createdAt: '2026-11-25T11:00:00.000Z',
+      updatedAt: '2026-11-25T11:00:00.000Z',
+    },
+  ]);
+
+  marketplaceService.cacheWireArticle({
+    articleId: 'news_wire_test_te_1',
+    tenantId: 'newspress_syndication_wire',
+    headline: 'First Free Telugu Wire Dispatch',
+    slug: 'news_wire_test_te_1',
+    leadParagraph: 'Short lead snippet for first free dispatch.',
+    bodyContent: 'Paragraph one of the full wire story.\n\nParagraph two with complete factual reporting.',
+    byline: 'Wire Desk',
+    authorId: 'wire_syndication_desk',
+    authorType: 'syndicated',
+    category: 'Politics',
+    tags: ['Politics'],
+    coverImageUrl: 'https://assets.eenadu.net/featureimages/680X310/sample-1.webp',
+    sourceUrl: 'https://www.eenadu.net/latest-news/sample-story',
+    editorialStatus: 'published',
+    originalityVerdict: 'verified_original',
+    wordCount: 140,
+    isMarketplaceListed: true,
+    isMarketplaceEligible: true,
+    createdAt: '2026-11-25T10:00:00.000Z',
+    updatedAt: '2026-11-25T10:00:00.000Z',
+  });
+
+  // Test 61: Free wire story exposes full body and photo before adding to paper
+  const freeBeforeAdd = marketplaceService.getAuthorizedStoryContent({
+    newsId: 'news_wire_test_te_1',
+    requestingTenantId: 'tenant-free-reader',
+    requestingUserId: 'user-free-reader',
+  });
+  assert(
+    freeBeforeAdd.hasFullAccess === true &&
+      freeBeforeAdd.hasActiveLicense === false &&
+      Boolean(freeBeforeAdd.bodyContent?.includes('Paragraph two')) &&
+      Boolean(freeBeforeAdd.featuredImageUrl),
+    'Free wire story exposes full body text and photo before Add to Paper'
+  );
+
+  // Test 62: Adding free wire story to paper grants active license without blocking initial read
+  const freeAddRes = await marketplacePurchaseFlowService.addFreeStoryToPaper({
+    listingId: 'lst_wire_test_te_1',
+    buyerTenantId: 'tenant-free-reader',
+    buyerTenantName: 'Free Reader Chronicle',
+    buyerUserId: 'user-free-reader',
+    buyerUserName: 'Editor Reader',
+  });
+  const freeAfterAdd = marketplaceService.getAuthorizedStoryContent({
+    newsId: 'news_wire_test_te_1',
+    requestingTenantId: 'tenant-free-reader',
+    requestingUserId: 'user-free-reader',
+  });
+  assert(
+    freeAddRes.license.status === 'ACTIVE' && freeAfterAdd.hasActiveLicense === true,
+    'Add to Paper grants active license on free wire dispatch'
+  );
+
+  // Test 63: Adjacent listings helper returns Previous and Next in newest-first language order
+  const adjFirst = marketplaceService.getAdjacentListings('lst_wire_test_te_1');
+  assert(
+    adjFirst.previous?.listingId === 'lst_wire_test_te_2' && Boolean(adjFirst.next),
+    'Adjacent listings helper links previous (newer) and next (older) dispatches'
+  );
+
+  // Test 64: Proxy URL helper wraps external URLs with source parameter and preserves local assets
+  const proxiedUrl = getWireImageProxyUrl(
+    'https://assets.eenadu.net/featureimages/680X310/sample-1.webp',
+    'https://www.eenadu.net/latest-news/sample-story'
+  );
+  assert(
+    Boolean(proxiedUrl?.startsWith('/api/wireImage?')) &&
+      Boolean(proxiedUrl?.includes('source=')) &&
+      getWireImageProxyUrl('/assets/images/hero.jpg') === '/assets/images/hero.jpg',
+    'Wire image proxy URL builder handles external and local URLs safely'
+  );
 
   console.log('\n================================================================');
   console.log(`ALL ${testCount}/${testCount} PHASE 12 MARKETPLACE & WORKSPACE TESTS PASSED SUCCESSFULLY!`);

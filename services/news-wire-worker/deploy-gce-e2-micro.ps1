@@ -59,9 +59,9 @@ if (-not $vmExists) {
 }
 
 Write-Host "==> Uploading worker package to $VmName..." -ForegroundColor Cyan
-gcloud compute ssh $VmName --zone=$Zone --command="sudo mkdir -p /opt/newspress-wire-worker && sudo chmod 777 /opt/newspress-wire-worker"
+gcloud compute ssh $VmName --zone=$Zone --quiet --command="sudo mkdir -p /opt/newspress-wire-worker && sudo chmod 777 /opt/newspress-wire-worker"
 
-gcloud compute scp --recurse --zone=$Zone `
+gcloud compute scp --recurse --zone=$Zone --quiet `
   "$ScriptDir\package.json" `
   "$ScriptDir\.env.example" `
   "$ScriptDir\newspress-wire-worker.service" `
@@ -70,7 +70,7 @@ gcloud compute scp --recurse --zone=$Zone `
   "${VmName}:/opt/newspress-wire-worker/"
 
 Write-Host "==> Running VM bootstrap script..." -ForegroundColor Cyan
-gcloud compute ssh $VmName --zone=$Zone --command="sudo bash /opt/newspress-wire-worker/setup-vm.sh"
+gcloud compute ssh $VmName --zone=$Zone --quiet --command="sudo bash /opt/newspress-wire-worker/setup-vm.sh"
 
 Write-Host ""
 Write-Host "Deployment complete!" -ForegroundColor Green

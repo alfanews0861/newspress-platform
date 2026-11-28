@@ -104,7 +104,16 @@ export class PaymentWebhookService {
    */
   private static async handleNormalizedEvent(event: PaymentWebhookEvent): Promise<void> {
     const payload = event.payload || {};
-    const tenantId = payload.tenantId || payload.metadata?.tenantId || 'tenant-metro-chronicle';
+    const rzpNotes =
+      payload.payload?.payment?.entity?.notes ||
+      payload.payload?.subscription?.entity?.notes ||
+      payload.payload?.order?.entity?.notes ||
+      {};
+    const tenantId =
+      payload.tenantId ||
+      payload.metadata?.tenantId ||
+      rzpNotes.tenantId ||
+      'tenant-metro-chronicle';
     const eventType = (event.eventType || '').toLowerCase();
 
     const { subscription: sub, snapshot } = SubscriptionEntitlementService.getOrCreateSubscription(tenantId);

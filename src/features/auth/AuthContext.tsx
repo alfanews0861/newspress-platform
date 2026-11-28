@@ -9,7 +9,7 @@ import { User, Person, TenantMember, UserSession } from '../../types/user';
 import { AppPermission, OrganizationRole, PlatformRole, ReporterRole, MarketplaceRole } from '../../types/rbac';
 import { AuthService } from '../../services/authService';
 import { RBACService } from '../../services/rbacService';
-import { MOCK_USERS, MOCK_PERSONS, MOCK_TENANT_MEMBERS } from '../../services/mockDataService';
+import { isFirebaseConfigured } from '../../config/firebase';
 import { readLocalString, writeLocalString } from '../../utils/localStore';
 
 const AUTH_SIMULATED_USER_KEY = 'newspress_active_user_id_v1';
@@ -41,9 +41,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   activeTenantId,
 }) => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [simulatedUserId, setSimulatedUserId] = useState<string>(() =>
-    readLocalString(AUTH_SIMULATED_USER_KEY, 'user-alfa-superadmin')
-  );
+  const [simulatedUserId, setSimulatedUserId] = useState<string>(() => {
+    if (isFirebaseConfigured) {
+      return '';
+    }
+    return readLocalString(AUTH_SIMULATED_USER_KEY, 'user-alfa-superadmin');
+  });
   const [session, setSession] = useState<UserSession | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
@@ -90,6 +93,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     setIsLoading(true);
     try {
       const fbUser = await AuthService.signInWithEmail(email, pass);
+      setSimulatedUserId('');
+      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
       setFirebaseUser(fbUser);
     } finally {
       setIsLoading(false);
@@ -100,6 +105,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     setIsLoading(true);
     try {
       const fbUser = await AuthService.signUpWithEmail(email, pass, displayName);
+      setSimulatedUserId('');
+      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
       setFirebaseUser(fbUser);
     } finally {
       setIsLoading(false);
@@ -110,6 +117,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     setIsLoading(true);
     try {
       const fbUser = await AuthService.signInWithGoogle();
+      setSimulatedUserId('');
+      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
       setFirebaseUser(fbUser);
     } finally {
       setIsLoading(false);
@@ -117,11 +126,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   };
 
   const logout = async () => {
-    await AuthService.signOut();
-    setFirebaseUser(null);
-    // Reset to default simulated user for demo inspection
-    setSimulatedUserId('user-alfa-superadmin');
-    writeLocalString(AUTH_SIMULATED_USER_KEY, 'user-alfa-superadmin');
+    setIsLoading(true);
+    try {
+      await AuthService.signOut();
+      setFirebaseUser(null);
+      setSession(null);
+      setSimulatedUserId('');
+      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const switchSimulatedPersona = (userId: string) => {

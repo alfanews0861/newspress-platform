@@ -43,7 +43,7 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
   const [territory, setTerritory] = useState<string>(listing.district || 'National');
   const [exclusiveDays, setExclusiveDays] = useState<number>(7);
   const [useEntitlement, setUseEntitlement] = useState<boolean>(false);
-  const [paymentMethod, setPaymentMethod] = useState<'mock' | 'stripe' | 'razorpay'>('mock');
+  const [paymentMethod, setPaymentMethod] = useState<'mock' | 'stripe' | 'razorpay'>('razorpay');
 
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -336,7 +336,7 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
                         }`}
                       >
                         <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                        <span>Razorpay UPI</span>
+                        <span>Razorpay UPI &amp; Cards</span>
                       </button>
                       <button
                         type="button"

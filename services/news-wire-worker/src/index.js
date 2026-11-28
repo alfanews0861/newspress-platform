@@ -17,6 +17,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { extractStoriesFromSource } from './extractor.js';
 import { rewriteStoryForMarketplace } from './rewriter.js';
 import { getKeyPool } from './keyPool.js';
+import { resolveHotlinkSafeImageUrl, fetchSafeImageBase64 } from './urlGuard.js';
 
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'alfa-news-service-test-project';
 const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || 'ai-studio-9028c422-4dc9-4d54-bb36-aecf77ecd094';
@@ -25,6 +26,7 @@ const WORKER_REGION = process.env.WORKER_REGION || 'us-central1';
 const LOOP_INTERVAL_SECONDS = Math.max(30, Number(process.env.LOOP_INTERVAL_SECONDS || 120));
 const MAX_CONCURRENT_SOURCES = Math.max(1, Math.min(4, Number(process.env.MAX_CONCURRENT_SOURCES || 2)));
 const RUN_ONCE = process.argv.includes('--once');
+const FORCE_ALL = process.argv.includes('--force');
 
 const STARTED_AT_MS = Date.now();
 let shuttingDown = false;
@@ -56,12 +58,19 @@ function isSourceDue(source, nowMs) {
   return nowMs - lastMs >= intervalMs;
 }
 
-async function publishWireStory({ source, extracted, rewritten, urlHash }) {
+async function publishWireStory({ source, extracted, rewritten, urlHash, preResolvedImageUrl }) {
   const shortHash = urlHash.slice(0, 16);
   const newsId = `news_wire_${shortHash}`;
   const listingId = `lst_wire_${shortHash}`;
   const nowIso = new Date().toISOString();
-  const hasPhoto = Boolean(extracted.imageUrl);
+  const baseImageUrl =
+    preResolvedImageUrl !== undefined
+      ? preResolvedImageUrl
+      : extracted.imageUrl
+      ? await resolveHotlinkSafeImageUrl(extracted.imageUrl, extracted.canonicalUrl)
+      : null;
+  const resolvedImageUrl = rewritten.isCleanEditorialPhoto === false ? null : baseImageUrl;
+  const hasPhoto = Boolean(resolvedImageUrl);
 
   const newsDoc = {
     articleId: newsId,
@@ -73,16 +82,24 @@ async function publishWireStory({ source, extracted, rewritten, urlHash }) {
     byline: `${source.name} Wire Desk`,
     authorId: 'wire_syndication_desk',
     authorName: 'NewsPress Syndication Desk',
-    category: source.category,
+    category: rewritten.editorialCategory || source.category,
+    sourceCategory: source.category,
     language: source.language,
     district: rewritten.district || source.regionTag || 'Pan-India',
     state: rewritten.state || 'India',
+    newsScore: rewritten.newsScore,
+    publicInterestScore: rewritten.publicInterestScore,
+    editorialStance: rewritten.editorialStance,
+    politicalParty: rewritten.politicalParty,
+    targetPageHint: rewritten.targetPageHint,
+    editorialTags: rewritten.editorialTags,
+    isBreaking: rewritten.newsScore >= 85 || rewritten.storyType === 'breaking',
     editorialStatus: 'published',
     originalityStatus: 'VERIFIED_ORIGINAL',
     wordCount: rewritten.wordCount,
-    coverImageUrl: extracted.imageUrl || null,
-    heroImageUrl: extracted.imageUrl || null,
-    imageUrl: extracted.imageUrl || null,
+    coverImageUrl: resolvedImageUrl || null,
+    heroImageUrl: resolvedImageUrl || null,
+    imageUrl: resolvedImageUrl || null,
     imageCaption: hasPhoto ? rewritten.imageCaption : null,
     isMarketplaceListed: true,
     isMarketplaceEligible: true,
@@ -104,12 +121,21 @@ async function publishWireStory({ source, extracted, rewritten, urlHash }) {
     sourceTenantId: 'newspress_syndication_wire',
     title: rewritten.headline,
     shortDescription: rewritten.shortDescription,
-    category: source.category,
+    leadParagraph: rewritten.shortDescription,
+    bodyContent: rewritten.bodyContent,
+    category: rewritten.editorialCategory || source.category,
+    sourceCategory: source.category,
     district: rewritten.district || source.regionTag || 'Pan-India',
     state: rewritten.state || 'India',
     language: source.language,
     publishedAt: nowIso,
     storyType: rewritten.storyType,
+    newsScore: rewritten.newsScore,
+    publicInterestScore: rewritten.publicInterestScore,
+    editorialStance: rewritten.editorialStance,
+    politicalParty: rewritten.politicalParty,
+    targetPageHint: rewritten.targetPageHint,
+    editorialTags: rewritten.editorialTags,
     listingType: 'STANDARD',
     pricingModel: 'SUBSCRIPTION_ENTITLEMENT',
     price: 0,
@@ -118,7 +144,7 @@ async function publishWireStory({ source, extracted, rewritten, urlHash }) {
     sourceType: 'WIRE_FEED',
     sourceFeedId: source.sourceId,
     sourceFeedName: source.name,
-    featuredImageUrl: extracted.imageUrl || null,
+    featuredImageUrl: resolvedImageUrl || null,
     imageCaption: hasPhoto ? rewritten.imageCaption : null,
     licenseOptions: ['DIGITAL_AND_PRINT', 'DIGITAL_ONLY', 'PRINT_ONLY'],
     availability: 'AVAILABLE',
@@ -182,6 +208,13 @@ async function processSource(source) {
         continue;
       }
 
+      const preResolvedImageUrl = extracted.imageUrl
+        ? await resolveHotlinkSafeImageUrl(extracted.imageUrl, extracted.canonicalUrl)
+        : null;
+      const imageMedia = preResolvedImageUrl
+        ? await fetchSafeImageBase64(preResolvedImageUrl, extracted.canonicalUrl)
+        : null;
+
       const rewritten = await rewriteStoryForMarketplace({
         originalTitle: extracted.originalTitle,
         originalDescription: extracted.originalDescription,
@@ -190,9 +223,11 @@ async function processSource(source) {
         category: source.category,
         regionTag: source.regionTag,
         sourceName: source.name,
+        imageBase64: imageMedia?.base64,
+        imageMimeType: imageMedia?.mimeType,
       });
 
-      await publishWireStory({ source, extracted, rewritten, urlHash });
+      await publishWireStory({ source, extracted, rewritten, urlHash, preResolvedImageUrl });
       publishedCount += 1;
       const via = rewritten._meta ? `${rewritten._meta.keyLabel}/${rewritten._meta.model}` : 'wire-desk';
       console.log(
@@ -276,7 +311,9 @@ async function runCycle() {
   const snap = await db.collection('wireFeedSources').where('enabled', '==', true).get();
 
   const activeSources = snap.docs.map((d) => ({ ...d.data(), sourceId: d.id }));
-  const dueSources = activeSources.filter((src) => isSourceDue(src, nowMs));
+  const dueSources = FORCE_ALL
+    ? activeSources
+    : activeSources.filter((src) => isSourceDue(src, nowMs));
 
   if (dueSources.length === 0) {
     await updateWorkerHeartbeat('idle', activeSources.length, 0);

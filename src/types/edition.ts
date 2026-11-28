@@ -440,6 +440,22 @@ export interface PageDiagnostics {
   canFinalize: boolean;
 }
 
+export interface FillerPlacement {
+  fillerId: string;
+  pageId: string;
+  editionId: string;
+  kind: 'quote' | 'neeti' | 'promo' | 'almanac';
+  title: string;
+  body: string;
+  attribution?: string;
+  columnStart: number;
+  columnSpan: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface NewspaperPage {
   pageId: string;
   editionId: string;
@@ -450,6 +466,7 @@ export interface NewspaperPage {
   layoutVersion?: number;
   blocks: ArticlePlacement[];
   adPlacements?: AdvertisementPlacement[];
+  fillerPlacements?: FillerPlacement[];
   occupiedArea?: number; // Percentage 0 - 100
   diagnostics?: PageDiagnostics;
   status: 'draft' | 'auto_planned' | 'editor_modified' | 'approved' | 'locked' | 'layout_complete';

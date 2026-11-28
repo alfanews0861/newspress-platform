@@ -75,6 +75,9 @@ export interface NewsVideoClipItem {
   durationSec: number;
   sizeBytes: number;
   name: string;
+  width?: number;
+  height?: number;
+  isVertical?: boolean;
 }
 
 export interface VoiceActorProfile {
@@ -170,6 +173,8 @@ export interface YouTubeChannelBrandingSettings {
   introVideoFileName?: string;
   outroVideoUrl?: string;
   outroVideoFileName?: string;
+  lowerThirdBannerUrl?: string;
+  lowerThirdBannerFileName?: string;
   watermark: WatermarkSettings;
   defaultLanguage: SupportedIndianLanguage;
   voiceGender: 'male' | 'female';
@@ -196,6 +201,10 @@ export interface YouTubeConnectedAccount {
   clientId?: string;
   connectedAt?: string;
   googleEmail?: string;
+  hasRefreshToken?: boolean;
+  needsReconnect?: boolean;
+  reconnectReason?: string;
+  lastRefreshedAt?: string;
 }
 
 export interface BroadcastScriptResult {

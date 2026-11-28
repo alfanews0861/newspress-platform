@@ -93,6 +93,12 @@ export interface MarketplaceListing {
   photoCount?: number;
   featuredImageUrl?: string;
   imageCaption?: string;
+  newsScore?: number;
+  publicInterestScore?: number;
+  editorialStance?: 'pro_government' | 'anti_government' | 'public_interest' | 'opposition_voice' | 'neutral' | string;
+  politicalParty?: string;
+  targetPageHint?: number;
+  editorialTags?: string[];
   hasVideo?: boolean;
   videoCount?: number;
   originalityStatus?: string;

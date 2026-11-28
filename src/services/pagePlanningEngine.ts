@@ -24,7 +24,19 @@ import { HeadlineFittingService } from './headlineFittingService';
 import { BodyTextFittingService } from './bodyTextFittingService';
 import { ImageLayoutEngine } from './imageLayoutEngine';
 import { PageBalanceService } from './pageBalanceService';
-import { detectIndicScript, getLocalizedPrintLabels, IndicScriptCode } from '../utils/newspaperTypographyEngine';
+import { EditorialFillerService } from './editorialFillerService';
+import {
+  detectIndicScript,
+  getLocalizedPrintLabels,
+  IndicScriptCode,
+  splitIntoJournalisticSentences,
+  splitStorySentencesForContinuation,
+} from '../utils/newspaperTypographyEngine';
+import {
+  getLockedBodyTypography,
+  getPaperFormatRule,
+  NEWSPAPER_DESIGN_RULES,
+} from '../config/newspaperDesignStandards';
 
 export interface PagePlanningInput {
   edition: NewspaperEdition;
@@ -57,6 +69,12 @@ interface ScoredStoryEntry {
   score: number;
 }
 
+interface BatchItem extends ScoredStoryEntry {
+  placementIdOverride?: string;
+  continuedOnPage?: number;
+  continuedFromPage?: number;
+}
+
 const ARCHIVE_PHOTO_FALLBACK_SVG =
   `data:image/svg+xml;utf8,${encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450" viewBox="0 0 800 450"><rect width="800" height="450" fill="#f1f5f9"/><rect x="28" y="28" width="744" height="394" fill="none" stroke="#cbd5e1" stroke-width="2"/><text x="400" y="218" text-anchor="middle" fill="#64748b" font-family="serif" font-size="22" font-weight="600">NEWSPRESS ARCHIVE PHOTO</text><text x="400" y="250" text-anchor="middle" fill="#94a3b8" font-family="sans-serif" font-size="14">Verified Editorial Dispatch</text></svg>'
@@ -66,26 +84,44 @@ function resolveArticleImage(story: NewsArticle): string | undefined {
   return story.heroImageUrl || (story as any).imageUrl || (story as any).coverImageUrl || undefined;
 }
 
-function getSectionNameForPage(pageNumber: number, script: IndicScriptCode): string {
+function getSectionNameForPage(pageNumber: number, script: IndicScriptCode, totalPages: number = 8): string {
   if (script === 'te') {
-    if (pageNumber === 1) return 'ముఖ్యాంశాలు (Front Page)';
-    if (pageNumber === 2) return 'జాతీయం & రాజకీయం (National & Politics)';
-    if (pageNumber === 3) return 'రాష్ట్రీయం & జిల్లాలు (State & Districts)';
-    if (pageNumber === 4) return 'వ్యాపారం, క్రీడలు & సినిమా (Business & Sports)';
-    return `విభాగం ${pageNumber} (Edition Page ${pageNumber})`;
+    if (pageNumber === 1) return 'ముఖ్యాంశాలు';
+    if (pageNumber === 2) return 'జాతీయం & రాజకీయం';
+    if (pageNumber === 3) return totalPages <= 4 ? 'రాష్ట్రీయం & జిల్లాలు' : 'రాష్ట్రీయం & ప్రాంతీయం';
+    if (pageNumber === 4) return totalPages <= 4 ? 'వ్యాపారం, క్రీడలు & సినిమా' : 'జిల్లా వార్తలు & గ్రామీణం';
+    if (pageNumber === 5) return 'వ్యాపారం, ఆర్థికం & వ్యవసాయం';
+    if (pageNumber === 6) return 'నేరాలు, చట్టం & న్యాయం';
+    if (pageNumber === 7) return 'విద్య, వైద్యం & టెక్నాలజీ';
+    if (pageNumber === 8) return 'క్రీడలు & సినిమా';
+    const extraTe = ['ప్రత్యేక కథనాలు', 'సంపాదకీయం & విశ్లేషణ', 'అంతర్జాతీయం', 'ప్రాంతీయ స్రవంతి'];
+    return extraTe[(pageNumber - 9) % extraTe.length];
   }
   if (script === 'hi') {
-    if (pageNumber === 1) return 'प्रमुख समाचार (Front Page)';
-    if (pageNumber === 2) return 'देश व राजनीति (National & Politics)';
-    if (pageNumber === 3) return 'राज्य व क्षेत्रीय (State & Regional)';
-    if (pageNumber === 4) return 'व्यापार, खेल व संस्कृति (Business & Sports)';
-    return `पृष्ठ ${pageNumber}`;
+    if (pageNumber === 1) return 'प्रमुख समाचार';
+    if (pageNumber === 2) return 'देश व राजनीति';
+    if (pageNumber === 3) return totalPages <= 4 ? 'राज्य व जिले' : 'राज्य व क्षेत्रीय';
+    if (pageNumber === 4) return totalPages <= 4 ? 'व्यापार, खेल व संस्कृति' : 'जिला व ग्रामीण समाचार';
+    if (pageNumber === 5) return 'व्यापार व अर्थव्यवस्था';
+    if (pageNumber === 6) return 'अपराध व कानून';
+    if (pageNumber === 7) return 'शिक्षा, स्वास्थ्य व तकनीक';
+    if (pageNumber === 8) return 'खेल व मनोरंजन';
+    const extraHi = ['विशेष रिपोर्ट', 'संपादकीय व विश्लेषण', 'अंतरराष्ट्रीय', 'क्षेत्रीय समाचार'];
+    return extraHi[(pageNumber - 9) % extraHi.length];
   }
   const labels = getLocalizedPrintLabels(script);
   if (pageNumber === 1) return script === 'en' ? 'Front Page' : `${labels.pageWord} 1`;
   if (pageNumber === 2) return script === 'en' ? 'National & Politics' : `${labels.pageWord} 2`;
-  if (pageNumber === 3) return script === 'en' ? 'Regional & Metro' : `${labels.pageWord} 3`;
-  if (pageNumber === 4) return script === 'en' ? 'Business, Sports & Culture' : `${labels.pageWord} 4`;
+  if (pageNumber === 3) return script === 'en' ? (totalPages <= 4 ? 'Regional & Metro' : 'State & Regional') : `${labels.pageWord} 3`;
+  if (pageNumber === 4) return script === 'en' ? (totalPages <= 4 ? 'Business, Sports & Culture' : 'Districts & Rural') : `${labels.pageWord} 4`;
+  if (script === 'en') {
+    if (pageNumber === 5) return 'Business & Economy';
+    if (pageNumber === 6) return 'Crime & Justice';
+    if (pageNumber === 7) return 'Education, Health & Tech';
+    if (pageNumber === 8) return 'Sports & Cinema';
+    const extraEn = ['Special Reports', 'Editorial & Opinion', 'World Affairs', 'Regional Roundup'];
+    return extraEn[(pageNumber - 9) % extraEn.length];
+  }
   return `${labels.pageWord} ${pageNumber}`;
 }
 
@@ -113,7 +149,8 @@ interface ColumnGroupSpec {
 }
 
 interface DynamicPlacedDraft {
-  entry: ScoredStoryEntry;
+  entry: BatchItem;
+  placementIdOverride?: string;
   columnStart: number;
   columnSpan: number;
   x: number;
@@ -123,7 +160,10 @@ interface DynamicPlacedDraft {
   role: StoryLayoutRole;
   headlineSizePt: number;
   imgPlacement: ArticlePlacement['imagePlacement'];
+  imageHeightHint?: number;
   showBullets: boolean;
+  continuedOnPage?: number;
+  continuedFromPage?: number;
 }
 
 /**
@@ -138,7 +178,7 @@ function measureStoryNaturalHeightPx(params: {
   imgPlacement: ArticlePlacement['imagePlacement'];
   showBullets: boolean;
   pageNumber: number;
-}): { naturalHeight: number; headlineSizePt: number } {
+}): { naturalHeight: number; headlineSizePt: number; recommendedPhotoH: number } {
   const { story, columnSpan, widthPx, role, imgPlacement, showBullets, pageNumber } = params;
   const headline = (story.headline || '').trim();
   const subheadline = (story.subheadline || '').trim();
@@ -178,27 +218,40 @@ function measureStoryNaturalHeightPx(params: {
   const bulletsH = showBullets ? 42 : 0;
 
   const hasImg = Boolean(resolveArticleImage(story)) && imgPlacement !== 'none';
-  const internalCols = Math.max(1, columnSpan);
+  const internalCols = fullBody.length < 340 ? 1 : Math.max(1, columnSpan);
   const innerColW = Math.max(85, (widthPx - 16 - Math.max(0, internalCols - 1) * 12) / internalCols);
   const charsPerLine = Math.max(13, Math.floor(innerColW / (isIndic ? 4.95 : 4.65)));
   const linePx = isIndic ? 14.0 : 12.7;
   const totalBodyLines = Math.max(2, Math.ceil(Math.max(40, fullBody.length) / charsPerLine));
 
   let bodyAndMediaH = 0;
+  let recommendedPhotoH = 0;
   if (hasImg) {
+    const bodyLen = fullBody.length;
     if (internalCols <= 2 || imgPlacement === 'top') {
-      const imgH = internalCols === 1 ? 135 : 195;
-      const captionH = 18;
+      // Proportional photo height: short 1-2 sentence stories get compact thumbnails, longer stories get fuller editorial photos
+      const imgH =
+        bodyLen < 220
+          ? internalCols === 1 ? 58 : 78
+          : bodyLen < 480
+          ? internalCols === 1 ? 82 : 112
+          : internalCols === 1 ? 115 : 155;
+      recommendedPhotoH = imgH;
+      const captionH = 16;
       const linesPerCol = Math.ceil(totalBodyLines / internalCols);
       bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx;
     } else {
       const underPhotoCols = internalCols >= 5 ? 3 : internalCols === 4 ? 2 : 1;
-      const imgH = internalCols >= 5 ? 265 : internalCols === 4 ? 235 : 210;
+      const imgH =
+        bodyLen < 240
+          ? 110
+          : internalCols >= 5 ? 235 : internalCols === 4 ? 205 : 175;
+      recommendedPhotoH = imgH;
       const captionH = 18;
       const photoZoneH = imgH + captionH + bulletsH;
       const photoEquivLines = Math.ceil(photoZoneH / linePx) * underPhotoCols;
       const totalRows = Math.ceil((totalBodyLines + photoEquivLines) / internalCols);
-      bodyAndMediaH = Math.max(photoZoneH + 42, totalRows * linePx);
+      bodyAndMediaH = Math.max(photoZoneH + 36, totalRows * linePx);
     }
   } else {
     const linesPerCol = Math.ceil(totalBodyLines / internalCols);
@@ -206,12 +259,148 @@ function measureStoryNaturalHeightPx(params: {
   }
 
   const totalH = Math.round(18 + headlineH + subheadH + bodyAndMediaH);
-  const minH = internalCols === 1 ? 115 : 155;
+  const minH = internalCols === 1 ? 88 : 118;
   const maxH = internalCols >= 4 ? 620 : 520;
   return {
     naturalHeight: Math.max(minH, Math.min(maxH, totalH)),
     headlineSizePt,
+    recommendedPhotoH,
   };
+}
+
+function resolveTargetPageIndexForStory(story: NewsArticle, totalPages: number): number {
+  if (totalPages <= 1) return 0;
+  const cat = `${story.category || ''} ${(story.tags || []).join(' ')} ${(story as any).printPageSection || ''}`.toLowerCase();
+  const headlineText = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 140)}`.toLowerCase();
+  const hint = typeof (story as any).targetPageHint === 'number' ? (story as any).targetPageHint : 0;
+
+  if (story.isBreaking || /front|a1|lead|ముఖ్యాంశ/.test(cat)) return 0;
+
+  // Check explicit category first, then strong headline/lead beat cues so mislabeled wire stories land in the right section
+  if (
+    /sport|cinema|entertain|cricket|movie|film|క్రీడ|సినిమా|వినోద/.test(cat) ||
+    /క్రికెట్|టెస్టు|ఐపీఎల్|బుమ్రా|రోహిత్\s*శర్మ|కోహ్లీ|కివీస్|ట్రైలర్|పాట\s*విడుదల|సినిమా|నటుడు|హీరోయిన్|దర్శకుడు|bumrah|rohit\s*sharma|ipl\s*20|trailer|cinema/.test(
+      headlineText
+    )
+  ) {
+    return totalPages >= 8 ? 7 : Math.min(3, totalPages - 1);
+  }
+
+  if (
+    /crime|law|court|police|నేర|కోర్టు/.test(cat) ||
+    /చోరీ|అపహరణ|హత్య|ఆత్మహత్య|కాల్పు|హనీట్రాప్|అక్రమ\s*రవాణా|పోలీసుల\s*నిఘా|గంజాయి|డ్రగ్స్|arrest|murder|theft/.test(
+      headlineText
+    )
+  ) {
+    return totalPages >= 8 ? 5 : Math.min(2, totalPages - 1);
+  }
+
+  if (
+    /business|econom|market|finance|agricult|farm|వ్యాపార|ఆర్థిక|వ్యవసాయ/.test(cat) ||
+    /పెట్టుబడుల|ఈ-వేలం|రియల్\s*ఎస్టేట్|బ్యాంక్|ఆర్థిక|వ్యాపార|వ్యవసాయ|రైతు|ఓవర్సీస్\s*ఎంప్లాయ్|మార్కెట్|రూ\.\s*[0-9,]+\s*కోట్ల/.test(
+      headlineText
+    )
+  ) {
+    return totalPages >= 8 ? 4 : Math.min(3, totalPages - 1);
+  }
+
+  if (
+    /tech|science|cultur|devotion|health|educat|విద్య|ఆరోగ్య|వైద్య|ఆధ్యాత్మిక|టెక్నాలజీ/.test(cat) ||
+    /ఇన్‌స్టాగ్రామ్|ఇన్‌స్టా\s*ఫర్\s*టీవీ|యాప్|దీపోత్సవ|ఆసుపత్రి|వైద్య|విశ్వవిద్యాలయ|పాఠశాల|విద్యార్థి|టెక్నాలజీ|శాస్త్ర/.test(
+      headlineText
+    )
+  ) {
+    return totalPages >= 8 ? 6 : Math.min(2, totalPages - 1);
+  }
+
+  if (
+    /district|mandal|rural|village|జిల్లా|గ్రామ|మండల|పంచాయతీ|సర్పంచ్/.test(cat) ||
+    /జిల్లాలో|మండలం|పంచాయతీ|సర్పంచ్|ఏకగ్రీవ|కార్పొరేషన్\s*ఎన్నిక|బ్యాలెట్|వార్డు/.test(headlineText)
+  ) {
+    return totalPages >= 8 ? 3 : Math.min(2, totalPages - 1);
+  }
+
+  if (/region|state|local|metro|రాష్ట్రీయ|ప్రాంతీయ/.test(cat)) {
+    return Math.min(2, totalPages - 1);
+  }
+
+  if (
+    /politic|govern|national|parliament|assembly|రాజకీయ|జాతీ/.test(cat) ||
+    /రాష్ట్రపతి\s*పాలన|డీలిమిటేషన్|లోక్‌సభ|పార్లమెంట్|అసెంబ్లీ|బీజేపీ|బీఆర్ఎస్|వైఎస్సార్సీపీ|టీడీపీ|జనసేన|కాంగ్రెస్|ప్రధాని\s*మోదీ|కేటీఆర్/.test(
+      headlineText
+    )
+  ) {
+    return Math.min(1, totalPages - 1);
+  }
+
+  if (/హైదరాబాద్|అమరావతి|తెలంగాణ|ఏపీలో|ఇందిరమ్మ/.test(headlineText)) {
+    return Math.min(2, totalPages - 1);
+  }
+
+  if (hint >= 1 && hint <= totalPages) return hint - 1;
+  return Math.min(3, totalPages - 1);
+}
+
+const TOPIC_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'after', 'amid', 'news', 'report', 'update', 'dispatch',
+  'మరియు', 'నుంచి', 'నుండి', 'కోసం', 'మీద', 'ద్వారా', 'వద్ద', 'లో', 'పై', 'తో', 'కి', 'కు', 'గా', 'అని', 'ఉంది', 'చేశారు',
+  'వ్యాఖ్యలు', 'సంచలన', 'ప్రకటన', 'విడుదల', 'ఏర్పాట్లు', 'విషయాలు', 'జిల్లాలో', 'రాష్ట్రంలో', 'భారీ', 'కొత్త', 'సమీక్ష',
+  'నివేదిక', 'విశ్లేషణ', 'ప్రత్యేక', 'కథనం', 'వార్త', 'తెలుగు', 'సమాచారం', 'అధికారులు', 'ప్రభుత్వం',
+]);
+
+function extractHeadlineTopicTokens(story: NewsArticle): string[] {
+  const raw = `${story.headline || ''}`
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !TOPIC_STOPWORDS.has(t));
+  return Array.from(new Set(raw));
+}
+
+function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boolean {
+  if (tokensA.length === 0 || tokensB.length === 0) return false;
+  const setB = new Set(tokensB);
+  let shared = 0;
+  for (const t of tokensA) {
+    if (setB.has(t)) shared++;
+  }
+  if (shared < 2) return false;
+  const unionSize = new Set([...tokensA, ...tokensB]).size;
+  const jaccard = shared / Math.max(1, unionSize);
+  return jaccard >= 0.52 || (shared >= 3 && jaccard >= 0.38);
+}
+
+/**
+ * Separates over-clustered stories on the exact same topic/subject so an edition doesn't
+ * stack 3 near-identical reports on the same player, match, or political quote together.
+ * Excess stories are kept in `deferred` as a last-resort reserve if pages still need content.
+ */
+function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
+  primary: ScoredStoryEntry[];
+  deferred: ScoredStoryEntry[];
+} {
+  const primary: ScoredStoryEntry[] = [];
+  const deferred: ScoredStoryEntry[] = [];
+  const clusters: { tokens: string[]; count: number }[] = [];
+
+  for (const entry of entries) {
+    const tokens = extractHeadlineTopicTokens(entry.story);
+    const matchedCluster = clusters.find((c) => areStoriesSameTopicCluster(c.tokens, tokens));
+    if (matchedCluster) {
+      if (matchedCluster.count >= 2) {
+        deferred.push(entry);
+        continue;
+      }
+      matchedCluster.count += 1;
+      primary.push(entry);
+    } else {
+      clusters.push({ tokens, count: 1 });
+      primary.push(entry);
+    }
+  }
+
+  return { primary, deferred };
 }
 
 /**
@@ -292,7 +481,13 @@ function pickDynamicDeckGroups(
         { columnStart: 8, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
       ],
     ];
-    if (remainingPool.length <= 5) {
+    const shortCount = remainingPool.filter(
+      (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length < 380
+    ).length;
+    const longCount = remainingPool.filter(
+      (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length >= 460
+    ).length;
+    if (remainingPool.length <= 5 && longCount >= 2) {
       const sparseWide: ColumnGroupSpec[][] = [
         [
           { columnStart: 1, columnSpan: 5, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: 'left', showBullets: true },
@@ -305,7 +500,8 @@ function pickDynamicDeckGroups(
       ];
       return sparseWide[(deckIndex + pageNumber) % sparseWide.length];
     }
-    const bank = avgChars < 600 ? compactPatterns : widePatterns;
+    const useCompact = avgChars < 600 || (shortCount > longCount && shortCount >= 2);
+    const bank = useCompact ? compactPatterns : widePatterns;
     return bank[(deckIndex + pageNumber) % bank.length];
   }
 
@@ -363,6 +559,45 @@ function pickDynamicDeckGroups(
 
 export class PagePlanningEngine {
   /**
+   * Pre-computes compact layout metrics (character count, photo aspect/height hints)
+   * for incoming stories so PageDesignerPage can backfill Firestore cleanly.
+   */
+  public static computeStoryLayoutMetrics(story: NewsArticle, grid: PageGrid) {
+    const fullBody = `${story.leadParagraph || ''} ${story.bodyContent || ''}`.trim();
+    const hasImage = Boolean(resolveArticleImage(story));
+    const singleColMeasure = Math.max(100, (grid.contentWidth || 1040) / Math.max(1, grid.columnCount || 8));
+    const scriptRaw = detectIndicScript(`${story.headline || ''} ${fullBody}`);
+    const script: 'en' | 'indic' | 'te' = scriptRaw === 'te' ? 'te' : scriptRaw === 'en' ? 'en' : 'indic';
+    const est1 = measureStoryNaturalHeightPx({ story, columnSpan: 1, widthPx: singleColMeasure, role: 'STANDARD', imgPlacement: hasImage ? 'top' : 'none', showBullets: false, pageNumber: 1 });
+    const est2 = measureStoryNaturalHeightPx({ story, columnSpan: 2, widthPx: singleColMeasure * 2, role: 'STANDARD', imgPlacement: hasImage ? 'top' : 'none', showBullets: false, pageNumber: 1 });
+    const est3 = measureStoryNaturalHeightPx({ story, columnSpan: 3, widthPx: singleColMeasure * 3, role: 'FEATURE', imgPlacement: hasImage ? 'left' : 'none', showBullets: false, pageNumber: 1 });
+    const est4 = measureStoryNaturalHeightPx({ story, columnSpan: 4, widthPx: singleColMeasure * 4, role: 'LEAD', imgPlacement: hasImage ? 'left' : 'none', showBullets: false, pageNumber: 1 });
+    return {
+      computedAt: new Date().toISOString(),
+      script,
+      charCount: fullBody.length,
+      hasImage,
+      recommendedHeadlinePx: {
+        col1: est1.headlineSizePt,
+        col2: est2.headlineSizePt,
+        col3: est3.headlineSizePt,
+        col4: est4.headlineSizePt,
+      },
+      estimatedHeightPx: {
+        col1: est1.naturalHeight,
+        col2: est2.naturalHeight,
+        col3: est3.naturalHeight,
+        col4: est4.naturalHeight,
+      },
+      photoBoundsPx: {
+        minH: 58,
+        defaultH: est2.recommendedPhotoH || 96,
+        maxH: est4.recommendedPhotoH || 235,
+      },
+    };
+  }
+
+  /**
    * Deterministically plans and composes a complete multi-page newspaper layout.
    */
   public static planEditionLayout(input: PagePlanningInput): PagePlanningOutput {
@@ -394,7 +629,7 @@ export class PagePlanningEngine {
         editionId: edition.editionId,
         tenantId: edition.tenantId,
         pageNumber: pNum,
-        sectionName: getSectionNameForPage(pNum, editionScript),
+        sectionName: getSectionNameForPage(pNum, editionScript, totalPages),
         templateId: template.templateId,
         layoutVersion: 1,
         blocks: [],
@@ -457,12 +692,24 @@ export class PagePlanningEngine {
 
       const colBounds = GridCalculationService.calculateColumnBounds(grid, ad.columnStart, ad.columnSpan);
       const rowBounds = GridCalculationService.calculateBaselinePosition(grid, ad.rowStart, ad.rowSpan);
+      const resolvedWidth = ad.width && ad.width > 0 ? ad.width : colBounds.width;
+      const syncedColSpan =
+        ad.width && ad.width > 0
+          ? Math.max(
+              1,
+              Math.min(
+                grid.columnCount,
+                Math.round((resolvedWidth + grid.gutterWidth) / (grid.columnWidth + grid.gutterWidth))
+              )
+            )
+          : ad.columnSpan;
 
       const placedAd: AdvertisementPlacement = {
         ...ad,
+        columnSpan: syncedColSpan,
         x: ad.x && ad.x > 0 ? ad.x : colBounds.x,
         y: ad.y && ad.y > 0 ? ad.y : rowBounds.y,
-        width: ad.width && ad.width > 0 ? ad.width : colBounds.width,
+        width: resolvedWidth,
         height: ad.height && ad.height > 0 ? ad.height : rowBounds.height,
       };
 
@@ -517,11 +764,23 @@ export class PagePlanningEngine {
       const hasImage = !!resolvedImg;
       const wordCount = story.wordCount || 800;
 
+      const fullBodyLen = `${story.leadParagraph || ''} ${story.bodyContent || ''}`.trim().length;
+      const headlineAndLead = `${story.headline || ''} ${story.leadParagraph || ''} ${story.category || ''}`;
+      const isMajorLeaderOrPolicy =
+        /మోదీ|modi|చంద్రబాబు|chandrababu|రేవంత్|revanth|పవన్|pawan|జగన్|jagan|కేసీఆర్|kcr|కేటీఆర్|ktr|కేబినెట్|cabinet|సుప్రీంకోర్టు|supreme court|హైకోర్టు|high court|పార్లమెంట్|parliament|అసెంబ్లీ|assembly|బడ్జెట్|budget|పథకం|scheme|విధానం|policy/i.test(
+          headlineAndLead
+        );
+
       let score = editorialPriority * 15;
-      if (isBreaking) score += 200;
-      if (story.authorType === 'syndicated') score += 65; // Surface newly licensed stories clearly
-      if (hasImage) score += 50;
-      if (wordCount >= 1000) score += 40;
+      score += typeof (story as any).newsScore === 'number' ? (story as any).newsScore * 4 : 200;
+      score += typeof (story as any).publicInterestScore === 'number' ? (story as any).publicInterestScore * 2 : 100;
+      if (isBreaking) score += 220;
+      if (isMajorLeaderOrPolicy) score += 180;
+      if (fullBodyLen >= 900) score += 140;
+      else if (fullBodyLen >= 500) score += 80;
+      else if (fullBodyLen < 240) score -= 120;
+      if (story.authorType === 'syndicated') score += 45;
+      if (hasImage) score += 40;
       if (story.category === 'Front Page (A1)' || story.category === 'ముఖ్యాంశాలు') score += 120;
       if (pOverride?.publisherPriority) score += pOverride.publisherPriority * 10;
       if (pOverride?.editorOverridePriority) score += pOverride.editorOverridePriority * 25;
@@ -551,8 +810,8 @@ export class PagePlanningEngine {
     const unplacedStories: { story: NewsArticle; reason: string }[] = [];
     let leadStoryId: string | undefined;
 
-    // 5A. Modular Multi-Page Broadsheet / Tabloid / A4 Composer for full newspaper editions (> 8 stories & scale >= 3)
-    if (scoredStories.length > 8 && scale >= 3.0) {
+    // 5A. Modular Multi-Page Broadsheet / Tabloid / A4 Composer for all standard scale >= 3 editions
+    if (scoredStories.length >= 1 && scale >= 3.0) {
       return this.composeModularMultiPageLayout({
         edition,
         template,
@@ -643,7 +902,12 @@ export class PagePlanningEngine {
       }
 
       let placed = false;
-      for (const page of pages) {
+      const preferredPageIdx = resolveTargetPageIndexForStory(story, pages.length);
+      const orderedPages =
+        pages.length > 1
+          ? [pages[preferredPageIdx], ...pages.filter((_, idx) => idx !== preferredPageIdx)]
+          : pages;
+      for (const page of orderedPages) {
         const slots = pageOccupiedSlots.get(page.pageId) || [];
         let slot = GridCalculationService.findNextAvailableSlot(
           grid,
@@ -838,6 +1102,7 @@ export class PagePlanningEngine {
   }): PagePlanningOutput {
     const {
       edition,
+      template,
       grid,
       pages,
       scoredStories,
@@ -852,105 +1117,310 @@ export class PagePlanningEngine {
     const availablePool = scoredStories.filter((e) => !placedNewsIds.has(e.story.articleId));
     const unplacedStories: { story: NewsArticle; reason: string }[] = [];
 
-    const maxPerPage = grid.columnCount >= 8 ? 16 : grid.columnCount >= 6 ? 10 : grid.columnCount === 5 ? 8 : 7;
-    const minPerPage = Math.min(maxPerPage, Math.max(3, Math.floor(availablePool.length / totalPages)));
+    const formatRule = getPaperFormatRule(template.format, grid.columnCount);
+    const scaleFactor = template.pageWidthMm > 0 ? grid.pageWidth / template.pageWidthMm : GridCalculationService.MM_TO_PX_RATIO;
+    const editionScript = detectIndicScript(
+      (availablePool || []).slice(0, 5).map((s) => `${s.story.headline || ''} ${s.story.bodyContent || ''}`).join(' ') || edition.brandName || '',
+      (edition as any).language
+    );
+    const lockedBodyFontPx = getLockedBodyTypography(editionScript).fontSizePx;
+    const maxPerPage = grid.columnCount >= 8 ? 24 : grid.columnCount >= 6 ? 14 : grid.columnCount === 5 ? 10 : 8;
 
-    // Partition available stories fairly across pages so Page 1 gets the top lead tier,
-    // and every subsequent page receives photo-bearing stories + rich regional dispatches.
-    const withPhotos = availablePool.filter((e) => e.priority.hasImage);
-    const withoutPhotos = availablePool.filter((e) => !e.priority.hasImage);
+    const storyTextLen = (s: ScoredStoryEntry) =>
+      ((s.story.leadParagraph || '') + ' ' + (s.story.bodyContent || '')).trim().length;
 
-    // Reserve top 2 photo stories for Page 1, then seed Lead/Feature photo stories across Pages 2..N
-    const pageStoryBatches: ScoredStoryEntry[][] = Array.from({ length: totalPages }, () => []);
+    const estimateStoryAreaPx = (entry: ScoredStoryEntry): number => {
+      const len = storyTextLen(entry);
+      const span = len >= 850 ? Math.min(4, grid.columnCount) : len >= 420 ? Math.min(3, grid.columnCount) : Math.min(2, grid.columnCount);
+      const colW = calculateBroadsheetFlushXBounds(grid, 1, span).width;
+      const m = measureStoryNaturalHeightPx({
+        story: entry.story,
+        columnSpan: span,
+        widthPx: colW,
+        role: len >= 850 ? 'FEATURE' : 'STANDARD',
+        imgPlacement: entry.priority.hasImage ? (span >= 3 ? 'left' : 'top') : 'none',
+        showBullets: false,
+        pageNumber: 2,
+      });
+      return colW * m.naturalHeight;
+    };
+
+    // Enforce topic diversity so 3+ reports on the exact same player/match/event don't crowd a page;
+    // keep deferred duplicates in reserve only if pages still need extra stories to avoid blanks.
+    const { primary: diversePrimary, deferred: deferredTopicPool } = partitionByTopicDiversity(availablePool);
+    const primaryPool: ScoredStoryEntry[] =
+      diversePrimary.length >= totalPages ? diversePrimary : [...diversePrimary, ...deferredTopicPool];
+    const reserveFromTopics: ScoredStoryEntry[] =
+      diversePrimary.length >= totalPages ? deferredTopicPool : [];
+
+    // Category-to-Page Routing + Area-Budgeted Distribution + Zero-Blank-Page Guarantee
+    const pageStoryBatches: BatchItem[][] = Array.from({ length: totalPages }, () => []);
+    const pageBatchEstArea: number[] = Array.from({ length: totalPages }, () => 0);
     const assignedIds = new Set<string>();
+
+    const footerBottomMargin = Math.max(16, grid.margins.bottom - 10);
+    const footerHeight = 20;
+    const footerTop = grid.pageHeight - footerBottomMargin - footerHeight;
+    const pageUsableAreaBudget = pages.map((p) => {
+      const sY =
+        p.pageNumber === 1
+          ? Math.max(
+              formatRule.page1StoryStartY,
+              Math.round((template.headerHeightMm || 42.3) * scaleFactor) + formatRule.mastheadClearanceGapPx
+            )
+          : Math.max(formatRule.innerPageStoryStartY, 72);
+      const eY =
+        p.pageNumber === totalPages
+          ? Math.max(sY + 200, footerTop - Math.max(58, formatRule.imprintReserveHeightPx - 8))
+          : Math.max(sY + 200, footerTop - 6);
+      const adArea = (p.adPlacements || []).reduce((sum, ad) => sum + ad.width * ad.height, 0);
+      return Math.max(grid.contentWidth * 400, (grid.contentWidth * (eY - sY) - adArea) * 0.96);
+    });
 
     const assignToPage = (pIdx: number, entry: ScoredStoryEntry) => {
       if (assignedIds.has(entry.story.articleId)) return false;
       assignedIds.add(entry.story.articleId);
-      pageStoryBatches[pIdx].push(entry);
+      pageStoryBatches[pIdx].push({ ...entry });
+      pageBatchEstArea[pIdx] += estimateStoryAreaPx(entry);
       return true;
     };
 
-    // Pass 1: Seed 1 top story (preferring photo) per page
-    let cursor = 0;
-    for (let pIdx = 0; pIdx < totalPages; pIdx++) {
-      while (cursor < withPhotos.length && assignedIds.has(withPhotos[cursor].story.articleId)) cursor++;
-      if (cursor < withPhotos.length) {
-        assignToPage(pIdx, withPhotos[cursor++]);
+    const overflowEntries: ScoredStoryEntry[] = [];
+    for (const entry of primaryPool) {
+      const targetIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
+      const underArea = pageBatchEstArea[targetIdx] < pageUsableAreaBudget[targetIdx];
+      if (pageStoryBatches[targetIdx].length < maxPerPage && (underArea || pageStoryBatches[targetIdx].length < 4)) {
+        assignToPage(targetIdx, entry);
+      } else if (
+        targetIdx === 0 &&
+        totalPages >= 2 &&
+        pageStoryBatches[1].length < maxPerPage &&
+        pageBatchEstArea[1] < pageUsableAreaBudget[1]
+      ) {
+        assignToPage(1, entry);
+      } else {
+        overflowEntries.push(entry);
       }
     }
 
-    // Pass 2: Seed secondary lead & features with photos per page
-    const photoSlotsPerPage = grid.columnCount >= 8 ? 8 : grid.columnCount >= 6 ? 5 : 4;
-    for (let round = 1; round < photoSlotsPerPage; round++) {
+    // Ensure Page 1 has lead & top stories without stealing dedicated inner-page stories when pool is small
+    const minFrontPageStories =
+      primaryPool.length <= totalPages
+        ? 1
+        : primaryPool.length >= totalPages * 5 && grid.columnCount >= 8
+        ? 7
+        : Math.min(4, Math.max(1, primaryPool.length - (totalPages - 1)));
+    if (pageStoryBatches[0].length < minFrontPageStories) {
+      const needed = minFrontPageStories - pageStoryBatches[0].length;
+      const promotable = primaryPool
+        .filter((e) => !pageStoryBatches[0].some((f) => f.story.articleId === e.story.articleId))
+        .filter((e) => {
+          const tIdx = resolveTargetPageIndexForStory(e.story, totalPages);
+          return tIdx === 0 || pageStoryBatches[tIdx].length > 3 || primaryPool.length <= totalPages * 2;
+        })
+        .slice(0, needed);
+      for (const entry of promotable) {
+        for (let pIdx = 1; pIdx < totalPages; pIdx++) {
+          const idxInBatch = pageStoryBatches[pIdx].findIndex((x) => x.story.articleId === entry.story.articleId);
+          if (idxInBatch !== -1) {
+            pageStoryBatches[pIdx].splice(idxInBatch, 1);
+            pageBatchEstArea[pIdx] = Math.max(0, pageBatchEstArea[pIdx] - estimateStoryAreaPx(entry));
+            break;
+          }
+        }
+        assignedIds.add(entry.story.articleId);
+        pageStoryBatches[0].push({ ...entry });
+        pageBatchEstArea[0] += estimateStoryAreaPx(entry);
+      }
+    }
+
+    // Spill category overflow onto pages with lowest estimated area fill ratio (so sparse pages like Page 3 get filled!)
+    const remainingOverflow: ScoredStoryEntry[] = [];
+    for (const entry of overflowEntries) {
+      const preferredIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
+      let bestPageIdx = -1;
+      let lowestRatio = Infinity;
       for (let pIdx = 0; pIdx < totalPages; pIdx++) {
-        while (cursor < withPhotos.length && assignedIds.has(withPhotos[cursor].story.articleId)) cursor++;
-        if (cursor < withPhotos.length && pageStoryBatches[pIdx].length < minPerPage + 2) {
-          assignToPage(pIdx, withPhotos[cursor++]);
+        if (pageStoryBatches[pIdx].length >= maxPerPage) continue;
+        const ratio = pageBatchEstArea[pIdx] / Math.max(1, pageUsableAreaBudget[pIdx]);
+        if (ratio >= 1.15 && pageStoryBatches[pIdx].length >= 4) continue;
+        // Slight preference for same/adjacent section when fill ratios are close
+        const sectionDistPenalty = Math.abs(pIdx - preferredIdx) * 0.04;
+        const scoreRatio = ratio + sectionDistPenalty;
+        if (scoreRatio < lowestRatio) {
+          lowestRatio = scoreRatio;
+          bestPageIdx = pIdx;
+        }
+      }
+      if (bestPageIdx !== -1) {
+        assignToPage(bestPageIdx, entry);
+      } else {
+        remainingOverflow.push(entry);
+      }
+    }
+
+    // Zero-Blank-Page Guarantee across all pages when pool >= totalPages
+    const minFrontKeep = Math.min(4, Math.max(1, primaryPool.length - Math.max(0, totalPages - 1)));
+    const targetFloorStep1 = primaryPool.length >= totalPages ? 1 : 0;
+    const targetFloorStep2 = primaryPool.length >= totalPages * 2 ? 2 : targetFloorStep1;
+    const targetFloorStep3 = Math.min(maxPerPage, Math.max(targetFloorStep2, Math.floor(primaryPool.length / totalPages)));
+
+    for (const floorGoal of [targetFloorStep1, targetFloorStep2, targetFloorStep3]) {
+      if (floorGoal <= 0) continue;
+      for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+        while (pageStoryBatches[pIdx].length < floorGoal) {
+          let donorIdx = -1;
+          let maxLen = floorGoal;
+          for (let dIdx = 0; dIdx < totalPages; dIdx++) {
+            const len = pageStoryBatches[dIdx].length;
+            const minReserve = dIdx === 0 ? Math.max(2, minFrontKeep) : 2;
+            if (dIdx !== pIdx && len > maxLen && len > minReserve - 1) {
+              maxLen = len;
+              donorIdx = dIdx;
+            }
+          }
+          if (donorIdx === -1) break;
+          const moved = pageStoryBatches[donorIdx].pop();
+          if (moved) {
+            pageBatchEstArea[donorIdx] = Math.max(0, pageBatchEstArea[donorIdx] - estimateStoryAreaPx(moved));
+            pageStoryBatches[pIdx].push(moved);
+            pageBatchEstArea[pIdx] += estimateStoryAreaPx(moved);
+          } else break;
         }
       }
     }
 
-    // Pass 3: Fill remaining slots up to capacity evenly across all pages
-    const remainingEntries = availablePool.filter((e) => !assignedIds.has(e.story.articleId));
-    let remIdx = 0;
-    const targetPerPage = Math.min(maxPerPage, Math.max(minPerPage, Math.ceil(availablePool.length / totalPages)));
+    // Ensure every page gets >= 2 photo stories when enough photos exist (runs AFTER floor balancing so photos aren't popped away!)
+    const totalPhotoCount = primaryPool.filter((e) => e.priority.hasImage).length;
+    const minPhotosPerPage =
+      totalPhotoCount >= totalPages * 2 ? 2 : totalPhotoCount >= totalPages ? 1 : 0;
+    if (minPhotosPerPage > 0) {
+      for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+        let currentPhotos = pageStoryBatches[pIdx].filter((b) => b.priority.hasImage).length;
+        while (currentPhotos < minPhotosPerPage) {
+          // 1. Check remainingOverflow for an unassigned photo story
+          const ovIdx = remainingOverflow.findIndex((e) => e.priority.hasImage && !assignedIds.has(e.story.articleId));
+          if (ovIdx !== -1) {
+            const [picked] = remainingOverflow.splice(ovIdx, 1);
+            assignToPage(pIdx, picked);
+            currentPhotos++;
+            continue;
+          }
+          // 2. Borrow a surplus photo story from a page with > minPhotosPerPage (keeping Page 1 >= 3 photos)
+          let donorPageIdx = -1;
+          let donorPhotosMax = 0;
+          for (let dIdx = 0; dIdx < totalPages; dIdx++) {
+            if (dIdx === pIdx) continue;
+            const dPhotos = pageStoryBatches[dIdx].filter((b) => b.priority.hasImage).length;
+            const minKeepPhotos = dIdx === 0 ? Math.max(3, minPhotosPerPage) : minPhotosPerPage;
+            if (dPhotos > minKeepPhotos && dPhotos > donorPhotosMax) {
+              donorPhotosMax = dPhotos;
+              donorPageIdx = dIdx;
+            }
+          }
+          if (donorPageIdx === -1) break;
+          const donorItemIdx = pageStoryBatches[donorPageIdx].findIndex((b, idx) => idx > 0 && b.priority.hasImage);
+          if (donorItemIdx === -1) break;
+          const [movedPhoto] = pageStoryBatches[donorPageIdx].splice(donorItemIdx, 1);
+          pageBatchEstArea[donorPageIdx] = Math.max(0, pageBatchEstArea[donorPageIdx] - estimateStoryAreaPx(movedPhoto));
+          pageStoryBatches[pIdx].unshift(movedPhoto);
+          pageBatchEstArea[pIdx] += estimateStoryAreaPx(movedPhoto);
+          currentPhotos++;
 
-    for (let pIdx = 0; pIdx < totalPages; pIdx++) {
-      while (pageStoryBatches[pIdx].length < targetPerPage && remIdx < remainingEntries.length) {
-        assignToPage(pIdx, remainingEntries[remIdx++]);
+          // Balance donor back with a non-photo item from pIdx if pIdx already has enough stories
+          const nonPhotoIdx = pageStoryBatches[pIdx].findIndex((b) => !b.priority.hasImage && !b.continuedFromPage);
+          if (nonPhotoIdx !== -1 && pageStoryBatches[pIdx].length > 5) {
+            const [swapBack] = pageStoryBatches[pIdx].splice(nonPhotoIdx, 1);
+            pageStoryBatches[donorPageIdx].push(swapBack);
+          }
+        }
       }
     }
 
-    // If any blueprint still has room (up to maxPerPage) and stories remain, top up pages cleanly
-    for (let pIdx = 0; pIdx < totalPages; pIdx++) {
-      while (pageStoryBatches[pIdx].length < maxPerPage && remIdx < remainingEntries.length) {
-        assignToPage(pIdx, remainingEntries[remIdx++]);
+    // Sentence-Boundary Front-Page Continuation Split -> Zero Truncation
+    if (totalPages >= 2 && NEWSPAPER_DESIGN_RULES.autoSplitFrontPageContinuation) {
+      let splitCount = 0;
+      for (let i = 0; i < pageStoryBatches[0].length && splitCount < 2; i++) {
+        const item = pageStoryBatches[0][i];
+        const rawFull = `${item.story.leadParagraph || ''} ${item.story.bodyContent || ''}`.trim();
+        if (rawFull.length < NEWSPAPER_DESIGN_RULES.frontPageSplitThresholdChars) continue;
+        const sentences = splitIntoJournalisticSentences(rawFull);
+        if (sentences.length < 6) continue;
+        const { frontSentences, continuationSentences } = splitStorySentencesForContinuation(
+          sentences,
+          NEWSPAPER_DESIGN_RULES.frontPageKeepChars
+        );
+        if (continuationSentences.length < 2) continue;
+
+        pageStoryBatches[0][i] = {
+          ...item,
+          continuedOnPage: 2,
+          story: {
+            ...item.story,
+            leadParagraph: frontSentences[0] || item.story.leadParagraph,
+            bodyContent: frontSentences.slice(1).join(' '),
+          },
+        };
+        pageStoryBatches[1].unshift({
+          ...item,
+          placementIdOverride: `pl-${edition.editionId}-${item.story.articleId}-cont`,
+          continuedFromPage: 1,
+          priority: { ...item.priority, hasImage: false },
+          story: {
+            ...item.story,
+            leadParagraph: '',
+            bodyContent: continuationSentences.join(' '),
+            heroImageUrl: undefined,
+            imageUrl: undefined,
+            coverImageUrl: undefined,
+          },
+        });
+        splitCount++;
       }
     }
 
     let leadStoryId: string | undefined;
-    const footerBottomMargin = Math.max(16, grid.margins.bottom - 10);
-    const footerHeight = 20;
-    const footerTop = grid.pageHeight - footerBottomMargin - footerHeight;
 
-    for (let pIdx = 0; pIdx < pages.length; pIdx++) {
-      const page = pages[pIdx];
-      const batch = pageStoryBatches[pIdx];
-      if (batch.length === 0) continue;
+    interface PageComposerState {
+      page: NewspaperPage;
+      startY: number;
+      endY: number;
+      curY: number;
+      deckIndex: number;
+      obstacleRects: { x: number; y: number; width: number; height: number }[];
+      pageDrafts: DynamicPlacedDraft[];
+      usedOnPage: Set<string>;
+      fillerPlacements: NonNullable<NewspaperPage['fillerPlacements']>;
+    }
 
-      const startY = page.pageNumber === 1 ? 196 : 74;
-      const isFinalPage = page.pageNumber === totalPages;
-      const endY = isFinalPage ? Math.max(startY + 200, footerTop - 52) : Math.max(startY + 200, footerTop - 6);
+    const pageStates: PageComposerState[] = [];
+    const globalUsedStoryIds = new Set<string>(placedNewsIds);
 
-      const pageAds = page.adPlacements || [];
-      const existingOnPage = [...page.blocks];
-
-      const storyTextLen = (s: ScoredStoryEntry) =>
-        ((s.story.leadParagraph || '') + ' ' + (s.story.bodyContent || '')).trim().length;
-
-      const availableOnPage: ScoredStoryEntry[] = [...batch];
-      const usedOnPage = new Set<string>();
-
-      const obstacleRects: { x: number; y: number; width: number; height: number }[] = [
-        ...existingOnPage.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
-        ...pageAds.map((a) => ({ x: a.x, y: a.y, width: a.width, height: a.height })),
-      ];
+    const runDecksForPage = (
+      state: PageComposerState,
+      candidatePool: BatchItem[],
+      stopAtTargetRatio?: number
+    ) => {
+      const { page, endY, obstacleRects, pageDrafts, usedOnPage } = state;
 
       const overlapsObstacle = (rect: { x: number; y: number; width: number; height: number }) =>
         obstacleRects.some((r) => GridCalculationService.checkBlockOverlap(rect, r, 2));
 
-      const takeStoryForGroup = (group: ColumnGroupSpec): ScoredStoryEntry | null => {
-        const candidatesLeft = availableOnPage.filter((s) => !usedOnPage.has(s.story.articleId));
+      const takeStoryForGroup = (group: ColumnGroupSpec): BatchItem | null => {
+        const candidatesLeft = candidatePool.filter((s) => !usedOnPage.has(s.story.articleId));
         if (candidatesLeft.length === 0) return null;
 
-        // Match box span to story length: wide slots get long stories, 1-col slots get shorter/brief stories
         let pool = candidatesLeft;
+        // Wide multi-column tracks (3+ cols) must strongly prefer substantial stories (>= 420 chars)
+        if (group.columnSpan >= 3) {
+          const longMatches = pool.filter((s) => storyTextLen(s) >= 420 || s.continuedFromPage);
+          if (longMatches.length > 0) pool = longMatches;
+        }
         if (group.preferPhoto) {
-          const photoMatches = candidatesLeft.filter((s) => s.priority.hasImage);
+          const photoMatches = pool.filter((s) => s.priority.hasImage);
           if (photoMatches.length > 0) pool = photoMatches;
         } else if (group.columnSpan === 1) {
-          const plainMatches = candidatesLeft.filter((s) => !s.priority.hasImage);
+          const plainMatches = pool.filter((s) => !s.priority.hasImage);
           if (plainMatches.length > 0) pool = plainMatches;
         }
 
@@ -967,7 +1437,6 @@ export class PagePlanningEngine {
         return picked;
       };
 
-      // Resolve unblocked column spans at yCur so commercial ads / locked blocks are never overlapped
       const resolveUnblockedGroups = (rawGroups: ColumnGroupSpec[], yCur: number, probeH: number): ColumnGroupSpec[] => {
         const result: ColumnGroupSpec[] = [];
         for (const g of rawGroups) {
@@ -976,7 +1445,6 @@ export class PagePlanningEngine {
             result.push(g);
             continue;
           }
-          // Split partially blocked multi-column group into contiguous unblocked column runs
           let runStart = -1;
           let runLen = 0;
           for (let c = g.columnStart; c < g.columnStart + g.columnSpan; c++) {
@@ -1016,39 +1484,35 @@ export class PagePlanningEngine {
         return result;
       };
 
-      const pageDrafts: DynamicPlacedDraft[] = [];
-      let curY = startY;
-      let deckIndex = 0;
-
-      while (curY < endY - 120) {
-        const remainingPoolForPage = availableOnPage.filter((s) => !usedOnPage.has(s.story.articleId));
+      while (state.curY < endY - 95) {
+        if (stopAtTargetRatio !== undefined) {
+          const spanRatio = (state.curY - state.startY) / Math.max(1, endY - state.startY);
+          if (spanRatio >= stopAtTargetRatio) break;
+        }
+        const remainingPoolForPage = candidatePool.filter((s) => !usedOnPage.has(s.story.articleId));
         if (remainingPoolForPage.length === 0) break;
 
-        const remY = endY - curY;
+        const remY = endY - state.curY;
         const shortStoriesLeft = remainingPoolForPage.filter((s) => storyTextLen(s) < 520).length;
-        // Never cram full-length 1,000+ char stories into a tiny <205px horizontal bottom strip!
-        if (pageDrafts.length > 0 && remY < 205 && shortStoriesLeft < 2) {
+        if (pageDrafts.length > 0 && remY < 125 && shortStoriesLeft < 1) {
           break;
         }
 
-        const rawGroups = pickDynamicDeckGroups(grid.columnCount, page.pageNumber, deckIndex, remainingPoolForPage);
-        const activeGroups = resolveUnblockedGroups(rawGroups, curY, Math.min(115, remY));
+        const rawGroups = pickDynamicDeckGroups(grid.columnCount, page.pageNumber, state.deckIndex, remainingPoolForPage);
+        const activeGroups = resolveUnblockedGroups(rawGroups, state.curY, Math.min(115, remY));
         if (activeGroups.length === 0) {
-          // Row at curY is fully blocked by a locked block or ad -> advance curY past nearest obstacle
-          const blockersHere = obstacleRects.filter((r) => curY >= r.y - 2 && curY < r.y + r.height);
+          const blockersHere = obstacleRects.filter((r) => state.curY >= r.y - 2 && state.curY < r.y + r.height);
           if (blockersHere.length > 0) {
             const nextClearY = Math.max(...blockersHere.map((r) => r.y + r.height)) + 4;
-            if (nextClearY > curY) {
-              curY = nextClearY;
-              deckIndex++;
+            if (nextClearY > state.curY) {
+              state.curY = nextClearY;
+              state.deckIndex++;
               continue;
             }
           }
           break;
         }
 
-        // Order groups widest first so flagship features establish the deck's natural ceiling height,
-        // then narrower tracks stack 1–3 compact stories cleanly to match!
         const orderedGroups = [...activeGroups].sort((a, b) => b.columnSpan - a.columnSpan);
         const tracks: { group: ColumnGroupSpec; items: DynamicPlacedDraft[]; totalH: number; maxTrackY: number }[] = [];
 
@@ -1058,10 +1522,10 @@ export class PagePlanningEngine {
 
           const { x, width } = calculateBroadsheetFlushXBounds(grid, group.columnStart, group.columnSpan);
           const obsBelow = obstacleRects
-            .filter((r) => r.y > curY + 20 && r.x < x + width - 2 && r.x + r.width > x + 2)
+            .filter((r) => r.y > state.curY + 20 && r.x < x + width - 2 && r.x + r.width > x + 2)
             .map((r) => r.y - 4);
           const trackBottomLimit = Math.min(endY, ...obsBelow);
-          const trackAvailH = trackBottomLimit - curY;
+          const trackAvailH = trackBottomLimit - state.curY;
           if (trackAvailH < 105) {
             usedOnPage.delete(entry.story.articleId);
             continue;
@@ -1090,45 +1554,48 @@ export class PagePlanningEngine {
             pageNumber: page.pageNumber,
           });
 
-          const firstH = Math.min(trackAvailH, measured.naturalHeight);
+          const jumpExtra = entry.continuedOnPage ? 18 : 0;
+          const firstH = Math.min(trackAvailH, measured.naturalHeight + jumpExtra);
           const firstDraft: DynamicPlacedDraft = {
             entry,
+            placementIdOverride: entry.placementIdOverride,
             columnStart: group.columnStart,
             columnSpan: group.columnSpan,
             x,
             width,
-            y: curY,
+            y: state.curY,
             height: firstH,
             role: resolvedRole,
             headlineSizePt: measured.headlineSizePt,
             imgPlacement: imgPlace,
-            showBullets: Boolean(group.showBullets),
+            imageHeightHint: measured.recommendedPhotoH,
+            showBullets: Boolean(group.showBullets) && !entry.continuedFromPage,
+            continuedOnPage: entry.continuedOnPage,
+            continuedFromPage: entry.continuedFromPage,
           };
           tracks.push({ group, items: [firstDraft], totalH: firstH, maxTrackY: trackBottomLimit });
         }
 
         if (tracks.length === 0) break;
 
-        let deckTargetH = Math.min(remY, Math.max(...tracks.map((t) => Math.min(t.totalH, t.maxTrackY - curY))));
+        let deckTargetH = Math.min(remY, Math.max(...tracks.map((t) => Math.min(t.totalH, t.maxTrackY - state.curY))));
 
-        // Stack additional shorter stories into shorter tracks inside this deck instead of stretching a single short story!
         for (const tr of tracks) {
-          const trackCapH = Math.min(deckTargetH, tr.maxTrackY - curY);
+          const trackCapH = Math.min(deckTargetH, tr.maxTrackY - state.curY);
           while (tr.items.length < 3 && trackCapH - tr.totalH >= 122) {
-            const subCandidates = availableOnPage.filter((s) => !usedOnPage.has(s.story.articleId));
+            const subCandidates = candidatePool.filter((s) => !usedOnPage.has(s.story.articleId));
             if (subCandidates.length === 0) break;
 
-            // Pick a story whose natural height best fits the remaining vertical space in this track
             const subRole: StoryLayoutRole = tr.group.columnSpan >= 3 ? 'STANDARD' : 'BRIEF';
             const remTrackH = trackCapH - tr.totalH;
-            let bestCand: ScoredStoryEntry | null = null;
+            let bestCand: BatchItem | null = null;
             let bestDiff = Infinity;
-            let bestMeasured = { naturalHeight: 150, headlineSizePt: 18 };
+            let bestMeasured = { naturalHeight: 150, headlineSizePt: 18, recommendedPhotoH: 96 };
             let bestImgPlace: ArticlePlacement['imagePlacement'] = 'none';
 
-            for (const cand of subCandidates.slice(0, 12)) {
+            for (const cand of subCandidates.slice(0, 14)) {
               const candImgPlace: ArticlePlacement['imagePlacement'] =
-                cand.priority.hasImage && tr.group.columnSpan >= 2 && remTrackH >= 175
+                cand.priority.hasImage && !cand.continuedFromPage && remTrackH >= 135
                   ? tr.group.columnSpan >= 3
                     ? 'right'
                     : 'top'
@@ -1153,76 +1620,257 @@ export class PagePlanningEngine {
 
             if (!bestCand) break;
             usedOnPage.add(bestCand.story.articleId);
-            const stackedH = Math.min(remTrackH, bestMeasured.naturalHeight);
+            const stackedH = Math.min(remTrackH, bestMeasured.naturalHeight + (bestCand.continuedOnPage ? 16 : 0));
             tr.items.push({
               entry: bestCand,
+              placementIdOverride: bestCand.placementIdOverride,
               columnStart: tr.group.columnStart,
               columnSpan: tr.group.columnSpan,
               x: tr.items[0].x,
               width: tr.items[0].width,
-              y: curY + tr.totalH,
+              y: state.curY + tr.totalH,
               height: stackedH,
               role: subRole,
               headlineSizePt: bestMeasured.headlineSizePt,
               imgPlacement: bestImgPlace,
+              imageHeightHint: bestMeasured.recommendedPhotoH,
               showBullets: false,
+              continuedOnPage: bestCand.continuedOnPage,
+              continuedFromPage: bestCand.continuedFromPage,
             });
             tr.totalH += stackedH;
           }
         }
 
-        // Recompute unified deck target height after stacking
-        const maxStackedH = Math.max(...tracks.map((t) => Math.min(t.totalH, t.maxTrackY - curY)));
+        const maxStackedH = Math.max(...tracks.map((t) => Math.min(t.totalH, t.maxTrackY - state.curY)));
         deckTargetH = Math.min(remY, Math.max(120, maxStackedH));
 
-        // Equalize every track in this deck so its stacked blocks close flush to `curY + min(deckTargetH, maxTrackY - curY)`
         for (const tr of tracks) {
-          const trackFinalH = Math.min(deckTargetH, tr.maxTrackY - curY);
+          const trackFinalH = Math.min(deckTargetH, tr.maxTrackY - state.curY);
           const sumH = tr.items.reduce((s, it) => s + it.height, 0);
           if (sumH > 0 && trackFinalH > 0) {
-            let runningY = curY;
+            let runningY = state.curY;
             for (let idx = 0; idx < tr.items.length; idx++) {
               const it = tr.items[idx];
               it.y = Math.round(runningY);
               if (idx === tr.items.length - 1) {
-                it.height = Math.max(90, Math.round(curY + trackFinalH) - it.y);
+                it.height = Math.max(90, Math.round(state.curY + trackFinalH) - it.y);
               } else {
                 const scaled = Math.max(90, Math.round((it.height / sumH) * trackFinalH));
                 it.height = scaled;
                 runningY += scaled;
               }
               pageDrafts.push(it);
+              if (!it.continuedFromPage) {
+                globalUsedStoryIds.add(it.entry.story.articleId);
+              }
             }
           }
         }
 
-        curY += deckTargetH;
-        deckIndex++;
+        state.curY += deckTargetH;
+        state.deckIndex++;
+      }
+    };
+
+    // Pass A: Compose primary category-routed decks on each page
+    const unplacedPoolEntries: BatchItem[] = [...remainingOverflow.map((e) => ({ ...e }))];
+    for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+      const page = pages[pIdx];
+      const batch = pageStoryBatches[pIdx];
+      const startY =
+        page.pageNumber === 1
+          ? Math.max(
+              formatRule.page1StoryStartY,
+              Math.round((template.headerHeightMm || 42.3) * scaleFactor) + formatRule.mastheadClearanceGapPx
+            )
+          : Math.max(formatRule.innerPageStoryStartY, 72);
+      const isFinalPage = page.pageNumber === totalPages;
+      const endY = isFinalPage
+        ? Math.max(startY + 200, footerTop - Math.max(58, formatRule.imprintReserveHeightPx - 8))
+        : Math.max(startY + 200, footerTop - 6);
+
+      const pageAds = page.adPlacements || [];
+      const existingOnPage = [...page.blocks];
+      const obstacleRects = [
+        ...existingOnPage.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
+        ...pageAds.map((a) => ({ x: a.x, y: a.y, width: a.width, height: a.height })),
+      ];
+
+      const state: PageComposerState = {
+        page,
+        startY,
+        endY,
+        curY: startY,
+        deckIndex: 0,
+        obstacleRects,
+        pageDrafts: [],
+        usedOnPage: new Set<string>(),
+        fillerPlacements: [],
+      };
+      pageStates.push(state);
+
+      if (batch.length > 0) {
+        runDecksForPage(state, batch);
+        for (const item of batch) {
+          if (!state.usedOnPage.has(item.story.articleId) && !item.continuedFromPage && !item.continuedOnPage) {
+            unplacedPoolEntries.push(item);
+          }
+        }
+      }
+    }
+
+    // Pass B: Sparse Page Rescue Backfill — first ensure any photo-starved page gets photo stories, then fill occupancy
+    const globalReserveQueue: BatchItem[] = [
+      ...unplacedPoolEntries.filter((e) => !globalUsedStoryIds.has(e.story.articleId)),
+      ...reserveFromTopics.filter((e) => !globalUsedStoryIds.has(e.story.articleId)).map((e) => ({ ...e })),
+    ];
+
+    // B1: Ensure no page stays a text-only grey wall if photo stories remain in reserve
+    for (let pIdx = 0; pIdx < pageStates.length; pIdx++) {
+      const state = pageStates[pIdx];
+      const currentPhotos = state.pageDrafts.filter((d) => d.imgPlacement !== 'none').length;
+      if (currentPhotos === 0 && state.curY < state.endY - 135) {
+        const photoReserve = globalReserveQueue
+          .filter((e) => !globalUsedStoryIds.has(e.story.articleId) && e.priority.hasImage)
+          .sort(
+            (a, b) =>
+              Math.abs(resolveTargetPageIndexForStory(a.story, totalPages) - pIdx) -
+              Math.abs(resolveTargetPageIndexForStory(b.story, totalPages) - pIdx)
+          );
+        if (photoReserve.length > 0) {
+          runDecksForPage(state, photoReserve.slice(0, 2), 0.96);
+        }
+      }
+    }
+
+    // B2: Fair two-round water-filling rescue so every page reaches >= 82% before earlier pages absorb remaining reserve up to 96%
+    for (const roundTargetRatio of [Math.max(0.82, formatRule.minOccupancyPercent / 100), 0.96]) {
+      for (let pIdx = 0; pIdx < pageStates.length; pIdx++) {
+        const state = pageStates[pIdx];
+        const totalSpan = Math.max(1, state.endY - state.startY);
+        const currentPhotos = state.pageDrafts.filter((d) => d.imgPlacement !== 'none').length;
+        const usedRatio = (state.curY - state.startY) / totalSpan;
+
+        if (usedRatio < roundTargetRatio && state.curY < state.endY - 125 && globalReserveQueue.length > 0) {
+          const availableReserve = globalReserveQueue.filter((e) => !globalUsedStoryIds.has(e.story.articleId));
+          if (availableReserve.length === 0) continue;
+
+          // Sort reserve prioritizing: photo stories if page needs photos, closest section match, and high score
+          const sortedForPage = [...availableReserve].sort((a, b) => {
+            const needPhotoBoostA = currentPhotos < 2 && a.priority.hasImage ? 350 : 0;
+            const needPhotoBoostB = currentPhotos < 2 && b.priority.hasImage ? 350 : 0;
+            const distA = Math.abs(resolveTargetPageIndexForStory(a.story, totalPages) - pIdx) * 90;
+            const distB = Math.abs(resolveTargetPageIndexForStory(b.story, totalPages) - pIdx) * 90;
+            return (b.score + needPhotoBoostB - distB) - (a.score + needPhotoBoostA - distA);
+          });
+
+          runDecksForPage(state, sortedForPage, roundTargetRatio);
+        }
+      }
+    }
+
+    // Pass C: Editorial Filler Boxes for remaining pockets + Gentle Bottom-Flush Justification
+    const usedFillerIds = new Set<string>();
+    const fillerLang: 'te' | 'en' = editionScript === 'te' ? 'te' : 'en';
+
+    for (let pIdx = 0; pIdx < pageStates.length; pIdx++) {
+      const state = pageStates[pIdx];
+      const remY = state.endY - state.curY;
+      const overlapsStateObstacle = (rect: { x: number; y: number; width: number; height: number }) =>
+        state.obstacleRects.some((r) => GridCalculationService.checkBlockOverlap(rect, r, 2)) ||
+        state.fillerPlacements.some((f) => GridCalculationService.checkBlockOverlap(rect, f, 2));
+
+      if (state.pageDrafts.length > 0 && remY >= 68 && remY <= 136) {
+        const fillerSlices =
+          grid.columnCount >= 8
+            ? [
+                { colStart: 1, colSpan: 3 },
+                { colStart: 4, colSpan: 3 },
+                { colStart: 7, colSpan: 2 },
+              ]
+            : grid.columnCount >= 6
+            ? [
+                { colStart: 1, colSpan: 2 },
+                { colStart: 3, colSpan: 2 },
+                { colStart: 5, colSpan: 2 },
+              ]
+            : grid.columnCount === 5
+            ? [
+                { colStart: 1, colSpan: 3 },
+                { colStart: 4, colSpan: 2 },
+              ]
+            : [
+                { colStart: 1, colSpan: 2 },
+                { colStart: 3, colSpan: 2 },
+              ];
+
+        const fillerH = Math.min(118, Math.max(66, remY - 4));
+        let placedAnyFiller = false;
+        fillerSlices.forEach((sl, sIdx) => {
+          const bounds = calculateBroadsheetFlushXBounds(grid, sl.colStart, sl.colSpan);
+          const candidateRect = { x: bounds.x, y: state.curY + 2, width: bounds.width, height: fillerH };
+          if (candidateRect.y + candidateRect.height > state.endY) return;
+          if (overlapsStateObstacle(candidateRect)) return;
+
+          const pickedFiller = EditorialFillerService.pickFillerForSlot({
+            widthCols: sl.colSpan,
+            availHeightPx: fillerH,
+            language: fillerLang,
+            brandName: edition.brandName || 'Daily Press Dispatch',
+            usedIds: usedFillerIds,
+            seed: pIdx * 11 + sIdx + 1,
+          });
+          if (pickedFiller) {
+            state.fillerPlacements.push({
+              fillerId: `${pickedFiller.id}-p${state.page.pageNumber}-${sIdx}`,
+              pageId: state.page.pageId,
+              editionId: edition.editionId,
+              kind: pickedFiller.kind,
+              title: pickedFiller.title,
+              body: pickedFiller.body,
+              attribution: pickedFiller.attribution,
+              columnStart: sl.colStart,
+              columnSpan: sl.colSpan,
+              x: candidateRect.x,
+              y: candidateRect.y,
+              width: candidateRect.width,
+              height: candidateRect.height,
+            });
+            placedAnyFiller = true;
+          }
+        });
+        if (placedAnyFiller) {
+          state.curY += fillerH + 4;
+        }
       }
 
-      // Gentle flush justification down to endY ONLY when bottom gap is tiny (<= 1.12x);
-      // NEVER stretch short stories into tall empty boxes (box height must fit content length)!
-      if (pageDrafts.length > 0 && curY < endY - 4 && curY > startY + 120) {
-        const usedSpan = curY - startY;
-        const targetSpan = endY - startY;
+      // Gentle flush justification down to endY when bottom gap is moderate (<= 1.24x)
+      if (state.pageDrafts.length > 0 && state.curY < state.endY - 4 && state.curY > state.startY + 120) {
+        const usedSpan = state.curY - state.startY;
+        const targetSpan = state.endY - state.startY;
         const scaleY = targetSpan / usedSpan;
-        const canScaleCleanly = pageDrafts.every((d) => {
-          const sy = Math.round(startY + (d.y - startY) * scaleY);
-          const sh = Math.round(d.height * scaleY);
-          return !overlapsObstacle({ x: d.x, y: sy, width: d.width, height: sh });
-        });
-        if (canScaleCleanly && scaleY <= 1.12) {
-          for (const d of pageDrafts) {
-            const nextTop = Math.round(startY + (d.y - startY) * scaleY);
-            const nextBot = Math.round(startY + (d.y + d.height - startY) * scaleY);
+        const canScaleCleanly =
+          state.fillerPlacements.length === 0 &&
+          state.pageDrafts.every((d) => {
+            const sy = Math.round(state.startY + (d.y - state.startY) * scaleY);
+            const sh = Math.round(d.height * scaleY);
+            return !overlapsStateObstacle({ x: d.x, y: sy, width: d.width, height: sh });
+          });
+        if (canScaleCleanly && scaleY <= 1.24) {
+          for (const d of state.pageDrafts) {
+            const nextTop = Math.round(state.startY + (d.y - state.startY) * scaleY);
+            const nextBot = Math.round(state.startY + (d.y + d.height - state.startY) * scaleY);
             d.y = nextTop;
             d.height = Math.max(90, nextBot - nextTop);
           }
         }
       }
 
+      state.page.fillerPlacements = state.fillerPlacements;
+
       // Emit final ArticlePlacement records for this page
-      for (const draft of pageDrafts) {
+      for (const draft of state.pageDrafts) {
         const { entry } = draft;
         const { story, priority } = entry;
         const prevDraft = existingPlacements.find((p) => p.newsId === story.articleId);
@@ -1230,7 +1878,7 @@ export class PagePlanningEngine {
         let effectiveRole: StoryLayoutRole = draft.role;
         let effectiveHeadlineSize = draft.headlineSizePt;
         let effectiveImgPlacement: ArticlePlacement['imagePlacement'] = draft.imgPlacement;
-        let bodyFontSizePt = 10.0;
+        let bodyFontSizePt: number = lockedBodyFontPx;
 
         if (prevDraft && prevDraft.editorOverride?.isOverridden) {
           if (prevDraft.editorOverride.layoutRole) effectiveRole = prevDraft.editorOverride.layoutRole;
@@ -1241,7 +1889,7 @@ export class PagePlanningEngine {
           }
         }
 
-        if (page.pageNumber === 1 && effectiveRole === 'LEAD' && !leadStoryId) {
+        if (state.page.pageNumber === 1 && effectiveRole === 'LEAD' && !leadStoryId) {
           leadStoryId = story.articleId;
         }
 
@@ -1258,9 +1906,9 @@ export class PagePlanningEngine {
         });
 
         const placementRecord: ArticlePlacement = {
-          placementId: `pl-${edition.editionId}-${story.articleId}`,
+          placementId: draft.placementIdOverride || `pl-${edition.editionId}-${story.articleId}`,
           editionId: edition.editionId,
-          pageId: page.pageId,
+          pageId: state.page.pageId,
           tenantId: edition.tenantId,
           newsId: story.articleId,
           articleTitle: story.headline,
@@ -1281,6 +1929,9 @@ export class PagePlanningEngine {
           headlineSize: effectiveHeadlineSize,
           bodyFontSize: bodyFontSizePt,
           imagePlacement: effectiveImgPlacement,
+          imageHeight: draft.imageHeightHint,
+          continuedOnPage: draft.continuedOnPage,
+          continuedFromPage: draft.continuedFromPage,
           imageUrl: effectiveImgPlacement !== 'none' ? resolvedImg || ARCHIVE_PHOTO_FALLBACK_SVG : undefined,
           imageCaption:
             (story as any).imageCaption ||
@@ -1298,7 +1949,7 @@ export class PagePlanningEngine {
             headlineSize: effectiveHeadlineSize,
             bodyFontSize: bodyFontSizePt,
             layoutRole: effectiveRole,
-            pageId: page.pageId,
+            pageId: state.page.pageId,
           },
           finalValue: {
             columnStart: draft.columnStart,
@@ -1306,7 +1957,7 @@ export class PagePlanningEngine {
             headlineSize: effectiveHeadlineSize,
             bodyFontSize: bodyFontSizePt,
             layoutRole: effectiveRole,
-            pageId: page.pageId,
+            pageId: state.page.pageId,
           },
           diagnostics: {
             headlineFits: headlineFit.fitStatus !== 'needs_editorial_shortening',
@@ -1317,23 +1968,14 @@ export class PagePlanningEngine {
           },
         };
 
-        page.blocks.push(placementRecord);
+        state.page.blocks.push(placementRecord);
         finalPlacements.push(placementRecord);
-      }
-
-      for (const entry of batch) {
-        if (!usedOnPage.has(entry.story.articleId)) {
-          unplacedStories.push({
-            story: entry.story,
-            reason: `Deferred from page ${page.pageNumber} capacity to keep dynamic content-matched story boxes uncrowded.`,
-          });
-        }
       }
     }
 
     // Track remaining stories beyond totalPages modular capacity
     for (const entry of availablePool) {
-      if (!assignedIds.has(entry.story.articleId)) {
+      if (!globalUsedStoryIds.has(entry.story.articleId)) {
         unplacedStories.push({
           story: entry.story,
           reason: `Additional story reserved in edition pool after filling all ${totalPages} pages cleanly.`,
@@ -1341,11 +1983,12 @@ export class PagePlanningEngine {
       }
     }
 
-    // Run balance diagnostics per page
+    // Run balance diagnostics per page (including placements, ads, and editorial filler boxes)
     for (const page of pages) {
       const pagePlacements = finalPlacements.filter((p) => p.pageId === page.pageId);
       const pageAds = finalAdPlacements.filter((ad) => ad.pageId === page.pageId);
-      const diagnostics = PageBalanceService.evaluatePage(grid, pagePlacements, pageAds);
+      const pageFillers = page.fillerPlacements || [];
+      const diagnostics = PageBalanceService.evaluatePage(grid, pagePlacements, pageAds, pageFillers);
 
       page.blocks = pagePlacements;
       page.occupiedArea = diagnostics.occupiedAreaPercent;

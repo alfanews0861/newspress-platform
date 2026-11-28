@@ -172,15 +172,30 @@ export class MarketplaceContentWorkspaceService {
       requestingUserId: userId
     });
 
+    const cleanBody = (fullContent.bodyContent || fullContent.leadParagraph || '')
+      .replace(/\[Full Syndicated Wire Dispatch:[\s\S]*?\]/gi, '')
+      .replace(/Authorized for publication under[\s\S]*?terms\.?/gi, '')
+      .trim();
+
+    const rawByline = (fullContent.byline || '').trim();
+    const isTechnicalWireByline =
+      !rawByline ||
+      /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|rss|feed/i.test(rawByline);
+
     return {
       articleId: `syndicated_${license.newsId}`,
       tenantId,
       headline: fullContent.headline,
       leadParagraph: fullContent.leadParagraph,
-      bodyContent: fullContent.bodyContent || fullContent.leadParagraph,
-      byline: `${fullContent.byline} (${license.sourceTenantId || 'Syndicated Wire'})`,
+      bodyContent: cleanBody || fullContent.leadParagraph,
+      byline: isTechnicalWireByline ? 'News Bureau' : rawByline,
       category: fullContent.category,
       district: fullContent.location,
+      coverImageUrl: fullContent.featuredImageUrl,
+      heroImageUrl: fullContent.featuredImageUrl,
+      imageUrl: fullContent.featuredImageUrl,
+      imageCaption: fullContent.imageCaption,
+      hasPhotography: Boolean(fullContent.featuredImageUrl),
       editorialStatus: 'approved', // Pre-approved syndicated content
       isMarketplaceListed: false,
       isMarketplaceEligible: false,

@@ -8,6 +8,7 @@ import { Sidebar } from './Sidebar';
 import { UnifiedPlatformHeader } from '../components/navigation/UnifiedPlatformHeader';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
 import { QuickStoryModal } from '../components/editorial/QuickStoryModal';
+import { HelpChatWidget } from '../components/help/HelpChatWidget';
 
 export interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -97,6 +98,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           window.dispatchEvent(new CustomEvent('story_created'));
         }}
       />
+
+      <HelpChatWidget currentPath={currentPath} onNavigate={onNavigate} />
     </div>
   );
 };

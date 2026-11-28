@@ -372,24 +372,26 @@ class WireFeedService {
 
     const q = query(
       collection(db, COLLECTIONS.listings),
-      where('status', '==', 'ACTIVE'),
-      limit(150)
+      orderBy('publishedAt', 'desc'),
+      limit(1000)
     );
 
     return onSnapshot(
       q,
       (snap) => {
-        const synced: MarketplaceListing[] = snap.docs.map((d) => {
-          const raw = d.data() as MarketplaceListing;
-          const safeImg = sanitizeImageUrl(raw.featuredImageUrl);
-          return {
-            ...raw,
-            listingId: raw.listingId || d.id,
-            featuredImageUrl: safeImg,
-            hasPhotography: Boolean(safeImg || raw.hasPhotography),
-            photoCount: safeImg ? Math.max(1, raw.photoCount || 1) : raw.photoCount || 0,
-          };
-        });
+        const synced: MarketplaceListing[] = snap.docs
+          .map((d) => {
+            const raw = d.data() as MarketplaceListing;
+            const safeImg = sanitizeImageUrl(raw.featuredImageUrl);
+            return {
+              ...raw,
+              listingId: raw.listingId || d.id,
+              featuredImageUrl: safeImg,
+              hasPhotography: Boolean(safeImg || raw.hasPhotography),
+              photoCount: safeImg ? Math.max(1, raw.photoCount || 1) : raw.photoCount || 0,
+            };
+          })
+          .filter((item) => item.status === 'ACTIVE');
         onListings(synced);
       },
       (error) => {
@@ -400,6 +402,34 @@ class WireFeedService {
         }
       }
     );
+  }
+
+  /**
+   * Fetch a single marketplace listing document directly from Firestore.
+   */
+  public async fetchListingFromFirestore(listingId: string): Promise<MarketplaceListing | null> {
+    if (!canUseLiveFirestore() || !listingId) return null;
+    const path = `${COLLECTIONS.listings}/${listingId}`;
+    try {
+      const snap = await getDoc(doc(db, COLLECTIONS.listings, listingId));
+      if (!snap.exists()) return null;
+      const raw = snap.data() as MarketplaceListing;
+      const safeImg = sanitizeImageUrl(raw.featuredImageUrl);
+      return {
+        ...raw,
+        listingId: raw.listingId || snap.id,
+        featuredImageUrl: safeImg,
+        hasPhotography: Boolean(safeImg || raw.hasPhotography),
+        photoCount: safeImg ? Math.max(1, raw.photoCount || 1) : raw.photoCount || 0,
+      };
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch {
+        return null;
+      }
+      return null;
+    }
   }
 
   /**

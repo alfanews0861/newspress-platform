@@ -20,6 +20,8 @@ import {
   LogOut,
   User,
   Settings,
+  HelpCircle,
+  Mail,
 } from 'lucide-react';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
@@ -347,6 +349,16 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
 
             <button
               type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('newspress_open_help_chat'))}
+              className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
+              title="Help Desk"
+              aria-label="Open Help Desk"
+            >
+              <HelpCircle className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
               onClick={toggleTheme}
               className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
               title={theme === 'light' ? 'Dark Mode' : 'Light Mode'}
@@ -405,6 +417,24 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
 
                   <button
                     type="button"
+                    onClick={() => navigateTo('/help')}
+                    className="w-full min-h-[40px] px-4 text-left text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] flex items-center gap-2.5 cursor-pointer font-medium"
+                  >
+                    <HelpCircle className="w-4 h-4 text-[#1a73e8]" />
+                    <span>Help &amp; Support</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/contact')}
+                    className="w-full min-h-[40px] px-4 text-left text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] flex items-center gap-2.5 cursor-pointer font-medium"
+                  >
+                    <Mail className="w-4 h-4 text-[#1a73e8]" />
+                    <span>Contact Us</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => navigateTo('/settings')}
                     className="w-full min-h-[40px] px-4 text-left text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] flex items-center gap-2.5 cursor-pointer font-medium"
                   >
@@ -425,9 +455,14 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       setIsProfileMenuOpen(false);
-                      logout();
+                      await logout();
+                      if (onNavigate) {
+                        onNavigate('/login');
+                      } else {
+                        navigateToUtil('/login');
+                      }
                     }}
                     className="w-full min-h-[40px] px-4 text-left text-[#d93025] dark:text-[#f28b82] hover:bg-[#fce8e6] dark:hover:bg-[#3c1816] flex items-center gap-2.5 cursor-pointer font-medium"
                   >

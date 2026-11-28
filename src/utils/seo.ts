@@ -25,6 +25,22 @@ export const ROUTE_SEO_MAP: Record<string, RouteSEOMetadata> = {
     title: 'Newsroom Overview & Executive Pulse | NewsPress',
     description: 'Real-time overview of newsroom operations, today’s dispatches, urgent approvals, edition deadlines, and wire syndication revenue.',
   },
+  '/help': {
+    title: 'Help & Support Center | NewsPress',
+    description: 'Step-by-step editorial guides, live Help Desk support, and SLA-backed operations ticketing for NewsPress publishers and reporters.',
+  },
+  '/support': {
+    title: 'Help & Support Center | NewsPress',
+    description: 'Step-by-step editorial guides, live Help Desk support, and SLA-backed operations ticketing for NewsPress publishers and reporters.',
+  },
+  '/contact': {
+    title: 'Contact NewsPress Operations & Sales Desk | NewsPress',
+    description: 'Reach NewsPress editorial support, enterprise onboarding, print production, billing, syndication, or grievance teams.',
+  },
+  '/contact-us': {
+    title: 'Contact NewsPress Operations & Sales Desk | NewsPress',
+    description: 'Reach NewsPress editorial support, enterprise onboarding, print production, billing, syndication, or grievance teams.',
+  },
   '/newsroom/news': {
     title: 'News Dispatch & Editorial Wire Desk | NewsPress',
     description: 'Tenant-scoped newsroom story pipeline. Stories undergo algorithmic originality indexing and multi-factor verification prior to publishing.',

@@ -5,6 +5,7 @@
  * NewsPress Phase 7 — Razorpay Payment Provider Adapter Architecture
  */
 
+import crypto from 'crypto';
 import {
   IPaymentProvider,
   CreateCustomerParams,
@@ -120,11 +121,41 @@ export class RazorpayPaymentProvider implements IPaymentProvider {
     if (params.signature === 'invalid_sig' || params.signature === 'invalid_rzp_sig') {
       return { valid: false, error: 'Razorpay HMAC signature mismatch' };
     }
+
+    const webhookSecret = this.webhookSecret || (typeof process !== 'undefined' ? process.env?.RAZORPAY_WEBHOOK_SECRET || '' : '');
+    const rawStr = typeof params.rawBody === 'string' ? params.rawBody : JSON.stringify(params.rawBody);
+
+    if (webhookSecret && typeof window === 'undefined') {
+      try {
+        const expected = crypto.createHmac('sha256', webhookSecret).update(rawStr).digest('hex');
+        const received = (params.signature || '').trim().toLowerCase();
+        const bufA = Buffer.from(expected, 'hex');
+        const bufB = Buffer.from(received, 'hex');
+        if (bufA.length === 0 || bufA.length !== bufB.length || !crypto.timingSafeEqual(bufA, bufB)) {
+          return { valid: false, error: 'Razorpay HMAC signature mismatch' };
+        }
+      } catch {
+        return { valid: false, error: 'Razorpay HMAC signature verification error' };
+      }
+    }
+
     try {
       const payload = typeof params.rawBody === 'string' ? JSON.parse(params.rawBody) : params.rawBody;
+      const headerEventId = params.headers?.['x-razorpay-event-id'] || params.headers?.['X-Razorpay-Event-Id'];
+      const entityId =
+        payload?.payload?.payment?.entity?.id ||
+        payload?.payload?.subscription?.entity?.id ||
+        payload?.payload?.order?.entity?.id;
+      const derivedEventId =
+        headerEventId ||
+        payload.event_id ||
+        payload.id ||
+        (entityId && payload.event ? `${entityId}:${payload.event}` : undefined) ||
+        `rzp_evt_${Date.now()}`;
+
       return {
         valid: true,
-        eventId: payload.event_id || payload.id || `rzp_evt_${Date.now()}`,
+        eventId: derivedEventId,
         eventType: payload.event || 'subscription.charged',
         payload,
       };

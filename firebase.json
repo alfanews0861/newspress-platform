@@ -28,6 +28,41 @@
         }
       },
       {
+        "source": "/api/wireImage",
+        "function": {
+          "functionId": "wireImage",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/renderEditionPdf",
+        "function": {
+          "functionId": "renderEditionPdf",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/contact/submit",
+        "function": {
+          "functionId": "contactSubmit",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/help/chat",
+        "function": {
+          "functionId": "helpChat",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/help/tts",
+        "function": {
+          "functionId": "helpTts",
+          "region": "asia-south1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

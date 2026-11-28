@@ -18,6 +18,8 @@ export interface NewspaperMastheadRendererProps {
   brand: NewspaperBrand;
   publicationDate?: string;
   editionName?: string;
+  pageCount?: number;
+  paperFormat?: string;
   isCompact?: boolean;
   className?: string;
 }
@@ -26,6 +28,8 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
   brand,
   publicationDate = 'Friday, November 7, 2026',
   editionName,
+  pageCount,
+  paperFormat,
   isCompact = false,
   className = '',
 }) => {
@@ -44,18 +48,47 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
   const logoUrl = masthead.logoUrl || brand.logoUrl;
   const hasLogo = !!logoUrl;
   const showLogo = masthead.showLogo !== false && hasLogo;
-  
-  // Custom-designed logo is the primary title! Text title is optional (defaults to false when logo is present)
-  const showTitleText = masthead.showTitleText === true || (!showLogo && !hasLogo);
-  
+  const effectiveTitle = (masthead.title?.trim() || brand.name || 'DAILY CHRONICLE').trim();
+
+  // Prevent a readymade preset SVG (e.g. "THE NATIONAL CHRONICLE") from masking a different active brand title
+  const isSvgTemplateMismatch = (() => {
+    if (!logoUrl || !logoUrl.startsWith('data:image/svg+xml')) return false;
+    try {
+      const decoded = decodeURIComponent(logoUrl).toUpperCase();
+      const activeUpper = effectiveTitle.toUpperCase();
+      const knownBakedTitles = [
+        'THE NATIONAL CHRONICLE',
+        'NATIONAL CHRONICLE',
+        'METRO EXPRESS',
+        'THE ROYAL HERALD',
+        'V6 VELUGU',
+        'PRAJASAKTI',
+        'ANDHRA PRABHA',
+        'ఆంధ్రప్రభ',
+        'ప్రజాశక్తి',
+      ];
+      return knownBakedTitles.some(
+        (baked) => decoded.includes(baked) && !activeUpper.includes(baked) && !baked.includes(activeUpper)
+      );
+    } catch {
+      return false;
+    }
+  })();
+
+  const canRenderLogo = showLogo && !isSvgTemplateMismatch;
+  // Custom-designed logo is primary ONLY when its artwork matches the active brand/title; otherwise render crisp dynamic title text
+  const showTitleText = masthead.showTitleText === true || !canRenderLogo;
+
   const logoPlacement = masthead.logoPlacement || 'center';
-  const logoHeight = masthead.logoHeightPx || (isCompact ? 46 : 64);
+  const logoHeight = Math.min(masthead.logoHeightPx || (isCompact ? 46 : 64), isCompact ? 48 : 74);
   const borderColor = masthead.borderColor || '#0f172a';
   const titleColor = brand.colors?.primary || '#0f172a';
 
   const vol = brand.volumeNumber || 132;
   const issue = brand.issueNumber || 47822;
   const price = masthead.priceText || brand.price || '₹5.00';
+  const effectivePageCount = pageCount || brand.pageCount || 8;
+  const formatLabel = (paperFormat || brand.paperSize || 'BROADSHEET').toUpperCase();
   const frequencyLabel = (brand.frequency || 'daily').toUpperCase() + ' MORNING EDITION';
   const displayEdition = editionName || (brand.editionsList?.[0] || 'METROPOLITAN MAIN EDITION');
 
@@ -139,33 +172,44 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
           </div>
 
           {/* CENTER: MASSIVE NEWSPAPER TITLE LOGO COVERING THE FULL MASTHEAD CENTER SPACE */}
-          <div className="flex-1 min-w-0 h-full flex flex-col items-center justify-between text-center px-3 pt-0.5 pb-1 relative overflow-visible bg-white">
+          <div className="flex-1 min-w-0 h-full flex flex-col items-center justify-between text-center px-3 pt-0.5 pb-1 relative overflow-hidden bg-white">
             {/* Compact Top Motto & Establishment Ribbon */}
             <div className="w-full flex items-center justify-between px-2 text-[9.5px] text-slate-800 leading-none shrink-0 border-b border-slate-200 pb-0.5">
-              <span className="text-red-800">☀ Estd: 1947</span>
-              <span className="text-[#0369a1]">✦ TRUTH ALONE TRIUMPHS • NATIONAL DAILY ✦</span>
-              <span className="text-red-800 font-serif italic">Journalism First!</span>
+              <span className="text-red-800">{isTelugu ? '☀ స్థాపితం: 1947' : '☀ Estd: 1947'}</span>
+              <span className="text-[#0369a1]">
+                {isTelugu ? '✦ సత్యమేవ జయతే • దినపత్రిక ✦' : '✦ TRUTH ALONE TRIUMPHS • NATIONAL DAILY ✦'}
+              </span>
+              <span className="text-red-800 font-serif italic">{isTelugu ? 'నిజమే మా బలం' : 'Journalism First!'}</span>
             </div>
 
             {/* Giant Center Newspaper Title Logo */}
             <div className="w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden pt-0.5 pb-1">
-              <h1
-                className="font-normal font-telugu select-none whitespace-nowrap text-center"
-                style={{
-                  fontFamily: masthead.fontFamily || "'Ramabhadra', 'Suranna', 'Noto Serif Telugu', serif",
-                  fontSize: (masthead.title || brand.name || '').length > 14 ? '52px' : (masthead.title || brand.name || '').length > 10 ? '64px' : '74px',
-                  fontWeight: 400,
-                  fontSynthesis: 'none',
-                  color: titleColor === '#0f172a' ? '#0369a1' : titleColor,
-                  lineHeight: '1.18',
-                  letterSpacing: 'normal',
-                  transform: isAndhraPrabha ? 'scaleX(1.22) translateY(-2px)' : 'translateY(-2px)',
-                  transformOrigin: 'center center',
-                  textShadow: '1px 1px 0px rgba(15, 23, 42, 0.08)',
-                }}
-              >
-                {masthead.title?.trim() || brand.name || 'NATIONAL CHRONICLE'}
-              </h1>
+              {canRenderLogo && !masthead.showTitleText && logoUrl && !logoUrl.startsWith('data:image/svg+xml') ? (
+                <img
+                  src={logoUrl}
+                  alt={effectiveTitle}
+                  style={{ maxHeight: '78px' }}
+                  className="object-contain max-w-[92%]"
+                />
+              ) : (
+                <h1
+                  className="font-normal font-telugu select-none whitespace-nowrap text-center"
+                  style={{
+                    fontFamily: masthead.fontFamily || "'Ramabhadra', 'Suranna', 'Noto Serif Telugu', serif",
+                    fontSize: effectiveTitle.length > 18 ? '42px' : effectiveTitle.length > 14 ? '52px' : effectiveTitle.length > 10 ? '64px' : '74px',
+                    fontWeight: 400,
+                    fontSynthesis: 'none',
+                    color: titleColor === '#0f172a' ? '#0369a1' : titleColor,
+                    lineHeight: '1.16',
+                    letterSpacing: 'normal',
+                    transform: isAndhraPrabha && effectiveTitle.length <= 14 ? 'scaleX(1.18) translateY(-1px)' : 'translateY(-1px)',
+                    transformOrigin: 'center center',
+                    textShadow: '1px 1px 0px rgba(15, 23, 42, 0.08)',
+                  }}
+                >
+                  {effectiveTitle}
+                </h1>
+              )}
             </div>
           </div>
 
@@ -219,10 +263,12 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
           {/* Line 1 inside Double Rule: Published From Centers & RNI Registration */}
           <div className="flex items-center justify-between text-[8.5px] text-slate-800 leading-tight border-b border-slate-300 pb-0.5">
             <div className="truncate">
-              <span className="text-red-800 mr-1">Published from:</span>
+              <span className="text-red-800 mr-1">{isTelugu ? 'ప్రచురణ కేంద్రాలు:' : 'Published from:'}</span>
               <span>
                 {brand.editionsList && brand.editionsList.length > 0 && !isAndhraPrabha
                   ? brand.editionsList.join(' • ')
+                  : isTelugu
+                  ? 'హైదరాబాద్ • విజయవాడ • విశాఖపట్నం • తిరుపతి • వరంగల్ • కరీంనగర్ • నిజామాబాద్ • నెల్లూరు'
                   : 'NEW DELHI • MUMBAI • BENGALURU • HYDERABAD • CHENNAI • KOLKATA • AHMEDABAD • PUNE'}
               </span>
             </div>
@@ -234,9 +280,9 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
           {/* Line 2 inside Double Rule: Volume, Issue, Edition, Date, Pages, Price & Web URL */}
           <div className="flex items-center justify-between text-[9.5px] text-slate-950 leading-tight pt-0.5">
             <div className="flex items-center gap-2">
-              <span>Vol: <span className="text-red-800">{vol || 65}</span></span>
+              <span>{isTelugu ? 'సంపుటి' : 'Vol'}: <span className="text-red-800">{vol || 65}</span></span>
               <span className="text-slate-400">|</span>
-              <span>Issue: <span className="text-red-800">{issue || 203}</span></span>
+              <span>{isTelugu ? 'సంచిక' : 'Issue'}: <span className="text-red-800">{issue || 203}</span></span>
               <span className="text-slate-400">|</span>
               <span className="text-[#0369a1]">{displayEdition}</span>
             </div>
@@ -246,11 +292,11 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
             </div>
 
             <div className="flex items-center gap-2">
-              <span>Pages: <span className="text-red-800">{brand.pageCount || 4}</span></span>
+              <span>{isTelugu ? 'పేజీలు' : 'Pages'}: <span className="text-red-800">{effectivePageCount}</span></span>
               <span className="text-slate-400">|</span>
-              <span>Price: <span className="text-red-800">{price || '₹6.00'}</span></span>
+              <span>{isTelugu ? 'వెల' : 'Price'}: <span className="text-red-800">{price || '₹6.00'}</span></span>
               <span className="text-slate-400">|</span>
-              <span className="text-[#0369a1] font-sans text-[8.5px]">{brand.imprint?.contactEmail?.split('@')[1] ? `www.${brand.imprint.contactEmail.split('@')[1]}` : 'www.prabhanews.com'}</span>
+              <span className="text-[#0369a1] font-sans text-[8.5px]">{brand.imprint?.contactEmail?.split('@')[1] ? `www.${brand.imprint.contactEmail.split('@')[1]}` : 'www.newspress.in'}</span>
             </div>
           </div>
         </div>
@@ -382,45 +428,48 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
   // =========================================================================
   if (isDesign3Tabloid) {
     return (
-      <div className={`bg-white text-slate-900 border border-slate-300 shadow-xs relative overflow-hidden select-none font-sans ${className}`}>
+      <div
+        className={`bg-white text-slate-900 border border-slate-300 shadow-xs relative overflow-hidden select-none font-sans flex flex-col justify-between ${className}`}
+        style={!isCompact ? { height: '168px', maxHeight: '168px', boxSizing: 'border-box' } : undefined}
+      >
         {/* Asymmetrical 2-Block Grid Header */}
-        <div className="grid grid-cols-1 md:grid-cols-12 border-b border-slate-300">
+        <div className="grid grid-cols-1 md:grid-cols-12 border-b border-slate-300 flex-1 min-h-0 overflow-hidden">
           {/* LEFT 5 COLS: HERO BRAND BLOCK (Solid Cobalt Blue) */}
-          <div className="md:col-span-5 bg-blue-700 text-white p-3 flex flex-col justify-between relative">
-            <div className="flex items-center justify-between text-[9px] uppercase tracking-wider font-bold text-blue-200 border-b border-blue-600/60 pb-1 mb-2">
+          <div className="md:col-span-5 bg-blue-700 text-white p-2.5 flex flex-col justify-between relative overflow-hidden">
+            <div className="flex items-center justify-between text-[9px] uppercase tracking-wider font-bold text-blue-200 border-b border-blue-600/60 pb-1 mb-1">
               <span>{frequencyLabel}</span>
               <span className="bg-amber-400 text-blue-950 font-black px-1.5 py-0.2 rounded text-[8.5px]">PRICE: {price}</span>
             </div>
 
-            <div className="my-1 flex items-center justify-center md:justify-start">
-              {showLogo && (
+            <div className="my-0.5 flex items-center justify-center md:justify-start min-h-0 overflow-hidden">
+              {canRenderLogo && (
                 <img
                   src={logoUrl}
-                  alt="Metro Tabloid Logo"
-                  style={{ maxHeight: `${logoHeight + 6}px` }}
+                  alt={effectiveTitle}
+                  style={{ maxHeight: `${Math.min(54, logoHeight)}px` }}
                   className="object-contain max-w-full drop-shadow"
                 />
               )}
               {showTitleText && (
-                <h1 className="text-2xl font-black tracking-tight text-white uppercase leading-none">
-                  {masthead.title || brand.name}
+                <h1 className="text-2xl font-black tracking-tight text-white uppercase leading-none truncate">
+                  {effectiveTitle}
                 </h1>
               )}
             </div>
 
-            <div className="text-[9.5px] text-blue-100 font-medium tracking-wide mt-1">
+            <div className="text-[9.5px] text-blue-100 font-medium tracking-wide truncate">
               {masthead.subtitle || 'THE FASTEST DAILY URBAN MORNING CHRONICLE'}
             </div>
           </div>
 
           {/* RIGHT 7 COLS: "INSIDE TODAY" BREAKING STORY POINTERS (3 Cards Grid) */}
-          <div className="md:col-span-7 bg-slate-50 p-2.5 flex flex-col justify-between">
-            <div className="flex items-center justify-between pb-1 mb-1.5 border-b border-slate-200">
+          <div className="md:col-span-7 bg-slate-50 p-2 flex flex-col justify-between overflow-hidden">
+            <div className="flex items-center justify-between pb-1 mb-1 border-b border-slate-200">
               <span className="text-[10px] font-black uppercase text-blue-900 tracking-wider flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-red-600 animate-pulse"></span>
+                <span className="w-2 h-2 rounded-full bg-red-600"></span>
                 TODAY’S TOP DISPATCHES & INDEX
               </span>
-              <span className="text-[9px] font-bold text-slate-500">24 PAGES TODAY</span>
+              <span className="text-[9px] font-bold text-slate-500">{effectivePageCount} PAGES TODAY</span>
             </div>
 
             {/* 3 Story Preview Cards */}
@@ -480,16 +529,19 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
   // =========================================================================
   if (isDesign4Royal) {
     return (
-      <div className={`bg-[#fdfbf7] text-[#2c1810] border-2 border-[#7f1d1d] shadow-sm relative overflow-hidden select-none font-serif ${className}`}>
+      <div
+        className={`bg-[#fdfbf7] text-[#2c1810] border-2 border-[#7f1d1d] shadow-sm relative overflow-hidden select-none font-serif flex flex-col justify-between ${className}`}
+        style={!isCompact ? { height: '168px', maxHeight: '168px', boxSizing: 'border-box' } : undefined}
+      >
         {/* Top Filigree Line */}
-        <div className="text-[9.5px] uppercase tracking-widest bg-[#7f1d1d] text-amber-100 px-3 py-1 flex justify-between font-bold border-b border-[#b45309]">
+        <div className="text-[9.5px] uppercase tracking-widest bg-[#7f1d1d] text-amber-100 px-3 py-0.5 flex justify-between font-bold border-b border-[#b45309] shrink-0">
           <span>┌── ESTABLISHED MDCCCXCIV ──┐</span>
           <span className="tracking-widest font-black text-amber-300">★ ★ ★ THE VOICE OF DIPLOMACY & COMMERCE ★ ★ ★</span>
           <span>PRICE: {price}</span>
         </div>
 
         {/* Tri-Partite Main Deck */}
-        <div className="px-3 py-2.5 flex items-center justify-between gap-3 bg-[#fbf7f0]">
+        <div className="px-3 py-1.5 flex items-center justify-between gap-3 bg-[#fbf7f0] flex-1 min-h-0 overflow-hidden">
           {/* LEFT FLANKED BOX: EDITORIAL FOUNDING MEDALLION */}
           <div className="hidden sm:block w-[140px] text-center p-1.5 border border-[#b45309]/50 bg-[#fffdf9] rounded shrink-0">
             <div className="text-[7.5px] font-bold uppercase tracking-widest text-[#7f1d1d] border-b border-[#b45309]/30 pb-0.5 mb-1">
@@ -502,22 +554,22 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
           </div>
 
           {/* CENTER ROYAL CREST & TITLE */}
-          <div className="flex-1 flex flex-col items-center justify-center text-center px-1">
-            {showLogo && (
+          <div className="flex-1 flex flex-col items-center justify-center text-center px-1 min-w-0 overflow-hidden">
+            {canRenderLogo && (
               <img
                 src={logoUrl}
-                alt="Royal Herald Logo"
-                style={{ maxHeight: `${logoHeight + 4}px` }}
+                alt={effectiveTitle}
+                style={{ maxHeight: `${Math.min(62, logoHeight)}px` }}
                 className="object-contain max-w-[90%] drop-shadow"
               />
             )}
             {showTitleText && (
-              <h1 className="text-3xl font-black tracking-widest text-[#7f1d1d] uppercase my-1">
-                {masthead.title || brand.name}
+              <h1 className="text-3xl font-black tracking-widest text-[#7f1d1d] uppercase my-0.5 leading-none truncate max-w-full">
+                {effectiveTitle}
               </h1>
             )}
             {masthead.subtitle && (
-              <p className="text-[10px] font-bold text-[#b45309] uppercase tracking-widest mt-0.5">
+              <p className="text-[9.5px] font-bold text-[#b45309] uppercase tracking-widest mt-0.5 truncate max-w-full">
                 ◆ ◆ ◆ {masthead.subtitle} ◆ ◆ ◆
               </p>
             )}
@@ -538,10 +590,10 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
         </div>
 
         {/* Bottom Gilded Triple Rule Dateline */}
-        <div className="bg-[#7f1d1d] text-amber-100 text-[9.5px] px-3 py-1 flex justify-between items-center font-bold border-t-2 border-[#b45309]">
+        <div className="bg-[#7f1d1d] text-amber-100 text-[9.5px] px-3 py-0.5 flex justify-between items-center font-bold border-t-2 border-[#b45309] shrink-0">
           <span>{publicationDate}</span>
           <span className="tracking-widest uppercase text-amber-200">
-            {displayEdition} • {brand.paperSize?.toUpperCase() || 'BROADSHEET'} 8-COLS • {brand.pageCount || 16} PAGES
+            {displayEdition} • {formatLabel} • {effectivePageCount} PAGES
           </span>
           <span className="text-amber-300">GOVERNMENT GAZETTE REGISTERED</span>
         </div>
@@ -555,9 +607,12 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
   if (isDesign5Commercial) {
     const fullBannerSrc = masthead.bannerImageUrl || logoUrl;
     return (
-      <div className={`bg-white text-slate-900 border border-slate-400 shadow-xs relative overflow-hidden select-none font-sans ${className}`}>
+      <div
+        className={`bg-white text-slate-900 border border-slate-400 shadow-xs relative overflow-hidden select-none font-sans flex flex-col justify-between ${className}`}
+        style={!isCompact ? { height: '168px', maxHeight: '168px', boxSizing: 'border-box' } : undefined}
+      >
         {/* Top Full-Width Leaderboard Ad Banner (728x60 Print Style) */}
-        <div className="bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-slate-950 px-3 py-1 flex items-center justify-between text-[10px] font-bold border-b border-amber-600">
+        <div className="bg-gradient-to-r from-amber-500 via-amber-400 to-amber-500 text-slate-950 px-3 py-0.5 flex items-center justify-between text-[10px] font-bold border-b border-amber-600 shrink-0">
           <div className="flex items-center gap-2">
             <span className="bg-red-700 text-white px-1.5 py-0.2 rounded text-[8.5px] font-black uppercase">
               📢 MEGA PROMO
@@ -574,17 +629,23 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
           </div>
         </div>
 
-        {/* Full Image Banner Plate */}
-        <div className="w-full flex items-center justify-center p-1 bg-slate-950">
-          <img
-            src={fullBannerSrc}
-            alt={masthead.title || 'Masthead Banner'}
-            className="w-full object-contain max-h-[125px] rounded"
-          />
+        {/* Full Image Banner Plate or Matching Brand Header */}
+        <div className="w-full flex-1 min-h-0 flex items-center justify-center p-1 bg-slate-950 overflow-hidden">
+          {!isSvgTemplateMismatch && fullBannerSrc ? (
+            <img
+              src={fullBannerSrc}
+              alt={effectiveTitle}
+              className="w-full object-contain max-h-[104px] rounded"
+            />
+          ) : (
+            <h1 className="text-3xl font-black tracking-wider text-amber-300 uppercase text-center truncate px-4">
+              {effectiveTitle}
+            </h1>
+          )}
         </div>
 
         {/* Bottom Multi-City Edition Tabs & Barcode Strip */}
-        <div className="bg-slate-900 text-slate-200 text-[9.5px] px-3 py-1 flex flex-col sm:flex-row items-center justify-between gap-1 border-t border-slate-700 font-medium">
+        <div className="bg-slate-900 text-slate-200 text-[9.5px] px-3 py-0.5 flex flex-col sm:flex-row items-center justify-between gap-1 border-t border-slate-700 font-medium shrink-0">
           {/* Multi-City Edition Tabs */}
           <div className="flex items-center gap-1 overflow-x-auto text-[8.5px] font-bold">
             <span className="text-amber-400 mr-1 uppercase">EDITIONS:</span>
@@ -613,16 +674,26 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
   // =========================================================================
   // DESIGN 1 (DEFAULT): CLASSIC CENTURY BROADSHEET (Twin Ears & Oxford Rules)
   // =========================================================================
+  const defaultTitleFontSizePx =
+    effectiveTitle.length > 20
+      ? 30
+      : effectiveTitle.length > 15
+      ? 36
+      : Math.min(46, Math.max(28, Math.round((masthead.fontSizePt || 52) * 0.76)));
+
   return (
     <div
-      className={`bg-[#fdfdfc] text-slate-900 border border-slate-300 shadow-xs relative overflow-hidden select-none font-serif ${className}`}
+      className={`bg-[#fdfdfc] text-slate-900 border border-slate-300 shadow-xs relative overflow-hidden select-none font-serif flex flex-col justify-between ${className}`}
       style={{
+        height: isCompact ? undefined : '168px',
+        maxHeight: isCompact ? undefined : '168px',
+        boxSizing: 'border-box',
         borderTop: `4px solid ${borderColor}`,
         borderBottom: `2px solid ${borderColor}`,
       }}
     >
       {/* Top Hairline Folio Bar */}
-      <div className="text-[9.5px] uppercase tracking-widest border-b border-slate-200 px-3 py-1 flex justify-between text-slate-700 bg-slate-50/70 font-sans font-semibold">
+      <div className="text-[9.5px] uppercase tracking-widest border-b border-slate-200 px-3 py-0.5 flex justify-between text-slate-700 bg-slate-50/70 font-sans font-semibold shrink-0">
         <div className="flex items-center gap-2">
           <span>FOUNDED 1894 • THE VOICE OF RECORD</span>
           <span>•</span>
@@ -635,9 +706,9 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
       </div>
 
       {/* Main Masthead Container with Twin Classical Ears */}
-      <div className="px-3 py-2 flex items-center justify-between gap-3">
+      <div className="px-3 py-1.5 flex items-center justify-between gap-3 flex-1 min-h-0 overflow-hidden">
         {/* LEFT EAR (Almanac & Regional Weather) */}
-        <div className="hidden sm:block w-[135px] text-[8.5px] leading-tight border-r border-slate-200 pr-2 text-slate-700 text-left shrink-0 font-sans">
+        <div className="hidden sm:block w-[145px] text-[8.5px] leading-tight border-r border-slate-200 pr-2 text-slate-700 text-left shrink-0 font-sans">
           <div className="font-bold text-slate-900 border-b border-slate-200 pb-0.5 mb-0.5 tracking-wider">
             ALMANAC & WEATHER
           </div>
@@ -648,54 +719,54 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
         </div>
 
         {/* CENTER / BRAND MASTHEAD SECTION */}
-        <div className="flex-1 flex flex-col items-center justify-center text-center px-1 overflow-hidden">
-          {/* Logo in CENTER (Primary Title Artwork) */}
-          {showLogo && logoPlacement === 'center' && (
-            <div className="my-1 flex items-center justify-center w-full">
+        <div className="flex-1 flex flex-col items-center justify-center text-center px-1 overflow-hidden min-w-0">
+          {/* Logo in CENTER (Only when SVG matches brand OR user uploaded custom artwork) */}
+          {canRenderLogo && logoPlacement === 'center' && (
+            <div className="my-0.5 flex items-center justify-center w-full">
               <img
                 src={logoUrl}
-                alt="Newspaper Masthead Logo"
-                style={{ maxHeight: `${logoHeight}px` }}
+                alt={effectiveTitle}
+                style={{ maxHeight: `${Math.min(72, logoHeight)}px` }}
                 className="object-contain max-w-[85%] rounded drop-shadow-2xs"
               />
             </div>
           )}
 
-          {/* Left/Right Placements */}
-          <div className="flex items-center justify-center gap-4 w-full">
-            {showLogo && logoPlacement === 'left' && (
+          {/* Left/Right Placements & Dynamic Typography Title */}
+          <div className="flex items-center justify-center gap-4 w-full min-w-0">
+            {canRenderLogo && logoPlacement === 'left' && (
               <div className="shrink-0 flex items-center">
                 <img
                   src={logoUrl}
-                  alt="Newspaper Masthead Logo"
-                  style={{ maxHeight: `${logoHeight}px` }}
-                  className="object-contain max-w-[320px] rounded drop-shadow-2xs"
+                  alt={effectiveTitle}
+                  style={{ maxHeight: `${Math.min(72, logoHeight)}px` }}
+                  className="object-contain max-w-[300px] rounded drop-shadow-2xs"
                 />
               </div>
             )}
 
             {showTitleText && (
-              <div className="flex-1 text-center">
+              <div className="flex-1 text-center min-w-0">
                 <h1
-                  className="font-bold tracking-tight uppercase leading-none my-0 py-0.5 select-none"
+                  className="font-bold tracking-tight uppercase leading-none my-0 py-0.5 select-none whitespace-nowrap overflow-hidden text-ellipsis"
                   style={{
                     fontFamily: masthead.fontFamily || 'Cinzel, serif',
-                    fontSize: `${isCompact ? Math.min(36, masthead.fontSizePt * 0.6) : masthead.fontSizePt * 0.75}px`,
+                    fontSize: `${isCompact ? Math.min(34, defaultTitleFontSizePx) : defaultTitleFontSizePx}px`,
                     color: titleColor,
                   }}
                 >
-                  {masthead.title || brand.name}
+                  {effectiveTitle}
                 </h1>
               </div>
             )}
 
-            {showLogo && logoPlacement === 'right' && (
+            {canRenderLogo && logoPlacement === 'right' && (
               <div className="shrink-0 flex items-center">
                 <img
                   src={logoUrl}
-                  alt="Newspaper Masthead Logo"
-                  style={{ maxHeight: `${logoHeight}px` }}
-                  className="object-contain max-w-[320px] rounded drop-shadow-2xs"
+                  alt={effectiveTitle}
+                  style={{ maxHeight: `${Math.min(72, logoHeight)}px` }}
+                  className="object-contain max-w-[300px] rounded drop-shadow-2xs"
                 />
               </div>
             )}
@@ -703,14 +774,14 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
 
           {/* Subtitle */}
           {masthead.subtitle && (
-            <p className="text-[10px] font-medium text-slate-700 mt-0.5 tracking-wider uppercase font-sans">
+            <p className="text-[9.5px] font-medium text-slate-700 mt-0.5 tracking-wider uppercase font-sans truncate max-w-full">
               {masthead.subtitle}
             </p>
           )}
         </div>
 
         {/* RIGHT EAR (Markets & Financial Ticker) */}
-        <div className="hidden sm:block w-[135px] text-[8.5px] leading-tight border-l border-slate-200 pl-2 text-slate-700 text-right shrink-0 font-sans">
+        <div className="hidden sm:block w-[145px] text-[8.5px] leading-tight border-l border-slate-200 pl-2 text-slate-700 text-right shrink-0 font-sans">
           <div className="font-bold text-slate-900 border-b border-slate-200 pb-0.5 mb-0.5 tracking-wider">
             MARKETS & BULLION
           </div>
@@ -723,14 +794,14 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
 
       {/* Bottom Oxford Double Rule Dateline */}
       <div
-        className="text-[9.5px] uppercase tracking-wider pt-1 pb-1 px-3 flex justify-between text-slate-700 font-semibold bg-slate-50/50 font-sans"
+        className="text-[9.5px] uppercase tracking-wider pt-0.5 pb-1 px-3 flex justify-between text-slate-700 font-semibold bg-slate-50/50 font-sans shrink-0"
         style={{
           borderTop: `2px solid ${borderColor}`,
         }}
       >
         <span>{publicationDate}</span>
         <span className="font-bold text-slate-900">
-          {displayEdition} • {brand.paperSize?.toUpperCase() || 'BROADSHEET'} 8-COLS • {brand.pageCount || 16} PAGES
+          {displayEdition} • {formatLabel} • {effectivePageCount} PAGES
         </span>
         <span className="font-mono text-slate-600">
           {brand.imprint?.rniNumber || 'RNI REGISTERED'}

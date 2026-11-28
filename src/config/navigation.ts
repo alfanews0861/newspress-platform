@@ -97,6 +97,11 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
         label: 'YouTube Settings',
         href: '/user/portal?tab=youtube',
       },
+      {
+        id: 'user_broadcast_logs',
+        label: 'Broadcast Video Logs',
+        href: '/user/portal?tab=broadcasts',
+      },
     ],
   },
   {
@@ -138,6 +143,16 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
         label: 'Affiliate & Earn',
         href: '/affiliate',
         badge: '25% Cut',
+      },
+      {
+        id: 'help_center',
+        label: 'Help & Support',
+        href: '/help',
+      },
+      {
+        id: 'contact_us',
+        label: 'Contact Us',
+        href: '/contact',
       },
     ],
   },

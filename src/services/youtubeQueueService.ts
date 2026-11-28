@@ -224,7 +224,6 @@ export class YouTubeQueueService {
     job.stageMessage = reason;
     job.completedAt = new Date().toISOString();
 
-    _blobRegistry.delete(jobId);
     this.recalculateQueuePositions();
     await this.persistJob(job);
     this.notifyListeners();
@@ -236,8 +235,9 @@ export class YouTubeQueueService {
     const job = _jobs.get(jobId);
     if (!job) return false;
 
+    const hasExpectedClips = Array.isArray(job.payload?.activeClipsMeta) && job.payload.activeClipsMeta.length > 0;
     const existingBlobs = _blobRegistry.get(jobId);
-    if (!existingBlobs || existingBlobs.clips.length === 0) {
+    if (hasExpectedClips && (!existingBlobs || existingBlobs.clips.length === 0)) {
       job.needsFootageReattach = true;
       job.status = 'FAILED';
       job.stage = 'failed';
@@ -460,9 +460,13 @@ export class YouTubeQueueService {
       let activeAccessToken = '';
       try {
         activeAccessToken = await YouTubeService.getValidAccessToken();
-      } catch {
-        throw new Error('YouTube channel session is expired or not connected. Please reconnect in Settings.');
+      } catch (authErr: any) {
+        throw new Error(
+          authErr?.message ||
+            'YouTube channel session is expired or not connected. Please reconnect in Channel Settings.'
+        );
       }
+      const freshAccount = YouTubeService.getConnectedAccount();
 
       const activeActor =
         VOICE_ACTORS.find((a) => a.id === (payload.selectedVoiceActorId || settings.voiceActorId)) || VOICE_ACTORS[0];
@@ -565,20 +569,21 @@ export class YouTubeQueueService {
         voiceActorGoogleVoice: activeActor.googleOriginalVoice,
         emotionalStyle,
         thumbnailBlob: finalThumbBlob,
-        channelTitle: account.channelTitle || 'NewsPress 24x7',
+        channelTitle: freshAccount.channelTitle || account.channelTitle || 'NewsPress 24x7',
         youtubeTitle: headlineTitle,
         youtubeDescription,
         youtubeTags: tags,
         youtubePrivacyStatus: 'public',
         youtubeAccessToken: activeAccessToken,
-        youtubeRefreshToken: account.refreshToken,
-        youtubeClientId: account.clientId,
+        youtubeRefreshToken: freshAccount.refreshToken,
+        youtubeClientId: freshAccount.clientId,
+        youtubeChannelId: freshAccount.channelId,
         onProgress: (pct, msg) => {
           const clean =
             msg.includes('Cloud Run') || msg.includes('FFmpeg')
               ? 'Mastering broadcast package and transmitting to YouTube...'
               : msg;
-          updateJob('video_mastering', Math.min(85, Math.max(65, pct)), clean);
+          updateJob('video_mastering', Math.min(85, Math.max(65, pct)), clean).catch(() => {});
         },
       });
 

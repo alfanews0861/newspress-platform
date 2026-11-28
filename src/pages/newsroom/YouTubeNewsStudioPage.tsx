@@ -43,6 +43,7 @@ import {
   Copy,
   Check,
   History,
+  Share2,
   BookOpen,
   Flame,
   Sliders,
@@ -51,7 +52,7 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { YouTubeQueueDrawer } from '../../components/editorial/YouTubeQueueDrawer';
 import { BroadcastHistoryPanel } from '../../components/editorial/BroadcastHistoryPanel';
-import { YouTubeService } from '../../services/youtubeService';
+import { YouTubeService, YOUTUBE_ACCOUNT_UPDATED_EVENT } from '../../services/youtubeService';
 import {
   AIVideoEditorialService,
   PolicyComplianceResult,
@@ -61,6 +62,7 @@ import { VideoCompositorService } from '../../services/videoCompositorService';
 import { YouTubeQueueService } from '../../services/youtubeQueueService';
 import { newsSubmissionService } from '../../services/newsSubmissionService';
 import { marketplaceService } from '../../services/marketplaceService';
+import { wireFeedService } from '../../services/wireFeedService';
 import { loadMediaBlob } from '../../utils/mediaBlobStore';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
@@ -342,12 +344,88 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     'idle' | 'checking' | 'processing' | 'processed' | 'background'
   >('idle');
   const [copiedUrl, setCopiedUrl] = useState<boolean>(false);
+  const [isReconnectingChannel, setIsReconnectingChannel] = useState<boolean>(false);
+  const [headlinePreviewIdx, setHeadlinePreviewIdx] = useState<number>(0);
+  const [wireFeedTick, setWireFeedTick] = useState<number>(0);
+  const [queuedJobNotice, setQueuedJobNotice] = useState<{ jobId: string; title: string } | null>(null);
+  const [serverQueueJobs, setServerQueueJobs] = useState<Array<{
+    jobId: string;
+    title: string;
+    channelTitle?: string;
+    status: 'QUEUED' | 'PROCESSING' | 'PUBLISHED' | 'FAILED';
+    progress: number;
+    stageMessage: string;
+    videoId?: string | null;
+    youtubeUrl?: string | null;
+    error?: string | null;
+    createdAt: string;
+    completedAt?: string | null;
+  }>>([]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Sync Channel Settings & Connected Account on mount and window focus
+  const refreshServerQueue = useCallback(async () => {
+    const jobs = await VideoCompositorService.fetchServerQueueJobs(currentTenant?.tenantId);
+    setServerQueueJobs(jobs);
+
+    // Sync any newly published server queue jobs into local Broadcast History so they always appear in the table below
+    let addedNew = false;
+    const existing = YouTubeService.getStoredBroadcastRecords(currentTenant?.tenantId);
+    const existingIds = new Set(existing.map((r) => r.videoId));
+    for (const j of jobs) {
+      if (j.status === 'PUBLISHED' && j.videoId && !existingIds.has(j.videoId)) {
+        await YouTubeService.saveBroadcastRecord({
+          videoId: j.videoId,
+          tenantId: currentTenant?.tenantId || 'tenant_default',
+          createdBy: user?.uid || 'studio_editor',
+          youtubeUrl: j.youtubeUrl || `https://www.youtube.com/watch?v=${j.videoId}`,
+          embedUrl: `https://www.youtube.com/embed/${j.videoId}`,
+          title: j.title,
+          publishedAt: j.completedAt || j.createdAt || new Date().toISOString(),
+          privacyStatus: 'public',
+          thumbnailUrl: `https://img.youtube.com/vi/${j.videoId}/hqdefault.jpg`,
+          channelTitle: j.channelTitle || account.channelTitle || 'Connected Channel',
+          tags: [],
+          status: 'published',
+          isSdReady: true,
+        });
+        addedNew = true;
+      }
+    }
+    if (addedNew) {
+      setHistoryRefreshSignal((n) => n + 1);
+    }
+    return jobs;
+  }, [currentTenant?.tenantId, user?.uid, account.channelTitle]);
+
+  useEffect(() => {
+    refreshServerQueue();
+  }, [refreshServerQueue]);
+
+  // Subscribe to live Firestore Marketplace wire feed so lower-third headlines always stay up-to-date in real time
+  useEffect(() => {
+    const unsubscribe = wireFeedService.subscribeLiveWireListings((liveListings) => {
+      if (liveListings.length > 0) {
+        marketplaceService.upsertLiveWireListings(liveListings);
+        setWireFeedTick((n) => n + 1);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Poll queue status only while there is an active QUEUED or PROCESSING job (auto-stops when idle)
+  useEffect(() => {
+    const hasActive = serverQueueJobs.some((j) => j.status === 'QUEUED' || j.status === 'PROCESSING');
+    if (!hasActive) return;
+    const timer = setInterval(async () => {
+      await refreshServerQueue();
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [serverQueueJobs, refreshServerQueue]);
+
+  // Sync Channel Settings & Connected Account on mount, account updates, and window focus
   const syncChannelSettings = useCallback(async () => {
     const latestSettings = YouTubeService.getSettings();
-    const latestAccount = YouTubeService.getConnectedAccount();
+    const latestAccount = await YouTubeService.ensureFreshTokenSilently();
     setSettings(latestSettings);
     setAccount(latestAccount);
 
@@ -374,11 +452,38 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     const handleFocus = () => {
       syncChannelSettings();
     };
+    const handleAccountUpdated = () => {
+      setAccount(YouTubeService.getConnectedAccount());
+    };
     window.addEventListener('focus', handleFocus);
+    window.addEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, handleAccountUpdated);
+    const keepWarmTimer = setInterval(() => {
+      YouTubeService.ensureFreshTokenSilently()
+        .then((acc) => setAccount(acc))
+        .catch(() => {});
+    }, 10 * 60 * 1000);
+
     return () => {
       window.removeEventListener('focus', handleFocus);
+      window.removeEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, handleAccountUpdated);
+      clearInterval(keepWarmTimer);
     };
   }, [syncChannelSettings]);
+
+  const handleQuickReconnectChannel = async () => {
+    setIsReconnectingChannel(true);
+    try {
+      const reconnected = await YouTubeService.connectGoogleYouTubeChannel();
+      setAccount(reconnected);
+      setErrorMessage(null);
+    } catch (err: any) {
+      setErrorMessage(
+        err?.message || 'Could not reconnect YouTube channel. Please try again in Channel Settings.'
+      );
+    } finally {
+      setIsReconnectingChannel(false);
+    }
+  };
 
   // Subscribe to Broadcast Queue counts & fetch Broadcast History count
   useEffect(() => {
@@ -460,28 +565,55 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   const activeVoiceActor =
     VOICE_ACTORS.find((a) => a.id === voiceActorId) || VOICE_ACTORS[0];
 
+  // Re-evaluated whenever wireFeedTick updates from live Firestore Marketplace feed
+  const marketplaceLatest15 = wireFeedTick >= 0 ? marketplaceService.getLatestHeadlines(15) : [];
+  const marketplaceTop10 = wireFeedTick >= 0 ? marketplaceService.getTop24hImportantHeadlines(10) : [];
+
   const displayTickerText =
     tickerText.trim() ||
-    newsText
-      .split(/[\n.!?।]+/)
-      .map((s) => s.trim())
-      .find((s) => s.length > 6) ||
+    (marketplaceLatest15.length > 0
+      ? marketplaceLatest15.join(' ✦ ')
+      : newsSubmissionService.getStateLevelHeadlines(undefined, 15).join(' ✦ ')) ||
     'BREAKING NEWS BULLETIN // LIVE GROUND REPORT';
+
+  const resolvedTop10Headlines =
+    marketplaceTop10.length > 0
+      ? marketplaceTop10
+      : newsSubmissionService.getStateLevelHeadlines(undefined, 10);
+
+  const displayHeadlinesList =
+    resolvedTop10Headlines.length > 0 ? resolvedTop10Headlines : [displayTickerText];
+
+  const activeHeadlinePreview =
+    displayHeadlinesList[headlinePreviewIdx % displayHeadlinesList.length] || displayTickerText;
+
+  // Cycle Mukhyamsaalu preview headlines one-by-one every 5 seconds
+  useEffect(() => {
+    if (displayHeadlinesList.length <= 1) return;
+    const timer = setInterval(() => {
+      setHeadlinePreviewIdx((prev) => (prev + 1) % displayHeadlinesList.length);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [displayHeadlinesList.length]);
 
   const tickerFont = getBroadcastTickerFont(displayTickerText, selectedLanguage);
 
-  // Measure video duration cleanly with temporary metadata element
-  const measureVideoDuration = (objectUrl: string): Promise<number> => {
+  // Measure video duration & natural dimensions cleanly with temporary metadata element
+  const measureVideoMetadata = (
+    objectUrl: string
+  ): Promise<{ durationSec: number; width: number; height: number; isVertical: boolean }> => {
     return new Promise((resolve) => {
       const v = document.createElement('video');
       v.preload = 'metadata';
       v.muted = true;
       v.onloadedmetadata = () => {
-        const dur = Number.isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration) : 30;
+        const durationSec = Number.isFinite(v.duration) && v.duration > 0 ? Math.round(v.duration) : 30;
+        const width = v.videoWidth || 1920;
+        const height = v.videoHeight || 1080;
         v.src = '';
-        resolve(dur);
+        resolve({ durationSec, width, height, isVertical: height > width });
       };
-      v.onerror = () => resolve(30);
+      v.onerror = () => resolve({ durationSec: 30, width: 1920, height: 1080, isVertical: false });
       v.src = objectUrl;
     });
   };
@@ -528,8 +660,15 @@ export const YouTubeNewsStudioPage: React.FC = () => {
             videoEl.playsInline = true;
             videoEl.preload = 'auto';
             await new Promise<void>((resolve, reject) => {
-              videoEl.onloadeddata = () => resolve();
-              videoEl.onerror = () => reject(new Error('Could not decode video keyframe'));
+              const timeout = setTimeout(() => reject(new Error('Keyframe decode timeout')), 5000);
+              videoEl.onloadeddata = () => {
+                clearTimeout(timeout);
+                resolve();
+              };
+              videoEl.onerror = () => {
+                clearTimeout(timeout);
+                reject(new Error('Could not decode video keyframe'));
+              };
               videoEl.src = tempUrl;
             });
             keyframeImageUrl = await ThumbnailGeneratorService.extractFrameAtTimestamp(
@@ -593,8 +732,9 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     if (!file) return;
 
     setErrorMessage(null);
+    setQueuedJobNotice(null);
     const previewUrl = URL.createObjectURL(file);
-    const durationSec = await measureVideoDuration(previewUrl);
+    const meta = await measureVideoMetadata(previewUrl);
 
     setClips((prev) => {
       const next = [...prev];
@@ -606,17 +746,15 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         id: `clip_${Date.now()}_${slotIndex}`,
         file,
         previewUrl,
-        durationSec,
+        durationSec: meta.durationSec,
         sizeBytes: file.size,
         name: file.name,
+        width: meta.width,
+        height: meta.height,
+        isVertical: meta.isVertical,
       };
       return next;
     });
-
-    // Automatically render a crisp cover preview from Slot 1 if no custom cover uploaded
-    if (slotIndex === 0 && !isCustomThumbnailUploaded) {
-      await renderBroadcastCover({ clipFile: file });
-    }
   };
 
   const handleRemoveClip = (slotIndex: number) => {
@@ -652,7 +790,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       const demoFile = new File([demo.blob], demo.fileName, {
         type: demo.blob.type || 'video/webm',
       });
-      const demoDuration = await measureVideoDuration(demo.url);
+      const demoDuration = (await measureVideoMetadata(demo.url)).durationSec;
       setClips((prev) => {
         const next = [...prev];
         if (next[0]?.previewUrl) URL.revokeObjectURL(next[0].previewUrl);
@@ -755,6 +893,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
     setErrorMessage(null);
     setQueueSuccessNotice(null);
+    setQueuedJobNotice(null);
     setPublishedResult(null);
     setIsPreparingPreview(true);
     setPrepareProgress(10);
@@ -848,6 +987,14 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       setPrepareStageMessage('Broadcast package ready for review.');
       setStudioStep(2);
     } catch (err: any) {
+      VideoCompositorService.reportClientError(`prepare_preview:${prepareStageMessage || 'unknown'}`, err, {
+        source: 'youtube_studio_prepare',
+        tenantId: currentTenant?.tenantId,
+        userId: user?.uid,
+        language: selectedLanguage,
+        clipCount: activeClips.length,
+        totalBytes: activeClips.reduce((sum, c) => sum + (c.sizeBytes || 0), 0),
+      });
       setErrorMessage(
         err?.message || 'Failed to prepare broadcast preview. Please check your connection and try again.'
       );
@@ -975,22 +1122,26 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     }
   };
 
-  // STEP 2 ACTION B: Direct Public Publish to YouTube Now
+  // SINGLE-CLICK PUBLISH TO YOUTUBE:
+  // Automatically verifies standards, drafts/formats broadcast script & metadata,
+  // records studio anchor narration, renders 1280x720 cover (unless custom uploaded),
+  // composites 1080p video, publishes Public to YouTube, and clears the form.
   const handlePublishPublicNow = async () => {
-    if (!preparedPackage || activeClips.length === 0) return;
-    if (!account.isConnected) {
-      setErrorMessage('Please connect your YouTube Channel in Channel Settings before publishing.');
+    if (activeClips.length === 0) {
+      setErrorMessage('Please upload at least one field footage clip in Slot 1.');
       return;
     }
-    if (!preparedPackage.compliance.isCompliant && !preparedPackage.overrideCompliance) {
-      setErrorMessage('Please review and confirm the Editorial Advisory before publishing.');
+    if (!account.isConnected) {
+      setErrorMessage('Please connect your YouTube Channel in Channel Settings before publishing.');
       return;
     }
 
     setErrorMessage(null);
     setQueueSuccessNotice(null);
+    setQueuedJobNotice(null);
+    setPublishedResult(null);
     setIsPublishing(true);
-    setPublishProgress(8);
+    setPublishProgress(6);
     setPublishStage('Validating YouTube broadcast authorization...');
 
     try {
@@ -1000,10 +1151,99 @@ export const YouTubeNewsStudioPage: React.FC = () => {
           'Your YouTube authorization session expired. Please reconnect your channel in Channel Settings.'
         );
       }
+      const latestAccount = YouTubeService.getConnectedAccount();
+      setAccount(latestAccount);
 
-      setPublishProgress(18);
-      setPublishStage('Loading channel intro, outro, and animated logo assets...');
-      const { introVideoBlob, outroVideoBlob, animatedLogoBlob } =
+      let storyText = newsText.trim();
+      let effectiveLocation = newsLocation.trim();
+      let effectiveTicker = tickerText.trim();
+
+      // If no story text was entered, transcribe/draft from uploaded footage behind the scenes
+      if (storyText.length < 15) {
+        setPublishProgress(14);
+        setPublishStage('Preparing news story from uploaded footage...');
+        try {
+          const drafted = await AIVideoEditorialService.draftStoryFromVideo(
+            activeClips[0].file,
+            selectedLanguage
+          );
+          if (drafted.story && drafted.story.trim().length >= 15) {
+            storyText = drafted.story.trim();
+          }
+          if (!effectiveLocation && drafted.location) {
+            effectiveLocation = drafted.location;
+          }
+          if (!effectiveTicker && drafted.headline) {
+            effectiveTicker = drafted.headline;
+          }
+        } catch {
+          // Handled below if storyText is still insufficient
+        }
+      }
+
+      if (storyText.length < 15) {
+        throw new Error('Please enter a brief news story (at least 15 characters) before publishing.');
+      }
+
+      setPublishProgress(22);
+      setPublishStage('Verifying broadcast editorial standards...');
+      const compliance = await AIVideoEditorialService.verifyEditorialCompliance(storyText);
+      if (!compliance.isCompliant && compliance.scorePercent <= 50) {
+        throw new Error(`Editorial Advisory: ${compliance.statusMessage}`);
+      }
+
+      setPublishProgress(32);
+      setPublishStage('Preparing anchor script and YouTube broadcast package...');
+      const broadcastPkg = await AIVideoEditorialService.generateBroadcastPackage({
+        newsText: storyText,
+        language: selectedLanguage,
+        channelName: account.channelTitle || settings.watermark.text || 'NewsPress 24x7',
+        videoClips: activeClips.map((c) => c.file),
+      });
+
+      // Synthesize 24kHz anchor narration (fall back to server-side TTS if client route unavailable)
+      setPublishProgress(45);
+      setPublishStage(`Recording studio narration (${activeVoiceActor.englishName || activeVoiceActor.name})...`);
+      let voiceBlob: Blob | undefined;
+      try {
+        const voiceOver = await AIVideoEditorialService.synthesizeVoiceOver({
+          scriptText: broadcastPkg.scriptText,
+          language: selectedLanguage,
+          rate: speechRate,
+          gender: activeVoiceActor.gender,
+          voiceActorId: activeVoiceActor.id,
+          emotionalStyle,
+        });
+        voiceBlob = voiceOver.audioBlob;
+        URL.revokeObjectURL(voiceOver.audioUrl);
+      } catch (ttsErr) {
+        console.warn('[YouTubeStudio] Client TTS fallback; Cloud Run will synthesize voiceover:', ttsErr);
+      }
+
+      // Prepare 1280x720 Broadcast Cover (custom upload takes priority; otherwise auto-render)
+      setPublishProgress(56);
+      setPublishStage('Preparing 1280×720 broadcast cover...');
+      let finalThumbBlob = isCustomThumbnailUploaded ? thumbnailBlob : null;
+      let finalThumbUrl = isCustomThumbnailUploaded ? thumbnailPreviewUrl : '';
+
+      if (!finalThumbBlob || !finalThumbUrl) {
+        const rendered = await renderBroadcastCover({
+          clipFile: activeClips[0].file,
+          headlineOverride: broadcastPkg.thumbnailHeadline,
+          badgeOverride: broadcastPkg.thumbnailBadge,
+          curiosityOverride: broadcastPkg.thumbnailCuriosityLine,
+          themeOverride: broadcastPkg.thumbnailColorTheme || thumbnailThemeColor,
+          languageOverride: selectedLanguage,
+        });
+        if (rendered) {
+          finalThumbBlob = rendered.blob;
+          finalThumbUrl = rendered.dataUrl;
+        }
+      }
+
+      setPublishProgress(64);
+      setPublishStage('Loading channel intro, outro, and branding assets...');
+      const { introVideoBlob, outroVideoBlob, animatedLogoBlob, lowerThirdBannerBlob } =
         await YouTubeService.getHydratedIntroOutroBlobs();
 
       const hydratedWatermark = {
@@ -1011,106 +1251,94 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         ...(animatedLogoBlob ? { logoVideoBlob: animatedLogoBlob } : {}),
       };
 
-      const tags = parseTagsArray(preparedPackage.youtubeTagsText);
       const clientId = (import.meta as any).env?.VITE_YOUTUBE_CLIENT_ID || '';
+      const resolvedTicker = tickerText.trim() || displayTickerText;
+      const top10Headlines =
+        marketplaceTop10.length > 0
+          ? marketplaceTop10
+          : newsSubmissionService.getStateLevelHeadlines(undefined, 10);
 
-      const result = await VideoCompositorService.composeAndPublishDirectToYouTube({
+      const primaryClip = activeClips[0];
+      const targetOrientation = primaryClip?.isVertical ? 'vertical' : 'horizontal';
+
+      const queuedJob = await VideoCompositorService.enqueueBroadcastToServerQueue({
         tenantId: currentTenant?.tenantId || 'tenant_default',
+        userId: user?.uid || 'studio_user',
         videoClips: activeClips.map((c) => c.file),
         mainVideoBlob: activeClips[0].file,
+        targetOrientation,
         introVideoBlob,
         outroVideoBlob,
-        voiceOverAudioBlob: preparedPackage.audioBlob,
-        voiceScriptText: preparedPackage.voiceOverScript.trim(),
+        lowerThirdBannerBlob,
+        voiceOverAudioBlob: voiceBlob,
+        voiceScriptText: broadcastPkg.scriptText,
         language: selectedLanguage,
         watermarkSettings: hydratedWatermark,
-        newsLocation: newsLocation.trim(),
-        tickerText: displayTickerText,
+        newsLocation: effectiveLocation,
+        tickerText: resolvedTicker,
+        broadcastBannerSettings: {
+          enabled: true,
+          headlineBanner: {
+            enabled: true,
+            headlines: top10Headlines.length > 0 ? top10Headlines : [broadcastPkg.headlineTitle],
+          },
+        },
         clipDurationMode,
         sourceDuration: totalFootageDuration || 30,
         speechRate,
         voiceActorId: activeVoiceActor.id,
         voiceActorGoogleVoice: activeVoiceActor.googleOriginalVoice,
         emotionalStyle,
-        thumbnailBlob: preparedPackage.thumbnailBlob,
-        youtubeTitle: preparedPackage.youtubeTitle.trim(),
-        youtubeDescription: preparedPackage.youtubeDescription.trim(),
-        youtubeTags: tags,
+        thumbnailBlob: finalThumbBlob || undefined,
+        youtubeTitle: broadcastPkg.headlineTitle,
+        youtubeDescription: broadcastPkg.youtubeDescription,
+        youtubeTags: broadcastPkg.tags || [],
         youtubePrivacyStatus: 'public',
         youtubeAccessToken: activeAccessToken,
-        youtubeRefreshToken: account.refreshToken,
-        youtubeClientId: clientId,
-        channelTitle: account.channelTitle || settings.watermark.text || 'NewsPress 24x7',
+        youtubeRefreshToken: latestAccount.refreshToken,
+        youtubeClientId: latestAccount.clientId || clientId,
+        youtubeChannelId: latestAccount.channelId,
+        channelTitle: latestAccount.channelTitle || settings.watermark.text || 'NewsPress 24x7',
         onProgress: (pct, msg) => {
-          setPublishProgress(Math.min(92, Math.max(20, pct)));
+          setPublishProgress((prev) => Math.max(prev, Math.min(98, Math.max(66, pct))));
           if (msg) setPublishStage(msg);
         },
       });
 
-      // Persist Broadcast History Record immediately
-      setPublishProgress(94);
-      setPublishStage('Saving broadcast record to archive...');
-      const watchUrl = result.youtubeUrl || `https://www.youtube.com/watch?v=${result.videoId}`;
-      const record: YouTubeBroadcastRecord = {
-        videoId: result.videoId,
-        tenantId: currentTenant?.tenantId || 'tenant_default',
-        createdBy: user?.uid || 'studio_editor',
-        youtubeUrl: watchUrl,
-        embedUrl: `https://www.youtube.com/embed/${result.videoId}`,
-        title: preparedPackage.youtubeTitle.trim(),
-        publishedAt: result.publishedAt || new Date().toISOString(),
-        privacyStatus: 'public',
-        thumbnailUrl: preparedPackage.thumbnailDataUrl,
-        newsLocation: newsLocation.trim() || undefined,
-        durationMode: clipDurationMode,
-        language: selectedLanguage,
-        voiceActorId: activeVoiceActor.id,
-        voiceActorName: activeVoiceActor.englishName || activeVoiceActor.name,
-        channelTitle: account.channelTitle || 'Connected Channel',
-        tags,
-        status: 'published',
-        isSdReady: false,
-      };
-      await YouTubeService.saveBroadcastRecord(record);
-      setHistoryRefreshSignal((n) => n + 1);
-
-      setPublishedResult({
-        videoId: result.videoId,
-        youtubeUrl: watchUrl,
-        embedUrl: `https://www.youtube.com/embed/${result.videoId}`,
-        title: preparedPackage.youtubeTitle.trim(),
-        publishedAt: record.publishedAt,
-        privacyStatus: 'public',
-        thumbnailUploaded: true,
+      // Immediately clear the studio form so the user can upload another video right away!
+      clipsRef.current.forEach((c) => {
+        if (c?.previewUrl) URL.revokeObjectURL(c.previewUrl);
       });
+      if (preparedAudioUrlRef.current) {
+        URL.revokeObjectURL(preparedAudioUrlRef.current);
+        preparedAudioUrlRef.current = null;
+      }
+      setClips([null, null, null]);
+      setNewsText('');
+      setNewsLocation('');
+      setTickerText('');
+      setThumbnailPreviewUrl('');
+      setThumbnailBlob(null);
+      setIsCustomThumbnailUploaded(false);
+      setCustomThumbnailFileName('');
+      setThumbnailHeadline('');
+      setPreparedPackage(null);
 
       setPublishProgress(100);
-      setPublishStage('Published Public on YouTube! Verifying stream readiness...');
-      setYoutubeProcessingState('checking');
-
-      // Lightweight non-blocking YouTube SD verification poll (up to 4 checks)
-      let ready = false;
-      for (let i = 0; i < 4; i++) {
-        await new Promise((r) => setTimeout(r, 3500));
-        try {
-          const ytStatus = await YouTubeService.getVideoProcessingStatus(
-            result.videoId,
-            activeAccessToken
-          );
-          if (ytStatus.isSdReady || ytStatus.isProcessed) {
-            ready = true;
-            setYoutubeProcessingState('processed');
-            break;
-          }
-          setYoutubeProcessingState('processing');
-        } catch {
-          break;
-        }
-      }
-      if (!ready) {
-        setYoutubeProcessingState('background');
-      }
+      setQueuedJobNotice({
+        jobId: queuedJob.jobId,
+        title: queuedJob.title,
+      });
+      await refreshServerQueue();
     } catch (err: any) {
+      VideoCompositorService.reportClientError(`publish_public:${publishStage || 'unknown'}`, err, {
+        source: 'youtube_studio_publish',
+        tenantId: currentTenant?.tenantId,
+        userId: user?.uid,
+        language: selectedLanguage,
+        clipCount: activeClips.length,
+        totalBytes: activeClips.reduce((sum, c) => sum + (c.sizeBytes || 0), 0),
+      });
       setErrorMessage(
         err?.message || 'Broadcast upload failed. Verify your YouTube connection and try again.'
       );
@@ -1186,7 +1414,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
               </span>
             </div>
             <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
-              Prepare, preview, audition, queue, and publish 1080p news bulletins directly to your connected channel.
+              Upload your news footage, enter the story, and publish 1080p bulletins directly to YouTube in one click.
             </p>
           </div>
         </div>
@@ -1223,31 +1451,11 @@ export const YouTubeNewsStudioPage: React.FC = () => {
             </button>
           </div>
 
-          {/* Queue Monitor Drawer Button */}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setIsQueueDrawerOpen(true)}
-            className="text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-          >
-            <Layers className="w-3.5 h-3.5 text-blue-600" />
-            <span>Queue Monitor</span>
-            <span
-              className={`px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
-                queuePendingCount > 0
-                  ? 'bg-blue-600 text-white'
-                  : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300'
-              }`}
-            >
-              {queuePendingCount}
-            </span>
-          </Button>
-
           {/* Channel Settings Link */}
           <Button
             size="sm"
             variant="outline"
-            onClick={() => navigateTo('/settings')}
+            onClick={() => navigateTo('/settings?tab=youtube')}
             className="text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5" />
@@ -1259,22 +1467,42 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       {/* Connected Channel Status Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/80 dark:bg-neutral-900/60 text-xs">
         {account.isConnected ? (
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>Connected Channel:</span>
-            </span>
-            <span className="font-bold text-neutral-900 dark:text-white">
-              {account.channelTitle}
-            </span>
-            <span className="text-neutral-400">|</span>
-            <span className="text-neutral-600 dark:text-neutral-400">
-              Default Anchor: <strong>{activeVoiceActor.englishName || activeVoiceActor.name}</strong> ({speechRate.toFixed(2)}x)
-            </span>
-            <span className="text-neutral-400">|</span>
-            <span className="text-neutral-600 dark:text-neutral-400">
-              Visibility: <strong className="text-emerald-600 dark:text-emerald-400">Direct Public</strong>
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-3 w-full">
+            <div className="flex flex-wrap items-center gap-3">
+              {account.needsReconnect ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-red-700 dark:text-red-400">
+                  <AlertCircle className="w-4 h-4" />
+                  <span>Session Expired:</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Connected Channel:</span>
+                </span>
+              )}
+              <span className="font-bold text-neutral-900 dark:text-white">
+                {account.channelTitle}
+              </span>
+              <span className="text-neutral-400">|</span>
+              <span className="text-neutral-600 dark:text-neutral-400">
+                Default Anchor: <strong>{activeVoiceActor.englishName || activeVoiceActor.name}</strong> ({speechRate.toFixed(2)}x)
+              </span>
+              <span className="text-neutral-400">|</span>
+              <span className="text-neutral-600 dark:text-neutral-400">
+                Visibility: <strong className="text-emerald-600 dark:text-emerald-400">Direct Public</strong>
+              </span>
+            </div>
+            {(account.needsReconnect || (!account.refreshToken && !account.hasRefreshToken)) && (
+              <Button
+                size="sm"
+                onClick={handleQuickReconnectChannel}
+                disabled={isReconnectingChannel}
+                className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer shrink-0"
+              >
+                <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isReconnectingChannel ? 'animate-spin' : ''}`} />
+                {isReconnectingChannel ? 'Reconnecting...' : 'Reconnect YouTube Channel'}
+              </Button>
+            )}
           </div>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-3 w-full">
@@ -1286,7 +1514,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
             </div>
             <Button
               size="sm"
-              onClick={() => navigateTo('/settings')}
+              onClick={() => navigateTo('/settings?tab=youtube')}
               className="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer"
             >
               Connect Channel
@@ -1297,20 +1525,78 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
       {/* Global Error / Notice Banners */}
       {errorMessage && (
-        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex items-start justify-between gap-3">
+        <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
             <span className="leading-relaxed font-medium">{errorMessage}</span>
           </div>
-          <button
-            type="button"
-            onClick={() => setErrorMessage(null)}
-            className="text-red-500 hover:text-red-700 text-xs font-bold cursor-pointer"
-          >
-            Dismiss
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {/reconnect|expired|session/i.test(errorMessage) && (
+              <Button
+                size="sm"
+                onClick={handleQuickReconnectChannel}
+                disabled={isReconnectingChannel}
+                className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
+              >
+                <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isReconnectingChannel ? 'animate-spin' : ''}`} />
+                {isReconnectingChannel ? 'Reconnecting...' : 'Reconnect YouTube Channel'}
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={() => setErrorMessage(null)}
+              className="text-red-500 hover:text-red-700 text-xs font-bold cursor-pointer px-2 py-1"
+            >
+              Dismiss
+            </button>
+          </div>
         </div>
       )}
+
+      {queuedJobNotice && (() => {
+        const liveJob = serverQueueJobs.find((j) => j.jobId === queuedJobNotice.jobId);
+        const isDone = liveJob?.status === 'PUBLISHED' && liveJob.youtubeUrl;
+        const isFailed = liveJob?.status === 'FAILED';
+        if (isFailed) return null;
+
+        return (
+          <div className="p-4 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 text-xs text-emerald-950 dark:text-emerald-100 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <p className="font-bold text-sm text-emerald-900 dark:text-emerald-100">
+                  {isDone ? 'Video Published Public on YouTube' : 'Video Queued & Processing in Background'}
+                </p>
+                {isDone ? (
+                  <p className="leading-relaxed">
+                    <strong>&ldquo;{queuedJobNotice.title}&rdquo;</strong> is now live on YouTube!{' '}
+                    <a
+                      href={liveJob!.youtubeUrl!}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline font-bold text-red-700 dark:text-red-400"
+                    >
+                      Watch on YouTube
+                    </a>{' '}
+                    or view it in your Video Log below.
+                  </p>
+                ) : (
+                  <p className="leading-relaxed">
+                    <strong>&ldquo;{queuedJobNotice.title}&rdquo;</strong> is currently processing on our broadcast servers and will continue uninterrupted even if you close your browser. You can upload another video right now or wait here. Once finished, you can watch it directly on YouTube or check its status in your Video Log below.
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setQueuedJobNotice(null)}
+              className="text-emerald-700 hover:text-emerald-900 dark:text-emerald-300 text-xs font-bold cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        );
+      })()}
 
       {queueSuccessNotice && (
         <div className="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-300 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-center justify-between gap-3">
@@ -1329,117 +1615,130 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         </div>
       )}
 
-      {/* MAIN VIEW: BROADCAST HISTORY OR PRODUCTION DESK */}
+      {/* MAIN VIEW: BROADCAST HISTORY OR SINGLE-CLICK PRODUCTION DESK */}
       {activeView === 'history' ? (
         <BroadcastHistoryPanel
           tenantId={currentTenant?.tenantId}
           refreshSignal={historyRefreshSignal}
           onCreateNew={() => {
+            setPublishedResult(null);
             setActiveView('studio');
-            setStudioStep(1);
           }}
         />
+      ) : publishedResult ? (
+        <div className="space-y-6">
+          {/* Clean Post-Publish Confirmation Card */}
+          <Card className="p-6 border border-emerald-400/60 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+                  <CheckCircle2 className="w-6 h-6" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-neutral-900 dark:text-white">
+                    Broadcast Published Public on YouTube
+                  </h2>
+                  <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-0.5">
+                    {publishedResult.title} &bull; Channel: {account.channelTitle || 'Connected Channel'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+                    <span className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">
+                      Visibility: Public
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-neutral-700 dark:text-neutral-300">
+                      ID: {publishedResult.videoId}
+                    </span>
+                    <span className="text-neutral-600 dark:text-neutral-300 font-medium">
+                      {youtubeProcessingState === 'processed'
+                        ? 'YouTube SD/HD playback ready'
+                        : youtubeProcessingState === 'checking' ||
+                          youtubeProcessingState === 'processing'
+                        ? 'YouTube encoding in progress...'
+                        : 'Saved to Broadcast History'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={handleCopyPublishedUrl}
+                  className="text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedUrl ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Link Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Link</span>
+                    </>
+                  )}
+                </Button>
+
+                <a
+                  href={publishedResult.youtubeUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
+                >
+                  <span>Watch on YouTube</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+
+                <Button
+                  size="sm"
+                  onClick={handleResetStudio}
+                  className="bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 text-xs font-semibold cursor-pointer"
+                >
+                  New Broadcast
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {/* Past Videos History */}
+          <BroadcastHistoryPanel
+            tenantId={currentTenant?.tenantId}
+            refreshSignal={historyRefreshSignal}
+            onCreateNew={handleResetStudio}
+          />
+        </div>
       ) : (
         <div className="space-y-6">
-          {/* Two-Step Production Stepper */}
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setStudioStep(1)}
-              className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                studioStep === 1
-                  ? 'border-red-600 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300'
-                  : 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-600 dark:text-neutral-300'
-              }`}
-            >
-              <span
-                className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold ${
-                  studioStep === 1
-                    ? 'bg-red-600 text-white'
-                    : 'bg-emerald-600 text-white'
-                }`}
-              >
-                {studioStep > 1 ? <Check className="w-3.5 h-3.5" /> : '1'}
-              </span>
-              <span>Step 1: Story &amp; Footage Setup</span>
-            </button>
-
-            <div className="h-px flex-1 bg-neutral-200 dark:bg-neutral-800" />
-
-            <button
-              type="button"
-              disabled={!preparedPackage}
-              onClick={() => {
-                if (preparedPackage) setStudioStep(2);
-              }}
-              className={`flex items-center gap-2.5 px-4 py-2.5 rounded-xl border text-xs font-bold transition ${
-                studioStep === 2
-                  ? 'border-red-600 bg-red-50/70 dark:bg-red-950/30 text-red-700 dark:text-red-300 cursor-pointer'
-                  : preparedPackage
-                  ? 'border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-neutral-700 dark:text-neutral-200 cursor-pointer'
-                  : 'border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-900/40 text-neutral-400 cursor-not-allowed'
-              }`}
-            >
-              <span
-                className={`w-6 h-6 rounded-lg flex items-center justify-center text-xs font-bold ${
-                  studioStep === 2
-                    ? 'bg-red-600 text-white'
-                    : 'bg-neutral-200 dark:bg-neutral-800 text-neutral-500'
-                }`}
-              >
-                2
-              </span>
-              <span>Step 2: Pre-Broadcast Review &amp; Publish</span>
-            </button>
-          </div>
-
-          {/* ================================================================ */}
-          {/* STEP 1: STORY & FOOTAGE SETUP                                    */}
-          {/* ================================================================ */}
-          {studioStep === 1 && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left Column (7 cols): Footage Monitor + 3 Clip Slots + Cover Studio */}
-              <div className="lg:col-span-7 space-y-6">
-                {/* 1A. Live 16:9 Broadcast Monitor & 3-Slot Footage Sequence */}
-                <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600">
-                        <Film className="w-4 h-4" />
-                      </div>
-                      <div>
-                        <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
-                          Broadcast Monitor &amp; Footage Sequence
-                        </h2>
-                        <p className="text-[11px] text-neutral-500">
-                          Up to 3 sequential clips stitched in 1080p with your Channel Settings watermark &amp; logo.
-                        </p>
-                      </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* Left Column (7 cols): Footage Monitor + 3 Clip Slots + Simple Cover Studio */}
+            <div className="lg:col-span-7 space-y-6">
+              {/* 1A. Live 16:9 Broadcast Monitor & 3-Slot Footage Sequence */}
+              <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-600">
+                      <Film className="w-4 h-4" />
                     </div>
-
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={handleGenerateDemoFootage}
-                      disabled={isGeneratingDemoVideo}
-                      className="text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      {isGeneratingDemoVideo ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Generating...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Video className="w-3.5 h-3.5 text-red-600" />
-                          <span>Load Sample Clip</span>
-                        </>
-                      )}
-                    </Button>
+                    <div>
+                      <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                        Broadcast Monitor &amp; Footage Sequence
+                      </h2>
+                      <p className="text-[11px] text-neutral-500">
+                        Up to 3 sequential clips stitched in 1080p with your Channel Settings watermark &amp; logo.
+                      </p>
+                    </div>
                   </div>
+                </div>
 
-                  {/* Accurate 16:9 WYSIWYG Broadcast Frame */}
-                  <div className="relative aspect-video rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800 select-none">
+                  {/* Accurate WYSIWYG Broadcast Frame (Adapts to Horizontal 16:9 or Vertical 9:16 based on Slot 1 clip) */}
+                  <div
+                    className={`relative rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800 select-none ${
+                      activeClips[0]?.isVertical
+                        ? 'aspect-[9/16] max-w-[340px] mx-auto'
+                        : 'aspect-video'
+                    }`}
+                  >
                     {clips[0] ? (
                       <video
                         key={clips[0].previewUrl}
@@ -1531,20 +1830,38 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Bottom 2-Tier News Ticker Preview */}
+                    {/* Bottom 2-Tier News Ticker Preview: Taajaa Vaarthalu (slim, top) + Mukhyamsaalu (taller, bottom one-by-one) */}
                     <div className="absolute bottom-0 inset-x-0 pointer-events-none">
-                      <div className="bg-red-700/95 text-white px-3 py-1.5 flex items-center gap-2.5 border-t border-red-400/50">
+                      <div className="bg-red-700/95 text-white px-3 py-1 flex items-center gap-2 border-t border-yellow-400/70">
                         <span className="px-1.5 py-0.5 rounded bg-white text-red-700 text-[9px] font-black tracking-wider shrink-0">
-                          BREAKING
+                          LATEST NEWS
                         </span>
                         <span
-                          className="text-xs sm:text-sm truncate"
+                          className="text-[11px] sm:text-xs truncate"
                           style={{
                             fontFamily: tickerFont.fontFamily,
                             fontWeight: tickerFont.fontWeight,
                           }}
                         >
                           {displayTickerText}
+                        </span>
+                      </div>
+                      <div className="bg-blue-900/95 text-white px-3 py-2.5 flex items-center gap-2.5 border-t border-yellow-400/80 overflow-hidden">
+                        <span className="px-1.5 py-0.5 rounded bg-yellow-400 text-blue-950 text-[9px] font-black tracking-wider shrink-0">
+                          HEADLINES
+                        </span>
+                        <span
+                          key={headlinePreviewIdx}
+                          className="text-sm sm:text-base leading-tight truncate flex-1 text-center animate-[pulse_0.45s_ease-out_1]"
+                          style={{
+                            fontFamily:
+                              selectedLanguage === 'te' || /[\u0C00-\u0C7F]/.test(activeHeadlinePreview)
+                                ? '"Ramaraja", "Noto Serif Telugu", serif'
+                                : '"Cinzel", "Playfair Display", serif',
+                            fontWeight: selectedLanguage === 'te' ? 400 : 700,
+                          }}
+                        >
+                          {activeHeadlinePreview}
                         </span>
                       </div>
                     </div>
@@ -1647,215 +1964,59 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                           1280×720 Broadcast Cover Studio
                         </h2>
                         <p className="text-[11px] text-neutral-500">
-                          Instant HD keyframe cover with lower-third graphics, or upload your custom artwork.
+                          Generated automatically from your story &amp; footage, or upload your own custom cover image.
                         </p>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <label className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer inline-flex items-center gap-1.5">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Upload Custom</span>
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          onChange={handleCustomThumbnailUpload}
-                          className="hidden"
-                        />
-                      </label>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => renderBroadcastCover()}
-                        disabled={isGeneratingThumbnail}
-                        className="text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        <RotateCw
-                          className={`w-3.5 h-3.5 ${isGeneratingThumbnail ? 'animate-spin' : ''}`}
-                        />
-                        <span>Render Cover</span>
-                      </Button>
-                    </div>
+                    <label className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer inline-flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Upload Custom Image</span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleCustomThumbnailUpload}
+                        className="hidden"
+                      />
+                    </label>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
-                    {/* Cover Preview */}
-                    <div className="md:col-span-6 space-y-2">
-                      <div className="aspect-video rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-950 flex items-center justify-center relative">
-                        {thumbnailPreviewUrl ? (
-                          <img
-                            src={thumbnailPreviewUrl}
-                            alt="Broadcast Cover Preview"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="text-center p-4 text-neutral-500 space-y-1">
-                            <ImageIcon className="w-7 h-7 mx-auto opacity-50" />
-                            <p className="text-xs font-medium">
-                              Cover auto-renders from Slot 1 footage or during Preview
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                      {customThumbnailFileName && (
-                        <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium truncate">
-                          Custom Cover Active: {customThumbnailFileName}
-                        </p>
+                  <div className="space-y-2">
+                    <div className="aspect-video rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-950 flex items-center justify-center relative">
+                      {isCustomThumbnailUploaded && thumbnailPreviewUrl ? (
+                        <img
+                          src={thumbnailPreviewUrl}
+                          alt="Custom Broadcast Cover Preview"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="text-center p-4 text-neutral-400 space-y-1">
+                          <ImageIcon className="w-7 h-7 mx-auto opacity-50" />
+                          <p className="text-xs font-medium">
+                            Optional: Upload your own 1280×720 cover image, or leave blank to generate one automatically from your video &amp; headline during publishing.
+                          </p>
+                        </div>
                       )}
                     </div>
-
-                    {/* Cover Graphics Controls */}
-                    <div className="md:col-span-6 space-y-3 text-xs">
-                      <div>
-                        <label className="block font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
-                          Cover Headline
-                        </label>
-                        <input
-                          type="text"
-                          value={thumbnailHeadline}
-                          onChange={(e) => setThumbnailHeadline(e.target.value)}
-                          placeholder="Auto-filled from story if left blank"
-                          className="w-full px-3 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
-                            Badge Stamp
-                          </label>
-                          <select
-                            value={thumbnailBadge}
-                            onChange={(e) => setThumbnailBadge(e.target.value)}
-                            className="w-full px-2.5 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800"
-                          >
-                            {BADGE_PRESETS.map((b) => (
-                              <option key={b} value={b}>
-                                {b}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
-                            Sub-Tag / Hook
-                          </label>
-                          <input
-                            type="text"
-                            value={thumbnailCuriosity}
-                            onChange={(e) => setThumbnailCuriosity(e.target.value)}
-                            placeholder="Full Ground Report"
-                            className="w-full px-2.5 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          {THEME_OPTIONS.map((t) => (
-                            <button
-                              key={t.id}
-                              type="button"
-                              onClick={() => setThumbnailThemeColor(t.id)}
-                              title={t.label}
-                              className={`w-6 h-6 rounded-md ${t.swatch} transition cursor-pointer ${
-                                thumbnailThemeColor === t.id
-                                  ? 'ring-2 ring-offset-2 ring-neutral-900 dark:ring-white'
-                                  : 'opacity-70 hover:opacity-100'
-                              }`}
-                            />
-                          ))}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[11px] text-neutral-500 tabular-nums">
-                          <span>Frame @</span>
-                          <input
-                            type="number"
-                            min={0}
-                            max={60}
-                            step={0.5}
-                            value={thumbnailKeyframeTimeSec}
-                            onChange={(e) =>
-                              setThumbnailKeyframeTimeSec(Math.max(0, Number(e.target.value) || 0))
-                            }
-                            className="w-14 px-2 py-1 rounded border border-neutral-200 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-950 text-center"
-                          />
-                          <span>s</span>
-                        </div>
-                      </div>
-                    </div>
+                    {customThumbnailFileName && (
+                      <p className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium truncate">
+                        Custom Cover Active: {customThumbnailFileName}
+                      </p>
+                    )}
                   </div>
                 </Card>
               </div>
 
-              {/* Right Column (5 cols): News Story Manuscript + Anchor Quick Controls + Location/Ticker + CTA */}
+              {/* Right Column (5 cols): News Story Manuscript + Anchor Selection + Publish CTA */}
               <div className="lg:col-span-5 space-y-6">
                 {/* 1C. News Story Manuscript */}
                 <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-red-600" />
-                      <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
-                        News Story Manuscript
-                      </h2>
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {newsroomStories.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setShowStoryPicker((s) => !s)}
-                          className="px-2.5 py-1 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[11px] font-semibold text-neutral-700 dark:text-neutral-200 inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <BookOpen className="w-3 h-3" />
-                          <span>Load Desk Story</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleDraftStoryFromFootage}
-                        disabled={isExtractingStory || activeClips.length === 0}
-                        className="px-2.5 py-1 rounded-lg bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                      >
-                        {isExtractingStory ? (
-                          <>
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                            <span>Drafting...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Film className="w-3 h-3" />
-                            <span>Draft from Footage</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
+                  <div className="flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-red-600" />
+                    <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
+                      News Story Manuscript
+                    </h2>
                   </div>
-
-                  {/* Quick Newsroom Story Picker */}
-                  {showStoryPicker && newsroomStories.length > 0 && (
-                    <div className="p-2.5 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 max-h-44 overflow-y-auto space-y-1.5">
-                      {newsroomStories.map((story) => (
-                        <button
-                          key={story.id}
-                          type="button"
-                          onClick={() => {
-                            setNewsText(story.body);
-                            if (story.location) setNewsLocation(story.location);
-                            setTickerText(story.headline);
-                            setShowStoryPicker(false);
-                          }}
-                          className="w-full text-left p-2 rounded-lg hover:bg-white dark:hover:bg-neutral-900 border border-transparent hover:border-neutral-200 dark:hover:border-neutral-700 transition cursor-pointer"
-                        >
-                          <p className="text-xs font-semibold text-neutral-900 dark:text-neutral-100 line-clamp-1">
-                            {story.headline}
-                          </p>
-                          {story.location && (
-                            <p className="text-[10px] text-neutral-500 mt-0.5">{story.location}</p>
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  )}
 
                   {/* Broadcast Language Selector */}
                   <div>
@@ -1944,677 +2105,150 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                   </div>
                 </Card>
 
-                {/* 1D. Anchor & Broadcast Quick Overrides */}
+                {/* 1D. Anchor Selection (Simple Voice Anchor Name Only) */}
                 <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-2">
-                      <Sliders className="w-4 h-4 text-red-600" />
+                      <Mic className="w-4 h-4 text-red-600" />
                       <h3 className="text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200">
-                        Anchor &amp; Mastering Overrides
+                        Broadcast Anchor
                       </h3>
                     </div>
                     <span className="text-[11px] text-neutral-500">Synced with Settings</span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <label className="block font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
-                        Voice Anchor
-                      </label>
-                      <select
-                        value={voiceActorId}
-                        onChange={(e) => setVoiceActorId(e.target.value)}
-                        className="w-full px-2.5 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800"
-                      >
-                        {VOICE_ACTORS.map((actor) => (
-                          <option key={actor.id} value={actor.id}>
-                            {actor.englishName || actor.name} ({actor.gender})
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
-                        Delivery Tone
-                      </label>
-                      <select
-                        value={emotionalStyle}
-                        onChange={(e) => setEmotionalStyle(e.target.value as EmotionalNewsStyle)}
-                        className="w-full px-2.5 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800"
-                      >
-                        <option value="emotional_breaking">High-Impact Breaking</option>
-                        <option value="dramatic_primetime">Prime-Time Authoritative</option>
-                        <option value="urgent_investigative">Investigative Pulse</option>
-                        <option value="speed_bulletin">Fast Speed Bulletin</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <div className="flex justify-between mb-1">
-                        <label className="font-semibold text-neutral-600 dark:text-neutral-400">
-                          Pacing
-                        </label>
-                        <span className="font-mono font-bold text-red-600 tabular-nums">
-                          {speechRate.toFixed(2)}x
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min="0.85"
-                        max="1.55"
-                        step="0.05"
-                        value={speechRate}
-                        onChange={(e) => setSpeechRate(parseFloat(e.target.value))}
-                        className="w-full accent-red-600 cursor-pointer"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
-                        Footage Duration
-                      </label>
-                      <select
-                        value={clipDurationMode}
-                        onChange={(e) => setClipDurationMode(e.target.value as any)}
-                        className="w-full px-2.5 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800"
-                      >
-                        <option value="full">Full Footage ({totalFootageDuration || 30}s)</option>
-                        <option value="bulletin">Match Narration (~45s)</option>
-                        <option value="60s">Cap at 60 Seconds</option>
-                        <option value="120s">Cap at 2 Minutes</option>
-                        <option value="300s">Cap at 5 Minutes</option>
-                      </select>
-                    </div>
+                  <div className="text-xs">
+                    <label className="block font-semibold text-neutral-600 dark:text-neutral-400 mb-1">
+                      Voice Anchor
+                    </label>
+                    <select
+                      value={voiceActorId}
+                      onChange={(e) => setVoiceActorId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800"
+                    >
+                      {VOICE_ACTORS.map((actor) => (
+                        <option key={actor.id} value={actor.id}>
+                          {actor.englishName || actor.name}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </Card>
 
-                {/* Primary Step 1 CTA */}
+                {/* Single-Click Publish CTA */}
                 <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-neutral-50/80 dark:bg-neutral-900 space-y-3">
-                  {isPreparingPreview ? (
+                  {isPublishing ? (
                     <div className="space-y-2.5">
                       <div className="flex items-center justify-between text-xs font-semibold">
                         <span className="flex items-center gap-2 text-neutral-800 dark:text-neutral-200">
-                          <Loader2 className="w-4 h-4 animate-spin text-red-600" />
-                          <span>{prepareStageMessage}</span>
+                          <Loader2 className="w-4 h-4 animate-spin text-red-600 shrink-0" />
+                          <span>{publishStage}</span>
                         </span>
                         <span className="font-mono text-red-600 tabular-nums">
-                          {prepareProgress}%
+                          {publishProgress}%
                         </span>
                       </div>
                       <div className="w-full h-2 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
                         <div
                           className="h-full bg-red-600 transition-all duration-300"
-                          style={{ width: `${prepareProgress}%` }}
+                          style={{ width: `${publishProgress}%` }}
                         />
                       </div>
                     </div>
                   ) : (
                     <Button
-                      onClick={handlePrepareBroadcastPreview}
-                      disabled={activeClips.length === 0 || newsText.trim().length < 15}
+                      onClick={handlePublishPublicNow}
+                      disabled={activeClips.length === 0 || !account.isConnected}
                       className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
                     >
-                      <span>Generate Broadcast Preview</span>
-                      <ArrowRight className="w-4 h-4" />
+                      <Rocket className="w-4 h-4" />
+                      <span>Publish to YouTube</span>
                     </Button>
                   )}
                   <p className="text-[11px] text-neutral-500 text-center">
-                    Nothing is uploaded to YouTube yet. Step 2 lets you review the script, listen to the 24kHz anchor voice, and approve before publishing.
+                    {account.isConnected
+                      ? 'Adds your video to the background broadcast queue and publishes Public to YouTube even if you close this tab.'
+                      : 'Connect your YouTube Channel in Channel Settings to publish.'}
                   </p>
                 </Card>
               </div>
             </div>
-          )}
 
-          {/* ================================================================ */}
-          {/* STEP 2: PRE-BROADCAST REVIEW & PUBLISH DESK                      */}
-          {/* ================================================================ */}
-          {studioStep === 2 && preparedPackage && (
-            <div className="space-y-6">
-              {/* Post-Publish Success Panel */}
-              {publishedResult && (
-                <Card className="p-6 border border-emerald-400/60 bg-emerald-50/50 dark:bg-emerald-950/20 space-y-4">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div className="flex items-start gap-3">
-                      <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
-                        <CheckCircle2 className="w-6 h-6" />
-                      </div>
-                      <div>
-                        <h2 className="text-lg font-bold text-neutral-900 dark:text-white">
-                          Broadcast Published Public on YouTube
-                        </h2>
-                        <p className="text-xs text-neutral-600 dark:text-neutral-300 mt-0.5">
-                          {publishedResult.title} &bull; Channel: {account.channelTitle || 'Connected Channel'}
-                        </p>
-                        <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
-                          <span className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">
-                            Visibility: Public
-                          </span>
-                          <span className="px-2 py-0.5 rounded bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 font-mono text-neutral-700 dark:text-neutral-300">
-                            ID: {publishedResult.videoId}
-                          </span>
-                          <span className="text-neutral-600 dark:text-neutral-300 font-medium">
-                            {youtubeProcessingState === 'processed'
-                              ? 'YouTube SD/HD playback ready'
-                              : youtubeProcessingState === 'checking' ||
-                                youtubeProcessingState === 'processing'
-                              ? 'YouTube encoding in progress...'
-                              : 'Logged to Broadcast History'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={handleCopyPublishedUrl}
-                        className="text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {copiedUrl ? (
-                          <>
-                            <Check className="w-3.5 h-3.5 text-emerald-600" />
-                            <span>Link Copied</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3.5 h-3.5" />
-                            <span>Copy Link</span>
-                          </>
-                        )}
-                      </Button>
-
-                      <a
-                        href={publishedResult.youtubeUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-bold inline-flex items-center gap-1.5 transition"
-                      >
-                        <span>Watch on YouTube</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => setActiveView('history')}
-                        className="text-xs font-semibold cursor-pointer"
-                      >
-                        View History
-                      </Button>
-
-                      <Button
-                        size="sm"
-                        onClick={handleResetStudio}
-                        className="bg-neutral-900 dark:bg-white text-white dark:text-neutral-900 text-xs font-semibold cursor-pointer"
-                      >
-                        New Broadcast
-                      </Button>
-                    </div>
-                  </div>
-                </Card>
-              )}
-
-              {/* Compliance Clearance Banner */}
-              <div
-                className={`p-4 rounded-xl border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                  preparedPackage.compliance.isCompliant
-                    ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200'
-                    : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-200'
-                }`}
-              >
-                <div className="flex items-start gap-2.5">
-                  {preparedPackage.compliance.isCompliant ? (
-                    <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  )}
-                  <div>
-                    <span className="font-bold block">
-                      {preparedPackage.compliance.isCompliant
-                        ? 'Editorial & Broadcast Standards Cleared'
-                        : `Editorial Advisory (Score: ${preparedPackage.compliance.scorePercent}/100)`}
-                    </span>
-                    <span className="opacity-90">
-                      {preparedPackage.compliance.statusMessage ||
-                        'Script adheres to broadcast journalism standards and community guidelines.'}
-                    </span>
-                    {!preparedPackage.compliance.isCompliant &&
-                      preparedPackage.compliance.violations.length > 0 && (
-                        <ul className="list-disc pl-4 mt-1 space-y-0.5">
-                          {preparedPackage.compliance.violations.map((v, idx) => (
-                            <li key={idx}>{v}</li>
-                          ))}
-                        </ul>
-                      )}
-                  </div>
+          {/* Live Broadcast Queue & Video Log (Bottom of Studio) */}
+          {serverQueueJobs.length > 0 && (
+            <Card className="p-4 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-red-600" />
+                  <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
+                    Live Broadcast Queue &amp; Video Log
+                  </h3>
                 </div>
-
-                {!preparedPackage.compliance.isCompliant && (
-                  <label className="inline-flex items-center gap-2 font-semibold shrink-0 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={preparedPackage.overrideCompliance}
-                      onChange={(e) =>
-                        setPreparedPackage({
-                          ...preparedPackage,
-                          overrideCompliance: e.target.checked,
-                        })
-                      }
-                      className="accent-red-600 w-4 h-4"
-                    />
-                    <span>Editor Reviewed &amp; Approved</span>
-                  </label>
-                )}
+                <button
+                  type="button"
+                  onClick={() => refreshServerQueue()}
+                  className="text-xs font-semibold text-neutral-500 hover:text-neutral-900 dark:hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <RotateCw className="w-3.5 h-3.5" />
+                  <span>Refresh</span>
+                </button>
               </div>
 
-              {/* Step 2 Main Two-Column Review Desk */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Left Column (7 cols): Editable Script + Live 24kHz Audio Player + Metadata */}
-                <div className="lg:col-span-7 space-y-6">
-                  {/* Anchor Script & Audio Audition Card */}
-                  <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
+                {serverQueueJobs.slice(0, 8).map((job) => (
+                  <div key={job.jobId} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-2">
-                        <Mic className="w-4 h-4 text-red-600" />
-                        <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
-                          Anchor Script &amp; Studio Voice Audition
-                        </h2>
-                      </div>
-                      <div className="flex items-center gap-2 text-xs tabular-nums">
                         <span
-                          className={`px-2 py-0.5 rounded font-semibold ${
-                            scriptWordCount >= 45 && scriptWordCount <= 85
-                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                              : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                          className={`px-2 py-0.5 rounded font-bold text-[10px] uppercase ${
+                            job.status === 'PUBLISHED'
+                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                              : job.status === 'FAILED'
+                              ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                              : 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
                           }`}
                         >
-                          {scriptWordCount} words
+                          {job.status}
                         </span>
-                        <span className="text-neutral-500">~{estimatedAudioSeconds}s runtime</span>
+                        <span className="font-bold text-neutral-900 dark:text-white truncate">
+                          {job.title}
+                        </span>
                       </div>
+                      <p className="text-[11px] text-neutral-500 truncate">
+                        {job.stageMessage || 'Processing in background...'}
+                      </p>
                     </div>
 
-                    <textarea
-                      rows={5}
-                      value={preparedPackage.voiceOverScript}
-                      onChange={(e) =>
-                        setPreparedPackage({
-                          ...preparedPackage,
-                          voiceOverScript: e.target.value,
-                        })
-                      }
-                      className="w-full px-3.5 py-2.5 text-sm leading-relaxed bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-red-500/40"
-                    />
-
-                    {/* Audio Player & Re-Record Controls */}
-                    <div className="p-4 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 space-y-3">
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="font-bold text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
-                          <Volume2 className="w-4 h-4 text-red-600" />
-                          <span>
-                            24kHz Studio Narration &bull;{' '}
-                            {activeVoiceActor.englishName || activeVoiceActor.name}
-                          </span>
-                        </span>
-                        <span className="text-[11px] text-neutral-500 tabular-nums">
-                          {speechRate.toFixed(2)}x pace
-                        </span>
-                      </div>
-
-                      <audio
-                        key={preparedPackage.audioUrl}
-                        controls
-                        src={preparedPackage.audioUrl}
-                        className="w-full h-10"
-                      />
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <select
-                            value={voiceActorId}
-                            onChange={(e) => setVoiceActorId(e.target.value)}
-                            aria-label="Select Voice Anchor"
-                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700"
-                          >
-                            {VOICE_ACTORS.map((actor) => (
-                              <option key={actor.id} value={actor.id}>
-                                {actor.englishName || actor.name}
-                              </option>
-                            ))}
-                          </select>
-
-                          <select
-                            value={speechRate}
-                            onChange={(e) => setSpeechRate(parseFloat(e.target.value))}
-                            aria-label="Select Speech Pacing"
-                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-700 tabular-nums"
-                          >
-                            <option value={1.0}>1.00x Normal</option>
-                            <option value={1.2}>1.20x Brisk</option>
-                            <option value={1.3}>1.30x Breaking</option>
-                            <option value={1.45}>1.45x Fast</option>
-                          </select>
-                        </div>
-
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={handleRerecordVoice}
-                          disabled={isRerecordingVoice}
-                          className="text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                    {job.status === 'PUBLISHED' && job.youtubeUrl && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <a
+                          href={job.youtubeUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
                         >
-                          {isRerecordingVoice ? (
-                            <>
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              <span>Re-Recording...</span>
-                            </>
-                          ) : (
-                            <>
-                              <RotateCw className="w-3.5 h-3.5" />
-                              <span>Re-Record Voice</span>
-                            </>
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-                  </Card>
-
-                  {/* YouTube Metadata Editor Card */}
-                  <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-4">
-                    <div className="flex items-center gap-2">
-                      <Youtube className="w-4 h-4 text-red-600" />
-                      <h2 className="text-sm font-bold text-neutral-900 dark:text-white">
-                        YouTube Broadcast Metadata
-                      </h2>
-                    </div>
-
-                    <div className="space-y-3 text-xs">
-                      <div>
-                        <div className="flex justify-between mb-1">
-                          <label className="font-semibold text-neutral-700 dark:text-neutral-300">
-                            Video Title
-                          </label>
-                          <span
-                            className={`font-mono tabular-nums ${
-                              preparedPackage.youtubeTitle.length > 100
-                                ? 'text-red-600 font-bold'
-                                : 'text-neutral-400'
-                            }`}
-                          >
-                            {preparedPackage.youtubeTitle.length} / 100
-                          </span>
-                        </div>
-                        <input
-                          type="text"
-                          maxLength={100}
-                          value={preparedPackage.youtubeTitle}
-                          onChange={(e) =>
-                            setPreparedPackage({
-                              ...preparedPackage,
-                              youtubeTitle: e.target.value,
-                            })
-                          }
-                          className="w-full px-3 py-2 text-sm font-semibold bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-lg"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
-                          Video Description
-                        </label>
-                        <textarea
-                          rows={4}
-                          value={preparedPackage.youtubeDescription}
-                          onChange={(e) =>
-                            setPreparedPackage({
-                              ...preparedPackage,
-                              youtubeDescription: e.target.value,
-                            })
-                          }
-                          className="w-full px-3 py-2 text-xs bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-lg"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
-                          Broadcast Tags (comma-separated)
-                        </label>
-                        <input
-                          type="text"
-                          value={preparedPackage.youtubeTagsText}
-                          onChange={(e) =>
-                            setPreparedPackage({
-                              ...preparedPackage,
-                              youtubeTagsText: e.target.value,
-                            })
-                          }
-                          className="w-full px-3 py-2 text-xs bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-lg"
-                        />
-                      </div>
-                    </div>
-                  </Card>
-                </div>
-
-                {/* Right Column (5 cols): Cover Preview + Publish / Queue Dispatch */}
-                <div className="lg:col-span-5 space-y-6">
-                  {/* Cover Verification Card */}
-                  <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
-                        16:9 YouTube Cover Preview
-                      </h3>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={handleDownloadThumbnail}
-                          className="p-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer"
-                          title="Download 1280x720 Cover"
+                          <span>Watch on YouTube</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(`${job.title}\n${job.youtubeUrl}`)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                          title="Share on WhatsApp"
                         >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="aspect-video rounded-xl overflow-hidden border border-neutral-200 dark:border-neutral-800 bg-neutral-950">
-                      <img
-                        src={preparedPackage.thumbnailDataUrl}
-                        alt="Reviewed Cover"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2 text-xs">
-                      <input
-                        type="text"
-                        value={thumbnailHeadline}
-                        onChange={(e) => setThumbnailHeadline(e.target.value)}
-                        placeholder="Cover headline"
-                        className="col-span-2 px-3 py-1.5 rounded-lg bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800"
-                      />
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={handleRegenerateReviewCover}
-                        disabled={isGeneratingThumbnail}
-                        className="text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
-                      >
-                        <RotateCw
-                          className={`w-3.5 h-3.5 ${isGeneratingThumbnail ? 'animate-spin' : ''}`}
-                        />
-                        <span>Regenerate Cover</span>
-                      </Button>
-                      <label className="px-3 py-1.5 rounded-lg border border-neutral-200 dark:border-neutral-700 hover:bg-neutral-50 dark:hover:bg-neutral-800 text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer flex items-center justify-center gap-1">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>Upload Custom</span>
-                        <input
-                          type="file"
-                          accept="image/jpeg,image/png,image/webp"
-                          onChange={handleCustomThumbnailUpload}
-                          className="hidden"
-                        />
-                      </label>
-                    </div>
-                  </Card>
-
-                  {/* Dispatch & Publish Card */}
-                  <Card className="p-5 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 space-y-4">
-                    <div className="space-y-1.5 text-xs">
-                      <h3 className="text-sm font-bold text-neutral-900 dark:text-white">
-                        Final Broadcast Dispatch
-                      </h3>
-                      <div className="p-3 rounded-xl bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 space-y-1">
-                        <div className="flex justify-between">
-                          <span className="text-neutral-500">Target Channel</span>
-                          <span className="font-bold text-neutral-900 dark:text-white">
-                            {account.isConnected ? account.channelTitle : 'Not Connected'}
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-neutral-500">YouTube Visibility</span>
-                          <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                            Direct Public
-                          </span>
-                        </div>
-                        <div className="flex justify-between">
-                          <span className="text-neutral-500">Footage Clips</span>
-                          <span className="font-semibold tabular-nums">
-                            {activeClips.length} clip{activeClips.length > 1 ? 's' : ''} ({totalFootageDuration}s)
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Publish Progress Indicator */}
-                    {isPublishing && (
-                      <div className="p-3.5 rounded-xl bg-red-50/60 dark:bg-red-950/20 border border-red-200 dark:border-red-900 space-y-2">
-                        <div className="flex items-center justify-between text-xs font-semibold">
-                          <span className="flex items-center gap-2 text-red-900 dark:text-red-200">
-                            <Loader2 className="w-4 h-4 animate-spin text-red-600 shrink-0" />
-                            <span>{publishStage}</span>
-                          </span>
-                          <span className="font-mono text-red-600 tabular-nums">
-                            {publishProgress}%
-                          </span>
-                        </div>
-                        <div className="w-full h-2 rounded-full bg-red-200/70 dark:bg-red-950 overflow-hidden">
-                          <div
-                            className="h-full bg-red-600 transition-all duration-300"
-                            style={{ width: `${publishProgress}%` }}
-                          />
-                        </div>
+                          <Share2 className="w-3 h-3" />
+                          <span>WhatsApp</span>
+                        </a>
                       </div>
                     )}
-
-                    {/* Direct Publish Now CTA */}
-                    <Button
-                      onClick={handlePublishPublicNow}
-                      disabled={isPublishing || !account.isConnected}
-                      className="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-3 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-45"
-                    >
-                      <Rocket className="w-4 h-4" />
-                      <span>
-                        {isPublishing ? 'Publishing Public Broadcast...' : 'Publish Public to YouTube Now'}
-                      </span>
-                    </Button>
-
-                    {/* Background Queue Dispatch Row */}
-                    <div className="pt-3 border-t border-neutral-200 dark:border-neutral-800 space-y-2.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-neutral-700 dark:text-neutral-300">
-                          Or Dispatch via Broadcast Queue
-                        </span>
-                        <span className="text-[11px] text-neutral-500">Background Worker</span>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            {
-                              id: 'P1_FLASH_BREAKING',
-                              label: 'P1 Flash',
-                              icon: Flame,
-                            },
-                            {
-                              id: 'P2_PRIMETIME_BULLETIN',
-                              label: 'P2 Prime',
-                              icon: Clock,
-                            },
-                            {
-                              id: 'P3_ROUTINE_FIELD_REPORT',
-                              label: 'P3 Routine',
-                              icon: Zap,
-                            },
-                          ] as const
-                        ).map((prio) => {
-                          const Icon = prio.icon;
-                          const isSelected = selectedQueuePriority === prio.id;
-                          return (
-                            <button
-                              key={prio.id}
-                              type="button"
-                              onClick={() => setSelectedQueuePriority(prio.id)}
-                              className={`py-2 px-2 rounded-lg border text-[11px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
-                                isSelected
-                                  ? 'border-blue-600 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300'
-                                  : 'border-neutral-200 dark:border-neutral-800 text-neutral-600 dark:text-neutral-400 hover:bg-neutral-50 dark:hover:bg-neutral-800'
-                              }`}
-                            >
-                              <Icon className="w-3 h-3" />
-                              <span>{prio.label}</span>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      <Button
-                        variant="outline"
-                        onClick={handleAddToQueue}
-                        disabled={isEnqueueing || isPublishing || !account.isConnected}
-                        className="w-full text-xs font-bold py-2.5 flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Layers className="w-3.5 h-3.5 text-blue-600" />
-                        <span>{isEnqueueing ? 'Adding to Queue...' : 'Add to Broadcast Queue'}</span>
-                      </Button>
-                    </div>
-
-                    {/* Back to Step 1 Button */}
-                    <div className="pt-2 flex items-center justify-between">
-                      <button
-                        type="button"
-                        onClick={() => setStudioStep(1)}
-                        disabled={isPublishing}
-                        className="text-xs font-semibold text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
-                      >
-                        <ArrowLeft className="w-3.5 h-3.5" />
-                        <span>Back to Story &amp; Footage</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={handleResetStudio}
-                        disabled={isPublishing}
-                        className="text-xs font-semibold text-neutral-400 hover:text-red-600 cursor-pointer disabled:opacity-40"
-                      >
-                        Reset Studio
-                      </button>
-                    </div>
-                  </Card>
-                </div>
+                  </div>
+                ))}
               </div>
-            </div>
+            </Card>
           )}
         </div>
       )}
-
-      {/* Slide-over Broadcast Queue Monitor Drawer */}
-      <YouTubeQueueDrawer
-        isOpen={isQueueDrawerOpen}
-        onClose={() => setIsQueueDrawerOpen(false)}
-        tenantId={currentTenant?.tenantId}
-      />
     </div>
   );
 };

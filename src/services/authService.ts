@@ -23,6 +23,13 @@ import {
   MOCK_TENANT_MEMBERS,
 } from './mockDataService';
 
+const PLATFORM_ADMIN_EMAILS = ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
+
+function isPlatformAdminEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return PLATFORM_ADMIN_EMAILS.includes(email.toLowerCase());
+}
+
 export class AuthService {
   /**
    * Listen to Firebase Auth state changes.
@@ -81,7 +88,7 @@ export class AuthService {
           personId,
           email,
           displayName,
-          platformRole: email === 'alfanewsservice@gmail.com' ? 'super_admin' : 'none',
+          platformRole: isPlatformAdminEmail(email) ? 'super_admin' : 'none',
           activeTenantId: 'tenant-metro-chronicle',
           status: 'active',
           createdAt: now,
@@ -133,7 +140,7 @@ export class AuthService {
     activeTenantId: string,
     simulatedUserId?: string
   ): Promise<UserSession | null> {
-    const targetUid = simulatedUserId || firebaseUser?.uid;
+    const targetUid = firebaseUser?.uid || simulatedUserId;
 
     if (!targetUid) {
       return null;
@@ -159,26 +166,99 @@ export class AuthService {
           }
         }
       } catch (err) {
-        console.warn('Firestore session fetch fallback to local seed:', err);
+        console.warn('Firestore session fetch error:', err);
       }
     }
 
-    // 2. Fallback to mock persona if Firestore record not found or demo mode
+    // 2. If authenticated via Firebase Auth and no Firestore user doc exists yet, provision real profile
+    if (!user && firebaseUser) {
+      const now = new Date().toISOString();
+      const email = firebaseUser.email || '';
+      const displayName = firebaseUser.displayName || (email ? email.split('@')[0] : 'NewsPress User');
+      const personId = `person_${firebaseUser.uid}`;
+      const platformRole = isPlatformAdminEmail(email) ? 'super_admin' : 'none';
+
+      user = {
+        uid: firebaseUser.uid,
+        personId,
+        email,
+        displayName,
+        avatarUrl: firebaseUser.photoURL || undefined,
+        platformRole,
+        activeTenantId: activeTenantId || 'tenant-metro-chronicle',
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      person = {
+        personId,
+        legalName: displayName,
+        email,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      if (isFirebaseConfigured && db) {
+        try {
+          await setDoc(doc(db, 'persons', personId), person, { merge: true });
+          await setDoc(doc(db, 'users', firebaseUser.uid), user, { merge: true });
+        } catch (err) {
+          console.warn('Could not persist initial user profile to Firestore:', err);
+        }
+      }
+    }
+
+    // 3. Fallback to mock persona ONLY when in offline/demo mode (no firebaseUser)
+    if (!user && !firebaseUser) {
+      user = MOCK_USERS.find((u) => u.uid === targetUid) || MOCK_USERS[0];
+    }
+
     if (!user) {
-      user = MOCK_USERS.find((u) => u.uid === targetUid || u.email === firebaseUser?.email) || MOCK_USERS[0];
+      return null;
     }
 
     if (!person) {
-      person = MOCK_PERSONS.find((p) => p.personId === user?.personId) || MOCK_PERSONS[0];
+      if (firebaseUser) {
+        const now = new Date().toISOString();
+        person = {
+          personId: user.personId || `person_${firebaseUser.uid}`,
+          legalName: user.displayName || firebaseUser.displayName || 'NewsPress User',
+          email: user.email || firebaseUser.email || '',
+          createdAt: now,
+          updatedAt: now,
+        };
+      } else {
+        person = MOCK_PERSONS.find((p) => p.personId === user?.personId) || MOCK_PERSONS[0];
+      }
     }
 
     // Load memberships for this user
     allMemberships = MOCK_TENANT_MEMBERS.filter((m) => m.userId === user?.uid);
+    if (allMemberships.length === 0 && (user.platformRole === 'super_admin' || user.platformRole === 'platform_admin')) {
+      allMemberships = [
+        {
+          memberId: `mem_${user.uid}`,
+          tenantId: activeTenantId || 'tenant-metro-chronicle',
+          userId: user.uid,
+          personId: user.personId,
+          organizationRole: 'owner',
+          reporterRole: 'staff_reporter',
+          marketplaceRole: 'marketplace_both',
+          status: 'active',
+          joinedAt: user.createdAt || new Date().toISOString(),
+          updatedAt: user.updatedAt || new Date().toISOString(),
+        },
+      ];
+    }
     currentMembership = allMemberships.find((m) => m.tenantId === activeTenantId) || allMemberships[0] || null;
 
     // Resolve RBAC permissions
     const resolvedPermissions = RBACService.resolvePermissions(user, currentMembership);
-    const isPlatformAdmin = user.platformRole === 'super_admin' || user.platformRole === 'platform_admin';
+    const isPlatformAdmin =
+      user.platformRole === 'super_admin' ||
+      user.platformRole === 'platform_admin' ||
+      isPlatformAdminEmail(user.email);
 
     return {
       user,

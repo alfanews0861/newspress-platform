@@ -97,7 +97,7 @@ export class GridCalculationService {
     );
 
     const fontMap: Record<string, { headline: string; body: string; accent: string }> = {
-      te: { headline: "'Ramabhadra', 'Noto Serif Telugu', serif", body: "'Mandali', 'Noto Sans Telugu', sans-serif", accent: "'Ramabhadra', serif" },
+      te: { headline: "'Ramabhadra', 'Noto Serif Telugu', serif", body: "'Mallanna', 'Noto Sans Telugu', sans-serif", accent: "'Ramabhadra', serif" },
       hi: { headline: "'Rozha One', 'Noto Serif Devanagari', serif", body: "'Mukta', 'Noto Sans Devanagari', sans-serif", accent: "'Rozha One', serif" },
       ta: { headline: "'Noto Serif Tamil', 'Catamaran', serif", body: "'Catamaran', 'Noto Sans Tamil', sans-serif", accent: "'Noto Serif Tamil', serif" },
       kn: { headline: "'Noto Serif Kannada', 'Noto Sans Kannada', serif", body: "'Noto Sans Kannada', sans-serif", accent: "'Noto Serif Kannada', serif" },
@@ -254,11 +254,14 @@ export class GridCalculationService {
         };
 
       case 'broadsheet':
-      default:
+      default: {
+        const isTeluguBrand = brand?.language === 'te' || brand?.name?.includes('తెలుగు') || brand?.name?.includes('ఆంధ్ర');
         return {
           templateId: cols === 8 ? 'tmpl-broadsheet-8col' : `tmpl-broadsheet-${cols}col`,
           tenantId: brand?.tenantId || 'tenant-metro-chronicle',
-          name: `${brand?.name || 'ఈనాడు / సాక్షి'} స్టాండర్డ్ ${cols}-కాలమ్ బ్రాడ్‌షీట్`,
+          name: isTeluguBrand
+            ? `${brand?.name || 'ప్రధాన దినపత్రిక'} స్టాండర్డ్ ${cols}-కాలమ్ బ్రాడ్‌షీట్`
+            : `${brand?.name || 'National Chronicle'} Standard ${cols}-Column Broadsheet`,
           description: `Authentic ${cols}-column high-density broadsheet press layout (350×540mm)`,
           pageSize: 'Broadsheet',
           format: 'broadsheet',
@@ -278,13 +281,23 @@ export class GridCalculationService {
           defaultTypography: typography,
           sectionStyles,
           advertisementZones: [
-            { zoneId: 'ad-strip-front', name: 'Front Page Display Slot', columnStart: Math.max(1, cols - 1), columnSpan: 2, rowStart: 72, rowSpan: 12, rateInr: 50000, sponsor: 'లలితా జ్యువెలరీ' },
+            {
+              zoneId: 'ad-strip-front',
+              name: 'Front Page Display Slot',
+              columnStart: Math.max(1, cols - 1),
+              columnSpan: 2,
+              rowStart: 72,
+              rowSpan: 12,
+              rateInr: 50000,
+              sponsor: isTeluguBrand ? 'మనెపల్లి జ్యువెలర్స్ • బంగారు ఆభరణాలు' : 'Manepally Jewellers & Bullion',
+            },
           ],
           imageTreatmentRules: { maxHeroHeightPercent: 50, defaultAspectRatio: '16:9', allowGrayscale: false, borderStyle: 'thin_black' },
           isDefault: cols === 8,
           createdAt: '2024-03-01T00:00:00.000Z',
           updatedAt: new Date().toISOString(),
         };
+      }
     }
   }
 

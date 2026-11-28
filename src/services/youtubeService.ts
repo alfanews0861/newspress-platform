@@ -57,7 +57,37 @@ export const DEFAULT_BRANDING_SETTINGS: YouTubeChannelBrandingSettings = {
   privacyStatus: 'public', // Direct Public publication as requested
 };
 
+export const YOUTUBE_ACCOUNT_UPDATED_EVENT = 'youtube-account-updated';
+
 export class YouTubeService {
+  private static _inFlightTokenRefresh = new Map<string, Promise<string>>();
+
+  private static notifyAccountUpdated(account: YouTubeConnectedAccount): void {
+    try {
+      if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(YOUTUBE_ACCOUNT_UPDATED_EVENT, { detail: account }));
+      }
+    } catch {
+      // Non-browser test environments
+    }
+  }
+
+  private static async waitForGisOAuth2(timeoutMs = 3500): Promise<any | null> {
+    if (typeof window === 'undefined') return null;
+    const existing = (window as any).google?.accounts?.oauth2;
+    if (existing && typeof existing.initCodeClient === 'function') {
+      return existing;
+    }
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 150));
+      const loaded = (window as any).google?.accounts?.oauth2;
+      if (loaded && typeof loaded.initCodeClient === 'function') {
+        return loaded;
+      }
+    }
+    return null;
+  }
   /**
    * Retrieves stored branding and production settings.
    */
@@ -144,6 +174,17 @@ export class YouTubeService {
       // Strip any accidental clientSecret before browser persistence
       const sanitized: YouTubeConnectedAccount = { ...account };
       delete (sanitized as any).clientSecret;
+
+      // Preserve existing refreshToken for the same channelId if omitted on re-auth
+      if (sanitized.isConnected && sanitized.channelId && !sanitized.refreshToken && !sanitized.needsReconnect) {
+        const list = this.getConnectedAccountsList();
+        const prevForChannel = list.find((c) => c.channelId === sanitized.channelId);
+        if (prevForChannel?.refreshToken) {
+          sanitized.refreshToken = prevForChannel.refreshToken;
+        }
+      }
+      sanitized.hasRefreshToken = Boolean(sanitized.refreshToken || sanitized.hasRefreshToken);
+
       localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(sanitized));
       if (sanitized.isConnected && sanitized.channelId) {
         const list = this.getConnectedAccountsList().map((c) => {
@@ -159,6 +200,7 @@ export class YouTubeService {
         }
         localStorage.setItem(ACCOUNTS_LIST_STORAGE_KEY, JSON.stringify(list));
       }
+      this.notifyAccountUpdated(sanitized);
     } catch (e) {
       console.error('Failed to persist connected YouTube account:', e);
     }
@@ -185,20 +227,18 @@ export class YouTubeService {
    * Never requires manual technical token configuration from end users!
    */
   static async connectGoogleYouTubeChannel(): Promise<YouTubeConnectedAccount> {
-    const clientId = import.meta.env.VITE_YOUTUBE_CLIENT_ID || '';
+    const clientId = (import.meta as any).env?.VITE_YOUTUBE_CLIENT_ID || '';
     const cloudRunExchangeUrl = 'https://composevideo-vz346mffwa-uc.a.run.app?action=exchange_code';
 
-    // 1. Try Google Identity Services (GIS) Code Flow to get a Permanent Refresh Token
-    const tryGisCodeFlow = (): Promise<YouTubeConnectedAccount | null> => {
-      return new Promise((resolve) => {
-        if (!clientId) {
-          return resolve(null);
-        }
-        const gis = (window as any).google?.accounts?.oauth2;
-        if (!gis || typeof gis.initCodeClient !== 'function') {
-          return resolve(null);
-        }
+    // 1. Try Google Identity Services (GIS) Code Flow to obtain a Refresh Token
+    const gis = clientId ? await this.waitForGisOAuth2(3500) : null;
 
+    if (clientId && gis) {
+      const gisOutcome = await new Promise<{
+        account?: YouTubeConnectedAccount;
+        userCancelled?: boolean;
+        fatalError?: string;
+      }>((resolve) => {
         let isHandled = false;
 
         try {
@@ -213,11 +253,17 @@ export class YouTubeService {
 
               if (response.error) {
                 console.warn('[YouTube Auth] GIS authorization returned error:', response.error);
-                return resolve(null);
+                if (response.error === 'access_denied') {
+                  return resolve({
+                    fatalError:
+                      'Google OAuth access was denied. Please grant YouTube upload permission or verify your account is authorized under Test Users in Google Cloud Console.',
+                  });
+                }
+                return resolve({ userCancelled: true });
               }
 
               if (!response.code) {
-                return resolve(null);
+                return resolve({ userCancelled: true });
               }
 
               try {
@@ -235,48 +281,67 @@ export class YouTubeService {
                 if (exResp.ok) {
                   const accountData: YouTubeConnectedAccount = await exResp.json();
                   if (accountData.isConnected) {
-                    console.log('[YouTube Auth] Permanent YouTube connection established successfully!');
                     accountData.clientId = clientId;
+                    accountData.needsReconnect = false;
+                    accountData.reconnectReason = undefined;
+                    accountData.lastRefreshedAt = new Date().toISOString();
+                    accountData.hasRefreshToken = Boolean(
+                      accountData.refreshToken || accountData.hasRefreshToken
+                    );
                     this.saveConnectedAccount(accountData);
-                    return resolve(accountData);
+                    return resolve({ account: this.getConnectedAccount() });
                   }
                 }
                 const errData = await exResp.json().catch(() => ({}));
                 console.warn('[YouTube Auth] Server code exchange failed:', errData);
-                resolve(null);
-              } catch (exErr) {
+                resolve({
+                  fatalError:
+                    errData?.error_description ||
+                    errData?.error ||
+                    'Could not complete Google YouTube authorization exchange.',
+                });
+              } catch (exErr: any) {
                 console.warn('[YouTube Auth] Server exchange exception:', exErr);
-                resolve(null);
+                resolve({
+                  fatalError: exErr?.message || 'Network error during Google authorization exchange.',
+                });
               }
             },
             error_callback: (err: any) => {
               console.warn('[YouTube Auth] GIS popup error callback:', err);
               if (!isHandled) {
                 isHandled = true;
-                resolve(null);
+                if (err?.type === 'popup_closed') {
+                  resolve({ userCancelled: true });
+                } else {
+                  resolve({
+                    fatalError:
+                      'Google Sign-In popup was blocked or closed. Please allow popups for this site and try again.',
+                  });
+                }
               }
             },
           });
 
           client.requestCode();
-        } catch (gisInitErr) {
+        } catch (gisInitErr: any) {
           console.warn('[YouTube Auth] GIS init exception:', gisInitErr);
-          resolve(null);
+          resolve({ fatalError: gisInitErr?.message || 'Failed to launch Google Sign-In.' });
         }
       });
-    };
 
-    // Execute GIS code flow
-    try {
-      const gisResult = await tryGisCodeFlow();
-      if (gisResult && gisResult.isConnected) {
-        return gisResult;
+      if (gisOutcome.account && gisOutcome.account.isConnected) {
+        return gisOutcome.account;
       }
-    } catch (e) {
-      console.warn('[YouTube Auth] GIS attempt skipped, proceeding to standard auth:', e);
+      if (gisOutcome.userCancelled) {
+        throw new Error('Google Sign-In popup was closed before completing authorization.');
+      }
+      if (gisOutcome.fatalError) {
+        throw new Error(gisOutcome.fatalError);
+      }
     }
 
-    // 2. Standard Fallback: Firebase signInWithPopup
+    // 2. Fallback: Firebase signInWithPopup (only when GIS is unavailable or clientId is unset)
     if (!auth || !isFirebaseConfigured) {
       throw new Error(
         'Firebase Authentication is not configured. Please verify your environment configuration.'
@@ -328,8 +393,10 @@ export class YouTubeService {
         }
       }
 
-      // Check if existing account had a permanent refresh token, preserve it!
-      const existingAccount = this.getConnectedAccount();
+      // Only preserve an existing refreshToken if it belongs to the exact same channelId
+      const existingForChannel = this.getConnectedAccountsList().find(
+        (c) => c.channelId === channelId
+      );
 
       const connected: YouTubeConnectedAccount = {
         isConnected: true,
@@ -338,7 +405,12 @@ export class YouTubeService {
         channelAvatar,
         subscriberCount: subscribers,
         accessToken,
-        refreshToken: existingAccount.refreshToken, // Preserve permanent refresh token if present
+        refreshToken: existingForChannel?.refreshToken,
+        hasRefreshToken: Boolean(existingForChannel?.refreshToken),
+        needsReconnect: false,
+        reconnectReason: existingForChannel?.refreshToken
+          ? undefined
+          : 'Connected via 1-hour session fallback (auto-refresh token unavailable).',
         tokenExpiresAt: Date.now() + 3500 * 1000,
         googleEmail: result.user.email || undefined,
         clientId,
@@ -420,35 +492,81 @@ export class YouTubeService {
 
   /**
    * Automatically exchanges a permanent Google OAuth Refresh Token for a fresh short-lived Access Token.
-   * Calls Google Cloud Run token microservice to execute the secure token exchange.
+   * Calls Google Cloud Run token microservice to execute the secure token exchange with transient retries.
    */
   static async refreshAccessToken(
     refreshToken: string,
-    clientId?: string
-  ): Promise<{ accessToken: string; expiresIn: number }> {
+    clientId?: string,
+    channelId?: string
+  ): Promise<{ accessToken: string; expiresIn: number; refreshToken?: string }> {
     const effectiveClientId =
       clientId?.trim() ||
-      import.meta.env.VITE_YOUTUBE_CLIENT_ID ||
+      (import.meta as any).env?.VITE_YOUTUBE_CLIENT_ID ||
       '';
 
     const endpoint = 'https://composevideo-vz346mffwa-uc.a.run.app?action=refresh_token';
-    const resp = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        refreshToken,
-        clientId: effectiveClientId,
-      }),
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      return {
-        accessToken: data.access_token,
-        expiresIn: data.expires_in || 3600,
-      };
+    const maxAttempts = 3;
+    let lastError: any = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            refreshToken,
+            clientId: effectiveClientId,
+            ...(channelId ? { channelId } : {}),
+          }),
+        });
+
+        if (resp.ok) {
+          const data = await resp.json();
+          if (data.access_token) {
+            return {
+              accessToken: data.access_token,
+              expiresIn: data.expires_in || 3600,
+              refreshToken: data.refresh_token || undefined,
+            };
+          }
+        }
+
+        const errData = await resp.json().catch(() => ({}));
+        const errCode = errData?.error || `http_${resp.status}`;
+        const errDesc = errData?.error_description || '';
+        const requiresReconnect =
+          Boolean(errData?.requiresReconnect) ||
+          ((resp.status === 400 || resp.status === 401) &&
+            (errCode === 'invalid_grant' ||
+              errCode === 'unauthorized_client' ||
+              errCode === 'missing_refresh_token' ||
+              /expired|revoked/i.test(errDesc)));
+
+        const err: any = new Error(
+          `Token refresh failed with HTTP ${resp.status}: ${errCode}${errDesc ? ` (${errDesc})` : ''}`
+        );
+        err.requiresReconnect = requiresReconnect;
+        err.errorCode = errCode;
+        err.httpStatus = resp.status;
+
+        // Never retry permanent OAuth invalid_grant / revoked token errors
+        if (requiresReconnect || (resp.status >= 400 && resp.status < 500 && resp.status !== 429)) {
+          throw err;
+        }
+        lastError = err;
+      } catch (e: any) {
+        if (e?.requiresReconnect || (e?.httpStatus >= 400 && e?.httpStatus < 500 && e?.httpStatus !== 429)) {
+          throw e;
+        }
+        lastError = e;
+      }
+
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, attempt * 450));
+      }
     }
-    const errText = await resp.text().catch(() => '');
-    throw new Error(`Token refresh failed with HTTP ${resp.status}: ${errText}`);
+
+    throw lastError || new Error('Token refresh failed after multiple attempts.');
   }
 
   /**
@@ -511,33 +629,132 @@ export class YouTubeService {
   }
 
   /**
-   * Ensures an active, unexpired YouTube OAuth access token is available.
-   * If a permanent Refresh Token is present, automatically and silently refreshes expired tokens in the background!
+   * Sanitizes video metadata to strictly satisfy YouTube Data API v3 limits
+   * (title <= 100 chars, description <= 5000 chars, no '<' or '>', tags total <= 480 chars).
    */
-  static async getValidAccessToken(): Promise<string> {
+  static sanitizeYouTubeMetadata(params: {
+    title: string;
+    description: string;
+    tags: string[];
+  }): { title: string; description: string; tags: string[] } {
+    const cleanAngleBrackets = (s: string) => s.replace(/[<>]/g, '').trim();
+
+    const safeTitle = (cleanAngleBrackets(params.title || '') || 'NewsPress Broadcast').slice(0, 100);
+    const safeDescription = cleanAngleBrackets(params.description || '').slice(0, 5000);
+
+    const safeTags: string[] = [];
+    let totalTagChars = 0;
+    for (const rawTag of params.tags || []) {
+      const cleaned = cleanAngleBrackets(String(rawTag || '').replace(/^#+/, '')).slice(0, 60);
+      if (!cleaned) continue;
+      const addedLen = cleaned.includes(' ') ? cleaned.length + 2 : cleaned.length;
+      if (totalTagChars + addedLen + (safeTags.length > 0 ? 1 : 0) > 480) break;
+      safeTags.push(cleaned);
+      totalTagChars += addedLen + (safeTags.length > 1 ? 1 : 0);
+      if (safeTags.length >= 30) break;
+    }
+
+    return { title: safeTitle, description: safeDescription, tags: safeTags };
+  }
+
+  /**
+   * Ensures an active, unexpired YouTube OAuth access token is available.
+   * Deduplicates concurrent refreshes, retries transient errors, and flags permanent revocations cleanly.
+   */
+  static async getValidAccessToken(forceRefresh = false): Promise<string> {
     const account = this.getConnectedAccount();
     if (!account.isConnected) {
       throw new Error(
-        'No YouTube channel connected. Please connect your YouTube channel in Settings before publishing.'
+        'No YouTube channel connected. Please connect your YouTube channel in Channel Settings before publishing.'
       );
     }
 
     const now = Date.now();
-    const isExpired = !account.accessToken || (account.tokenExpiresAt ? now >= account.tokenExpiresAt - 300000 : false);
+    const hasExpiry = typeof account.tokenExpiresAt === 'number' && account.tokenExpiresAt > 0;
+    const isNearExpiry =
+      forceRefresh ||
+      !account.accessToken ||
+      (hasExpiry ? now >= account.tokenExpiresAt! - 300000 : false);
+    const isHardExpired =
+      !account.accessToken || (hasExpiry ? now >= account.tokenExpiresAt! - 15000 : false);
 
-    if (account.refreshToken && (isExpired || !account.accessToken)) {
-      try {
-        console.log('[YouTube Auth] Silently refreshing access token using permanent refresh token...');
-        const refreshed = await this.refreshAccessToken(account.refreshToken, account.clientId);
-        if (refreshed.accessToken) {
-          account.accessToken = refreshed.accessToken;
-          account.tokenExpiresAt = Date.now() + (refreshed.expiresIn || 3500) * 1000;
-          this.saveConnectedAccount(account);
-          return account.accessToken;
-        }
-      } catch (e: any) {
-        console.warn('[YouTube Auth] Auto-refresh with refresh token failed:', e.message);
+    const canRefresh = Boolean(account.refreshToken || account.hasRefreshToken);
+
+    if (canRefresh && isNearExpiry) {
+      const lockKey = account.channelId || 'active';
+      const existingPromise = this._inFlightTokenRefresh.get(lockKey);
+      if (existingPromise) {
+        return existingPromise;
       }
+
+      const refreshPromise = (async () => {
+        try {
+          console.log('[YouTube Auth] Silently refreshing access token using refresh token...');
+          const refreshed = await this.refreshAccessToken(
+            account.refreshToken || '',
+            account.clientId,
+            account.channelId
+          );
+          if (refreshed.accessToken) {
+            const latest = this.getConnectedAccount();
+            const updated: YouTubeConnectedAccount = {
+              ...(latest.channelId === account.channelId ? latest : account),
+              accessToken: refreshed.accessToken,
+              tokenExpiresAt: Date.now() + (refreshed.expiresIn || 3500) * 1000,
+              lastRefreshedAt: new Date().toISOString(),
+              needsReconnect: false,
+              reconnectReason: undefined,
+              ...(refreshed.refreshToken ? { refreshToken: refreshed.refreshToken } : {}),
+            };
+            this.saveConnectedAccount(updated);
+            return updated.accessToken!;
+          }
+          throw new Error('Refresh response did not include a valid access token.');
+        } catch (e: any) {
+          console.warn('[YouTube Auth] Auto-refresh with refresh token failed:', e?.message);
+          if (e?.requiresReconnect) {
+            const latest = this.getConnectedAccount();
+            const target = latest.channelId === account.channelId ? { ...latest } : { ...account };
+            target.needsReconnect = true;
+            target.reconnectReason =
+              'Your Google authorization expired or was revoked. Click "Reconnect YouTube Channel" to re-authorize.';
+            if (isHardExpired) {
+              target.accessToken = undefined;
+            }
+            this.saveConnectedAccount(target);
+            throw new Error(
+              'Your YouTube channel session could not be refreshed automatically. Please click "Reconnect YouTube Channel" in Channel Settings.'
+            );
+          }
+
+          if (!isHardExpired && account.accessToken && !forceRefresh) {
+            return account.accessToken;
+          }
+
+          throw new Error(
+            'Temporary network or server issue while refreshing your YouTube session. Please try again in a moment.'
+          );
+        } finally {
+          this._inFlightTokenRefresh.delete(lockKey);
+        }
+      })();
+
+      this._inFlightTokenRefresh.set(lockKey, refreshPromise);
+      return refreshPromise;
+    }
+
+    if (isHardExpired && !canRefresh) {
+      const target: YouTubeConnectedAccount = {
+        ...account,
+        needsReconnect: true,
+        reconnectReason:
+          'Google OAuth access tokens expire after 1 hour. Reconnect your channel to enable automatic refresh.',
+        accessToken: undefined,
+      };
+      this.saveConnectedAccount(target);
+      throw new Error(
+        'Your YouTube channel session has expired (Google OAuth tokens expire after 1 hour). Please click "Reconnect YouTube Channel" in Channel Settings to refresh your session.'
+      );
     }
 
     if (account.accessToken) {
@@ -545,8 +762,38 @@ export class YouTubeService {
     }
 
     throw new Error(
-      'Your YouTube channel session has expired (Google OAuth tokens expire after 1 hour). Please click "Reconnect YouTube Channel" or configure a permanent Refresh Token in Settings.'
+      'Your YouTube channel session has expired. Please click "Reconnect YouTube Channel" in Channel Settings.'
     );
+  }
+
+  /**
+   * Proactively refreshes expiring tokens in the background without throwing.
+   * Keeps sessions warm and surfaces expired/revoked state immediately on page load.
+   */
+  static async ensureFreshTokenSilently(): Promise<YouTubeConnectedAccount> {
+    const account = this.getConnectedAccount();
+    if (!account.isConnected) return account;
+
+    const now = Date.now();
+    const hasExpiry = typeof account.tokenExpiresAt === 'number' && account.tokenExpiresAt > 0;
+    const isApproachingExpiry =
+      !account.accessToken || (hasExpiry ? now >= account.tokenExpiresAt! - 600000 : false);
+
+    if (isApproachingExpiry && (account.refreshToken || account.hasRefreshToken)) {
+      try {
+        await this.getValidAccessToken();
+      } catch {
+        // State is updated via saveConnectedAccount when reconnect is required
+      }
+    } else if (!account.refreshToken && !account.hasRefreshToken && hasExpiry && now >= account.tokenExpiresAt! - 15000) {
+      this.saveConnectedAccount({
+        ...account,
+        needsReconnect: true,
+        reconnectReason: '1-hour authorization session expired. Reconnect your channel to renew.',
+      });
+    }
+
+    return this.getConnectedAccount();
   }
 
   /**
@@ -556,6 +803,7 @@ export class YouTubeService {
     if (!channelId) {
       localStorage.removeItem(ACCOUNT_STORAGE_KEY);
       localStorage.removeItem(ACCOUNTS_LIST_STORAGE_KEY);
+      this.notifyAccountUpdated({ isConnected: false });
       return;
     }
     const list = this.getConnectedAccountsList().filter((c) => c.channelId !== channelId);
@@ -564,6 +812,7 @@ export class YouTubeService {
       this.saveConnectedAccount(list[0]);
     } else {
       localStorage.removeItem(ACCOUNT_STORAGE_KEY);
+      this.notifyAccountUpdated({ isConnected: false });
     }
   }
 
@@ -584,17 +833,19 @@ export class YouTubeService {
     const { videoBlob, thumbnailBlob, title, description, tags, categoryId = '25', privacyStatus = 'public', onProgress } = params;
     
     // Automatically retrieve or silently refresh active OAuth credentials
-    const accessToken = await this.getValidAccessToken();
+    let accessToken = await this.getValidAccessToken();
 
     onProgress?.(10, 'Initializing YouTube Data API v3 resumable upload session...');
 
     try {
+      const sanitizedMeta = this.sanitizeYouTubeMetadata({ title, description, tags });
+
       // Resumable YouTube Video Upload
       const metadata = {
         snippet: {
-          title,
-          description,
-          tags,
+          title: sanitizedMeta.title,
+          description: sanitizedMeta.description,
+          tags: sanitizedMeta.tags,
           categoryId,
         },
         status: {
@@ -603,19 +854,31 @@ export class YouTubeService {
         },
       };
 
-      const initResponse = await fetch(
-        'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
-        {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            'Content-Type': 'application/json; charset=UTF-8',
-            'X-Upload-Content-Length': videoBlob.size.toString(),
-            'X-Upload-Content-Type': videoBlob.type || 'video/mp4',
-          },
-          body: JSON.stringify(metadata),
+      const startUploadInit = (tok: string) =>
+        fetch(
+          'https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tok}`,
+              'Content-Type': 'application/json; charset=UTF-8',
+              'X-Upload-Content-Length': videoBlob.size.toString(),
+              'X-Upload-Content-Type': videoBlob.type || 'video/mp4',
+            },
+            body: JSON.stringify(metadata),
+          }
+        );
+
+      let initResponse = await startUploadInit(accessToken);
+
+      // If Google returned 401 on an active token, force-refresh once and retry
+      if (initResponse.status === 401) {
+        const currentAcc = this.getConnectedAccount();
+        if (currentAcc.refreshToken || currentAcc.hasRefreshToken) {
+          accessToken = await this.getValidAccessToken(true);
+          initResponse = await startUploadInit(accessToken);
         }
-      );
+      }
 
         if (!initResponse.ok) {
           const errBody = await initResponse.json().catch(() => ({}));
@@ -849,16 +1112,19 @@ export class YouTubeService {
     introVideoBlob?: Blob;
     outroVideoBlob?: Blob;
     animatedLogoBlob?: Blob;
+    lowerThirdBannerBlob?: Blob;
   }> {
-    const [introBlob, outroBlob, logoBlob] = await Promise.all([
+    const [introBlob, outroBlob, logoBlob, lowerThirdBannerBlob] = await Promise.all([
       loadMediaBlob('youtube_intro_video_blob'),
       loadMediaBlob('youtube_outro_video_blob'),
       loadMediaBlob('youtube_animated_logo_blob'),
+      loadMediaBlob('youtube_lower_third_banner_blob'),
     ]);
     return {
       introVideoBlob: introBlob || undefined,
       outroVideoBlob: outroBlob || undefined,
       animatedLogoBlob: logoBlob || undefined,
+      lowerThirdBannerBlob: lowerThirdBannerBlob || undefined,
     };
   }
 }

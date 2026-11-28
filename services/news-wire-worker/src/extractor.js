@@ -90,6 +90,34 @@ function extractFirstString(value) {
   return '';
 }
 
+function extractArticleBodyFromJsonLd($) {
+  let found = '';
+  $('script[type="application/ld+json"]').each((_, el) => {
+    if (found) return;
+    try {
+      const raw = $(el).html();
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      const nodes = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed['@graph'])
+        ? parsed['@graph']
+        : [parsed];
+
+      for (const node of nodes) {
+        if (!node || typeof node !== 'object') continue;
+        if (typeof node.articleBody === 'string' && node.articleBody.trim().length >= 120) {
+          found = cleanText(node.articleBody);
+          return;
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD blocks
+    }
+  });
+  return found;
+}
+
 function extractImageFromJsonLd($, pageUrl) {
   let found;
   $('script[type="application/ld+json"]').each((_, el) => {
@@ -157,6 +185,12 @@ function extractLeadImageFromHtml($, pageUrl) {
       lowered.includes('avatar') ||
       lowered.includes('icon') ||
       lowered.includes('sprite') ||
+      lowered.includes('watermark') ||
+      lowered.includes('emblem') ||
+      lowered.includes('badge') ||
+      lowered.includes('placeholder') ||
+      lowered.includes('default-image') ||
+      lowered.includes('favicon') ||
       lowered.endsWith('.svg')
     ) {
       return;
@@ -201,13 +235,15 @@ function extractArticleFromHtml(html, pageUrl) {
     $('time[datetime]').first().attr('datetime') ||
     new Date().toISOString();
 
+  const jsonLdBody = extractArticleBodyFromJsonLd($);
+
   // Strip noise before extracting body paragraphs
   $(NOISE_SELECTORS).remove();
 
   const containerCandidates = [
-    $('article').first(),
     $('[itemprop="articleBody"]').first(),
-    $('.article-body, .story-body, .post-content, .entry-content, .article-content, .story-content, .content-body').first(),
+    $('.article-body, .article_content, .story-body, .post-content, .post_content, .entry-content, .article-content, .story-content, .content-body, .story-text, .news-content, .td-post-content, .detail-content, .full-story, [data-article-body]').first(),
+    $('article').first(),
     $('main').first(),
     $('body'),
   ];
@@ -219,7 +255,7 @@ function extractArticleFromHtml(html, pageUrl) {
     const seen = new Set();
     container.find('p').each((_, el) => {
       const text = cleanText($(el).text());
-      if (text.length >= 35 && !seen.has(text)) {
+      if (text.length >= 20 && !seen.has(text)) {
         seen.add(text);
         paragraphs.push(text);
       }
@@ -233,7 +269,24 @@ function extractArticleFromHtml(html, pageUrl) {
     }
   }
 
-  const bodyText = bestParagraphs.join('\n\n');
+  let bodyText = bestParagraphs.join('\n\n');
+
+  // Fallback for sites like AP7AM that render story text inside <div class="article-body"> with <br> instead of <p>
+  if (bodyText.length < 320) {
+    const bodyContainer = $(
+      '[itemprop="articleBody"], .article-body, .article_content, .story-body, .post-content, .post_content, .entry-content, .article-content, .story-content, .content-body, .story-text, .news-content, .td-post-content, .detail-content, .full-story'
+    ).first();
+    if (bodyContainer && bodyContainer.length > 0) {
+      const rawContainerText = cleanText(bodyContainer.text());
+      if (rawContainerText.length > bodyText.length * 1.35) {
+        bodyText = rawContainerText;
+      }
+    }
+  }
+
+  if (bodyText.length < 160 && jsonLdBody.length > bodyText.length) {
+    bodyText = jsonLdBody;
+  }
 
   return {
     canonicalUrl: canonicalizeUrl(resolvedCanonical),
@@ -379,10 +432,12 @@ function discoverArticleLinks(html, baseUrl, maxItems) {
     'h1 a[href], h2 a[href], h3 a[href]',
     '.story-card a[href], .news-card a[href], .post-title a[href], .entry-title a[href]',
     'main a[href]',
+    'a[href]',
   ];
 
   for (let priority = 0; priority < selectors.length; priority++) {
     $(selectors[priority]).each((_, el) => {
+      if ($(el).closest('nav, header, footer').length > 0) return;
       const href = $(el).attr('href');
       const anchorText = cleanText($(el).text());
       if (!href || href.startsWith('#') || href.startsWith('mailto:') || href.startsWith('javascript:')) {
@@ -418,7 +473,12 @@ function discoverArticleLinks(html, baseUrl, maxItems) {
 
       // Heuristic: article URLs usually have meaningful path depth/slug length or headline text
       const slugLength = resolved.pathname.length;
-      if (slugLength < 16 && anchorText.length < 28) return;
+      const isGenericFallback = priority === selectors.length - 1;
+      if (isGenericFallback) {
+        if (slugLength < 24 || anchorText.length < 20) return;
+      } else if (slugLength < 16 && anchorText.length < 28) {
+        return;
+      }
 
       const canonical = canonicalizeUrl(resolved.toString());
       if (seen.has(canonical)) return;

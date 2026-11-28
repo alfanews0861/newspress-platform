@@ -1263,6 +1263,112 @@ class MarketplaceService {
     return this.listings.get(listingId);
   }
 
+  /**
+   * Returns Previous and Next active listings around `listingId`, ordered newest-first.
+   * When 2+ active listings share the current story's language, keeps navigation within that language.
+   */
+  getAdjacentListings(listingId: string): {
+    previous?: MarketplaceListing;
+    next?: MarketplaceListing;
+    index: number;
+    total: number;
+  } {
+    const active = this.getListings({ status: 'ACTIVE' });
+    const current = this.listings.get(listingId);
+    const sortedAll = [...active].sort((a, b) => {
+      const ta = new Date(a.publishedAt || a.createdAt || 0).getTime() || 0;
+      const tb = new Date(b.publishedAt || b.createdAt || 0).getTime() || 0;
+      if (tb !== ta) return tb - ta;
+      return a.listingId.localeCompare(b.listingId);
+    });
+
+    let scoped = sortedAll;
+    if (current?.language) {
+      const sameLanguage = sortedAll.filter(
+        (item) => (item.language || '').toLowerCase() === current.language!.toLowerCase()
+      );
+      if (sameLanguage.length >= 2) {
+        scoped = sameLanguage;
+      }
+    }
+
+    const index = scoped.findIndex((item) => item.listingId === listingId);
+    if (index === -1) {
+      return { previous: undefined, next: scoped[0], index: -1, total: scoped.length };
+    }
+
+    return {
+      previous: index > 0 ? scoped[index - 1] : undefined,
+      next: index < scoped.length - 1 ? scoped[index + 1] : undefined,
+      index,
+      total: scoped.length,
+    };
+  }
+
+  /**
+   * Returns the top important marketplace headlines from the last 24 hours.
+   * Falls back to newest active marketplace listings if fewer than `count` exist in 24h.
+   */
+  getTop24hImportantHeadlines(count: number = 10): string[] {
+    const allActive = this.getListings({ status: 'ACTIVE' });
+    const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+
+    const scoreListing = (l: any): number => {
+      const views = Number(l.viewsCount || l.views || 0);
+      const sales = Number(l.purchasesCount || l.salesCount || 0);
+      const quality = Number(l.qualityScore || 0);
+      const priorityBoost = l.isBreaking || l.listingType === 'EXCLUSIVE_BREAKING' ? 500 : 0;
+      const featuredBoost = l.isFeatured ? 200 : 0;
+      return priorityBoost + featuredBoost + sales * 25 + views * 0.5 + quality;
+    };
+
+    const recent24h = allActive
+      .filter((l: any) => {
+        const ts = new Date(l.createdAt || l.publishedAt || 0).getTime();
+        return !isNaN(ts) && ts >= cutoffMs;
+      })
+      .sort((a, b) => scoreListing(b) - scoreListing(a));
+
+    const olderSorted = allActive
+      .filter((l) => !recent24h.includes(l))
+      .sort((a, b) => scoreListing(b) - scoreListing(a));
+
+    const seen = new Set<string>();
+    const headlines: string[] = [];
+    for (const item of [...recent24h, ...olderSorted]) {
+      const title = (item.title || '').trim();
+      if (title && !seen.has(title)) {
+        seen.add(title);
+        headlines.push(title);
+        if (headlines.length >= count) break;
+      }
+    }
+    return headlines;
+  }
+
+  /**
+   * Returns the latest marketplace news headlines sorted by newest first.
+   */
+  getLatestHeadlines(count: number = 15): string[] {
+    const allActive = this.getListings({ status: 'ACTIVE' }).sort((a: any, b: any) => {
+      const ta = new Date(a.createdAt || a.publishedAt || 0).getTime() || 0;
+      const tb = new Date(b.createdAt || b.publishedAt || 0).getTime() || 0;
+      return tb - ta;
+    });
+
+    const seen = new Set<string>();
+    const headlines: string[] = [];
+    for (const item of allActive) {
+      const title = (item.title || '').trim();
+      if (title && !seen.has(title)) {
+        seen.add(title);
+        headlines.push(title);
+        if (headlines.length >= count) break;
+      }
+    }
+    return headlines;
+  }
+
   // ====================================================
   // PURCHASE & LICENSING WORKFLOW
   // ====================================================
@@ -1862,6 +1968,10 @@ class MarketplaceService {
     this.wireArticleCache.set(article.articleId, article);
   }
 
+  public getWireArticle(newsId: string): NewsArticle | undefined {
+    return this.wireArticleCache.get(newsId);
+  }
+
   /**
    * Claims a subscriber-included wire story at ₹0 without consuming paid pack units.
    * Requires an active Marketplace subscription entitlement on the buyer tenant.
@@ -1889,17 +1999,23 @@ class MarketplaceService {
     const listing = this.listings.get(listingId);
     if (!listing) throw new Error('Listing not found');
 
-    const isSubscriberIncluded = Boolean(
-      listing.includedInSubscription ||
-        (listing.sourceType === 'WIRE_FEED' && listing.pricingModel === 'SUBSCRIPTION_ENTITLEMENT' && listing.price === 0)
+    const isFreeWire = Boolean(
+      listing.sourceType === 'WIRE_FEED' ||
+        listing.price === 0 ||
+        listing.includedInSubscription
     );
-    if (!isSubscriberIncluded) {
-      throw new Error('This listing is not eligible for zero-cost subscriber wire claims.');
+    if (!isFreeWire) {
+      throw new Error('This listing is not eligible for zero-cost wire claims.');
     }
 
     const entitlement = this.entitlements.get(buyerTenantId);
-    if (!entitlement || entitlement.status !== 'active') {
-      throw new Error('An active Marketplace subscription is required to claim included wire stories.');
+    const requiresPaidSubscription = Boolean(
+      listing.includedInSubscription && listing.sourceType !== 'WIRE_FEED' && listing.price > 0
+    );
+    if (requiresPaidSubscription) {
+      if (!entitlement || entitlement.status !== 'active') {
+        throw new Error('An active Marketplace subscription is required to claim included wire stories.');
+      }
     }
 
     // Reuse existing active license if already claimed
@@ -1987,7 +2103,7 @@ class MarketplaceService {
       currency: listing.currency || 'INR',
       status: 'completed',
       purchasedAt: now,
-      entitlementId: entitlement.entitlementId,
+      entitlementId: entitlement?.entitlementId,
       articleTitle: listing.title,
       licenseType: 'DIGITAL_AND_PRINT',
     };
@@ -2007,8 +2123,8 @@ class MarketplaceService {
       entityType: 'NewsLicense',
       entityId: licenseId,
       newState: license,
-      reason: `Claimed subscriber-included wire story "${listing.title}" at ₹0`,
-      metadata: { listingId, newsId: listing.newsId, entitlementId: entitlement.entitlementId },
+      reason: `Added free wire story "${listing.title}" to paper`,
+      metadata: { listingId, newsId: listing.newsId, entitlementId: entitlement?.entitlementId },
     });
 
     return { purchase, license };
@@ -2031,11 +2147,14 @@ class MarketplaceService {
     requestingRole?: string;
   }): {
     hasFullAccess: boolean;
+    hasActiveLicense: boolean;
+    isFreeAccess?: boolean;
     headline: string;
     leadParagraph: string;
     bodyContent?: string;
     featuredImageUrl?: string;
     imageCaption?: string;
+    sourceUrl?: string;
     byline: string;
     category: string;
     location?: string;
@@ -2060,14 +2179,26 @@ class MarketplaceService {
     const featuredImageUrl =
       article?.coverImageUrl || article?.heroImageUrl || article?.imageUrl || listing?.featuredImageUrl;
     const imageCaption = article?.coverImageCaption || article?.imageCaption || listing?.imageCaption;
+    const sourceUrl = article?.sourceUrl;
+    const fullBody = article?.bodyContent || article?.content;
+    const isFreeWire = Boolean(
+      listing &&
+        (listing.sourceType === 'WIRE_FEED' ||
+          listing.price === 0 ||
+          listing.includedInSubscription)
+    );
 
     // 1. Check if user is the original author
     if (article?.authorId === requestingUserId || listing?.reporterId === requestingUserId) {
       return {
         hasFullAccess: true,
+        hasActiveLicense: false,
         headline,
         leadParagraph: lead,
-        bodyContent: article?.bodyContent || 'Full reporter dispatch content.',
+        bodyContent: fullBody || 'Full reporter dispatch content.',
+        featuredImageUrl,
+        imageCaption,
+        sourceUrl,
         byline,
         category,
         location,
@@ -2080,9 +2211,13 @@ class MarketplaceService {
     if (article?.tenantId === requestingTenantId && article.tenantId !== 'freelance_open') {
       return {
         hasFullAccess: true,
+        hasActiveLicense: false,
         headline,
         leadParagraph: lead,
-        bodyContent: article.bodyContent,
+        bodyContent: fullBody,
+        featuredImageUrl,
+        imageCaption,
+        sourceUrl,
         byline,
         category,
         location,
@@ -2099,11 +2234,14 @@ class MarketplaceService {
     if (activeLicense) {
       return {
         hasFullAccess: true,
+        hasActiveLicense: true,
+        isFreeAccess: isFreeWire,
         headline,
         leadParagraph: lead,
-        bodyContent: article?.bodyContent || `${lead}\n\n[Full Syndicated Wire Dispatch: Complete verified text released under license ${activeLicense.licenseId}. Authorized for publication under ${activeLicense.type} terms.]`,
+        bodyContent: fullBody || lead,
         featuredImageUrl,
         imageCaption,
+        sourceUrl,
         byline,
         category,
         location,
@@ -2114,20 +2252,41 @@ class MarketplaceService {
       };
     }
 
-    // 4. Fallback: Public / Unpurchased preview only
+    // 4. Free wire dispatches are open for full reading and photo inspection prior to adding to paper
+    if (isFreeWire) {
+      return {
+        hasFullAccess: true,
+        hasActiveLicense: false,
+        isFreeAccess: true,
+        headline,
+        leadParagraph: lead,
+        bodyContent: fullBody || lead,
+        featuredImageUrl,
+        imageCaption,
+        sourceUrl,
+        byline,
+        category,
+        location,
+        accessReason: 'Free Wire Dispatch — Full Story Open for Review',
+        isEvidenceRedacted: true
+      };
+    }
+
+    // 5. Fallback: Public / Unpurchased paid preview only
     return {
       hasFullAccess: false,
+      hasActiveLicense: false,
+      isFreeAccess: false,
       headline,
       leadParagraph: lead,
       bodyContent: undefined, // Omitted
       featuredImageUrl,
       imageCaption,
+      sourceUrl,
       byline,
       category,
       location,
-      accessReason: listing?.includedInSubscription
-        ? 'Subscriber Wire Preview (Claim free with your active Marketplace subscription)'
-        : 'Marketplace Preview Only (Full story requires license or subscription redemption)',
+      accessReason: 'Marketplace Preview Only (Full story requires license or subscription redemption)',
       isEvidenceRedacted: true
     };
   }

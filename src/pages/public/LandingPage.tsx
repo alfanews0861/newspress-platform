@@ -353,6 +353,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               <button type="button" onClick={() => navigateTo('/legal')} className="hover:text-[#1a73e8] cursor-pointer py-1">
                 Legal &amp; Privacy
               </button>
+              <button type="button" onClick={() => navigateTo('/contact')} className="hover:text-[#1a73e8] cursor-pointer py-1">
+                Contact Us
+              </button>
               <button
                 type="button"
                 onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}

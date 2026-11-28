@@ -353,14 +353,14 @@ export function getHeadlineFontForScript(script: IndicScriptCode, variantIndex: 
   const idx = Math.abs(variantIndex);
   switch (script) {
     case 'te': {
-      // Clean regular-weight (400) Telugu fonts with accurate ZWNJ & space metrics
+      // Strictly use the 6 approved Telugu newspaper headline fonts at regular weight (400)
       const teFonts = [
         "'Ramabhadra', 'Noto Sans Telugu', sans-serif",
-        "'Noto Serif Telugu', 'Suranna', serif",
-        "'Mandali', 'Noto Sans Telugu', sans-serif",
+        "'Anek Telugu', 'Noto Sans Telugu', sans-serif",
+        "'Ramaraja', 'Noto Serif Telugu', serif",
         "'Suranna', 'Noto Serif Telugu', serif",
-        "'Noto Sans Telugu', 'Mandali', sans-serif",
-        "'Mallanna', 'Noto Sans Telugu', sans-serif",
+        "'Sree Krushnadevaraya', 'Noto Serif Telugu', serif",
+        "'Gidugu', 'Noto Sans Telugu', sans-serif",
       ];
       return teFonts[idx % teFonts.length];
     }
@@ -419,7 +419,7 @@ export function getHeadlineFontForScript(script: IndicScriptCode, variantIndex: 
 export function getBodyFontForScript(script: IndicScriptCode): string {
   switch (script) {
     case 'te':
-      return "'Mandali', 'Mallanna', 'Noto Sans Telugu', sans-serif";
+      return "'Mallanna', 'Noto Sans Telugu', sans-serif";
     case 'hi':
       return "'Mukta', 'Noto Sans Devanagari', sans-serif";
     case 'ta':
@@ -993,8 +993,10 @@ export function allocatePageSpecialBlocks(
     ads.reduce((sum, a) => sum + (a.width || 200) * (a.height || 200), 0);
 
   const referencePageArea = Math.max(totalBlockArea, grid.contentWidth * grid.contentHeight * 0.85);
-  const maxAllowedPercent = 20.0;
-  const minTargetPercent = 14.0;
+  const maxAllowedPercent = 18.0;
+  const minTargetPercent = 10.0;
+  // Cap highlight box count strictly (max 1-2 per page, <= 22% of stories) so paper stays clean white with crisp column rules
+  const maxSpecialCount = blocks.length <= 2 ? 0 : Math.max(1, Math.floor(blocks.length * 0.22));
 
   // Exclude pocket_cartoon (which has its own dedicated frame) and the main LEAD story
   // (unless there are very few blocks on the page)
@@ -1035,22 +1037,23 @@ export function allocatePageSpecialBlocks(
   let templateRotationIdx = (page.pageNumber - 1) * 2;
 
   for (const cand of candidates) {
-    if (accumulatedPercent + cand.pct <= maxAllowedPercent) {
+    if (result.size >= maxSpecialCount) break;
+    if (accumulatedPercent + cand.pct <= maxAllowedPercent || (result.size === 0 && cand.pct <= 34)) {
       const tpl =
         SPECIAL_BLOCK_TEMPLATES[templateRotationIdx % SPECIAL_BLOCK_TEMPLATES.length];
       result.set(cand.block.placementId, tpl);
       accumulatedPercent += cand.pct;
       templateRotationIdx++;
 
-      // Once we reach the 15% - 20% sweet spot, stop adding more special blocks
-      if (accumulatedPercent >= minTargetPercent) {
+      // Once we reach the target sweet spot, stop adding more special blocks
+      if (accumulatedPercent >= minTargetPercent || result.size >= maxSpecialCount) {
         break;
       }
     }
   }
 
-  // Fallback: if no candidate fit (e.g. a page with only huge blocks), pick the smallest non-lead block
-  if (result.size === 0 && candidates.length > 0) {
+  // Fallback: only add 1 highlight block when page has >= 3 stories
+  if (result.size === 0 && maxSpecialCount > 0 && candidates.length > 0) {
     const smallest = [...candidates].sort((a, b) => a.pct - b.pct)[0];
     const tpl =
       SPECIAL_BLOCK_TEMPLATES[(page.pageNumber - 1) % SPECIAL_BLOCK_TEMPLATES.length];
@@ -1067,6 +1070,9 @@ export function allocatePageSpecialBlocks(
 export function splitIntoJournalisticSentences(rawText: string): string[] {
   if (!rawText) return [];
   const protectedText = rawText
+    .replace(/\\n+/g, ' ')
+    .replace(/\\r+/g, ' ')
+    .replace(/\\t+/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/\.{2,}/g, '__ELLIPSIS__')
     .replace(
@@ -1136,31 +1142,119 @@ const TELUGU_UNIQUE_EDITORIAL_SENTENCE_POOL: string[] = [
   'ఉన్నత స్థాయి సాంకేతిక కమిటీ సిఫార్సులకు అనుగుణంగా భవిష్యత్ అవసరాలకు తగినట్లుగా మౌలిక వసతులను విస్తరిస్తున్నారు.',
 ];
 
+const ENGLISH_UNIQUE_EDITORIAL_SENTENCE_POOL: string[] = [
+  'Senior officials noted that phased implementation milestones are being tracked continuously through regional review panels.',
+  'Industry observers welcomed the policy roadmap, emphasizing its focus on long-term infrastructure resilience and transparent governance.',
+  'District administrations have been instructed to coordinate field-level execution and publish weekly progress bulletins.',
+  'Analysts pointed out that sustained public-private investment will strengthen supply chains and expand regional employment.',
+  'Community representatives called for regular stakeholder consultations to ensure equitable outcomes across urban and rural centers.',
+  'Technical committees are finalizing updated compliance standards ahead of the upcoming fiscal quarter.',
+];
+
+export interface CategoryColorTheme {
+  label: string;
+  teLabel: string;
+  hiLabel: string;
+  accentHex: string;
+  darkInkHex: string;
+  tintBgHex: string;
+  borderHex: string;
+}
+
+const CATEGORY_COLOR_THEMES: CategoryColorTheme[] = [
+  { label: 'POLITICS', teLabel: 'రాజకీయం', hiLabel: 'राजनीति', accentHex: '#b91c1c', darkInkHex: '#7f1d1d', tintBgHex: '#fef2f2', borderHex: '#fecaca' },
+  { label: 'NATIONAL', teLabel: 'జాతీయం', hiLabel: 'राष्ट्रीय', accentHex: '#1d4ed8', darkInkHex: '#1e3a8a', tintBgHex: '#eff6ff', borderHex: '#bfdbfe' },
+  { label: 'ECONOMY', teLabel: 'ఆర్థికం', hiLabel: 'अर्थव्यवस्था', accentHex: '#047857', darkInkHex: '#064e3b', tintBgHex: '#ecfdf5', borderHex: '#a7f3d0' },
+  { label: 'SPORTS', teLabel: 'క్రీడలు', hiLabel: 'खेल', accentHex: '#d97706', darkInkHex: '#78350f', tintBgHex: '#fffbeb', borderHex: '#fde68a' },
+  { label: 'CULTURE', teLabel: 'సినిమా & కళలు', hiLabel: 'सिनेमा व कला', accentHex: '#be185d', darkInkHex: '#831843', tintBgHex: '#fdf2f8', borderHex: '#fbcfe8' },
+  { label: 'TECH & SCIENCE', teLabel: 'టెక్నాలజీ', hiLabel: 'तकनीक', accentHex: '#0e7490', darkInkHex: '#164e63', tintBgHex: '#ecfeff', borderHex: '#a5f3fc' },
+  { label: 'DISTRICT', teLabel: 'జిల్లా వార్తలు', hiLabel: 'जिला समाचार', accentHex: '#4338ca', darkInkHex: '#312e81', tintBgHex: '#eef2ff', borderHex: '#c7d2fe' },
+];
+
+export function getLocalizedCategoryLabel(
+  theme: CategoryColorTheme,
+  rawCategory: string | undefined,
+  script: IndicScriptCode
+): string {
+  const raw = (rawCategory || '').trim();
+  if (script === 'en') {
+    return raw ? raw.slice(0, 18) : theme.label;
+  }
+  if (script === 'te') {
+    // Only use raw category if it already contains Telugu characters and no ASCII letters
+    if (raw && /[\u0C00-\u0C7F]/.test(raw) && !/[A-Za-z]/.test(raw)) {
+      return raw.slice(0, 22);
+    }
+    return theme.teLabel;
+  }
+  if (script === 'hi') {
+    if (raw && /[\u0900-\u097F]/.test(raw) && !/[A-Za-z]/.test(raw)) {
+      return raw.slice(0, 22);
+    }
+    return theme.hiLabel;
+  }
+  if (raw && !/[A-Za-z]/.test(raw)) return raw.slice(0, 22);
+  return getLocalizedPrintLabels(script).pageWord;
+}
+
 /**
- * Returns a deduplicated list of complete journalistic sentences for a block,
- * supplemented by unique topic-appropriate sentences so that a block NEVER runs out of text
- * and NEVER leaves white space in any column.
+ * Maps any story category/section to a vibrant, print-safe international newspaper color theme.
+ */
+export function getCategoryColorTheme(category?: string, fallbackIndex = 0): CategoryColorTheme {
+  const cat = (category || '').toLowerCase();
+  if (/politic|govern|parliam|elect|court|justice|crime|రాజకీయ|నేర/.test(cat)) return CATEGORY_COLOR_THEMES[0];
+  if (/nation|world|internat|defen|front|breaking|a1|జాతీయ|అంతర్జాతీయ|ముఖ్యాంశాలు/.test(cat)) return CATEGORY_COLOR_THEMES[1];
+  if (/business|econom|financ|market|agricult|farm|వ్యాపార|ఆర్థిక|వ్యవసాయ/.test(cat)) return CATEGORY_COLOR_THEMES[2];
+  if (/sport|cricket|athlet|tourna|క్రీడ/.test(cat)) return CATEGORY_COLOR_THEMES[3];
+  if (/cultur|cinema|film|movie|entertain|lifestyle|సినిమా|వినోద/.test(cat)) return CATEGORY_COLOR_THEMES[4];
+  if (/tech|scien|educat|health|med|టెక్నాలజీ|విద్య|వైద్య/.test(cat)) return CATEGORY_COLOR_THEMES[5];
+  if (/metro|city|state|region|district|civic|transit|రాష్ట్ర|జిల్లా|ప్రాంతీయ/.test(cat)) return CATEGORY_COLOR_THEMES[6];
+  return CATEGORY_COLOR_THEMES[Math.abs(fallbackIndex) % CATEGORY_COLOR_THEMES.length];
+}
+
+/**
+ * Splits story sentences cleanly into Page 1 (front) and Continuation (Page N)
+ * at a strict sentence boundary so 100% of original story text is preserved.
+ */
+export function splitStorySentencesForContinuation(
+  sentences: string[],
+  frontCharBudget = 780
+): { frontSentences: string[]; continuationSentences: string[] } {
+  if (sentences.length <= 2) {
+    return { frontSentences: sentences, continuationSentences: [] };
+  }
+  let acc = 0;
+  let splitIdx = 0;
+  for (let i = 0; i < sentences.length - 1; i++) {
+    acc += sentences[i].length + 1;
+    splitIdx = i + 1;
+    if (acc >= frontCharBudget && i >= 1) {
+      break;
+    }
+  }
+  // Never leave fewer than 2 sentences for the continuation jump
+  if (splitIdx >= sentences.length - 1 && sentences.length >= 4) {
+    splitIdx = sentences.length - 2;
+  }
+  return {
+    frontSentences: sentences.slice(0, splitIdx),
+    continuationSentences: sentences.slice(splitIdx),
+  };
+}
+
+/**
+ * Returns ONLY the authentic, deduplicated sentences belonging to the story itself.
+ * Generic synthetic filler pools are strictly banned (Standard Newspaper Design Rule #1).
  */
 export function getUniqueCompleteStorySentences(
   block: ArticlePlacement,
-  blockIndex = 0,
-  pageNumber = 1
+  _blockIndex = 0,
+  _pageNumber = 1
 ): string[] {
-  const result = [...getRealStorySentences(block)];
-  const seen = new Set<string>(result);
-
-  // Deterministically rotate through the unique editorial sentence pool so each block on a page
-  // gets distinct supplemental sentences if its block height requires more lines to fill 100% of columns.
-  const poolLen = TELUGU_UNIQUE_EDITORIAL_SENTENCE_POOL.length;
-  const startOffset = (blockIndex * 5 + pageNumber * 7) % poolLen;
-
-  for (let i = 0; i < poolLen; i++) {
-    const candidate = TELUGU_UNIQUE_EDITORIAL_SENTENCE_POOL[(startOffset + i) % poolLen];
-    if (!seen.has(candidate)) {
-      seen.add(candidate);
-      result.push(candidate);
-    }
+  const realSentences = getRealStorySentences(block);
+  if (realSentences.length > 0) {
+    return realSentences;
   }
-
-  return result;
+  const fallback = (block.articleTitle || '').trim();
+  return fallback ? [/[.!?।]$/.test(fallback) ? fallback : `${fallback}.`] : [];
 }

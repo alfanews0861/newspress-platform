@@ -226,181 +226,153 @@ export class ThumbnailGeneratorService {
 
     const langConf = LANGUAGE_CONFIG[lang] || LANGUAGE_CONFIG.en;
 
-    // 1. Background: Extracted Video Frame or Newsroom Studio Backdrop
+    // 1. Background: Crisp, High-Contrast Extracted Video Frame (Aspect-ratio Cover Fit)
     let imageLoaded = false;
+    const drawCoverImage = (img: CanvasImageSource, iw: number, ih: number) => {
+      const scale = Math.max(width / iw, height / ih);
+      const dw = iw * scale;
+      const dh = ih * scale;
+      const dx = (width - dw) / 2;
+      const dy = (height - dh) / 2;
+      ctx.save();
+      ctx.filter = 'contrast(1.12) saturate(1.18) brightness(1.04)';
+      ctx.drawImage(img, dx, dy, dw, dh);
+      ctx.restore();
+    };
+
     if (keyframeImageUrl) {
       try {
         const bgImg = await this.loadImage(keyframeImageUrl);
-        ctx.drawImage(bgImg, 0, 0, width, height);
+        drawCoverImage(bgImg, bgImg.naturalWidth || bgImg.width || width, bgImg.naturalHeight || bgImg.height || height);
         imageLoaded = true;
       } catch (err) {
         console.warn('[ThumbnailStudio] Background frame load notice:', err);
       }
     } else if (videoElement && videoElement.videoWidth > 0) {
-      ctx.drawImage(videoElement, 0, 0, width, height);
+      drawCoverImage(videoElement, videoElement.videoWidth, videoElement.videoHeight);
       imageLoaded = true;
     }
 
     if (!imageLoaded) {
       const grad = ctx.createLinearGradient(0, 0, width, height);
-      grad.addColorStop(0, '#0f172a');
-      grad.addColorStop(0.5, '#1e293b');
-      grad.addColorStop(1, '#020617');
+      grad.addColorStop(0, '#1e1b4b');
+      grad.addColorStop(0.5, '#7f1d1d');
+      grad.addColorStop(1, '#09090b');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, width, height);
-
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
-      ctx.lineWidth = 1;
-      for (let x = 0; x < width; x += 80) {
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
-      }
     }
 
-    // 2. High-Contrast Subject & Text Readability Vignettes
-    const leftTextVignette = ctx.createLinearGradient(0, 0, width * 0.78, 0);
-    leftTextVignette.addColorStop(0, 'rgba(0, 0, 0, 0.92)');
-    leftTextVignette.addColorStop(0.45, 'rgba(0, 0, 0, 0.70)');
-    leftTextVignette.addColorStop(0.8, 'rgba(0, 0, 0, 0.18)');
-    leftTextVignette.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = leftTextVignette;
-    ctx.fillRect(0, 0, width, height);
-
-    const bottomGrad = ctx.createLinearGradient(0, height * 0.35, 0, height);
+    // 2. Bottom-only Dramatic Gradient (keeps faces & video subject bright and clear on top!)
+    const bottomGrad = ctx.createLinearGradient(0, height * 0.42, 0, height);
     bottomGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    bottomGrad.addColorStop(0.45, 'rgba(0, 0, 0, 0.68)');
+    bottomGrad.addColorStop(0.4, 'rgba(10, 10, 14, 0.72)');
     bottomGrad.addColorStop(1, 'rgba(0, 0, 0, 0.96)');
     ctx.fillStyle = bottomGrad;
     ctx.fillRect(0, 0, width, height);
 
-    // 3. Broadcast Top-Left Tag
+    // Subtle YouTube Feed Frame Border (Red + Gold)
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(5, 5, width - 10, height - 10);
+
+    // 3. Top-Left High-CTR Clickbait Hook Ribbon (Badge + Curiosity Hook)
+    const hookText = (curiosityLine || badgeText || defaults.curiosity).trim();
+    const stampText = (badgeText || defaults.badge).trim();
+
     ctx.save();
-    ctx.fillStyle = '#dc2626';
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(40, 40, 128, 38, 6);
-    } else {
-      ctx.fillRect(40, 40, 128, 38);
-    }
-    ctx.fill();
-
-    ctx.fillStyle = '#ffffff';
+    ctx.font = lang === 'te' ? `normal 28px ${langConf.font}` : `900 26px ${langConf.font}`;
+    const stampW = Math.max(170, Math.min(360, ctx.measureText(stampText).width + 48));
+    const stampGrad = ctx.createLinearGradient(32, 28, 32 + stampW, 82);
+    stampGrad.addColorStop(0, '#dc2626');
+    stampGrad.addColorStop(1, '#991b1b');
+    ctx.fillStyle = stampGrad;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+    ctx.shadowBlur = 14;
     ctx.beginPath();
-    ctx.arc(60, 59, 5, 0, Math.PI * 2);
+    ctx.moveTo(32, 28);
+    ctx.lineTo(32 + stampW, 28);
+    ctx.lineTo(32 + stampW - 14, 82);
+    ctx.lineTo(32, 82);
+    ctx.closePath();
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 16px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText('ON AIR', 74, 65);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(stampText, 48, 56);
     ctx.restore();
 
     // 4. Channel Logo Bug (Top-Right)
     if (logoDataUrl) {
       try {
         const logoImg = await this.loadImage(logoDataUrl);
-        const logoW = 160;
+        const logoW = 150;
         const logoH = (logoImg.height / logoImg.width) * logoW;
-        ctx.drawImage(logoImg, width - logoW - 40, 40, logoW, Math.min(logoH, 80));
+        ctx.drawImage(logoImg, width - logoW - 36, 28, logoW, Math.min(logoH, 86));
       } catch (e) {
         console.warn('[ThumbnailStudio] Logo draw notice:', e);
       }
     } else {
       ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
       if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(width - 260, 40, 220, 44, 6);
+        ctx.roundRect(width - 256, 30, 220, 44, 6);
       } else {
-        ctx.fillRect(width - 260, 40, 220, 44);
+        ctx.fillRect(width - 256, 30, 220, 44);
       }
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.font = 'bold 18px sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(channelName.slice(0, 18), width - 150, 68);
+      ctx.fillText(channelName.slice(0, 18), width - 146, 58);
     }
 
-    // 5. High-Impact Story Badge
+    // 5. Clickbait Curiosity Pill above Headline (Bright Yellow on Black/Red)
+    if (hookText) {
+      ctx.save();
+      ctx.font = lang === 'te' ? `normal 34px ${langConf.font}` : `900 32px ${langConf.font}`;
+      const pillW = Math.min(width - 88, ctx.measureText(hookText).width + 56);
+      const pillY = height - 295;
+
+      ctx.fillStyle = '#facc15';
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
+      ctx.shadowBlur = 16;
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(44, pillY, pillW, 54, 8);
+      } else {
+        ctx.fillRect(44, pillY, pillW, 54);
+      }
+      ctx.fill();
+
+      ctx.fillStyle = '#111827';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hookText, 68, pillY + 28);
+      ctx.restore();
+    }
+
+    // 6. Massive Punchy Clickbait Headline (Split Yellow + White, Heavy Outline)
     ctx.save();
-    const bugX = 50;
-    const bugY = height - 305;
-    const bugH = 56;
-
-    ctx.font = `900 24px ${langConf.font}`;
-    const badgeTextWidth = ctx.measureText(badgeText).width;
-    const bugW = Math.max(250, Math.min(width - 100, badgeTextWidth + 72));
-
-    const badgeGrad = ctx.createLinearGradient(bugX, bugY, bugX + bugW, bugY);
-    if (themeColor === 'electric_yellow') {
-      badgeGrad.addColorStop(0, '#eab308');
-      badgeGrad.addColorStop(1, '#ca8a04');
-    } else if (themeColor === 'shock_blue') {
-      badgeGrad.addColorStop(0, '#2563eb');
-      badgeGrad.addColorStop(1, '#1d4ed8');
-    } else if (themeColor === 'crimson_dark') {
-      badgeGrad.addColorStop(0, '#991b1b');
-      badgeGrad.addColorStop(1, '#450a0a');
-    } else {
-      badgeGrad.addColorStop(0, '#dc2626');
-      badgeGrad.addColorStop(1, '#991b1b');
-    }
-
-    ctx.fillStyle = badgeGrad;
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
-    ctx.shadowBlur = 18;
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(bugX, bugY, bugW, bugH, 6);
-    } else {
-      ctx.fillRect(bugX, bugY, bugW, bugH);
-    }
-    ctx.fill();
-    ctx.restore();
-
-    ctx.fillStyle = themeColor === 'electric_yellow' ? '#0f172a' : '#ffffff';
-    ctx.font = `900 24px ${langConf.font}`;
+    const headlineFontSize = lang === 'te' ? 68 : 64;
+    ctx.font = lang === 'te' ? `normal ${headlineFontSize}px ${langConf.font}` : `900 ${headlineFontSize}px ${langConf.font}`;
     ctx.textAlign = 'left';
-    ctx.fillText(badgeText, bugX + 24, bugY + 37);
-
-    // 6. Primary Headline Typography
-    ctx.save();
-    const headlineFontSize = lang === 'te' ? 54 : 52;
-    ctx.font = `900 ${headlineFontSize}px ${langConf.font}`;
-    ctx.textAlign = 'left';
-    ctx.lineWidth = 12;
-    ctx.lineJoin = 'miter';
+    ctx.textBaseline = 'alphabetic';
+    ctx.lineWidth = 14;
+    ctx.lineJoin = 'round';
     ctx.miterLimit = 2;
     ctx.strokeStyle = '#000000';
-    ctx.fillStyle = '#fde047';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+    ctx.shadowBlur = 14;
 
-    const maxTextWidth = width * 0.78;
+    const maxTextWidth = width - 88;
     const headlineLines = this.wrapText(ctx, headlineText, maxTextWidth).slice(0, 2);
 
-    let startY = curiosityLine ? height - 198 : height - 148;
-    if (headlineLines.length > 1) {
-      startY -= 36;
-    }
-
+    let startY = headlineLines.length > 1 ? height - 135 : height - 72;
     for (let i = 0; i < headlineLines.length; i++) {
       const lineText = headlineLines[i];
-      const y = startY + i * (headlineFontSize + 14);
-      ctx.strokeText(lineText, 50, y);
-      ctx.fillText(lineText, 50, y);
-    }
-
-    // 7. Sub-Headline / Curiosity Hook
-    if (curiosityLine) {
-      const curiosityY = startY + headlineLines.length * (headlineFontSize + 14) + 12;
-      const subFontSize = lang === 'te' ? 38 : 36;
-      ctx.font = `900 ${subFontSize}px ${langConf.font}`;
-      ctx.lineWidth = 9;
-      ctx.strokeStyle = '#000000';
-      ctx.fillStyle = '#ffffff';
-      const curiosityLines = this.wrapText(ctx, curiosityLine, maxTextWidth).slice(0, 1);
-      if (curiosityLines[0]) {
-        ctx.strokeText(curiosityLines[0], 50, curiosityY);
-        ctx.fillText(curiosityLines[0], 50, curiosityY);
-      }
+      const y = startY + i * (headlineFontSize + 18);
+      ctx.fillStyle = i === 0 ? '#fde047' : '#ffffff';
+      ctx.strokeText(lineText, 44, y);
+      ctx.fillText(lineText, 44, y);
     }
     ctx.restore();
 

@@ -39,6 +39,7 @@ import { SubscriptionUpgradeService } from '../../services/subscriptionUpgradeSe
 import { InvoiceService } from '../../services/invoiceService';
 import { EntitlementGrantService } from '../../services/entitlementGrantService';
 import { PaymentProviderFactory } from '../../services/payment/PaymentProviderFactory';
+import { fetchRazorpayConfig, openRazorpayCheckout, RazorpayClientConfig } from '../../services/payment/razorpayCheckoutClient';
 import { PublishingPlanId, PublisherSubscription, Invoice, PlanRecord, EntitlementGrant } from '../../types/billing';
 
 export const PublisherBillingPage: React.FC = () => {
@@ -58,6 +59,7 @@ export const PublisherBillingPage: React.FC = () => {
   const [showPlanModal, setShowPlanModal] = useState(false);
   const [processingPayment, setProcessingPayment] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [gatewayConfig, setGatewayConfig] = useState<RazorpayClientConfig | null>(null);
 
   // Usage state
   const [aiUsage, setAiUsage] = useState({ used: 0, limit: 0, remaining: 0 });
@@ -89,6 +91,7 @@ export const PublisherBillingPage: React.FC = () => {
 
   useEffect(() => {
     loadBillingData();
+    fetchRazorpayConfig().then(setGatewayConfig);
   }, [currentTenant]);
 
   if (!currentTenant) {
@@ -110,16 +113,54 @@ export const PublisherBillingPage: React.FC = () => {
       const isUpgrade = selectedPlanForChange.price >= subscription.price;
 
       if (isUpgrade) {
-        // Process checkout or immediate upgrade
-        const provider = PaymentProviderFactory.getProvider(subscription.provider);
-        await provider.createSubscription({
-          tenantId: currentTenant.tenantId,
-          planId: selectedPlanForChange.planId,
-          planVersion: selectedPlanForChange.version,
-          billingInterval: selectedPlanForChange.billingInterval,
-          currency: selectedPlanForChange.currency,
-          price: selectedPlanForChange.price,
-        });
+        const totalDueInr = Math.round(selectedPlanForChange.price * 1.18);
+        let paymentSummary = '';
+
+        if (selectedPlanForChange.price > 0) {
+          const checkoutResult = await openRazorpayCheckout({
+            amountInr: totalDueInr,
+            currency: selectedPlanForChange.currency || 'INR',
+            tenantId: currentTenant.tenantId,
+            purpose: 'SUBSCRIPTION_UPGRADE',
+            description: `${selectedPlanForChange.name} (${selectedPlanForChange.billingInterval}) + 18% GST`,
+            customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
+            customerEmail: user?.email || undefined,
+            preferUpi: true,
+            notes: {
+              planId: selectedPlanForChange.planId,
+              billingInterval: selectedPlanForChange.billingInterval,
+            },
+          });
+
+          const now = new Date();
+          const periodEnd = new Date(now);
+          periodEnd.setMonth(now.getMonth() + (selectedPlanForChange.billingInterval === 'ANNUAL' ? 12 : 1));
+
+          const invoice = InvoiceService.createInvoice({
+            tenantId: currentTenant.tenantId,
+            subscriptionId: subscription.subscriptionId,
+            provider: 'RAZORPAY',
+            planId: selectedPlanForChange.planId,
+            planName: selectedPlanForChange.name,
+            amount: selectedPlanForChange.price,
+            currency: selectedPlanForChange.currency || 'INR',
+            billingPeriodStart: now.toISOString(),
+            billingPeriodEnd: periodEnd.toISOString(),
+          });
+          InvoiceService.markInvoicePaid(currentTenant.tenantId, invoice.invoiceId, now.toISOString());
+
+          paymentSummary = ` (Payment ID: ${checkoutResult.paymentId}${checkoutResult.method ? ` via ${checkoutResult.method.toUpperCase()}` : ''})`;
+        } else {
+          const provider = PaymentProviderFactory.getProvider(subscription.provider);
+          await provider.createSubscription({
+            tenantId: currentTenant.tenantId,
+            planId: selectedPlanForChange.planId,
+            planVersion: selectedPlanForChange.version,
+            billingInterval: selectedPlanForChange.billingInterval,
+            currency: selectedPlanForChange.currency,
+            price: selectedPlanForChange.price,
+          });
+        }
 
         SubscriptionUpgradeService.upgradePlan(
           currentTenant.tenantId,
@@ -128,7 +169,7 @@ export const PublisherBillingPage: React.FC = () => {
           user?.displayName || 'Publisher Admin'
         );
 
-        setActionSuccess(`Successfully upgraded to ${selectedPlanForChange.name}!`);
+        setActionSuccess(`Successfully upgraded to ${selectedPlanForChange.name}!${paymentSummary}`);
       } else {
         // Downgrade
         SubscriptionUpgradeService.downgradePlan(currentTenant.tenantId, selectedPlanForChange.planId, {
@@ -193,6 +234,15 @@ export const PublisherBillingPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-3">
+          {gatewayConfig && (
+            <Badge
+              variant={gatewayConfig.mode === 'live' ? 'emerald' : gatewayConfig.mode === 'test' ? 'blue' : 'default'}
+              className="px-3 py-1 text-xs"
+            >
+              Razorpay {gatewayConfig.upiEnabled ? 'UPI & Cards' : 'Cards'}:{' '}
+              {gatewayConfig.mode === 'live' ? 'Live' : gatewayConfig.mode === 'test' ? 'Test Mode' : 'Sandbox'}
+            </Badge>
+          )}
           <Button variant="outline" onClick={loadBillingData} className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300">
             <RefreshCw className="w-4 h-4 mr-2" /> Refresh
           </Button>

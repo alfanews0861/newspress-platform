@@ -20,6 +20,7 @@ import { GridCalculationService } from './gridCalculationService';
 import { PageBalanceService } from './pageBalanceService';
 import { EditionContentEligibilityService } from './editionContentEligibilityService';
 import { FontRegistryService } from './fontRegistryService';
+import { getPaperFormatRule } from '../config/newspaperDesignStandards';
 
 export interface PreflightCheckResult {
   canFinalize: boolean;
@@ -97,8 +98,23 @@ export class EditionPreflightService {
         pageWarnings.push(`Page ${page.pageNumber} is currently empty.`);
       }
 
+      // Enforce Final Page Statutory PRB Imprint clearance on physical-scale layouts
+      if (page.pageNumber === pages.length && grid.pageWidth >= 900) {
+        const formatRule = getPaperFormatRule(template.format, grid.columnCount);
+        const footerBottomMargin = Math.max(16, grid.margins.bottom - 10);
+        const footerTop = grid.pageHeight - footerBottomMargin - 20;
+        const imprintTopY = footerTop - Math.min(46, formatRule.imprintReserveHeightPx);
+        for (const pl of placements) {
+          if (pl.y + pl.height > imprintTopY + 1) {
+            pageErrors.push(
+              `Page ${page.pageNumber}: Story "${pl.articleTitle || pl.newsId}" overlaps the Statutory PRB Imprint box.`
+            );
+          }
+        }
+      }
+
       // Check Page Balance & Collisions
-      const diag = PageBalanceService.evaluatePage(grid, placements, ads);
+      const diag = PageBalanceService.evaluatePage(grid, placements, ads, page.fillerPlacements || []);
       for (const err of diag.errors) {
         // Hard errors: overflow or collision
         pageErrors.push(`Page ${page.pageNumber}: ${err}`);

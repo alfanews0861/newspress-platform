@@ -94,3 +94,20 @@ export function sanitizeImageUrl(rawUrl?: string | null): string | undefined {
   const check = validateExternalFeedUrl(trimmed);
   return check.valid ? check.normalizedUrl : undefined;
 }
+
+export function getWireImageProxyUrl(
+  rawUrl?: string | null,
+  sourceUrl?: string | null
+): string | undefined {
+  const safe = sanitizeImageUrl(rawUrl);
+  if (!safe) return undefined;
+  if (safe.startsWith('/assets/') || safe.startsWith('/src/assets/')) {
+    return safe;
+  }
+  const params = new URLSearchParams({ url: safe });
+  const safeSource = sanitizeImageUrl(sourceUrl);
+  if (safeSource && (safeSource.startsWith('http://') || safeSource.startsWith('https://'))) {
+    params.set('source', safeSource);
+  }
+  return `/api/wireImage?${params.toString()}`;
+}

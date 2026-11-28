@@ -9,6 +9,7 @@
 import { MarketplaceListing, LicenseType, MarketplacePurchase, NewsLicense } from '../types/marketplace';
 import { marketplaceService } from './marketplaceService';
 import { PaymentProviderFactory } from './payment/PaymentProviderFactory';
+import { openRazorpayCheckout } from './payment/razorpayCheckoutClient';
 import { exclusivityValidationService } from './exclusivityValidationService';
 import { auditService } from './auditService';
 
@@ -62,18 +63,17 @@ export class MarketplacePurchaseFlowService {
       reasons.push(`Listing is ${listing.availability} and unavailable for acquisition.`);
     }
 
-    const isSubscriberIncludedWire = Boolean(
-      listing.includedInSubscription ||
-        (listing.sourceType === 'WIRE_FEED' && listing.pricingModel === 'SUBSCRIPTION_ENTITLEMENT' && listing.price === 0)
+    const isFreeWire = Boolean(
+      listing.sourceType === 'WIRE_FEED' ||
+        listing.price === 0 ||
+        listing.includedInSubscription
     );
 
     const entitlement = marketplaceService.getTenantEntitlement(req.buyerTenantId);
     const hasActiveSubscription = Boolean(entitlement && entitlement.status === 'active');
 
-    if (isSubscriberIncludedWire) {
-      if (!hasActiveSubscription) {
-        reasons.push('An active Marketplace subscription is required to claim included wire stories.');
-      }
+    if (isFreeWire) {
+      // Scraped / wire feed and zero-cost stories are free and do not require checkout or paid subscription
     } else if (listing.price <= 0) {
       reasons.push('Invalid listing price. Free stories are prohibited on the marketplace.');
     }
@@ -122,8 +122,8 @@ export class MarketplacePurchaseFlowService {
 
     // Subscription entitlement availability
     const canUseSubscription = Boolean(
-      isSubscriberIncludedWire
-        ? hasActiveSubscription
+      isFreeWire
+        ? true
         : listing.listingType === 'STANDARD' &&
             entitlement &&
             entitlement.status === 'active' &&
@@ -154,12 +154,13 @@ export class MarketplacePurchaseFlowService {
     const idempotencyKey = this.generateIdempotencyKey(req.buyerTenantId, req.listingId, req.checkoutId);
     const listing = validation.listing!;
 
-    // 0. Zero-cost claim for subscriber-included syndicated wire stories
-    const isSubscriberIncludedWire = Boolean(
-      listing.includedInSubscription ||
-        (listing.sourceType === 'WIRE_FEED' && listing.pricingModel === 'SUBSCRIPTION_ENTITLEMENT' && listing.price === 0)
+    // 0. Zero-cost claim for free / scraped wire stories
+    const isFreeWire = Boolean(
+      listing.sourceType === 'WIRE_FEED' ||
+        listing.price === 0 ||
+        listing.includedInSubscription
     );
-    if (isSubscriberIncludedWire) {
+    if (isFreeWire) {
       return marketplaceService.claimSubscriberIncludedStory({
         idempotencyKey,
         buyerTenantId: req.buyerTenantId,
@@ -210,12 +211,29 @@ export class MarketplacePurchaseFlowService {
     const providerType = req.paymentMethod === 'stripe' ? 'STRIPE' : req.paymentMethod === 'razorpay' ? 'RAZORPAY' : 'MOCK';
     const paymentProvider = PaymentProviderFactory.getProvider(providerType);
 
-    // Create checkout session / customer
-    await paymentProvider.createCustomer({
-      tenantId: req.buyerTenantId,
-      name: req.buyerTenantName || 'Buyer Tenant',
-      email: `${req.buyerUserId}@newspress.local`
-    });
+    if (providerType === 'RAZORPAY' && typeof window !== 'undefined') {
+      await openRazorpayCheckout({
+        amountInr: listing.price,
+        currency: listing.currency || 'INR',
+        tenantId: req.buyerTenantId,
+        purpose: 'MARKETPLACE_PURCHASE',
+        description: `License: ${listing.title}`,
+        customerName: req.buyerUserName || req.buyerTenantName,
+        preferUpi: true,
+        notes: {
+          listingId: req.listingId,
+          checkoutId: req.checkoutId,
+          licenseType: req.selectedLicense,
+        },
+      });
+    } else {
+      // Create checkout session / customer (Node tests or non-Razorpay providers)
+      await paymentProvider.createCustomer({
+        tenantId: req.buyerTenantId,
+        name: req.buyerTenantName || 'Buyer Tenant',
+        email: `${req.buyerUserId}@newspress.local`
+      });
+    }
 
     // 3. Complete purchase & license creation
     const purchaseResult = await marketplaceService.purchaseNews({
@@ -234,6 +252,38 @@ export class MarketplacePurchaseFlowService {
       purchase: purchaseResult.purchase,
       license: purchaseResult.license
     };
+  }
+
+  /**
+   * Single-click addition for free / scraped wire stories directly into the publisher's paper
+   * without any purchase, checkout, or review stages.
+   */
+  public async addFreeStoryToPaper(params: {
+    listingId: string;
+    buyerTenantId: string;
+    buyerTenantName?: string;
+    buyerUserId: string;
+    buyerUserName?: string;
+  }): Promise<{ purchase?: MarketplacePurchase; license: NewsLicense; alreadyAdded: boolean }> {
+    const existingLicense = marketplaceService
+      .getLicenses(params.buyerTenantId)
+      .find((lic) => lic.listingId === params.listingId && lic.status === 'ACTIVE');
+
+    if (existingLicense) {
+      return { license: existingLicense, alreadyAdded: true };
+    }
+
+    const idempotencyKey = `free_wire_${params.buyerTenantId}_${params.listingId}_${Date.now()}`;
+    const result = await marketplaceService.claimSubscriberIncludedStory({
+      idempotencyKey,
+      buyerTenantId: params.buyerTenantId,
+      buyerTenantName: params.buyerTenantName,
+      buyerUserId: params.buyerUserId,
+      buyerUserName: params.buyerUserName,
+      listingId: params.listingId,
+    });
+
+    return { ...result, alreadyAdded: false };
   }
 }
 

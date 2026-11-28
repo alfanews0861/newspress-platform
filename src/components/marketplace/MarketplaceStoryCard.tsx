@@ -13,6 +13,7 @@ import { MarketplaceListing } from '../../types/marketplace';
 import { PurchaseState } from '../../services/marketplaceSearchService';
 import { formatINR, formatDate } from '../../utils/formatters';
 import { sanitizeImageUrl } from '../../utils/urlSafety';
+import { WireImage } from './WireImage';
 
 const LANGUAGE_LABELS: Record<string, string> = {
   en: 'English',
@@ -58,9 +59,10 @@ export const MarketplaceStoryCard: React.FC<MarketplaceStoryCardProps> = ({
 
   const isExclusive = listing.listingType === 'EXCLUSIVE';
   const isPremium = listing.listingType === 'PREMIUM' || listing.listingType === 'INVESTIGATION';
-  const isSubscriberIncluded = Boolean(
-    listing.includedInSubscription ||
-      (listing.sourceType === 'WIRE_FEED' && listing.pricingModel === 'SUBSCRIPTION_ENTITLEMENT' && listing.price === 0)
+  const isFreeWire = Boolean(
+    listing.sourceType === 'WIRE_FEED' ||
+      listing.price === 0 ||
+      listing.includedInSubscription
   );
   const langLabel = listing.language ? LANGUAGE_LABELS[listing.language] || listing.language.toUpperCase() : null;
   const storyTypeLabel = listing.storyType ? STORY_TYPE_LABELS[listing.storyType] : null;
@@ -72,15 +74,15 @@ export const MarketplaceStoryCard: React.FC<MarketplaceStoryCardProps> = ({
       return (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-[#137333] dark:text-[#81c995] shrink-0">
           <CheckCircle2 className="w-3.5 h-3.5" />
-          Owned
+          Added to Paper
         </span>
       );
     }
-    if (isSubscriberIncluded) {
+    if (isFreeWire) {
       return (
         <span className="inline-flex items-center gap-1 text-xs font-medium text-[#137333] dark:text-[#81c995] shrink-0">
           <CheckCircle2 className="w-3.5 h-3.5" />
-          Subscriber Included
+          Free Wire
         </span>
       );
     }
@@ -138,12 +140,11 @@ export const MarketplaceStoryCard: React.FC<MarketplaceStoryCardProps> = ({
       );
     }
     return (
-      <img
+      <WireImage
         src={safeImageUrl}
         alt={listing.imageCaption || listing.title}
-        referrerPolicy="no-referrer"
         loading="lazy"
-        onError={() => setImageError(true)}
+        onFinalError={() => setImageError(true)}
         className={`${containerClass} object-cover bg-[#f1f3f4] dark:bg-[#1b1c1f]`}
       />
     );
@@ -152,11 +153,11 @@ export const MarketplaceStoryCard: React.FC<MarketplaceStoryCardProps> = ({
   const priceBlock = (alignRight: boolean) => (
     <div className={alignRight ? 'md:text-right' : ''}>
       <div className="text-base sm:text-lg font-bold text-[#202124] dark:text-white tabular-nums">
-        {isSubscriberIncluded ? 'Included' : formatINR(listing.price)}
+        {isFreeWire ? 'Free' : formatINR(listing.price)}
       </div>
       <div className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
-        {isSubscriberIncluded
-          ? 'Free for subscribers'
+        {isFreeWire
+          ? 'Ready for paper'
           : purchaseState === 'SUBSCRIPTION_AVAILABLE'
           ? 'or 1 pack unit'
           : 'Single license'}
@@ -166,9 +167,11 @@ export const MarketplaceStoryCard: React.FC<MarketplaceStoryCardProps> = ({
 
   const primaryActionLabel =
     purchaseState === 'OWNED'
-      ? 'View License'
-      : isSubscriberIncluded
-      ? 'Claim Story'
+      ? isFreeWire
+        ? 'Added to Paper'
+        : 'View License'
+      : isFreeWire
+      ? 'Add to Paper'
       : 'Buy Rights';
 
   if (viewMode === 'list') {

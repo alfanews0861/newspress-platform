@@ -15,6 +15,7 @@ import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
 import { MarketplaceStoryCard } from '../../components/marketplace/MarketplaceStoryCard';
 import { MarketplacePurchaseModal } from '../../components/marketplace/MarketplacePurchaseModal';
+import { marketplacePurchaseFlowService } from '../../services/marketplacePurchaseFlowService';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -264,7 +265,23 @@ export const MarketplaceSearchPage: React.FC = () => {
               key={listing.listingId}
               listing={listing}
               purchaseState={purchaseState}
-              onSelect={(l) => setSelectedListing(l)}
+              onSelect={async (l) => {
+                const isFreeWire = Boolean(
+                  l.sourceType === 'WIRE_FEED' || l.price === 0 || l.includedInSubscription
+                );
+                if (isFreeWire && currentTenant && user) {
+                  await marketplacePurchaseFlowService.addFreeStoryToPaper({
+                    listingId: l.listingId,
+                    buyerTenantId: currentTenant.tenantId,
+                    buyerTenantName: currentTenant.organizationName,
+                    buyerUserId: user.uid,
+                    buyerUserName: user.displayName,
+                  });
+                  executeSearch();
+                  return;
+                }
+                setSelectedListing(l);
+              }}
               onViewDetail={(id) => navigateTo(`/marketplace/story/${id}`)}
             />
           ))}

@@ -333,24 +333,30 @@ export class AIVideoEditorialService {
     }
 
     if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
-      try {
-        const resp = await fetch('/api/studio/compliance', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ newsText: cleanText }),
-        });
-        if (resp.ok) {
-          const data = await resp.json();
-          return {
-            isCompliant: data.isCompliant !== false,
-            scorePercent: typeof data.scorePercent === 'number' ? data.scorePercent : 96,
-            statusMessage:
-              data.statusMessage || 'Verified under Indian broadcast standards and YouTube Community Guidelines.',
-            violations: Array.isArray(data.violations) ? data.violations : [],
-          };
+      const endpoints = [
+        '/api/studio/compliance',
+        'https://composevideo-vz346mffwa-uc.a.run.app?action=compliance',
+      ];
+      for (const endpoint of endpoints) {
+        try {
+          const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ newsText: cleanText }),
+          });
+          if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
+            const data = await resp.json();
+            return {
+              isCompliant: data.isCompliant !== false,
+              scorePercent: typeof data.scorePercent === 'number' ? data.scorePercent : 96,
+              statusMessage:
+                data.statusMessage || 'Verified under Indian broadcast standards and YouTube Community Guidelines.',
+              violations: Array.isArray(data.violations) ? data.violations : [],
+            };
+          }
+        } catch (err) {
+          console.warn('[EditorialStudio] Compliance endpoint fallback:', err);
         }
-      } catch (err) {
-        console.warn('[EditorialStudio] Compliance endpoint fallback:', err);
       }
     }
 
@@ -374,23 +380,31 @@ export class AIVideoEditorialService {
       throw new Error('Could not extract audio track from this video clip. Please enter the story manuscript manually.');
     }
 
-    const resp = await fetch('/api/studio/draft-from-video', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ language, mediaPart }),
-    });
-
-    if (!resp.ok) {
-      const errData = await resp.json().catch(() => ({}));
-      throw new Error(errData.error || 'Could not draft story from video footage right now.');
+    const endpoints = [
+      '/api/studio/draft-from-video',
+      'https://composevideo-vz346mffwa-uc.a.run.app?action=draft_from_video',
+    ];
+    for (const endpoint of endpoints) {
+      try {
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ language, mediaPart }),
+        });
+        if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
+          const parsed = await resp.json();
+          return {
+            headline: parsed.headline || '',
+            story: parsed.story || '',
+            location: parsed.location || undefined,
+          };
+        }
+      } catch (err) {
+        console.warn('[EditorialStudio] Draft from video endpoint fallback:', err);
+      }
     }
 
-    const parsed = await resp.json();
-    return {
-      headline: parsed.headline || '',
-      story: parsed.story || '',
-      location: parsed.location || undefined,
-    };
+    throw new Error('Could not draft story from video footage right now.');
   }
 
   /**
@@ -418,71 +432,69 @@ export class AIVideoEditorialService {
     }
 
     if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
-      try {
-        const resp = await fetch('/api/studio/broadcast-package', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            newsText,
-            language,
-            channelName,
-            mediaPart,
-          }),
-        });
-
-        if (resp.ok) {
-          const data = await resp.json();
-          const parsed = data?.package;
-          if (parsed && typeof parsed.scriptText === 'string' && parsed.scriptText.trim().length > 0) {
-            let finalScript = parsed.scriptText.trim();
-            let words = finalScript.split(/\s+/).filter(Boolean);
-
-            if (words.length < 48) {
-              const extraSentences = newsText
-                .split(/[.।!?]+/)
-                .map((s) => s.trim())
-                .filter((s) => s.length > 10 && !finalScript.includes(s));
-              if (extraSentences.length > 0) {
-                finalScript += ' ' + extraSentences.slice(0, 2).join('. ') + '.';
-                words = finalScript.split(/\s+/).filter(Boolean);
-              }
-            }
-
-            const title = (parsed.headlineTitle || '').trim() || this.getFallbackTitle(newsText, language);
-            const rawTags =
-              Array.isArray(parsed.tags) && parsed.tags.length > 0
-                ? parsed.tags
-                : ['BreakingNews', 'LatestNews', channelName.replace(/\s+/g, '')];
-
-            const richDescription = this.buildComprehensiveYouTubeDescription({
-              title,
-              scriptText: finalScript,
-              sourceNewsText: newsText,
+      const endpoints = [
+        'https://composevideo-vz346mffwa-uc.a.run.app?action=broadcast_package',
+        '/api/studio/broadcast-package',
+      ];
+      for (const endpoint of endpoints) {
+        try {
+          const resp = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              newsText,
               language,
               channelName,
-              tags: rawTags,
-              bulletPoints: Array.isArray(parsed.bulletPoints) ? parsed.bulletPoints : [],
-            });
+              mediaPart,
+            }),
+          });
 
-            const fallbackHooks = this.getLocalizedDefaultHooks(language);
+          if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
+            const data = await resp.json();
+            const parsed = data?.package;
+            if (parsed && typeof parsed.scriptText === 'string' && parsed.scriptText.trim().length > 0) {
+              const finalScript = parsed.scriptText.trim();
+              const words = finalScript.split(/\s+/).filter(Boolean);
 
-            return {
-              headlineTitle: title,
-              scriptText: finalScript,
-              wordCount: words.length,
-              youtubeDescription: richDescription,
-              tags: rawTags,
-              thumbnailHeadline: parsed.thumbnailHeadline || fallbackHooks.headline,
-              thumbnailBadge: parsed.thumbnailBadge || fallbackHooks.badge,
-              thumbnailCuriosityLine: parsed.thumbnailCuriosityLine || fallbackHooks.curiosity,
-              thumbnailColorTheme: parsed.thumbnailColorTheme || 'fire_red',
-              language,
-              bulletPoints: Array.isArray(parsed.bulletPoints) ? parsed.bulletPoints : [],
-            };
+              const title = (parsed.headlineTitle || '').trim() || this.getFallbackTitle(newsText, language);
+              const rawTags =
+                Array.isArray(parsed.tags) && parsed.tags.length > 0
+                  ? parsed.tags
+                  : ['BreakingNews', 'LatestNews', channelName.replace(/\s+/g, '')];
+
+              const richDescription =
+                typeof parsed.youtubeDescription === 'string' && parsed.youtubeDescription.trim().length >= 80
+                  ? `${parsed.youtubeDescription.trim()}\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${(LOCALIZED_DESCRIPTIONS[language] || LOCALIZED_DESCRIPTIONS.en).subscribeCallout(channelName)}\n\n${(LOCALIZED_DESCRIPTIONS[language] || LOCALIZED_DESCRIPTIONS.en).disclaimerNotice}`
+                  : this.buildComprehensiveYouTubeDescription({
+                      title,
+                      scriptText: finalScript,
+                      sourceNewsText: newsText,
+                      language,
+                      channelName,
+                      tags: rawTags,
+                      bulletPoints: Array.isArray(parsed.bulletPoints) ? parsed.bulletPoints : [],
+                    });
+
+              const fallbackHooks = this.getLocalizedDefaultHooks(language);
+
+              return {
+                headlineTitle: title,
+                scriptText: finalScript,
+                wordCount: words.length,
+                youtubeDescription: richDescription,
+                tags: rawTags,
+                thumbnailHeadline: parsed.thumbnailHeadline || fallbackHooks.headline,
+                thumbnailBadge: parsed.thumbnailBadge || fallbackHooks.badge,
+                thumbnailCuriosityLine: parsed.thumbnailCuriosityLine || fallbackHooks.curiosity,
+                thumbnailColorTheme: parsed.thumbnailColorTheme || 'fire_red',
+                language,
+                bulletPoints: Array.isArray(parsed.bulletPoints) ? parsed.bulletPoints : [],
+              };
+            }
           }
+        } catch (err) {
+          console.warn('[EditorialStudio] Broadcast package endpoint fallback:', err);
         }
-      } catch (err) {
-        console.warn('[EditorialStudio] Switching to deterministic broadcast desk formatter:', err);
       }
     }
 

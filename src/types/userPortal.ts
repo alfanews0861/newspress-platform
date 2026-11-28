@@ -86,14 +86,19 @@ export interface UserCreditWallet {
 
 export interface UserPaperBookmark {
   id: string;
+  editionId?: string;
+  brandId?: string;
+  frequency?: string;
   editionTitle: string;
   editionDate: string;
   district: string;
-  language: 'Telugu' | 'English' | 'Hindi';
+  language: 'Telugu' | 'English' | 'Hindi' | string;
   pageCount: number;
+  storyCount?: number;
   pdfDownloadUrl?: string;
   thumbnailUrl: string;
   isNightPressLocked: boolean;
+  generatedAt?: string;
 }
 
 export interface UserReporterDispatch {
@@ -137,7 +142,7 @@ export interface UserYouTubeSettingsConfig {
   defaultDescriptionDisclaimer: string;
 }
 
-export type UserPortalTabKey = 'profile' | 'plan' | 'credits' | 'paper' | 'reporter' | 'youtube' | 'legal';
+export type UserPortalTabKey = 'profile' | 'plan' | 'credits' | 'paper' | 'reporter' | 'youtube' | 'broadcasts' | 'legal';
 export type UserPortalProfile = ExtendedUserProfile;
 export type SubscriptionPlanInfo = UserSubscriptionPlan;
 export type CreditWalletInfo = UserCreditWallet;

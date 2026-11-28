@@ -309,14 +309,14 @@ export class PrintRenderingService {
           });
         }
 
-        // Body Text
+        // Full Authentic Body Text (Zero Truncation Rule)
         elements.push({
           type: 'bodyText',
           x: pl.x,
           y: pl.y + pl.headlineSize * 1.5 + (pl.imagePlacement !== 'none' ? 112 : 20),
           width: pl.width,
           height: pl.height - 40,
-          content: bodyText.slice(0, 320) + '...',
+          content: bodyText,
           fontFamily: brand.defaultFonts.bodyFont || 'Inter',
           fontSizePt: pl.bodyFontSize || 9.5,
           color: brand.colors.defaultText || '#020617',

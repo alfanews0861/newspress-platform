@@ -8,6 +8,29 @@ APP_DIR="/opt/newspress-wire-worker"
 ENV_FILE="/etc/newspress-wire-worker.env"
 SERVICE_NAME="newspress-wire-worker.service"
 
+echo "==> Configuring 3 GB swap (/swapfile) if not present..."
+if [ ! -f /swapfile ]; then
+  fallocate -l 3G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=3072
+  chmod 600 /swapfile
+  /sbin/mkswap /swapfile
+  /sbin/swapon /swapfile
+  grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  printf 'vm.swappiness=10\n' > /etc/sysctl.d/99-swap.conf
+  sysctl -p /etc/sysctl.d/99-swap.conf || true
+fi
+
+echo "==> Configuring systemd-journald log rotation & size cap (150M / 7d)..."
+mkdir -p /etc/systemd/journald.conf.d
+cat <<'EOF' > /etc/systemd/journald.conf.d/size-limit.conf
+[Journal]
+SystemMaxUse=150M
+SystemKeepFree=2G
+MaxRetentionSec=7day
+Compress=yes
+EOF
+systemctl restart systemd-journald
+journalctl --vacuum-size=150M --vacuum-time=7d || true
+
 echo "==> Checking Node.js 20 LTS..."
 if ! command -v node >/dev/null 2>&1 || [ "$(node -v | cut -d. -f1 | tr -d v)" -lt 20 ]; then
   apt-get update -y

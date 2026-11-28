@@ -205,6 +205,49 @@ export function sanitizeExternalImageUrl(candidateUrl, baseUrl) {
 }
 
 /**
+ * Optional India-region relay fallback when direct fetch from the US VM hits a
+ * WAF/geo-block (HTTP 403/429). Configured via WIRE_RELAY_URL + WIRE_RELAY_SECRET.
+ */
+async function fetchViaRelay(targetUrl, options = {}) {
+  const relayBase = (process.env.WIRE_RELAY_URL || '').trim().replace(/\/+$/, '');
+  const relaySecret = (process.env.WIRE_RELAY_SECRET || '').trim();
+  if (!relayBase || !relaySecret) return null;
+
+  const timeoutMs = Number(options.timeoutMs || process.env.FETCH_TIMEOUT_MS || 15000) + 5000;
+  const response = await fetch(`${relayBase}/fetch`, {
+    method: 'POST',
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: {
+      'Content-Type': 'application/json',
+      'Accept-Encoding': 'gzip',
+      'x-relay-secret': relaySecret,
+    },
+    body: JSON.stringify({
+      url: targetUrl,
+      accept: options.accept || undefined,
+    }),
+  });
+
+  if (!response.ok) {
+    let errMsg = `Relay HTTP ${response.status} ${response.statusText}`;
+    try {
+      const errJson = await response.json();
+      if (errJson?.error) errMsg = errJson.error;
+    } catch {
+      // ignore non-JSON error body
+    }
+    throw new Error(errMsg);
+  }
+
+  const data = await response.json();
+  return {
+    finalUrl: data.finalUrl || targetUrl,
+    contentType: data.contentType || '',
+    body: typeof data.body === 'string' ? data.body : '',
+  };
+}
+
+/**
  * Safe HTTP GET helper with manual redirect validation, timeout, and strict response size cap.
  */
 export async function safeFetchText(rawUrl, options = {}) {
@@ -241,6 +284,10 @@ export async function safeFetchText(rawUrl, options = {}) {
     }
 
     if (!response.ok) {
+      if (response.status === 403 || response.status === 429) {
+        const relayed = await fetchViaRelay(safeUrl.toString(), options);
+        if (relayed) return relayed;
+      }
       throw new Error(`HTTP ${response.status} ${response.statusText} for ${safeUrl.toString()}`);
     }
 
@@ -281,4 +328,100 @@ export async function safeFetchText(rawUrl, options = {}) {
   }
 
   throw new Error(`Exceeded maximum redirects (${maxRedirects}) for ${rawUrl}`);
+}
+
+/**
+ * Checks if an image URL is directly loadable without Referer. If it returns 403/401
+ * (hotlink protection like assets.eenadu.net) and WIRE_RELAY_URL is configured,
+ * wraps it with the relay's /image endpoint passing the article origin as Referer.
+ */
+export async function resolveHotlinkSafeImageUrl(imageUrl, articleUrl) {
+  if (!imageUrl || typeof imageUrl !== 'string') return imageUrl;
+  const relayBase = (process.env.WIRE_RELAY_URL || '').trim().replace(/\/+$/, '');
+  if (!relayBase) return imageUrl;
+
+  try {
+    const safeImg = await assertSafePublicUrl(imageUrl);
+    const probe = await fetch(safeImg.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(6000),
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
+      },
+    });
+    // Drain/cancel body to avoid leaking sockets
+    await probe.body?.cancel().catch(() => {});
+
+    if (probe.ok) {
+      return imageUrl;
+    }
+
+    if (probe.status === 403 || probe.status === 401) {
+      let refOrigin = `${safeImg.origin}/`;
+      try {
+        if (articleUrl) refOrigin = `${new URL(articleUrl).origin}/`;
+      } catch {
+        // fallback to image origin
+      }
+      return `${relayBase}/image?url=${encodeURIComponent(safeImg.toString())}&ref=${encodeURIComponent(refOrigin)}`;
+    }
+  } catch {
+    // On probe failure, keep original URL
+  }
+
+  return imageUrl;
+}
+
+/**
+ * Downloads an image safely (public URL only, <= 2MB, raster image MIME) as base64
+ * for multimodal inspection so logos and text-overlaid graphics can be rejected.
+ */
+export async function fetchSafeImageBase64(imageUrl, articleUrl) {
+  if (!imageUrl || typeof imageUrl !== 'string') return null;
+  try {
+    const safeImg = await assertSafePublicUrl(imageUrl);
+    let refOrigin;
+    try {
+      if (articleUrl) refOrigin = `${new URL(articleUrl).origin}/`;
+    } catch {
+      refOrigin = undefined;
+    }
+
+    const resp = await fetch(safeImg.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+      signal: AbortSignal.timeout(6000),
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'image/jpeg,image/png,image/webp,image/*;q=0.8',
+        ...(refOrigin ? { Referer: refOrigin } : {}),
+      },
+    });
+    if (!resp.ok) {
+      await resp.body?.cancel().catch(() => {});
+      return null;
+    }
+    const ct = (resp.headers.get('content-type') || '').toLowerCase().split(';')[0].trim();
+    if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(ct)) {
+      await resp.body?.cancel().catch(() => {});
+      return null;
+    }
+    const len = Number(resp.headers.get('content-length') || 0);
+    if (len > 2_000_000) {
+      await resp.body?.cancel().catch(() => {});
+      return null;
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    if (buf.byteLength === 0 || buf.byteLength > 2_000_000) return null;
+    return {
+      mimeType: ct === 'image/jpg' ? 'image/jpeg' : ct,
+      base64: buf.toString('base64'),
+    };
+  } catch {
+    return null;
+  }
 }

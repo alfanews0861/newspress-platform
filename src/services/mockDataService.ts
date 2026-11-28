@@ -1090,7 +1090,7 @@ export const MOCK_TEMPLATES: NewspaperTemplate[] = [
       'జిల్లా స్రవంతి': { name: 'జిల్లా స్రవంతి (District Round-up)', headingFont: "'Ramabhadra', serif", accentColor: '#b45309', dividerStyle: 'solid' },
     },
     advertisementZones: [
-      { zoneId: 'ad-strip-front', name: 'Front Page Display Slot', columnStart: 7, columnSpan: 2, rowStart: 72, rowSpan: 12, rateInr: 50000, sponsor: 'లలితా జ్యువెలరీ' },
+      { zoneId: 'ad-strip-front', name: 'Front Page Display Slot', columnStart: 7, columnSpan: 2, rowStart: 72, rowSpan: 12, rateInr: 50000, sponsor: 'Manepally Jewellers & Bullion' },
     ],
     imageTreatmentRules: {
       maxHeroHeightPercent: 50,

@@ -13,6 +13,7 @@ import {
   SlidersHorizontal,
   RotateCcw,
   Newspaper,
+  CheckCircle2,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Button } from '../../components/ui/Button';
@@ -22,6 +23,7 @@ import { MarketplacePurchaseModal } from '../../components/marketplace/Marketpla
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import { marketplaceService } from '../../services/marketplaceService';
+import { marketplacePurchaseFlowService } from '../../services/marketplacePurchaseFlowService';
 import { wireFeedService } from '../../services/wireFeedService';
 import { MarketplaceListing, MarketplaceEntitlement } from '../../types/marketplace';
 import { navigateTo } from '../../utils/navigation';
@@ -95,12 +97,49 @@ export const MarketplaceHomePage: React.FC = () => {
   const [selectedListing, setSelectedListing] = useState<MarketplaceListing | null>(null);
   const [entitlement, setEntitlement] = useState<MarketplaceEntitlement | undefined>(undefined);
   const [listings, setListings] = useState<MarketplaceListing[]>([]);
+  const [ownedListingIds, setOwnedListingIds] = useState<Set<string>>(new Set());
+  const [addedNotice, setAddedNotice] = useState<string | null>(null);
 
   const refreshListings = () => {
     setListings(marketplaceService.getListings({ status: 'ACTIVE' }));
     if (currentTenant) {
       setEntitlement(marketplaceService.getTenantEntitlement(currentTenant.tenantId));
+      const activeIds = new Set(
+        marketplaceService
+          .getLicenses(currentTenant.tenantId)
+          .filter((lic) => lic.status === 'ACTIVE')
+          .map((lic) => lic.listingId)
+          .filter((id): id is string => Boolean(id))
+      );
+      setOwnedListingIds(activeIds);
     }
+  };
+
+  const handleSelectListing = async (listing: MarketplaceListing) => {
+    const isFreeWire = Boolean(
+      listing.sourceType === 'WIRE_FEED' ||
+        listing.price === 0 ||
+        listing.includedInSubscription
+    );
+
+    if (isFreeWire && currentTenant && user) {
+      try {
+        await marketplacePurchaseFlowService.addFreeStoryToPaper({
+          listingId: listing.listingId,
+          buyerTenantId: currentTenant.tenantId,
+          buyerTenantName: currentTenant.organizationName,
+          buyerUserId: user.uid,
+          buyerUserName: user.displayName,
+        });
+        refreshListings();
+        setAddedNotice(`Added to paper: "${listing.title}"`);
+      } catch (err: any) {
+        setAddedNotice(err?.message || 'Unable to add story to paper.');
+      }
+      return;
+    }
+
+    setSelectedListing(listing);
   };
 
   useEffect(() => {
@@ -409,6 +448,23 @@ export const MarketplaceHomePage: React.FC = () => {
       </div>
 
       {/* Dispatches Feed */}
+      {addedNotice && (
+        <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex items-center justify-between gap-3 text-xs text-emerald-800 dark:text-emerald-300">
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span className="truncate font-medium">{addedNotice}</span>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigateTo('/newspaper/page-designer')}
+            className="shrink-0"
+          >
+            Open Page Designer
+          </Button>
+        </div>
+      )}
+
       {filteredListings.length === 0 ? (
         <div className="text-center py-12 px-5 rounded-2xl border border-dashed border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#242629]">
           <Newspaper className="w-9 h-9 mx-auto text-[#9aa0a6] mb-2.5 stroke-1.5" />
@@ -430,8 +486,9 @@ export const MarketplaceHomePage: React.FC = () => {
             <MarketplaceStoryCard
               key={item.listingId}
               listing={item}
+              purchaseState={ownedListingIds.has(item.listingId) ? 'OWNED' : 'AVAILABLE'}
               viewMode="list"
-              onSelect={(l) => setSelectedListing(l)}
+              onSelect={handleSelectListing}
               onViewDetail={handleViewDetail}
             />
           ))}

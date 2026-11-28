@@ -15,13 +15,16 @@ export class RazorpayXPayoutAdapter implements IPayoutProvider {
   private accountNumber?: string;
 
   constructor(apiKey?: string, apiSecret?: string, accountNumber?: string) {
-    this.apiKey = apiKey;
-    this.apiSecret = apiSecret;
-    this.accountNumber = accountNumber;
+    this.apiKey = apiKey || (typeof process !== 'undefined' ? process.env?.RAZORPAY_X_KEY_ID || process.env?.RAZORPAY_KEY_ID : undefined);
+    this.apiSecret = apiSecret || (typeof process !== 'undefined' ? process.env?.RAZORPAY_X_KEY_SECRET || process.env?.RAZORPAY_KEY_SECRET : undefined);
+    this.accountNumber = accountNumber || (typeof process !== 'undefined' ? process.env?.RAZORPAY_X_ACCOUNT_NUMBER : undefined);
   }
 
   isConfigured(): boolean {
-    return Boolean(this.apiKey && this.apiSecret && this.accountNumber);
+    const key = this.apiKey || (typeof process !== 'undefined' ? process.env?.RAZORPAY_X_KEY_ID || process.env?.RAZORPAY_KEY_ID : undefined);
+    const secret = this.apiSecret || (typeof process !== 'undefined' ? process.env?.RAZORPAY_X_KEY_SECRET || process.env?.RAZORPAY_KEY_SECRET : undefined);
+    const acc = this.accountNumber || (typeof process !== 'undefined' ? process.env?.RAZORPAY_X_ACCOUNT_NUMBER : undefined);
+    return Boolean(key && secret && acc);
   }
 
   async createPayout(params: {
@@ -45,14 +48,49 @@ export class RazorpayXPayoutAdapter implements IPayoutProvider {
       };
     }
 
-    // Live RazorpayX API Integration stub
+    // Live RazorpayX Payouts REST API
     try {
-      const providerPayoutId = `pout_rzp_live_${params.payoutRequestId}`;
+      const key = this.apiKey || process.env.RAZORPAY_X_KEY_ID || process.env.RAZORPAY_KEY_ID || '';
+      const secret = this.apiSecret || process.env.RAZORPAY_X_KEY_SECRET || process.env.RAZORPAY_KEY_SECRET || '';
+      const accountNumber = this.accountNumber || process.env.RAZORPAY_X_ACCOUNT_NUMBER || '';
+      const authHeader = 'Basic ' + Buffer.from(`${key}:${secret}`).toString('base64');
+
+      const mode = params.payoutMethod === 'UPI' ? 'UPI' : 'IMPS';
+      const response = await fetch('https://api.razorpay.com/v1/payouts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': authHeader,
+          'X-Payout-Idempotency': params.idempotencyKey,
+        },
+        body: JSON.stringify({
+          account_number: accountNumber,
+          fund_account_id: params.payoutProfileRef,
+          amount: params.amountMinor,
+          currency: params.currency || 'INR',
+          mode,
+          purpose: 'payout',
+          queue_if_low_balance: true,
+          reference_id: params.payoutRequestId,
+          narration: (params.narration || 'NewsPress Reporter Royalty Payout').slice(0, 30),
+        }),
+      });
+
+      const data: any = await response.json();
+      if (!response.ok) {
+        return {
+          success: false,
+          status: 'FAILED',
+          failureReason: data?.error?.description || `RazorpayX API error (${response.status})`,
+          rawResponse: data,
+        };
+      }
+
       return {
         success: true,
-        providerPayoutId,
-        status: 'PROCESSING',
-        rawResponse: { mode: 'LIVE', provider: 'RAZORPAY_X', id: providerPayoutId }
+        providerPayoutId: data.id,
+        status: data.status === 'processed' ? 'COMPLETED' : 'PROCESSING',
+        rawResponse: { mode: 'LIVE', provider: 'RAZORPAY_X', ...data }
       };
     } catch (err) {
       return {

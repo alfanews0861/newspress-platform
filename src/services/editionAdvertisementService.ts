@@ -6,12 +6,39 @@
  * Manages commercial advertising slots, page allocations, and commercial lock enforcement.
  */
 
+import { collection, doc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { db } from './firebase';
 import { EditionAdvertisementReservation } from '../types/editionWorkflow';
 import { AuditService } from './auditService';
 import { NotificationService } from './notificationService';
 
 export class EditionAdvertisementService {
   private static adReservations: Map<string, EditionAdvertisementReservation> = new Map();
+
+  private static persistReservationToFirestore(reservation: EditionAdvertisementReservation): void {
+    if (!db) return;
+    setDoc(doc(db, 'edition_ad_reservations', reservation.reservationId), reservation, { merge: true }).catch(
+      (err) => console.warn('[EditionAdvertisementService] Firestore write warning:', err)
+    );
+  }
+
+  public static async syncFromFirestore(tenantId?: string): Promise<EditionAdvertisementReservation[]> {
+    if (!db) return Array.from(this.adReservations.values());
+    try {
+      const colRef = collection(db, 'edition_ad_reservations');
+      const q = tenantId ? query(colRef, where('tenantId', '==', tenantId)) : colRef;
+      const snap = await getDocs(q);
+      snap.forEach((d) => {
+        const item = d.data() as EditionAdvertisementReservation;
+        if (item?.reservationId) {
+          this.adReservations.set(item.reservationId, item);
+        }
+      });
+    } catch (err) {
+      console.warn('[EditionAdvertisementService] Firestore sync skipped:', err);
+    }
+    return Array.from(this.adReservations.values());
+  }
 
   public static resetStore(): void {
     this.adReservations.clear();
@@ -63,6 +90,7 @@ export class EditionAdvertisementService {
     };
 
     this.adReservations.set(reservationId, reservation);
+    this.persistReservationToFirestore(reservation);
 
     AuditService.logEvent({
       tenantId: data.tenantId,
@@ -184,6 +212,7 @@ export class EditionAdvertisementService {
     ad.status = 'CANCELLED';
     ad.updatedAt = new Date().toISOString();
     this.adReservations.set(reservationId, ad);
+    this.persistReservationToFirestore(ad);
     return true;
   }
 }

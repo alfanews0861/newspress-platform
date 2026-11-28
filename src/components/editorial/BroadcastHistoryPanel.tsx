@@ -22,6 +22,7 @@ import {
   AlertCircle,
   Globe,
   MapPin,
+  Share2,
 } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -382,6 +383,17 @@ export const BroadcastHistoryPanel: React.FC<BroadcastHistoryPanelProps> = ({
                           >
                             <span>Watch</span>
                             <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+
+                          <a
+                            href={`https://wa.me/?text=${encodeURIComponent(`${rec.title}\n${watchUrl}`)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1 transition"
+                            title="Share on WhatsApp"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                            <span>WhatsApp</span>
                           </a>
                         </div>
                       </td>

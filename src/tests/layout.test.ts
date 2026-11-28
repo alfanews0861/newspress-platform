@@ -35,6 +35,15 @@ import { PagePlanningEngine } from '../services/pagePlanningEngine';
 import { EditionContentEligibilityService } from '../services/editionContentEligibilityService';
 import { EditionPersistenceService } from '../services/editionPersistenceService';
 import {
+  getRealStorySentences,
+  getUniqueCompleteStorySentences,
+} from '../utils/newspaperTypographyEngine';
+import {
+  PAPER_FORMAT_STANDARDS,
+  NEWSPAPER_DESIGN_RULES,
+  getLockedBodyTypography,
+} from '../config/newspaperDesignStandards';
+import {
   NewspaperEdition,
   NewspaperTemplate,
   NewspaperPage,
@@ -510,8 +519,409 @@ async function runLayoutEngineTests() {
   assert(run1.placements[0].x === run2.placements[0].x && run1.placements[0].y === run2.placements[0].y, 'Deterministic runs must produce identical coordinates');
   console.log('✓ Test 20 Passed: AUTO LAYOUT deterministic behavior');
 
+  // Test 21: Frequency-based Story Date Filtering & Freshness Ordering
+  const datedStories: NewsArticle[] = [
+    { ...mockArticles[0], articleId: 'st-today-older', createdAt: '2026-11-25T08:00:00', publishedAt: '2026-11-25T08:00:00' },
+    { ...mockArticles[0], articleId: 'st-today-freshest', createdAt: '2026-11-25T16:30:00', publishedAt: '2026-11-25T16:30:00' },
+    { ...mockArticles[0], articleId: 'st-this-week', createdAt: '2026-11-21T10:00:00', publishedAt: '2026-11-21T10:00:00' },
+    { ...mockArticles[0], articleId: 'st-this-month', createdAt: '2026-11-05T10:00:00', publishedAt: '2026-11-05T10:00:00' },
+    { ...mockArticles[0], articleId: 'st-last-month', createdAt: '2026-10-15T10:00:00', publishedAt: '2026-10-15T10:00:00' },
+  ];
+  const dailyFiltered = EditionContentEligibilityService.filterStoriesByEditionFrequency(datedStories, 'daily', '2026-11-25');
+  assert(dailyFiltered.length === 2, `Daily must only include same-day stories, got ${dailyFiltered.length}`);
+  assert(dailyFiltered[0].articleId === 'st-today-freshest', 'Daily must sort freshest story first');
+
+  const weeklyFiltered = EditionContentEligibilityService.filterStoriesByEditionFrequency(datedStories, 'weekly', '2026-11-25');
+  assert(weeklyFiltered.length === 3, `Weekly must include stories from the 7-day week window, got ${weeklyFiltered.length}`);
+  assert(weeklyFiltered[0].articleId === 'st-today-freshest', 'Weekly must sort freshest story first');
+
+  const monthlyFiltered = EditionContentEligibilityService.filterStoriesByEditionFrequency(datedStories, 'monthly', '2026-11-25');
+  assert(monthlyFiltered.length === 4, `Monthly must include all stories from that month, got ${monthlyFiltered.length}`);
+  assert(monthlyFiltered[0].articleId === 'st-today-freshest', 'Monthly must sort freshest story first');
+  console.log('✓ Test 21 Passed: Frequency-based date filtering & freshness ordering');
+
+  // Test 22: Strict Category-to-Page Placement
+  const categorizedStories: NewsArticle[] = [
+    { ...mockArticles[0], articleId: 'cat-front', category: 'Front Page (A1)', printPageSection: undefined, tags: [], isBreaking: true },
+    { ...mockArticles[0], articleId: 'cat-politics', category: 'Politics', printPageSection: undefined, tags: [], isBreaking: false },
+    { ...mockArticles[0], articleId: 'cat-regional', category: 'Regional', printPageSection: undefined, tags: [], isBreaking: false },
+    { ...mockArticles[0], articleId: 'cat-sports', category: 'Sports', printPageSection: undefined, tags: [], isBreaking: false },
+  ];
+  const catPlan = PagePlanningEngine.planEditionLayout({
+    edition: mockEdition,
+    template: mockTemplate6Col,
+    stories: categorizedStories,
+    targetPageCount: 4,
+  });
+  const pageFor = (newsId: string) =>
+    catPlan.pages.findIndex((p) => (p.blocks || []).some((b) => b.newsId === newsId)) + 1;
+  assert(pageFor('cat-front') === 1, `Front Page story must land on Page 1, got ${pageFor('cat-front')}`);
+  assert(pageFor('cat-politics') === 2, `Politics story must land on Page 2, got ${pageFor('cat-politics')}`);
+  assert(pageFor('cat-regional') === 3, `Regional story must land on Page 3, got ${pageFor('cat-regional')}`);
+  assert(pageFor('cat-sports') === 4, `Sports story must land on Page 4, got ${pageFor('cat-sports')}`);
+  console.log('✓ Test 22 Passed: Strict category-to-page placement');
+
+  // Test 23: Zero Fake Boilerplate Padding (Standard Design Rule #1)
+  const sampleTePlacement: ArticlePlacement = {
+    placementId: 'pl-boilerplate-te',
+    editionId: 'ed-test',
+    pageId: 'page-1',
+    tenantId: 't-1',
+    newsId: 'n-te',
+    articleTitle: 'రాష్ట్ర మౌలిక వసతుల అభివృద్ధిపై సమీక్ష',
+    leadParagraph: 'ప్రధాన రహదారుల విస్తరణకు ప్రభుత్వం రూ. 500 కోట్లు విడుదల చేసింది.',
+    bodyContent: 'రాబోయే ఆరు నెలల్లో నిర్మాణ పనులు పూర్తి చేయాలని అధికారులు ఆదేశాలు జారీ చేశారు.',
+    x: 0,
+    y: 0,
+    width: 300,
+    height: 300,
+    columnStart: 1,
+    columnSpan: 2,
+    rowStart: 10,
+    rowSpan: 20,
+    headlineSize: 20,
+    bodyFontSize: 10,
+    imagePlacement: 'none',
+    priority: {
+      editorialPriority: 8,
+      breakingStatus: false,
+      articleType: 'State',
+      freshnessHours: 2,
+      section: 'Front Page',
+      wordCount: 30,
+      hasImage: false,
+      publisherPriority: 5,
+      calculatedScore: 80,
+    },
+    layoutRole: 'STANDARD',
+    status: 'placed',
+    locked: false,
+  };
+  const realSentences = getRealStorySentences(sampleTePlacement);
+  const fullSentences = getUniqueCompleteStorySentences(sampleTePlacement, 0, 1);
+  assert(
+    fullSentences.length === realSentences.length &&
+      fullSentences.every((s, idx) => s === realSentences[idx]),
+    'getUniqueCompleteStorySentences must return ONLY authentic sentences without synthetic boilerplate pooling'
+  );
+  console.log('✓ Test 23 Passed: Zero fake boilerplate padding verified');
+
+  // Test 24 & 25 & 26 & 27: 8-Page 8-Col Broadsheet Skyline Packing, Zero Blank Pages, Continuation Split, Uniform Body Typography & Imprint Clearance
+  const broadsheet8Template = GridCalculationService.getTemplateForBrand({
+    name: 'Standard Press',
+    language: 'en',
+    paperSize: 'broadsheet',
+    defaultColumnCount: 8,
+  });
+  const broadsheetGrid = GridCalculationService.calculatePageGrid(broadsheet8Template);
+
+  const longFrontLeadSentences = Array.from({ length: 12 }, (_, idx) =>
+    `Union infrastructure ministry panel review session ${idx + 1} finalized multi-state expressway modernization milestones and transit funding mechanisms across major urban corridors.`
+  ).join(' ');
+
+  const full28Pool: NewsArticle[] = Array.from({ length: 28 }, (_, i) => {
+    const categories = ['Front Page (A1)', 'Politics', 'National', 'Business', 'District', 'State', 'Sports', 'Cinema'];
+    const cat = categories[i % categories.length];
+    return {
+      ...mockArticles[0],
+      articleId: `broad-story-${i + 1}`,
+      headline: i === 0 ? 'National Corridor Expansion Enters Phase Two Nationwide' : `Regional Development Report Dispatch ${i + 1}`,
+      subheadline: `Verified desk report covering ${cat} initiatives across key corridors`,
+      leadParagraph: `Senior correspondent update on ${cat} program progress with state coordination.`,
+      bodyContent:
+        i === 0
+          ? longFrontLeadSentences
+          : `Detailed reporting item ${i + 1} examines public sector execution, timelines, and citizen feedback across metropolitan districts. Officials confirmed transparent review schedules. Community stakeholders noted measurable gains in daily service delivery and logistics turnaround.`,
+      category: cat,
+      district: i % 8 === 4 ? `District-${i}` : 'Regional',
+      isBreaking: i === 0,
+      heroImageUrl: i % 2 === 0 ? 'https://images.unsplash.com/photo-1529107386315-e1a2ed48a620?w=800' : undefined,
+      wordCount: i === 0 ? 320 : 95,
+      createdAt: `2026-11-26T0${(i % 9) + 1}:00:00Z`,
+      publishedAt: `2026-11-26T0${(i % 9) + 1}:00:00Z`,
+    };
+  });
+
+  const broadsheetPlan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 8, totalPages: 8, brandName: 'Standard Press' },
+    template: broadsheet8Template,
+    stories: full28Pool,
+    targetPageCount: 8,
+  });
+
+  assert(broadsheetPlan.pages.length === 8, `Expected 8 planned pages, got ${broadsheetPlan.pages.length}`);
+  for (const p of broadsheetPlan.pages) {
+    assert((p.blocks || []).length >= 1, `Page ${p.pageNumber} must not be blank`);
+    assert(
+      !p.diagnostics || p.diagnostics.errors.length === 0,
+      `Page ${p.pageNumber} must have zero layout overlaps/overflow errors, got: ${p.diagnostics?.errors.join('; ')}`
+    );
+  }
+  console.log('✓ Test 24 Passed: Zero blank pages and zero overlaps across 8-page 8-column broadsheet');
+
+  // Test 25: Continuation split preserves 100% sentences across Page 1 and Page 2
+  const part1 = broadsheetPlan.pages[0].blocks.find((b) => b.newsId === 'broad-story-1' && b.continuedOnPage === 2);
+  const part2 = broadsheetPlan.pages[1].blocks.find((b) => b.newsId === 'broad-story-1' && b.continuedFromPage === 1);
+  assert(Boolean(part1 && part2), 'Oversized front-page story must split cleanly into Page 1 (continuedOnPage=2) and Page 2 (continuedFromPage=1)');
+  const recombinedSentences = [
+    ...getUniqueCompleteStorySentences(part1!),
+    ...getUniqueCompleteStorySentences(part2!),
+  ];
+  assert(
+    recombinedSentences.length >= 12,
+    `Continuation split must preserve all original sentences cleanly, got ${recombinedSentences.length}`
+  );
+  console.log('✓ Test 25 Passed: Front-page to Page 2 sentence-boundary continuation preserves 100% story copy');
+
+  // Test 26: Uniform locked body font size across all stories
+  const lockedLatinPt = getLockedBodyTypography('en').fontSizePx;
+  const nonOverriddenBodySizes = new Set(broadsheetPlan.placements.map((p) => p.bodyFontSize));
+  assert(
+    nonOverriddenBodySizes.size === 1 && nonOverriddenBodySizes.has(lockedLatinPt),
+    `All stories must share immutable uniform body font size ${lockedLatinPt}px, got ${Array.from(nonOverriddenBodySizes).join(', ')}`
+  );
+  console.log('✓ Test 26 Passed: Immutable uniform body typography enforced across edition');
+
+  // Test 27: Last page PRB imprint clearance
+  const lastPage = broadsheetPlan.pages[broadsheetPlan.pages.length - 1];
+  const footerTop8 = broadsheetGrid.pageHeight - Math.max(16, broadsheetGrid.margins.bottom - 10) - 20;
+  const imprintTop8 = footerTop8 - 46;
+  for (const b of lastPage.blocks) {
+    assert(
+      b.y + b.height <= imprintTop8 - 2,
+      `Last page block "${b.articleTitle}" (${b.y + b.height}) must clear PRB Imprint top (${imprintTop8})`
+    );
+  }
+  console.log('✓ Test 27 Passed: Final page blocks maintain safe clearance above statutory PRB Imprint');
+
+  // Test 28: Design Standards Spec Integrity
+  for (const [fmt, rule] of Object.entries(PAPER_FORMAT_STANDARDS)) {
+    assert(
+      rule.page1StoryStartY >= rule.mastheadTopPx + rule.mastheadMaxHeightPx + rule.mastheadClearanceGapPx,
+      `Format ${fmt} page1StoryStartY must stay strictly below masthead zone`
+    );
+  }
+  assert(NEWSPAPER_DESIGN_RULES.allowDummyBoilerplatePadding === false, 'Boilerplate padding must be banned in canonical config');
+  assert(NEWSPAPER_DESIGN_RULES.allowSilentStoryTruncation === false, 'Silent story truncation must be banned in canonical config');
+  console.log('✓ Test 28 Passed: Standard Newspaper Design Rules invariants verified across all paper formats');
+
+  // Test 29: Even when only 8 stories exist on an 8-page broadsheet, ZERO pages remain blank and Page 1 gets Lead story
+  const sparse8Plan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 8, totalPages: 8, brandName: 'Daily Press Dispatch' },
+    template: broadsheet8Template,
+    stories: full28Pool.slice(0, 8),
+    targetPageCount: 8,
+  });
+  assert(
+    sparse8Plan.pages[0].blocks.length >= 1,
+    `Sparse 8-story broadsheet must populate Page 1 Front Page, got ${sparse8Plan.pages[0].blocks.length}`
+  );
+  for (const p of sparse8Plan.pages) {
+    assert(
+      p.blocks.length >= 1,
+      `Sparse 8-story broadsheet must have ZERO blank pages, but Page ${p.pageNumber} had 0 blocks`
+    );
+  }
+  console.log('✓ Test 29 Passed: Sparse 8-story 8-page broadsheet populates Page 1 & all 8 pages with 0 blank sheets');
+
+  // Test 30: 8-Page Telugu Broadsheet Section Names (zero generic "విభాగం N" fallback labels)
+  const teluguTemplate = GridCalculationService.getTemplateForBrand({
+    name: 'తెలుగు దినపత్రిక',
+    language: 'te',
+    paperSize: 'broadsheet',
+    defaultColumnCount: 8,
+  });
+  const tePool56: NewsArticle[] = Array.from({ length: 56 }, (_, i) => {
+    const cats = [
+      'Front Page (A1)',
+      'Politics & Governance',
+      'State & Regional',
+      'District & Local',
+      'Business & Economy',
+      'Crime & Law',
+      'Education & Health',
+      'Sports',
+    ];
+    const cat = cats[i % cats.length];
+    return {
+      ...mockArticles[0],
+      articleId: `te-pool-${i + 1}`,
+      headline: `తెలుగు వార్త ${i + 1}: ${cat} పై సమగ్ర నివేదిక మరియు విశ్లేషణ`,
+      subheadline: 'ప్రజా ప్రయోజనాల కోసం ప్రత్యేక కథనం',
+      leadParagraph: 'రాష్ట్రవ్యాప్తంగా జరిగిన తాజా పరిణామాలపై ప్రత్యేక బ్యూరో నివేదిక.',
+      bodyContent:
+        'రాష్ట్రంలోని వివిధ జిల్లాల్లో చేపట్టిన అభివృద్ధి కార్యక్రమాలు మరియు ప్రజా సంక్షేమ పథకాల అమలు తీరుపై అధికారులు సమీక్ష నిర్వహించారు. క్షేత్రస్థాయిలో పనులు వేగవంతం చేయాలని ఉన్నతాధికారులు ఆదేశించారు. స్థానిక ప్రజాప్రతినిధులు మరియు పౌర సంఘాల నేతలు ఈ నిర్ణయాన్ని స్వాగతించారు.',
+      category: cat,
+      isBreaking: i < 2,
+      heroImageUrl: i % 2 === 0 ? 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=800' : undefined,
+      createdAt: `2026-11-28T0${(i % 9) + 1}:00:00Z`,
+      publishedAt: `2026-11-28T0${(i % 9) + 1}:00:00Z`,
+    };
+  });
+
+  const te8Plan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 8, totalPages: 8, brandName: 'తెలుగు దినపత్రిక', language: 'te' } as any,
+    template: teluguTemplate,
+    stories: tePool56,
+    targetPageCount: 8,
+  });
+
+  for (const p of te8Plan.pages) {
+    assert(
+      Boolean(p.sectionName) && !/విభాగం\s*\d+|Edition Page/i.test(p.sectionName || ''),
+      `Page ${p.pageNumber} must have an authentic editorial section name, got "${p.sectionName}"`
+    );
+  }
+  console.log('✓ Test 30 Passed: 8-page Telugu broadsheet uses authentic editorial section names on all 8 pages');
+
+  // Test 31: Area-based Packing, Sparse Page Rescue & Photo Quota across uneven 8-page pool
+  const longTeBody =
+    'రాష్ట్రంలోని వివిధ జిల్లాల్లో చేపట్టిన మౌలిక సదుపాయాల అభివృద్ధి కార్యక్రమాలు, రోడ్ల విస్తరణ మరియు ప్రజా సంక్షేమ పథకాల అమలు తీరుపై ఉన్నతాధికారులు సమగ్ర సమీక్ష నిర్వహించారు. క్షేత్రస్థాయిలో పనుల నాణ్యతను తనిఖీ చేసి వేగవంతం చేయాలని కలెక్టర్లకు ఆదేశాలు జారీ చేశారు. ' +
+    'గ్రామీణ మరియు పట్టణ ప్రాంతాల్లో తాగునీరు, విద్యుత్, రహదారులు, పాఠశాల భవనాల ఆధునీకరణకు నిధులను సకాలంలో విడుదల చేస్తున్నట్లు సంబంధిత శాఖలు ప్రకటించాయి. స్థానిక ప్రజాప్రతినిధులు, రైతు సంఘాలు మరియు పౌర వేదికలు ఈ నిర్ణయాలను స్వాగతించాయి. ' +
+    'ప్రతి నెల మొదటి వారంలో పురోగతి నివేదికలను సమర్పించాలని, లబ్ధిదారులకు పారదర్శకంగా ప్రయోజనాలు అందేలా చూడాలని ప్రభుత్వం స్పష్టం చేసింది. రానున్న త్రైమాసికంలో మరిన్ని కొత్త ప్రాజెక్టులకు శంకుస్థాపన చేయనున్నట్లు అధికార వర్గాలు వెల్లడించాయి. ' +
+    'సాంకేతిక నిపుణుల బృందాలు ఎప్పటికప్పుడు పనుల నాణ్యతను పర్యవేక్షిస్తూ తగిన సూచనలు అందిస్తున్నాయి. పారిశ్రామిక మరియు వ్యవసాయ రంగాల మధ్య సమన్వయం పెంచడం ద్వారా స్థానిక యువతకు మరిన్ని ఉపాధి అవకాశాలు లభిస్తాయని ఆర్థిక విశ్లేషకులు అభిప్రాయపడ్డారు.';
+  const unevenSubjects = [
+    'రహదారుల విస్తరణ', 'తాగునీటి సరఫరా', 'విద్యుత్ సబ్సిడీ', 'పంటల బీమా', 'మెట్రో రైలు', 'ఆసుపత్రి ఆధునీకరణ',
+    'నైపుణ్య శిక్షణ', 'డిజిటల్ పాఠశాల', 'పరిశ్రమల కారిడార్', 'సోలార్ ప్లాంట్', 'పోర్టు టెర్మినల్', 'రైల్వే లైన్',
+    'పట్టణ గృహ నిర్మాణం', 'చెరువుల పునరుద్ధరణ', 'మహిళా స్వయం ఉపాధి', 'స్టార్టప్ హబ్', 'టెక్స్‌టైల్ పార్క్', 'బ్యాంకింగ్ సేవలు',
+  ];
+  const unevenPool: NewsArticle[] = Array.from({ length: 100 }, (_, idx) => {
+    const cat =
+      idx < 4
+        ? 'Front Page (A1)'
+        : idx < 34
+        ? 'Politics & Governance'
+        : idx < 62
+        ? 'District & Local'
+        : idx < 64
+        ? 'State & Regional'
+        : idx < 76
+        ? 'Business & Economy'
+        : idx < 86
+        ? 'Crime & Law'
+        : idx < 92
+        ? 'Education & Health'
+        : 'Sports';
+    const subj = unevenSubjects[idx % unevenSubjects.length];
+    return {
+      ...mockArticles[0],
+      articleId: `uneven-${idx + 1}`,
+      headline: `${subj} అంశం-${idx + 1}: ${cat} పురోగతి`,
+      subheadline: 'ప్రజా ప్రయోజనాల కోసం ప్రత్యేక కథనం మరియు క్షేత్రస్థాయి వివరాలు',
+      leadParagraph: `వార్తా సంఖ్య ${idx + 1} పై ప్రత్యేక ప్రతినిధి అందించిన సమగ్ర వివరాలు.`,
+      bodyContent: `${longTeBody} అదనపు వివరాలు అంశం ${idx + 1} ప్రకారం నమోదయ్యాయి.`,
+      category: cat,
+      isBreaking: idx < 3,
+      heroImageUrl: idx < 45 ? 'https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=800' : undefined,
+      createdAt: `2026-11-28T0${(idx % 9) + 1}:00:00Z`,
+      publishedAt: `2026-11-28T0${(idx % 9) + 1}:00:00Z`,
+    };
+  });
+  const unevenPlan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 8, totalPages: 8, brandName: 'తెలుగు దినపత్రిక', language: 'te' } as any,
+    template: teluguTemplate,
+    stories: unevenPool,
+    targetPageCount: 8,
+  });
+  for (const p of unevenPlan.pages) {
+    assert(
+      (p.occupiedArea || 0) >= 75,
+      `Uneven pool rescue must keep Page ${p.pageNumber} well-filled (>=75% occupied), got ${p.occupiedArea}%`
+    );
+    const photoBlocks = (p.blocks || []).filter((b) => b.imageUrl && b.imagePlacement !== 'none');
+    assert(
+      photoBlocks.length >= 1,
+      `Every page in photo-rich edition must have >= 1 photo (no grey walls), Page ${p.pageNumber} had 0`
+    );
+  }
+  console.log('✓ Test 31 Passed: Sparse page rescue & minimum per-page photo quota verified');
+
+  // Test 32: Topic Diversity Deduplication (prevents 3+ stories on the exact same player/topic crowding a page)
+  const dupTopicStories: NewsArticle[] = [
+    ...tePool56.slice(0, 20),
+    ...[1, 2, 3, 4].map((k) => ({
+      ...tePool56[0],
+      articleId: `dup-bumrah-${k}`,
+      headline: `బుమ్రా బౌలింగ్ వేగం ఐపీఎల్ ముంబై ఇండియన్స్ కెప్టెన్సీ చర్చ ${k}`,
+      category: 'Sports',
+      createdAt: `2026-11-28T10:0${k}:00Z`,
+      publishedAt: `2026-11-28T10:0${k}:00Z`,
+    })),
+  ];
+  const dupPlan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 4, totalPages: 4, brandName: 'తెలుగు దినపత్రిక' },
+    template: teluguTemplate,
+    stories: dupTopicStories,
+    targetPageCount: 4,
+  });
+  const bumrahOnPage4 = (dupPlan.pages[3].blocks || []).filter((b) =>
+    (b.articleTitle || '').includes('బుమ్రా బౌలింగ్ వేగం')
+  );
+  assert(
+    bumrahOnPage4.length <= 2,
+    `Topic deduplication must prevent >=3 near-identical stories crowding Page 4, got ${bumrahOnPage4.length}`
+  );
+  console.log('✓ Test 32 Passed: Topic diversity deduplication verified');
+
+  // Test 33: Ad width and columnSpan synchronization
+  const broad4ColWidth = GridCalculationService.calculateColumnBounds(broadsheetGrid, 5, 4).width;
+  const mismatchedAd: AdvertisementPlacement = {
+    placementId: 'ad-mismatch-test',
+    editionId: mockEdition.editionId,
+    pageId: `page-${mockEdition.editionId}-1`,
+    tenantId: mockEdition.tenantId,
+    x: GridCalculationService.calculateColumnBounds(broadsheetGrid, 5, 4).x,
+    y: 1450,
+    width: broad4ColWidth,
+    height: 450,
+    columnStart: 5,
+    columnSpan: 2, // Stale mismatch vs 4-col width
+    rowStart: 70,
+    rowSpan: 22,
+    sponsorLabel: 'Test Jewellers',
+    isLocked: true,
+    priority: 1,
+  };
+  const adSyncPlan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 2, totalPages: 2 },
+    template: broadsheet8Template,
+    stories: full28Pool.slice(0, 10),
+    advertisements: [mismatchedAd],
+    targetPageCount: 2,
+  });
+  assert(
+    adSyncPlan.adPlacements[0].columnSpan === 4,
+    `Ad columnSpan must sync with rendered 4-col width, got ${adSyncPlan.adPlacements[0].columnSpan}`
+  );
+  console.log('✓ Test 33 Passed: Advertisement columnSpan and width synchronization verified');
+
+  // Test 34: Rolling freshness fallback when daily calendar day alone has too few stories
+  const sparseTodayPool: NewsArticle[] = [
+    ...Array.from({ length: 8 }, (_, i) => ({
+      ...mockArticles[0],
+      articleId: `today-${i}`,
+      createdAt: `2026-11-28T0${i + 1}:00:00`,
+      publishedAt: `2026-11-28T0${i + 1}:00:00`,
+    })),
+    ...Array.from({ length: 45 }, (_, i) => ({
+      ...mockArticles[0],
+      articleId: `yesterday-${i}`,
+      createdAt: `2026-11-27T${String(10 + (i % 12)).padStart(2, '0')}:00:00`,
+      publishedAt: `2026-11-27T${String(10 + (i % 12)).padStart(2, '0')}:00:00`,
+    })),
+  ];
+  const supplemented = EditionContentEligibilityService.selectEditionStoriesWithFreshnessFallback(
+    sparseTodayPool,
+    'daily',
+    '2026-11-28',
+    48
+  );
+  assert(supplemented.length === 48, `Freshness fallback should supply 48 stories, got ${supplemented.length}`);
+  assert(supplemented[0].articleId.startsWith('today-'), 'Today stories must still rank first');
+  console.log('✓ Test 34 Passed: Rolling freshness fallback verified');
+
   console.log('====================================================');
-  console.log('PHASE 4 TEST SUMMARY: 20 / 20 PASSED');
+  console.log('PHASE 4 TEST SUMMARY: 34 / 34 PASSED');
   console.log('====================================================');
 }
 

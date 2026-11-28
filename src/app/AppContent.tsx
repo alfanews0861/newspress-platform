@@ -73,9 +73,11 @@ import { SupportOperationsPage } from '../pages/admin/SupportOperationsPage';
 import { LaunchReadinessDashboardPage } from '../pages/admin/LaunchReadinessDashboardPage';
 import { CustomerHandoverDocumentationPage } from '../pages/admin/CustomerHandoverDocumentationPage';
 import { WireFeedsAdminPage } from '../pages/admin/WireFeedsAdminPage';
+import { HelpCenterPage } from '../pages/help/HelpCenterPage';
 import { LandingPage } from '../pages/public/LandingPage';
 import { LegalCenterPage, LegalTabKey } from '../pages/public/LegalCenterPage';
 import { AccountDeletionPage } from '../pages/public/AccountDeletionPage';
+import { ContactPage } from '../pages/public/ContactPage';
 import { UserPortalPage, UserPortalTabKey } from '../pages/user/UserPortalPage';
 import { useAuth } from '../hooks/useAuth';
 import { LoadingState } from '../components/ui/LoadingState';
@@ -84,7 +86,7 @@ import { updateSEO } from '../utils/seo';
 
 export const AppContent: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>(() => getCurrentPath());
-  const { isLoading } = useAuth();
+  const { isLoading, user } = useAuth();
 
   React.useEffect(() => {
     // Initial SEO update for landing/current page
@@ -177,6 +179,16 @@ export const AppContent: React.FC = () => {
   // Google Play Store Account & Data Deletion Public Web Page
   if (basePath === '/account-deletion' || basePath === '/user/account-deletion') {
     return <AccountDeletionPage onNavigate={navigateTo} />;
+  }
+
+  // Multi-Purpose Contact Page (Accessible both publicly and inside workspace)
+  if ((basePath === '/contact' || basePath === '/contact-us') && !user) {
+    return <ContactPage onNavigate={navigateTo} />;
+  }
+
+  // Require authenticated session for workspace, newsroom, marketplace, and admin routes
+  if (!user && basePath !== '/invite') {
+    return <LoginPage onSuccess={() => navigateTo(currentPath === '/login' ? '/dashboard' : currentPath)} />;
   }
 
   const renderCurrentPage = () => {
@@ -339,6 +351,12 @@ export const AppContent: React.FC = () => {
       case '/admin/wire-feeds':
       case '/marketplace/wire-feeds':
         return <WireFeedsAdminPage />;
+      case '/help':
+      case '/support':
+        return <HelpCenterPage onNavigate={navigateTo} />;
+      case '/contact':
+      case '/contact-us':
+        return <ContactPage embedded onNavigate={navigateTo} />;
       default:
         if (basePath.startsWith('/developer/apps/')) {
           return <DeveloperAppsPage />;

@@ -7,8 +7,9 @@
  * and preflight validation checks without subjective aesthetic score vanity.
  */
 
-import { PageGrid, ArticlePlacement, AdvertisementPlacement, PageDiagnostics } from '../types/edition';
+import { PageGrid, ArticlePlacement, AdvertisementPlacement, FillerPlacement, PageDiagnostics } from '../types/edition';
 import { GridCalculationService } from './gridCalculationService';
+import { NEWSPAPER_DESIGN_RULES } from '../config/newspaperDesignStandards';
 
 export class PageBalanceService {
   /**
@@ -17,7 +18,8 @@ export class PageBalanceService {
   public static evaluatePage(
     grid: PageGrid,
     placements: ArticlePlacement[],
-    adPlacements: AdvertisementPlacement[] = []
+    adPlacements: AdvertisementPlacement[] = [],
+    fillerPlacements: FillerPlacement[] = []
   ): PageDiagnostics {
     const errors: string[] = [];
     const warnings: string[] = [];
@@ -128,6 +130,30 @@ export class PageBalanceService {
       });
     }
 
+    // Evaluate Editorial Fillers
+    for (const filler of fillerPlacements) {
+      const fillerArea = filler.width * filler.height;
+      totalOccupiedArea += fillerArea;
+
+      const centerY = filler.y + filler.height / 2;
+      const centerX = filler.x + filler.width / 2;
+      if (centerY < vMidpoint) topHalfArea += fillerArea;
+      else bottomHalfArea += fillerArea;
+      if (centerX < hMidpoint) leftHalfArea += fillerArea;
+      else rightHalfArea += fillerArea;
+
+      allBlocks.push({
+        id: filler.fillerId,
+        x: filler.x,
+        y: filler.y,
+        width: filler.width,
+        height: filler.height,
+        title: `Filler: ${filler.title}`,
+        colStart: filler.columnStart,
+        colSpan: filler.columnSpan,
+      });
+    }
+
     // 2. Overlap & Collision Check
     let hasOverlap = false;
     for (let i = 0; i < allBlocks.length; i++) {
@@ -135,11 +161,23 @@ export class PageBalanceService {
         const bA = allBlocks[i];
         const bB = allBlocks[j];
 
-        if (GridCalculationService.checkBlockOverlap(bA, bB, 2)) {
+        if (GridCalculationService.checkBlockOverlap(bA, bB, NEWSPAPER_DESIGN_RULES.overlapTolerancePx)) {
           hasOverlap = true;
           errors.push(`Layout collision detected: "${bA.title}" overlaps with "${bB.title}".`);
         }
       }
+    }
+
+    // 2.5. Locked uniform body typography & zero-truncation standards audit
+    const distinctBodySizes = new Set(
+      placements
+        .filter((p) => !p.editorOverride?.isOverridden && p.bodyFontSize > 0)
+        .map((p) => Math.round(p.bodyFontSize * 10) / 10)
+    );
+    if (distinctBodySizes.size > 1) {
+      warnings.push(
+        `Non-uniform body font sizes detected (${Array.from(distinctBodySizes).join('px, ')}px). Standard rules require uniform paper-wide body typography.`
+      );
     }
 
     // 3. Occupied area & whitespace metrics

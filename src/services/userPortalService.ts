@@ -440,11 +440,82 @@ export class UserPortalService {
     if (typeof window === 'undefined') return DEFAULT_PAPERS;
     try {
       const data = localStorage.getItem(STORAGE_KEYS.PAPERS);
-      if (data) return JSON.parse(data);
+      if (data) {
+        const parsed = JSON.parse(data) as UserPaperBookmark[];
+        return [...parsed]
+          .sort((a, b) => {
+            const dateDiff = (b.editionDate || '').localeCompare(a.editionDate || '');
+            if (dateDiff !== 0) return dateDiff;
+            return (b.generatedAt || '').localeCompare(a.generatedAt || '');
+          })
+          .slice(0, 30);
+      }
     } catch (e) {
       console.warn('Error reading papers:', e);
     }
     return DEFAULT_PAPERS;
+  }
+
+  /**
+   * Records a generated daily/weekly/monthly paper PDF into the user's account archive,
+   * sorted date-wise newest first and retaining the last 30 PDFs.
+   */
+  static recordGeneratedPaper(
+    entry: Omit<UserPaperBookmark, 'id' | 'thumbnailUrl' | 'isNightPressLocked' | 'district' | 'language' | 'pageCount'> & {
+      id?: string;
+      thumbnailUrl?: string;
+      isNightPressLocked?: boolean;
+      district?: string;
+      language?: string;
+      pageCount?: number;
+    }
+  ): UserPaperBookmark[] {
+    const existing = this.getPapers();
+    const nowIso = new Date().toISOString();
+    const item: UserPaperBookmark = {
+      id: entry.id || `paper-${entry.brandId || 'default'}-${entry.editionDate}`,
+      editionId: entry.editionId,
+      brandId: entry.brandId,
+      frequency: entry.frequency || 'daily',
+      editionTitle: entry.editionTitle,
+      editionDate: entry.editionDate,
+      district: entry.district || 'National Edition',
+      language: entry.language || 'English',
+      pageCount: entry.pageCount || 4,
+      storyCount: entry.storyCount,
+      pdfDownloadUrl: entry.pdfDownloadUrl || '#',
+      thumbnailUrl:
+        entry.thumbnailUrl ||
+        'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=600&auto=format&fit=crop&q=80',
+      isNightPressLocked: entry.isNightPressLocked ?? false,
+      generatedAt: entry.generatedAt || nowIso,
+    };
+
+    const filtered = existing.filter(
+      (p) =>
+        !(
+          (item.editionId && p.editionId === item.editionId) ||
+          (p.editionDate === item.editionDate && p.editionTitle === item.editionTitle)
+        )
+    );
+
+    const updated = [item, ...filtered]
+      .sort((a, b) => {
+        const dateDiff = (b.editionDate || '').localeCompare(a.editionDate || '');
+        if (dateDiff !== 0) return dateDiff;
+        return (b.generatedAt || '').localeCompare(a.generatedAt || '');
+      })
+      .slice(0, 30);
+
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEYS.PAPERS, JSON.stringify(updated));
+        window.dispatchEvent(new CustomEvent('alfanewgen_papers_updated'));
+      } catch (e) {
+        console.warn('Error saving generated paper archive:', e);
+      }
+    }
+    return updated;
   }
 
   /**
@@ -537,6 +608,7 @@ export class UserPortalService {
       'alfanewgen_user_profile_updated',
       'alfanewgen_user_plan_updated',
       'alfanewgen_wallet_updated',
+      'alfanewgen_papers_updated',
       'alfanewgen_dispatches_updated',
       'alfanewgen_youtube_updated',
     ];

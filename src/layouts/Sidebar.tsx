@@ -20,6 +20,8 @@ import {
   Youtube,
   User,
   Rss,
+  HelpCircle,
+  Mail,
 } from 'lucide-react';
 import { NAVIGATION_SECTIONS } from '../config/navigation';
 import { usePermission } from '../hooks/usePermission';
@@ -36,6 +38,8 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   user_portal: <User className="w-4 h-4" />,
   wire_feeds: <Rss className="w-4 h-4" />,
   settings: <Settings className="w-4 h-4" />,
+  help_center: <HelpCircle className="w-4 h-4" />,
+  contact_us: <Mail className="w-4 h-4" />,
 };
 
 export interface SidebarProps {

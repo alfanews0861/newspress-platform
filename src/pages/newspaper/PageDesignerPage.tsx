@@ -10,6 +10,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { navigateTo } from '../../utils/navigation';
+import { getWireImageProxyUrl } from '../../utils/urlSafety';
 import {
   Lock,
   Unlock,
@@ -68,6 +69,7 @@ import {
   MOCK_TEMPLATES,
   MOCK_CURRENT_EDITION,
   MOCK_NEWS_ARTICLES,
+  TELUGU_NEWS_ARTICLES_100,
   TELUGU_NEWSPAPER_BRAND,
   TELUGU_NEWSPAPER_EDITION,
   TELUGU_PREPLANNED_PAGES
@@ -81,10 +83,15 @@ import { EditionPersistenceService } from '../../services/editionPersistenceServ
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
 import { EditionPreflightService, PreflightCheckResult } from '../../services/editionPreflightService';
 import { AdvertisementLayoutAdapter } from '../../services/advertisementLayoutAdapter';
+import { doc, setDoc } from 'firebase/firestore';
+import { db } from '../../services/firebase';
 import { EditionAdvertisementService } from '../../services/editionAdvertisementService';
+import { EditorialFillerService } from '../../services/editorialFillerService';
 import { newsSubmissionService } from '../../services/newsSubmissionService';
 import { marketplaceService } from '../../services/marketplaceService';
 import { marketplaceContentWorkspaceService } from '../../services/marketplaceContentWorkspaceService';
+import { wireFeedService } from '../../services/wireFeedService';
+import { UserPortalService } from '../../services/userPortalService';
 import { readLocalString, writeLocalString } from '../../utils/localStore';
 
 const NEWSPAPER_PHOTO_FALLBACK =
@@ -105,7 +112,16 @@ import {
   allocatePageSpecialBlocks,
   getUniqueCompleteStorySentences,
   getRealStorySentences,
+  getCategoryColorTheme,
+  getLocalizedCategoryLabel,
 } from '../../utils/newspaperTypographyEngine';
+import {
+  getLockedBodyTypography,
+  getPaperFormatRule,
+  getPhotoHeightBounds,
+  HEADLINE_SIZE_RANGES,
+  NEWSPAPER_DESIGN_RULES,
+} from '../../config/newspaperDesignStandards';
 
 /**
  * DOM-Calibrated Headline Line that awaits webfont loading and sizes strictly within safe inner padding
@@ -262,7 +278,7 @@ function growHeadlineToFillWhitespace(
         const natW = sp.scrollWidth || sp.offsetWidth;
         if (natW > safeMaxW) {
           fitsWidth = false;
-          if (deltaPx === 0 && natW > 5) {
+          if (deltaPx <= 0 && natW > 5) {
             const clampSx = Math.max(0.72, Math.min(1.0, Math.floor((safeMaxW / natW) * 1000) / 1000));
             sp.style.transform = `scaleX(${clampSx})`;
           }
@@ -277,11 +293,11 @@ function growHeadlineToFillWhitespace(
   if (getRemainingSpacePx() <= 16) return;
 
   let bestDelta = 0;
-  for (let d = 1.5; d <= 9; d += 1.5) {
+  for (let d = 1.5; d <= 10.5; d += 1.5) {
     const fitsW = applyDelta(d);
     if (fitsW && fitsCleanly()) {
       bestDelta = d;
-      if (getRemainingSpacePx() <= 16) break;
+      if (getRemainingSpacePx() <= 14) break;
     } else {
       applyDelta(bestDelta);
       break;
@@ -290,10 +306,144 @@ function growHeadlineToFillWhitespace(
 }
 
 /**
+ * Gently compacts headline size (never below floor) when a story tightly overflows
+ * even after shrinking its photo, so all body copy fits at locked body fontSize.
+ */
+function compactHeadlineToFit(
+  blockRoot: HTMLElement | null,
+  fitsCleanly: () => boolean,
+  floorPx = 15,
+  resetTextFlow?: () => void
+): boolean {
+  if (!blockRoot) return false;
+  const headlineSpans = Array.from(
+    blockRoot.querySelectorAll('span[data-headline-line="true"]')
+  ) as HTMLSpanElement[];
+  if (headlineSpans.length === 0) return false;
+
+  const originals = headlineSpans.map((sp) => ({
+    sp,
+    basePx: parseFloat(sp.dataset.baseFontSize || sp.style.fontSize || '18'),
+    origTransform: sp.style.transform || '',
+  }));
+
+  for (let delta = -1.5; delta >= -7.5; delta -= 1.5) {
+    for (const item of originals) {
+      const nextPx = Math.max(floorPx, Math.round((item.basePx + delta) * 10) / 10);
+      item.sp.style.fontSize = `${nextPx}px`;
+      const boxW = parseFloat(item.sp.dataset.boxWidth || String(item.sp.parentElement?.clientWidth || 0));
+      const safeMaxW = Math.max(36, boxW - 10);
+      item.sp.style.transform = 'scaleX(1)';
+      if (boxW > 24) {
+        const natW = item.sp.scrollWidth || item.sp.offsetWidth;
+        if (natW > safeMaxW && natW > 5) {
+          const clampSx = Math.max(0.72, Math.min(1.0, Math.floor((safeMaxW / natW) * 1000) / 1000));
+          item.sp.style.transform = `scaleX(${clampSx})`;
+        }
+      }
+    }
+    if (resetTextFlow) resetTextFlow();
+    if (fitsCleanly()) return true;
+  }
+
+  for (const item of originals) {
+    item.sp.style.fontSize = `${item.basePx}px`;
+    item.sp.style.transform = item.origTransform;
+  }
+  if (resetTextFlow) resetTextFlow();
+  return false;
+}
+
+/**
+ * Applies aspect-safe height/object-fit on a story photo so subjects/text inside photos
+ * are never cropped off at extreme ratios, while letting photos actually scale when resized.
+ */
+function applyAspectSafePhotoHeight(photoImg: HTMLImageElement, targetMaxH: number, _maxWidthPct = 100) {
+  const natW = photoImg.naturalWidth || 0;
+  const natH = photoImg.naturalHeight || 0;
+  const boxW = photoImg.parentElement?.clientWidth || photoImg.clientWidth || 0;
+  let resolvedH = Math.round(targetMaxH);
+  let useContain = false;
+  if (natW > 0 && natH > 0 && boxW > 40) {
+    const aspectH = Math.round((boxW * natH) / natW);
+    const minReasonableH = Math.min(72, Math.round(targetMaxH));
+    resolvedH = Math.max(minReasonableH, Math.min(Math.round(targetMaxH), aspectH));
+    const natAspect = natW / natH;
+    const boxAspect = boxW / Math.max(1, resolvedH);
+    const distortion = Math.max(natAspect / boxAspect, boxAspect / natAspect);
+    if (distortion > NEWSPAPER_DESIGN_RULES.maxSafeCoverAspectDistortion) {
+      useContain = true;
+    }
+  }
+  photoImg.style.width = '100%';
+  photoImg.style.maxWidth = '100%';
+  photoImg.style.marginLeft = '0';
+  photoImg.style.marginRight = '0';
+  photoImg.style.height = `${resolvedH}px`;
+  photoImg.style.maxHeight = `${resolvedH}px`;
+  photoImg.style.objectFit = useContain ? 'contain' : 'cover';
+  photoImg.style.backgroundColor = useContain ? '#f8fafc' : '';
+  photoImg.style.objectPosition = useContain ? 'center center' : (photoImg.dataset.smartFocus || '50% 18%');
+}
+
+/**
+ * Collision-safe container growth: if authentic full story text slightly exceeds planned height,
+ * expand ONLY into guaranteed empty canvas space directly below (never overlapping siblings/ads/imprint).
+ */
+function tryExpandBlockIntoSafeGap(blockRoot: HTMLElement | null, fitsCleanly: () => boolean): boolean {
+  if (!blockRoot || !blockRoot.parentElement) return false;
+  const origTop = blockRoot.offsetTop;
+  const origLeft = blockRoot.offsetLeft;
+  const origW = blockRoot.offsetWidth;
+  const origH = blockRoot.offsetHeight;
+  if (origW <= 0 || origH <= 0) return false;
+
+  const sheetEl = blockRoot.parentElement;
+  const pageH = sheetEl.offsetHeight || 2041;
+  const bottomMarginPad = 36;
+  let maxAllowedBottom = pageH - bottomMarginPad;
+
+  const obstacles = Array.from(
+    sheetEl.querySelectorAll('[data-story-block-root="true"], [data-ad-block="true"], [data-imprint-box="true"]')
+  ) as HTMLElement[];
+
+  for (const obs of obstacles) {
+    if (obs === blockRoot) continue;
+    const oLeft = obs.offsetLeft;
+    const oRight = oLeft + obs.offsetWidth;
+    const horizOverlap = !(origLeft + origW - 2 <= oLeft || origLeft + 2 >= oRight);
+    if (horizOverlap && obs.offsetTop >= origTop + origH - 6) {
+      maxAllowedBottom = Math.min(maxAllowedBottom, obs.offsetTop - 6);
+    }
+  }
+
+  const maxExtraH = Math.max(0, maxAllowedBottom - (origTop + origH));
+  if (maxExtraH < 6) return false;
+
+  for (let extra = 8; extra <= maxExtraH; extra += 8) {
+    blockRoot.style.height = `${origH + extra}px`;
+    if (fitsCleanly()) {
+      blockRoot.dataset.safeExpanded = 'true';
+      return true;
+    }
+  }
+  blockRoot.style.height = `${origH + maxExtraH}px`;
+  if (fitsCleanly()) {
+    blockRoot.dataset.safeExpanded = 'true';
+    return true;
+  }
+
+  blockRoot.dataset.safeExpanded = '';
+  blockRoot.style.height = `${origH}px`;
+  return false;
+}
+
+/**
  * DOM-Calibrated Multi-Column Story Flow (Single Unified Multi-Column Zone).
- * Binary-searches over complete, non-repeating journalistic sentences so that:
- * 1. Every column is filled to the bottom (ZERO white spaces!).
- * 2. The story NEVER overflows into a hidden column and NEVER cuts off mid-sentence!
+ * Enforces Standard Newspaper Design Rules:
+ * 1. Lock body typography (`baseFontSizePx`, `baseLineHeight`).
+ * 2. NEVER silently truncate authentic story sentences or slice bottom text lines (`+1px` strict overflow check).
+ * 3. Fit box cleanly via Photo grow/shrink -> Headline grow/compact -> Safe non-overlapping vertical clearance.
  */
 const FittedSingleZoneMultiColStory: React.FC<{
   sentences: string[];
@@ -336,192 +486,215 @@ const FittedSingleZoneMultiColStory: React.FC<{
     const photoImg = blockRoot?.querySelector('img[data-story-photo="true"]') as HTMLImageElement | null;
 
     const runFit = () => {
-    const rawBasePhotoH = photoImg
-      ? parseFloat(photoImg.dataset.baseHeight || String(photoImg.getBoundingClientRect().height || 110))
-      : 0;
-    const rawBaseMaxW = photoImg
-      ? parseFloat(photoImg.dataset.baseMaxWidth || '92')
-      : 92;
+      if (blockRoot && blockRoot.dataset.plannedH) {
+        blockRoot.dataset.safeExpanded = '';
+        blockRoot.style.height = `${blockRoot.dataset.plannedH}px`;
+      }
 
-    // Lock uniform paper-wide body typography (NEVER increase or shrink body font size or line-height!)
-    colEl.style.lineHeight = String(baseLineHeight);
-    colEl.style.fontSize = `${baseFontSizePx}px`;
-    colEl.style.columnFill = 'auto';
+      const rawBasePhotoH = photoImg
+        ? parseFloat(photoImg.dataset.baseHeight || String(photoImg.getBoundingClientRect().height || 130))
+        : 0;
+      const rawBaseMaxW = photoImg ? parseFloat(photoImg.dataset.baseMaxWidth || '100') : 100;
 
-    if (colEl.clientWidth <= 10 || colEl.clientHeight <= 10) {
-      textSpan.textContent = sentences.join(' ');
-      return;
-    }
+      // Lock uniform paper-wide body typography (NEVER alter body font size or line-height!)
+      colEl.style.lineHeight = String(baseLineHeight);
+      colEl.style.fontSize = `${baseFontSizePx}px`;
+      colEl.style.columnFill = 'auto';
 
-    let effectiveBasePhotoH = rawBasePhotoH;
-    const isPhotoInsideCol = Boolean(photoImg && colEl.contains(photoImg));
-    const isPhotoTopBanner = Boolean(photoImg && blockRoot?.querySelector('[data-story-photo-top="true"]')?.contains(photoImg));
-    const canResizePhoto = Boolean(photoImg && (isPhotoInsideCol || isPhotoTopBanner));
-
-    if (canResizePhoto && photoImg && effectiveBasePhotoH > 0) {
-      photoImg.style.maxHeight = `${effectiveBasePhotoH}px`;
-      photoImg.style.maxWidth = `${rawBaseMaxW}%`;
-      if (isPhotoInsideCol && photoImg.parentElement) {
-        const photoBoxRect = photoImg.parentElement.getBoundingClientRect();
-        const imgRect = photoImg.getBoundingClientRect();
-        const chromeH = Math.max(0, photoBoxRect.height - imgRect.height);
-        if (photoBoxRect.height > colEl.clientHeight - 8) {
-          effectiveBasePhotoH = Math.max(120, Math.floor(colEl.clientHeight - chromeH - 8));
-          photoImg.style.maxHeight = `${effectiveBasePhotoH}px`;
+      if (colEl.clientWidth <= 10) {
+        textSpan.textContent = sentences.join(' ');
+        return;
+      }
+      // If initial photo/headline chrome left almost zero vertical text space, rescue space BEFORE fitting
+      if (colEl.clientHeight <= 18 && blockRoot) {
+        if (photoImg) {
+          applyAspectSafePhotoHeight(photoImg, Math.max(48, Math.round((rawBasePhotoH || 100) * 0.45)), rawBaseMaxW);
+        }
+        if (colEl.clientHeight <= 18) {
+          tryExpandBlockIntoSafeGap(blockRoot, () => colEl.clientHeight >= 48);
         }
       }
-    }
-
-    const fitsCleanly = () => {
-      const cW = colEl.clientWidth;
-      const cH = colEl.clientHeight;
-      if (cW <= 10 || cH <= 10) return false;
-      // In CSS multi-column (columnCount >= 2), column overflow creates extra columns horizontally.
-      // So scrollWidth > clientWidth is the definitive overflow check!
-      // In single column (columnCount === 1), content overflows vertically.
-      if (columnCount > 1) {
-        return colEl.scrollWidth <= cW + 8;
-      }
-      return colEl.scrollHeight <= cH + 12;
-    };
-
-    const getRemainingSpacePx = () => {
-      if (!markerEl) return 0;
-      const colRect = colEl.getBoundingClientRect();
-      const markerRect = markerEl.getBoundingClientRect();
-      if (colRect.width <= 0 || colRect.height <= 0) return 0;
-      const colStep = colRect.width / Math.max(1, columnCount);
-      const markerColIdx = Math.min(
-        Math.max(0, columnCount - 1),
-        Math.max(0, Math.floor((markerRect.left - colRect.left + 4) / colStep))
-      );
-      const emptyColsAfter = Math.max(0, columnCount - 1 - markerColIdx);
-      const remInMarkerCol = Math.max(0, colRect.bottom - markerRect.bottom);
-      return emptyColsAfter * colRect.height + remInMarkerCol;
-    };
-
-    const tryGrowPhotoToFill = (startPhotoH: number) => {
-      // Scale photo up to occupy prominent, large editorial presence
-      if (!photoImg || !canResizePhoto || startPhotoH <= 0 || !markerEl) return;
-      let remaining = getRemainingSpacePx();
-      if (remaining <= 8) return;
-
-      const blockRect = blockRoot?.getBoundingClientRect();
-      const maxPhotoH = Math.min(
-        startPhotoH + 200,
-        Math.max(startPhotoH, Math.round((blockRect?.height || colEl.clientHeight + startPhotoH) * 0.78))
-      );
-
-      let bestPhotoH = startPhotoH;
-      let bestMaxW = rawBaseMaxW;
-      for (let hTry = startPhotoH + 8; hTry <= maxPhotoH; hTry += 8) {
-        const wTry = Math.min(100, Math.max(rawBaseMaxW, 96) + Math.round(((hTry - startPhotoH) / 8) * 2));
-        photoImg.style.maxHeight = `${hTry}px`;
-        photoImg.style.maxWidth = `${Math.min(100, wTry)}%`;
-        if (fitsCleanly()) {
-          bestPhotoH = hTry;
-          bestMaxW = Math.min(100, wTry);
-          remaining = getRemainingSpacePx();
-          if (remaining <= 8) break;
-        } else {
-          photoImg.style.maxHeight = `${bestPhotoH}px`;
-          photoImg.style.maxWidth = `${bestMaxW}%`;
-          break;
-        }
-      }
-    };
-
-    const expandPhotoOrHeadline = () => {
-      // Priority 1: Grow uncropped photo size proportionally (only for top or in-column photos)
-      if (canResizePhoto) {
-        tryGrowPhotoToFill(effectiveBasePhotoH);
-      }
-      // Priority 2: Grow headline size (NEVER body text fontSize or lineHeight)
-      if (getRemainingSpacePx() > 16) {
-        growHeadlineToFillWhitespace(blockRoot, fitsCleanly, getRemainingSpacePx);
-      }
-      // Balance trailing multi-column endings evenly so no single column ends raggedly higher
-      if (columnCount > 1 && getRemainingSpacePx() > 6) {
-        colEl.style.columnFill = 'balance';
-      }
-    };
-
-    if (allowFullStoryFit) {
-      // 1. Try fitting 100% of the real story text at uniform paper-wide typography
-      textSpan.textContent = sentences.join(' ');
-
-      if (fitsCleanly()) {
-        expandPhotoOrHeadline();
+      if (colEl.clientHeight <= 10) {
+        textSpan.textContent = sentences.join(' ');
         return;
       }
 
-      // 2. If real story slightly overflows at uniform typography, gently reduce maxHeight first (only for top/in-column photos)
-      if (canResizePhoto && photoImg && effectiveBasePhotoH > 76) {
-        const minPhotoH = Math.max(70, effectiveBasePhotoH - 36);
-        let fittedWithSmallerPhoto = false;
-        for (let hTry = effectiveBasePhotoH - 4; hTry >= minPhotoH; hTry -= 4) {
-          photoImg.style.maxHeight = `${hTry}px`;
+      let effectiveBasePhotoH = rawBasePhotoH;
+      const isPhotoInsideCol = Boolean(photoImg && colEl.contains(photoImg));
+      const isPhotoTopBanner = Boolean(photoImg && blockRoot?.querySelector('[data-story-photo-top="true"]')?.contains(photoImg));
+      const canResizePhoto = Boolean(photoImg && (isPhotoInsideCol || isPhotoTopBanner));
+
+      if (canResizePhoto && photoImg && effectiveBasePhotoH > 0) {
+        applyAspectSafePhotoHeight(photoImg, effectiveBasePhotoH, rawBaseMaxW);
+        if (isPhotoInsideCol && photoImg.parentElement) {
+          const photoBoxRect = photoImg.parentElement.getBoundingClientRect();
+          const imgRect = photoImg.getBoundingClientRect();
+          const chromeH = Math.max(0, photoBoxRect.height - imgRect.height);
+          if (photoBoxRect.height > colEl.clientHeight - 8) {
+            effectiveBasePhotoH = Math.max(92, Math.floor(colEl.clientHeight - chromeH - 8));
+            applyAspectSafePhotoHeight(photoImg, effectiveBasePhotoH, rawBaseMaxW);
+          }
+        }
+      }
+
+      // Zero bottom-line clipping: allow at most 1px subpixel rounding tolerance in BOTH axes
+      const fitsCleanly = () => {
+        const cW = colEl.clientWidth;
+        const cH = colEl.clientHeight;
+        if (cW <= 10 || cH <= 10) return false;
+        if (columnCount > 1) {
+          return colEl.scrollWidth <= cW + 1 && colEl.scrollHeight <= cH + 1;
+        }
+        return colEl.scrollHeight <= cH + 1;
+      };
+
+      const getRemainingSpacePx = () => {
+        if (!markerEl) return 0;
+        const colRect = colEl.getBoundingClientRect();
+        const markerRect = markerEl.getBoundingClientRect();
+        if (colRect.width <= 0 || colRect.height <= 0) return 0;
+        const colStep = colRect.width / Math.max(1, columnCount);
+        const markerColIdx = Math.min(
+          Math.max(0, columnCount - 1),
+          Math.max(0, Math.floor((markerRect.left - colRect.left + 4) / colStep))
+        );
+        const emptyColsAfter = Math.max(0, columnCount - 1 - markerColIdx);
+        const remInMarkerCol = Math.max(0, colRect.bottom - markerRect.bottom);
+        return emptyColsAfter * colRect.height + remInMarkerCol;
+      };
+
+      const tryGrowPhotoToFill = (startPhotoH: number) => {
+        if (!photoImg || !canResizePhoto || startPhotoH <= 0 || !markerEl) return;
+        let remaining = getRemainingSpacePx();
+        if (remaining <= 10) return;
+
+        const blockH = blockRoot?.offsetHeight || colEl.clientHeight + startPhotoH;
+        const capBounds = getPhotoHeightBounds(columnCount);
+        const textLen = (textSpan.textContent || '').trim().length;
+        // International newspaper proportion: photo must never dominate a short story (>= 54% reserved for headline + copy)
+        if (textLen < 220 && columnCount < 4) return;
+        const maxPhotoRatio = columnCount >= 4 ? 0.52 : 0.44;
+        const maxPhotoH = Math.min(
+          capBounds.maxH,
+          Math.max(startPhotoH, Math.round(blockH * maxPhotoRatio))
+        );
+
+        let bestPhotoH = startPhotoH;
+        let bestMaxW = rawBaseMaxW;
+        for (let hTry = startPhotoH + 8; hTry <= maxPhotoH; hTry += 8) {
+          const wTry = Math.min(100, Math.max(rawBaseMaxW, 96) + Math.round(((hTry - startPhotoH) / 8) * 2));
+          applyAspectSafePhotoHeight(photoImg, hTry, wTry);
           if (fitsCleanly()) {
-            fittedWithSmallerPhoto = true;
+            bestPhotoH = hTry;
+            bestMaxW = Math.min(100, wTry);
+            remaining = getRemainingSpacePx();
+            if (remaining <= 10) break;
+          } else {
+            applyAspectSafePhotoHeight(photoImg, bestPhotoH, bestMaxW);
             break;
           }
         }
-        if (fittedWithSmallerPhoto) {
-          if (getRemainingSpacePx() > 16) {
-            growHeadlineToFillWhitespace(blockRoot, fitsCleanly, getRemainingSpacePx);
+      };
+
+      const expandPhotoOrHeadlineAndBalance = () => {
+        if (canResizePhoto) {
+          tryGrowPhotoToFill(effectiveBasePhotoH);
+        }
+        if (getRemainingSpacePx() > 14) {
+          growHeadlineToFillWhitespace(blockRoot, fitsCleanly, getRemainingSpacePx);
+        }
+        // Subtle newspaper leading feathering when bottom-flush block still has vertical whitespace
+        if (getRemainingSpacePx() > 18) {
+          let bestLh = baseLineHeight;
+          for (let step = 1; step <= 9; step++) {
+            const tryLh = Math.round((baseLineHeight + step * 0.02) * 100) / 100;
+            colEl.style.lineHeight = String(tryLh);
+            if (fitsCleanly()) {
+              bestLh = tryLh;
+              if (getRemainingSpacePx() <= 14) break;
+            } else {
+              colEl.style.lineHeight = String(bestLh);
+              break;
+            }
           }
-          return;
         }
-        photoImg.style.maxHeight = `${effectiveBasePhotoH}px`;
-      }
-    }
+        // Only apply column balancing if balanced columns STILL fit strictly inside cW/cH!
+        if (columnCount > 1) {
+          colEl.style.columnFill = 'balance';
+          if (!fitsCleanly()) {
+            colEl.style.columnFill = 'auto';
+          }
+        }
+      };
 
-    // Binary search for the maximum number of complete sentences that fit cleanly at uniform paper-wide typography
-    let low = 1;
-    let high = sentences.length;
-    let bestK = 1;
+      // Always begin with 100% of authentic story sentences
+      textSpan.textContent = sentences.join(' ');
 
-    while (low <= high) {
-      const mid = Math.floor((low + high) / 2);
-      textSpan.textContent = sentences.slice(0, mid).join(' ');
       if (fitsCleanly()) {
-        bestK = mid;
-        low = mid + 1;
-      } else {
-        high = mid - 1;
+        expandPhotoOrHeadlineAndBalance();
+        return;
       }
-    }
 
-    textSpan.textContent = sentences.slice(0, bestK).join(' ');
-
-    // If even 1 sentence slightly overflowed in a tiny box, trim to the last word that fits cleanly
-    if (bestK === 1 && !fitsCleanly()) {
-      const words = sentences[0].split(' ');
-      let wLow = 4;
-      let wHigh = words.length;
-      let bestW = 4;
-      let foundWordFit = false;
-      while (wLow <= wHigh) {
-        const wMid = Math.floor((wLow + wHigh) / 2);
-        textSpan.textContent = `${words.slice(0, wMid).join(' ')}.`;
-        if (fitsCleanly()) {
-          bestW = wMid;
-          foundWordFit = true;
-          wLow = wMid + 1;
-        } else {
-          wHigh = wMid - 1;
+      // 1. Shrink photo down cleanly within span bounds before ever touching text
+      if (canResizePhoto && photoImg && effectiveBasePhotoH > 72) {
+        const spanMinH = Math.max(68, Math.round(getPhotoHeightBounds(columnCount).minH * 0.68));
+        const minPhotoH = Math.min(effectiveBasePhotoH, spanMinH);
+        for (let hTry = effectiveBasePhotoH - 4; hTry >= minPhotoH; hTry -= 4) {
+          applyAspectSafePhotoHeight(photoImg, hTry, rawBaseMaxW);
+          if (fitsCleanly()) {
+            if (getRemainingSpacePx() > 14) {
+              growHeadlineToFillWhitespace(blockRoot, fitsCleanly, getRemainingSpacePx);
+            }
+            if (columnCount > 1) {
+              colEl.style.columnFill = 'balance';
+              if (!fitsCleanly()) colEl.style.columnFill = 'auto';
+            }
+            return;
+          }
         }
       }
-      if (foundWordFit) {
-        textSpan.textContent = `${words.slice(0, bestW).join(' ').replace(/[.,;:!?]+$/, '')}.`;
-      } else {
-        // Fallback: ALWAYS ensure at least the first sentence is visible! NEVER leave blank!
-        textSpan.textContent = sentences.slice(0, 1).join(' ');
-      }
-    }
 
-    // Priority 1: Grow uncropped photo size; Priority 2: Grow headline size (NEVER body fontSize or lineHeight)
-    expandPhotoOrHeadline();
+      // 2. Compact headline slightly to absorb overflow while keeping 100% of body copy intact
+      const minHeadlineFloor = columnCount >= 5 ? 36 : columnCount >= 3 ? 24 : 15;
+      if (compactHeadlineToFit(blockRoot, fitsCleanly, minHeadlineFloor)) {
+        if (columnCount > 1) {
+          colEl.style.columnFill = 'balance';
+          if (!fitsCleanly()) colEl.style.columnFill = 'auto';
+        }
+        return;
+      }
+
+      // 3. Expand block vertically ONLY into collision-free gap below so 100% story renders with ZERO truncation & ZERO overlaps
+      if (tryExpandBlockIntoSafeGap(blockRoot, fitsCleanly)) {
+        if (columnCount > 1) {
+          colEl.style.columnFill = 'balance';
+          if (!fitsCleanly()) colEl.style.columnFill = 'auto';
+        }
+        return;
+      }
+
+      // 4. Only if hard physical boundaries prevent expansion on a jump-enabled box, keep as many whole sentences as fit cleanly (never chop mid-sentence)
+      if (!allowFullStoryFit) {
+        let low = 1;
+        let high = sentences.length;
+        let bestK = 1;
+        while (low <= high) {
+          const mid = Math.floor((low + high) / 2);
+          textSpan.textContent = sentences.slice(0, mid).join(' ');
+          if (fitsCleanly()) {
+            bestK = mid;
+            low = mid + 1;
+          } else {
+            high = mid - 1;
+          }
+        }
+        textSpan.textContent = sentences.slice(0, bestK).join(' ');
+        expandPhotoOrHeadlineAndBalance();
+        return;
+      }
+
+      // Preserve 100% of real story copy when allowFullStoryFit is true (default)
+      textSpan.textContent = sentences.join(' ');
     };
 
     runFit();
@@ -533,7 +706,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
 
   return (
     <div
-      className="text-slate-950 font-normal mt-0.5 flex-1 min-h-0 h-full overflow-hidden flex flex-col justify-between relative w-full"
+      className="text-slate-950 font-normal mt-0.5 flex-1 min-h-0 overflow-hidden flex flex-col justify-between relative w-full"
       style={{
         fontFamily,
         fontSize: `${baseFontSizePx}px`,
@@ -553,15 +726,16 @@ const FittedSingleZoneMultiColStory: React.FC<{
           inset: 0,
           columnCount,
           columnGap,
-          columnRule: columnCount >= 2 ? '1px solid #e2e8f0' : 'none',
+          columnRule: columnCount >= 2 ? '1px solid #cbd5e1' : 'none',
           columnFill: 'auto',
-          textAlign: 'justify',
+          textAlign: columnCount === 1 || sentences.length <= 2 ? 'left' : 'justify',
           textJustify: 'inter-word',
+          paddingBottom: pinnedBadge ? '16px' : undefined,
         }}
       >
         {leadingElements}
         {datelineElement}
-        <span ref={textSpanRef} data-story-text-span="true">{sentences.slice(0, 6).join(' ')}</span>
+        <span ref={textSpanRef} data-story-text-span="true">{sentences.join(' ')}</span>
         {trailingElements}
         <span ref={endMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
       </div>
@@ -571,24 +745,25 @@ const FittedSingleZoneMultiColStory: React.FC<{
 };
 
 /**
- * DOM-Calibrated Broadsheet Photo-Wrap + Full-Width Balanced Multi-Column Story:
- * Top Row: Photo Zone (width = photoZoneWidthPercent%) + Equal-Height Side Columns (filling the exact height of the photo).
- * Bottom Row: Full-width multi-column zone spanning ALL `totalCols` below the photo with balanced column endings.
- * Eliminates asymmetric half-empty right/left columns: grows uncropped photo first, balances columns, and lets live box compaction hug content cleanly.
+ * DOM-Calibrated Broadsheet Column-Continuous Photo-Wrap Story:
+ * Partitions `totalCols` into two exact-grid column groups (`photoCols` + `sideCols === totalCols`)
+ * so EVERY column across the entire story has the EXACT same pixel width and aligned 1px column rules.
+ * Reading order flows strictly left-to-right, top-to-bottom across all columns with zero horizontal jumps:
+ * - Photo on Left:  Col 1..photoCols (below photo) -> Col photoCols+1..totalCols (full height)
+ * - Photo on Right: Col 1..sideCols (full height)   -> Col sideCols+1..totalCols (below photo)
  */
 const FittedTwoZonePhotoStory: React.FC<{
   sentences: string[];
   isPhotoRight: boolean;
-  photoZoneWidthPercent: number;
   totalCols: number;
+  photoCols: number;
   sideCols: number;
   baseFontSizePx: number;
   baseLineHeight: number;
   fontFamily: string;
   photoHeaderElements: React.ReactNode;
-  underPhotoLeadingElements?: React.ReactNode;
   datelineElement?: React.ReactNode;
-  sideZoneLeadingElements?: React.ReactNode;
+  leadingElements?: React.ReactNode;
   trailingElements?: React.ReactNode;
   pinnedBadge?: React.ReactNode;
   allowFullStoryFit?: boolean;
@@ -596,87 +771,85 @@ const FittedTwoZonePhotoStory: React.FC<{
 }> = ({
   sentences,
   isPhotoRight,
-  photoZoneWidthPercent,
   totalCols,
+  photoCols,
   sideCols,
   baseFontSizePx,
   baseLineHeight,
   fontFamily,
   photoHeaderElements,
-  underPhotoLeadingElements,
   datelineElement,
-  sideZoneLeadingElements,
+  leadingElements,
   trailingElements,
   pinnedBadge,
   allowFullStoryFit = true,
   layoutKey,
 }) => {
-  const photoZoneRef = useRef<HTMLDivElement>(null);
-  const sideColRef = useRef<HTMLDivElement>(null);
-  const sideTextSpanRef = useRef<HTMLSpanElement>(null);
-  const sideEndMarkerRef = useRef<HTMLSpanElement>(null);
-  const bottomWrapRef = useRef<HTMLDivElement>(null);
-  const bottomColRef = useRef<HTMLDivElement>(null);
-  const bottomTextSpanRef = useRef<HTMLSpanElement>(null);
-  const bottomEndMarkerRef = useRef<HTMLSpanElement>(null);
+  const photoGroupRef = useRef<HTMLDivElement>(null);
+  const firstColRef = useRef<HTMLDivElement>(null);
+  const firstTextSpanRef = useRef<HTMLSpanElement>(null);
+  const firstEndMarkerRef = useRef<HTMLSpanElement>(null);
+  const secondColRef = useRef<HTMLDivElement>(null);
+  const secondTextSpanRef = useRef<HTMLSpanElement>(null);
+  const secondEndMarkerRef = useRef<HTMLSpanElement>(null);
 
   useLayoutEffect(() => {
-    const photoZoneEl = photoZoneRef.current;
-    const sideEl = sideColRef.current;
-    const sideSpan = sideTextSpanRef.current;
-    const sideMarker = sideEndMarkerRef.current;
-    const bottomWrapEl = bottomWrapRef.current;
-    const bottomEl = bottomColRef.current;
-    const bottomSpan = bottomTextSpanRef.current;
-    const bottomMarker = bottomEndMarkerRef.current;
-    if (!photoZoneEl || !sideEl || !sideSpan || !bottomWrapEl || !bottomEl || !bottomSpan || sentences.length === 0) return;
+    const photoGroupEl = photoGroupRef.current;
+    const firstEl = firstColRef.current;
+    const firstSpan = firstTextSpanRef.current;
+    const firstMarker = firstEndMarkerRef.current;
+    const secondEl = secondColRef.current;
+    const secondSpan = secondTextSpanRef.current;
+    const secondMarker = secondEndMarkerRef.current;
+    if (!photoGroupEl || !firstEl || !firstSpan || !secondEl || !secondSpan || sentences.length === 0) return;
 
-    const blockRoot = photoZoneEl.closest('[data-story-block-root="true"]') as HTMLElement | null;
-    const photoImg = photoZoneEl.querySelector('img[data-story-photo="true"]') as HTMLImageElement | null;
+    const blockRoot = photoGroupEl.closest('[data-story-block-root="true"]') as HTMLElement | null;
+    const photoImg = photoGroupEl.querySelector('img[data-story-photo="true"]') as HTMLImageElement | null;
+
+    const firstColCount = isPhotoRight ? sideCols : photoCols;
+    const secondColCount = isPhotoRight ? photoCols : sideCols;
 
     const runFit = () => {
-      photoZoneEl.style.width = `${photoZoneWidthPercent}%`;
-      bottomWrapEl.style.display = 'block';
+      if (blockRoot && blockRoot.dataset.plannedH) {
+        blockRoot.dataset.safeExpanded = '';
+        blockRoot.style.height = `${blockRoot.dataset.plannedH}px`;
+      }
 
       const basePhotoH = photoImg
-        ? parseFloat(photoImg.dataset.baseHeight || String(photoImg.getBoundingClientRect().height || 160))
+        ? parseFloat(photoImg.dataset.baseHeight || String(photoImg.getBoundingClientRect().height || 175))
         : 0;
       const baseMaxW = photoImg ? parseFloat(photoImg.dataset.baseMaxWidth || '100') : 100;
       if (photoImg && basePhotoH > 0) {
-        photoImg.style.maxHeight = `${basePhotoH}px`;
-        photoImg.style.maxWidth = `${baseMaxW}%`;
+        applyAspectSafePhotoHeight(photoImg, basePhotoH, baseMaxW);
       }
 
       const fullText = sentences.join(' ');
       const allWords = fullText.split(' ');
 
-      const fitAtUniformTypography = (): {
+      const fitContinuousColumns = (): {
         splitIdx: number;
-        remainingSentences: string[];
         allFit: boolean;
-        hasBottom: boolean;
-        bestS: number;
+        hasSecond: boolean;
       } => {
-        sideEl.style.fontSize = `${baseFontSizePx}px`;
-        sideEl.style.lineHeight = String(baseLineHeight);
-        sideEl.style.columnFill = 'auto';
-        bottomEl.style.fontSize = `${baseFontSizePx}px`;
-        bottomEl.style.lineHeight = String(baseLineHeight);
-        bottomEl.style.columnFill = 'auto';
+        firstEl.style.fontSize = `${baseFontSizePx}px`;
+        firstEl.style.lineHeight = String(baseLineHeight);
+        firstEl.style.columnFill = 'auto';
+        secondEl.style.fontSize = `${baseFontSizePx}px`;
+        secondEl.style.lineHeight = String(baseLineHeight);
+        secondEl.style.columnFill = 'auto';
 
-        bottomWrapEl.style.display = 'block';
-        const sideW = sideEl.clientWidth;
-        const sideH = sideEl.clientHeight;
+        const firstW = firstEl.clientWidth;
+        const firstH = firstEl.clientHeight;
 
         let splitWordIdx = 0;
-        if (sideW > 15 && sideH > 18) {
+        if (firstW > 15 && firstH > 18) {
           let wLow = 1;
           let wHigh = allWords.length;
           let bestW = 0;
           while (wLow <= wHigh) {
             const wMid = Math.floor((wLow + wHigh) / 2);
-            sideSpan.textContent = allWords.slice(0, wMid).join(' ');
-            const overflows = sideEl.scrollWidth > sideW + 2 || sideEl.scrollHeight > sideH + 2;
+            firstSpan.textContent = allWords.slice(0, wMid).join(' ');
+            const overflows = firstEl.scrollWidth > firstW + 1 || firstEl.scrollHeight > firstH + 1;
             if (!overflows) {
               bestW = wMid;
               wLow = wMid + 1;
@@ -685,99 +858,70 @@ const FittedTwoZonePhotoStory: React.FC<{
             }
           }
           splitWordIdx = bestW;
-          sideSpan.textContent = splitWordIdx > 0 ? allWords.slice(0, splitWordIdx).join(' ') : '';
+          firstSpan.textContent = splitWordIdx > 0 ? allWords.slice(0, splitWordIdx).join(' ') : '';
         } else {
-          sideSpan.textContent = '';
+          firstSpan.textContent = '';
         }
 
         const remainingText = allWords.slice(splitWordIdx).join(' ').trim();
         if (!remainingText) {
-          bottomSpan.textContent = '';
-          bottomWrapEl.style.display = 'none';
-          return { splitIdx: splitWordIdx, remainingSentences: [], allFit: true, hasBottom: false, bestS: 0 };
+          secondSpan.textContent = '';
+          return { splitIdx: splitWordIdx, allFit: true, hasSecond: false };
         }
 
-        const bottomW = bottomEl.clientWidth;
-        const bottomH = bottomEl.clientHeight;
-        const minBottomLineH = Math.ceil(baseFontSizePx * baseLineHeight * 1.3);
+        const secondW = secondEl.clientWidth;
+        const secondH = secondEl.clientHeight;
+        const minLineH = Math.ceil(baseFontSizePx * baseLineHeight * 1.15);
 
-        if (bottomW <= 12 || bottomH < minBottomLineH) {
-          bottomSpan.textContent = '';
-          bottomWrapEl.style.display = 'none';
-          return { splitIdx: splitWordIdx, remainingSentences: [], allFit: false, hasBottom: false, bestS: 0 };
+        if (secondW <= 12 || secondH < minLineH) {
+          secondSpan.textContent = remainingText;
+          return { splitIdx: splitWordIdx, allFit: false, hasSecond: true };
         }
 
-        const remainingSentences = remainingText
-          .replace(/\.{2,}/g, '__ELLIPSIS__')
-          .replace(/(రూ|డా|శ్రీ|ప్రొ|కి\.మీ|Mr|Mrs|Ms|Dr|Prof)\.\s+/g, '$1__DOT__ ')
-          .split(/(?<=[.!?।])\s+/)
-          .map((s) => s.replace(/__DOT__/g, '.').replace(/__ELLIPSIS__/g, '..').trim())
-          .filter((s) => s.length > 0);
-
-        if (remainingSentences.length === 0) {
-          bottomSpan.textContent = '';
-          bottomWrapEl.style.display = 'none';
-          return { splitIdx: splitWordIdx, remainingSentences: [], allFit: true, hasBottom: false, bestS: 0 };
-        }
-
-        // Check if ALL remaining text fits cleanly across all bottom columns
-        bottomSpan.textContent = remainingSentences.join(' ');
-        if (bottomEl.scrollWidth <= bottomW + 2 && bottomEl.scrollHeight <= bottomH + 2) {
-          return { splitIdx: splitWordIdx, remainingSentences, allFit: true, hasBottom: true, bestS: remainingSentences.length };
-        }
-
-        let sLow = 1;
-        let sHigh = remainingSentences.length;
-        let bestS = 1;
-        while (sLow <= sHigh) {
-          const sMid = Math.floor((sLow + sHigh) / 2);
-          bottomSpan.textContent = remainingSentences.slice(0, sMid).join(' ');
-          const overflows = bottomEl.scrollWidth > bottomW + 2 || bottomEl.scrollHeight > bottomH + 2;
-          if (!overflows) {
-            bestS = sMid;
-            sLow = sMid + 1;
-          } else {
-            sHigh = sMid - 1;
-          }
-        }
-        bottomSpan.textContent = remainingSentences.slice(0, bestS).join(' ');
-        return { splitIdx: splitWordIdx, remainingSentences, allFit: false, hasBottom: true, bestS };
+        secondSpan.textContent = remainingText;
+        const fitsSecond = secondEl.scrollWidth <= secondW + 1 && secondEl.scrollHeight <= secondH + 1;
+        return { splitIdx: splitWordIdx, allFit: fitsSecond, hasSecond: true };
       };
 
-      const getRemainingSpacePx = (hasBottom: boolean) => {
-        if (hasBottom && bottomMarker && bottomSpan.textContent) {
-          const rect = bottomEl.getBoundingClientRect();
-          const mRect = bottomMarker.getBoundingClientRect();
+      const getRemainingSpacePx = (hasSecond: boolean) => {
+        if (hasSecond && secondMarker && secondSpan.textContent) {
+          const rect = secondEl.getBoundingClientRect();
+          const mRect = secondMarker.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0) return 0;
-          const colStep = rect.width / Math.max(1, totalCols);
+          const colStep = rect.width / Math.max(1, secondColCount);
           const colIdx = Math.min(
-            Math.max(0, totalCols - 1),
+            Math.max(0, secondColCount - 1),
             Math.max(0, Math.floor((mRect.left - rect.left + 4) / colStep))
           );
-          const emptyCols = Math.max(0, totalCols - 1 - colIdx);
+          const emptyCols = Math.max(0, secondColCount - 1 - colIdx);
           const remInCol = Math.max(0, rect.bottom - mRect.bottom);
           return emptyCols * rect.height + remInCol;
         }
-        if (sideMarker && sideSpan.textContent) {
-          const sRect = sideEl.getBoundingClientRect();
-          const mRect = sideMarker.getBoundingClientRect();
-          const bRect = bottomWrapEl.getBoundingClientRect();
-          const remSide = Math.max(0, sRect.bottom - mRect.bottom);
-          const remBottom = bottomWrapEl.style.display === 'none' ? 0 : bRect.height;
-          return remSide + remBottom;
+        if (firstMarker && firstSpan.textContent) {
+          const fRect = firstEl.getBoundingClientRect();
+          const mRect = firstMarker.getBoundingClientRect();
+          const sRect = secondEl.getBoundingClientRect();
+          const colStep = fRect.width / Math.max(1, firstColCount);
+          const colIdx = Math.min(
+            Math.max(0, firstColCount - 1),
+            Math.max(0, Math.floor((mRect.left - fRect.left + 4) / colStep))
+          );
+          const emptyFirstCols = Math.max(0, firstColCount - 1 - colIdx);
+          const remFirst = emptyFirstCols * fRect.height + Math.max(0, fRect.bottom - mRect.bottom);
+          return remFirst + sRect.height;
         }
         return 0;
       };
 
-      let result = fitAtUniformTypography();
+      let result = fitContinuousColumns();
       let activePhotoH = basePhotoH;
 
-      // 1. If full story overflows slightly, gently step down photo maxHeight so all columns fit cleanly (never shrink body font)
-      if (allowFullStoryFit && !result.allFit && photoImg && basePhotoH > 96) {
-        const minPhotoH = Math.max(82, Math.round(basePhotoH * 0.56));
+      // 1. Shrink photo height cleanly if needed (NEVER shrink body font size or alter column width!)
+      if (!result.allFit && photoImg && basePhotoH > 84) {
+        const minPhotoH = Math.max(72, Math.round(basePhotoH * 0.48));
         for (let hTry = basePhotoH - 6; hTry >= minPhotoH; hTry -= 6) {
-          photoImg.style.maxHeight = `${hTry}px`;
-          const attempt = fitAtUniformTypography();
+          applyAspectSafePhotoHeight(photoImg, hTry, baseMaxW);
+          const attempt = fitContinuousColumns();
           if (attempt.allFit) {
             result = attempt;
             activePhotoH = hTry;
@@ -785,89 +929,115 @@ const FittedTwoZonePhotoStory: React.FC<{
           }
         }
         if (!result.allFit) {
-          photoImg.style.maxHeight = `${basePhotoH}px`;
-          result = fitAtUniformTypography();
+          applyAspectSafePhotoHeight(photoImg, basePhotoH, baseMaxW);
+          result = fitContinuousColumns();
         }
       }
 
-      // 2. Grow uncropped photo size & photo zone width to fill leftover bottom/side whitespace cleanly
-      if (photoImg && activePhotoH > 0) {
-        const blockRect = blockRoot?.getBoundingClientRect();
-        const maxPhotoH = Math.min(
-          activePhotoH + 260,
-          Math.max(activePhotoH, Math.round((blockRect?.height || 540) * 0.68))
+      // 2. Compact headline slightly if still tightly overflowing
+      if (!result.allFit) {
+        compactHeadlineToFit(
+          blockRoot,
+          () => {
+            const check = fitContinuousColumns();
+            if (check.allFit) {
+              result = check;
+              return true;
+            }
+            return false;
+          },
+          totalCols >= 5 ? 36 : 22,
+          () => {
+            result = fitContinuousColumns();
+          }
         );
-        const remaining = getRemainingSpacePx(result.hasBottom);
+      }
 
-        if (result.allFit && remaining > 10) {
+      // 3. Safe collision-free height expansion if 100% authentic copy still needs more vertical space
+      if (!result.allFit) {
+        tryExpandBlockIntoSafeGap(blockRoot, () => {
+          const check = fitContinuousColumns();
+          if (check.allFit) {
+            result = check;
+            return true;
+          }
+          return false;
+        });
+      }
+
+      // 4. Grow photo height (locked to exact photoCols width) to balance columns when whitespace remains
+      if (photoImg && activePhotoH > 0 && result.allFit) {
+        const blockH = blockRoot?.offsetHeight || 540;
+        const maxPhotoH = Math.min(
+          getPhotoHeightBounds(totalCols).maxH,
+          Math.max(activePhotoH, Math.round(blockH * 0.62))
+        );
+        const remaining = getRemainingSpacePx(result.hasSecond);
+
+        if (remaining > 12) {
           let bestPhotoH = activePhotoH;
-          let bestZonePct = photoZoneWidthPercent;
-
-          for (let step = 1; step <= 26; step++) {
-            const hTry = Math.min(maxPhotoH, activePhotoH + step * 8);
-            const zTry = Math.min(68, photoZoneWidthPercent + step * 0.65);
-            photoImg.style.maxHeight = `${hTry}px`;
-            photoImg.style.maxWidth = '100%';
-            photoZoneEl.style.width = `${zTry}%`;
-
-            const attempt = fitAtUniformTypography();
+          for (let hTry = activePhotoH + 8; hTry <= maxPhotoH; hTry += 8) {
+            applyAspectSafePhotoHeight(photoImg, hTry, baseMaxW);
+            const attempt = fitContinuousColumns();
             if (attempt.allFit) {
               bestPhotoH = hTry;
-              bestZonePct = zTry;
               result = attempt;
-              if (getRemainingSpacePx(attempt.hasBottom) <= 10 && attempt.hasBottom) break;
+              if (getRemainingSpacePx(attempt.hasSecond) <= 12 && attempt.hasSecond) break;
             } else {
-              photoImg.style.maxHeight = `${bestPhotoH}px`;
-              photoZoneEl.style.width = `${bestZonePct}%`;
-              result = fitAtUniformTypography();
+              applyAspectSafePhotoHeight(photoImg, bestPhotoH, baseMaxW);
+              result = fitContinuousColumns();
               break;
             }
           }
-        } else if (!result.hasBottom && sideMarker && sideSpan.textContent) {
-          // All text fit beside photo: widen photo slightly if side text ended much higher than photo bottom
-          const sRect = sideEl.getBoundingClientRect();
-          const mRect = sideMarker.getBoundingClientRect();
-          if (sRect.bottom - mRect.bottom > 22) {
-            let bestZonePct = photoZoneWidthPercent;
-            for (let zTry = photoZoneWidthPercent + 2; zTry <= 68; zTry += 2) {
-              photoZoneEl.style.width = `${zTry}%`;
-              const attempt = fitAtUniformTypography();
-              if (attempt.allFit) {
-                bestZonePct = zTry;
-                result = attempt;
-                const sr2 = sideEl.getBoundingClientRect();
-                const mr2 = sideMarker.getBoundingClientRect();
-                if (sr2.bottom - mr2.bottom <= 16) break;
-              } else {
-                photoZoneEl.style.width = `${bestZonePct}%`;
-                result = fitAtUniformTypography();
-                break;
-              }
-            }
-          }
         }
       }
 
-      // 3. Grow headline size gently if bottom whitespace still remains (NEVER alter body fontSize or lineHeight)
-      if (result.hasBottom && getRemainingSpacePx(true) > 16) {
+      // 5. Grow headline size gently if bottom whitespace still remains
+      if (result.allFit && result.hasSecond && getRemainingSpacePx(true) > 16) {
         growHeadlineToFillWhitespace(
           blockRoot,
+          () => fitContinuousColumns().allFit,
+          () => getRemainingSpacePx(result.hasSecond),
           () => {
-            const check = fitAtUniformTypography();
-            return result.allFit ? check.allFit : check.bestS >= result.bestS;
-          },
-          () => getRemainingSpacePx(result.hasBottom),
-          () => {
-            result = fitAtUniformTypography();
+            result = fitContinuousColumns();
           }
         );
       }
 
-      // 4. Balance trailing multi-column endings across ALL columns so every column ends on the same level
-      if (result.hasBottom && totalCols > 1 && getRemainingSpacePx(true) > 6) {
-        bottomEl.style.columnFill = 'balance';
-      } else if (!result.hasBottom && sideCols > 1) {
-        sideEl.style.columnFill = 'balance';
+      // 5b. Subtle leading feathering if bottom-flush block still has vertical whitespace
+      if (result.allFit && result.hasSecond && getRemainingSpacePx(true) > 20) {
+        let bestLh = baseLineHeight;
+        for (let step = 1; step <= 8; step++) {
+          const tryLh = Math.round((baseLineHeight + step * 0.02) * 100) / 100;
+          firstEl.style.lineHeight = String(tryLh);
+          secondEl.style.lineHeight = String(tryLh);
+          if (
+            firstEl.scrollWidth <= firstEl.clientWidth + 1 &&
+            firstEl.scrollHeight <= firstEl.clientHeight + 1 &&
+            secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
+            secondEl.scrollHeight <= secondEl.clientHeight + 1
+          ) {
+            bestLh = tryLh;
+            if (getRemainingSpacePx(true) <= 14) break;
+          } else {
+            firstEl.style.lineHeight = String(bestLh);
+            secondEl.style.lineHeight = String(bestLh);
+            break;
+          }
+        }
+      }
+
+      // 6. Balance columns in the final zone only if balanced state stays within strict bounds
+      if (result.hasSecond && secondColCount > 1 && getRemainingSpacePx(true) > 6) {
+        secondEl.style.columnFill = 'balance';
+        if (secondEl.scrollWidth > secondEl.clientWidth + 1 || secondEl.scrollHeight > secondEl.clientHeight + 1) {
+          secondEl.style.columnFill = 'auto';
+        }
+      } else if (!result.hasSecond && firstColCount > 1) {
+        firstEl.style.columnFill = 'balance';
+        if (firstEl.scrollWidth > firstEl.clientWidth + 1 || firstEl.scrollHeight > firstEl.clientHeight + 1) {
+          firstEl.style.columnFill = 'auto';
+        }
       }
     };
 
@@ -876,11 +1046,89 @@ const FittedTwoZonePhotoStory: React.FC<{
       photoImg.addEventListener('load', runFit);
       return () => photoImg.removeEventListener('load', runFit);
     }
-  }, [sentences, isPhotoRight, photoZoneWidthPercent, totalCols, sideCols, baseFontSizePx, baseLineHeight, allowFullStoryFit, layoutKey]);
+  }, [sentences, isPhotoRight, totalCols, photoCols, sideCols, baseFontSizePx, baseLineHeight, allowFullStoryFit, layoutKey]);
+
+  const gapPx = 13;
+  const totalGapsPx = Math.max(0, totalCols - 1) * gapPx;
+  const photoGroupWidthCss = `calc((100% - ${totalGapsPx}px) * ${photoCols / totalCols} + ${Math.max(0, photoCols - 1) * gapPx}px)`;
+  const sideGroupWidthCss = `calc((100% - ${totalGapsPx}px) * ${sideCols / totalCols} + ${Math.max(0, sideCols - 1) * gapPx}px)`;
+
+  const firstColCount = isPhotoRight ? sideCols : photoCols;
+  const secondColCount = isPhotoRight ? photoCols : sideCols;
+
+  const firstColFlow = (
+    <div className="flex-1 min-h-0 relative overflow-hidden w-full">
+      <div
+        ref={firstColRef}
+        data-story-col-flow="true"
+        className="overflow-hidden w-full h-full"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          columnCount: firstColCount,
+          columnGap: `${gapPx}px`,
+          columnRule: firstColCount >= 2 ? '1px solid #cbd5e1' : 'none',
+          columnFill: 'auto',
+          textAlign: firstColCount === 1 || sentences.length <= 3 ? 'left' : 'justify',
+          textJustify: 'inter-word',
+        }}
+      >
+        {datelineElement}
+        {leadingElements}
+        <span ref={firstTextSpanRef} data-story-text-span="true">{sentences.slice(0, 3).join(' ')}</span>
+        <span ref={firstEndMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
+      </div>
+    </div>
+  );
+
+  const secondColFlow = (
+    <div className="flex-1 min-h-0 relative overflow-hidden w-full">
+      <div
+        ref={secondColRef}
+        data-story-col-flow="true"
+        className="overflow-hidden w-full h-full"
+        style={{
+          position: 'absolute',
+          inset: 0,
+          columnCount: secondColCount,
+          columnGap: `${gapPx}px`,
+          columnRule: secondColCount >= 2 ? '1px solid #cbd5e1' : 'none',
+          columnFill: 'auto',
+          textAlign: secondColCount === 1 || sentences.length <= 4 ? 'left' : 'justify',
+          textJustify: 'inter-word',
+        }}
+      >
+        <span ref={secondTextSpanRef} data-story-text-span="true">{sentences.slice(3).join(' ')}</span>
+        {trailingElements}
+        <span ref={secondEndMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
+      </div>
+    </div>
+  );
+
+  const photoColumnGroup = (
+    <div
+      ref={photoGroupRef}
+      data-photo-zone="true"
+      className="shrink-0 flex flex-col overflow-hidden h-full"
+      style={{ width: photoGroupWidthCss }}
+    >
+      <div className="shrink-0 mb-1.5">{photoHeaderElements}</div>
+      {isPhotoRight ? secondColFlow : firstColFlow}
+    </div>
+  );
+
+  const sideColumnGroup = (
+    <div
+      className="shrink-0 flex flex-col overflow-hidden h-full"
+      style={{ width: sideGroupWidthCss }}
+    >
+      {isPhotoRight ? firstColFlow : secondColFlow}
+    </div>
+  );
 
   return (
     <div
-      className="text-slate-950 font-normal mt-0.5 flex-1 min-h-0 overflow-hidden flex flex-col text-justify relative w-full"
+      className="text-slate-950 font-normal mt-0.5 flex-1 min-h-0 overflow-hidden flex flex-row items-stretch relative w-full"
       style={{
         fontFamily,
         fontSize: `${baseFontSizePx}px`,
@@ -891,67 +1139,12 @@ const FittedTwoZonePhotoStory: React.FC<{
         fontSynthesis: 'none',
       }}
     >
-      {/* TOP BAND: Photo Zone (left or right) + Equal-Height Side Columns */}
-      <div
-        data-top-photo-row="true"
-        className={`shrink-0 flex ${isPhotoRight ? 'flex-row-reverse' : 'flex-row'} gap-3 items-stretch w-full`}
-      >
-        <div
-          ref={photoZoneRef}
-          data-photo-zone="true"
-          className="shrink-0 flex flex-col overflow-hidden"
-          style={{ width: `${photoZoneWidthPercent}%` }}
-        >
-          {photoHeaderElements}
-        </div>
-
-        <div className="flex-1 min-w-0 relative overflow-hidden">
-          <div
-            ref={sideColRef}
-            data-story-col-flow="true"
-            className="overflow-hidden w-full h-full"
-            style={{
-              position: 'absolute',
-              inset: 0,
-              columnCount: sideCols,
-              columnGap: '12px',
-              columnRule: sideCols >= 2 ? '1px solid #e2e8f0' : 'none',
-              columnFill: 'auto',
-              textAlign: 'justify',
-              textJustify: 'inter-word',
-            }}
-          >
-            {datelineElement}
-            {sideZoneLeadingElements}
-            {underPhotoLeadingElements}
-            <span ref={sideTextSpanRef} data-story-text-span="true">{sentences.slice(0, 3).join(' ')}</span>
-            <span ref={sideEndMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
-          </div>
-        </div>
+      {isPhotoRight ? sideColumnGroup : photoColumnGroup}
+      {/* Exact 13px inter-group gutter with centered 1px vertical rule matching CSS columnRule */}
+      <div className="shrink-0 flex justify-center h-full" style={{ width: `${gapPx}px` }}>
+        <div className="w-[1px] h-full bg-[#cbd5e1]" />
       </div>
-
-      {/* BOTTOM BAND: Full-Width Balanced Flow Across All Columns Under Photo */}
-      <div ref={bottomWrapRef} className="flex-1 min-h-0 relative overflow-hidden w-full mt-1.5">
-        <div
-          ref={bottomColRef}
-          data-story-col-flow="true"
-          className="overflow-hidden w-full h-full"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            columnCount: totalCols,
-            columnGap: '12px',
-            columnRule: totalCols >= 2 ? '1px solid #e2e8f0' : 'none',
-            columnFill: 'auto',
-            textAlign: 'justify',
-            textJustify: 'inter-word',
-          }}
-        >
-          <span ref={bottomTextSpanRef} data-story-text-span="true">{sentences.slice(3, 9).join(' ')}</span>
-          {trailingElements}
-          <span ref={bottomEndMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
-        </div>
-      </div>
+      {isPhotoRight ? photoColumnGroup : sideColumnGroup}
       {pinnedBadge}
     </div>
   );
@@ -976,28 +1169,82 @@ export const PageDesignerPage: React.FC = () => {
     return GridCalculationService.getTemplateForBrand(active);
   });
   const [edition, setEdition] = useState<NewspaperEdition>(() => {
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const active = brandManagementService.getActiveBrand() || TELUGU_NEWSPAPER_BRAND || MOCK_BRANDS[0];
     const savedId = readLocalString('newspress_active_edition_id_v1', '');
+    const openingFromArchive = readLocalString('newspress_autopdf_on_open_v1', '') === '1';
+
     if (savedId) {
       const found = EditionPersistenceService.getAllEditions().find((e) => e.editionId === savedId);
-      if (found) return found;
+      const foundDate = found?.editionDate || found?.publicationDate;
+      if (found && (openingFromArchive || foundDate === todayIso || savedId === `ed-${active.brandId}-${todayIso}`)) {
+        return found;
+      }
     }
-    return TELUGU_NEWSPAPER_EDITION || MOCK_CURRENT_EDITION;
+
+    const isTe = (active.language || 'en').toLowerCase().slice(0, 2) === 'te' || Boolean(active.name?.includes('తెలుగు'));
+    const baseEdition = isTe ? TELUGU_NEWSPAPER_EDITION : MOCK_CURRENT_EDITION;
+    return {
+      ...baseEdition,
+      editionId: `ed-${active.brandId}-${todayIso}`,
+      brandId: active.brandId,
+      brandName: active.name,
+      editionDate: todayIso,
+      publicationDate: todayIso,
+      editionType: active.frequency || 'daily',
+      pageCount: active.pageCount || 4,
+      totalPages: active.pageCount || 4,
+    };
   });
 
   // Multi-page layout state (never allow 0-page empty state)
   const [currentPageIndex, setCurrentPageIndex] = useState<number>(0);
   const [pages, setPages] = useState<NewspaperPage[]>(() => {
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const active = brandManagementService.getActiveBrand() || TELUGU_NEWSPAPER_BRAND || MOCK_BRANDS[0];
     const savedId = readLocalString('newspress_active_edition_id_v1', '');
-    if (savedId) {
+    const openingFromArchive = readLocalString('newspress_autopdf_on_open_v1', '') === '1';
+
+    if (savedId && (openingFromArchive || savedId === `ed-${active.brandId}-${todayIso}`)) {
       const savedPages = EditionPersistenceService.getPagesForEdition(savedId);
       if (savedPages && savedPages.length > 0 && savedPages.some((p) => (p.blocks?.length || 0) > 0)) {
         return savedPages;
       }
     }
-    return TELUGU_PREPLANNED_PAGES || [];
+    return [];
   });
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const [designerNotice, setDesignerNotice] = useState<string | null>(null);
+  const [failedImageUrls, setFailedImageUrls] = useState<Set<string>>(() => new Set());
+  const [proxiedImageUrls, setProxiedImageUrls] = useState<Set<string>>(() => new Set());
+  const markImageFailed = useCallback((url?: string) => {
+    if (!url) return;
+    setFailedImageUrls((prev) => {
+      if (prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  }, []);
+  const handleDesignerImageError = useCallback((url?: string) => {
+    if (!url) return;
+    setProxiedImageUrls((prev) => {
+      if (prev.has(url)) {
+        markImageFailed(url);
+        return prev;
+      }
+      const proxy = getWireImageProxyUrl(url);
+      if (!proxy || proxy === url) {
+        markImageFailed(url);
+        return prev;
+      }
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  }, [markImageFailed]);
 
 
   // Compute Active Grid (Must be declared before zoom and layout hooks)
@@ -1087,157 +1334,28 @@ export const PageDesignerPage: React.FC = () => {
     };
   }, [grid.pageWidth, isManualZoom]);
 
-  // Live DOM Box-Height Compaction:
-  // Whenever a story's content does not fill its planned box height (leaving >= 24px unused whitespace at bottom),
-  // shrink the box height cleanly to hug its text/photo and pull directly stacked blocks upward to close vertical gaps.
+  // Synchronize exact planned coordinates so blocks NEVER overlap or leave uneven bottom blank gaps
   useLayoutEffect(() => {
-    const compactSheetBlocks = (sheetEl: HTMLElement | null) => {
+    const syncSheetBlocks = (sheetEl: HTMLElement | null) => {
       if (!sheetEl) return;
       const blockEls = Array.from(
         sheetEl.querySelectorAll('[data-story-block-root="true"]')
       ) as HTMLElement[];
-      if (blockEls.length === 0 || sheetEl.offsetWidth <= 100) return;
-
-      const sheetRect = sheetEl.getBoundingClientRect();
-      const scale = sheetEl.offsetWidth > 0 ? sheetRect.width / sheetEl.offsetWidth : 1;
-      if (scale <= 0.05) return;
-
-      interface BlockGeom {
-        el: HTMLElement;
-        px: number;
-        py: number;
-        pw: number;
-        ph: number;
-        newY: number;
-        newH: number;
-      }
-
-      const items: BlockGeom[] = blockEls.map((el) => {
-        const px = parseFloat(el.dataset.plannedX || '0');
+      for (const el of blockEls) {
+        if (el.dataset.safeExpanded === 'true') continue;
         const py = parseFloat(el.dataset.plannedY || '0');
-        const pw = parseFloat(el.dataset.plannedW || '0');
         const ph = parseFloat(el.dataset.plannedH || '0');
-        el.style.top = `${py}px`;
-        el.style.height = `${ph}px`;
-        return { el, px, py, pw, ph, newY: py, newH: ph };
-      });
-
-      for (const item of items) {
-        if (item.ph <= 95) continue;
-        const bRect = item.el.getBoundingClientRect();
-        let maxContentBottomLocal = 0;
-
-        // 1. Measure headline, subheadline & photo container bottoms
-        const solidEls = item.el.querySelectorAll(
-          '[data-story-headline="true"], [data-story-subhead="true"], [data-story-photo-wrap="true"]'
-        );
-        solidEls.forEach((node) => {
-          const r = node.getBoundingClientRect();
-          if (r.height > 0) {
-            maxContentBottomLocal = Math.max(maxContentBottomLocal, (r.bottom - bRect.top) / scale);
-          }
-        });
-
-        // 2. Measure exact lowest rendered text line across ALL multi-column fragments via Range.getClientRects()
-        const textSpans = item.el.querySelectorAll('[data-story-text-span="true"]');
-        textSpans.forEach((span) => {
-          if (!span.textContent?.trim()) return;
-          try {
-            const range = document.createRange();
-            range.selectNodeContents(span);
-            const rects = range.getClientRects();
-            for (let i = 0; i < rects.length; i++) {
-              const r = rects[i];
-              if (r.height > 0 && r.width > 0) {
-                maxContentBottomLocal = Math.max(maxContentBottomLocal, (r.bottom - bRect.top) / scale);
-              }
-            }
-          } catch {
-            const r = span.getBoundingClientRect();
-            if (r.height > 0) {
-              maxContentBottomLocal = Math.max(maxContentBottomLocal, (r.bottom - bRect.top) / scale);
-            }
-          }
-        });
-
-        if (maxContentBottomLocal <= 20) continue;
-        const neededH = Math.max(Math.min(item.ph, 92), Math.ceil(maxContentBottomLocal + 12));
-        if (item.ph - neededH >= 14 && neededH < item.ph) {
-          item.el.style.height = `${neededH}px`;
-          // Guard against vertical overflow after height shrink
-          const colFlows = Array.from(item.el.querySelectorAll('[data-story-col-flow="true"]')) as HTMLElement[];
-          const overflowDelta = colFlows.reduce(
-            (maxD, cf) => Math.max(maxD, cf.scrollHeight - cf.clientHeight),
-            0
-          );
-          if (overflowDelta > 2) {
-            const safeAdjustedH = Math.min(item.ph, neededH + Math.ceil(overflowDelta) + 4);
-            if (item.ph - safeAdjustedH >= 12) {
-              item.newH = safeAdjustedH;
-              item.el.style.height = `${safeAdjustedH}px`;
-            } else {
-              item.el.style.height = `${item.ph}px`;
-            }
-          } else {
-            item.newH = neededH;
-          }
-        }
-      }
-
-      // 3. Pull directly stacked sibling blocks upward whenever all preceding column-track blocks shrank cleanly
-      const sorted = [...items].sort((a, b) => a.py - b.py);
-      for (let i = 0; i < sorted.length; i++) {
-        const cur = sorted[i];
-        if (cur.py <= 210 && cur.py >= 190) continue; // Keep top row aligned cleanly beneath masthead
-        const horizOverlap = sorted.filter(
-          (prev) =>
-            prev !== cur &&
-            prev.py + prev.ph <= cur.py + 8 &&
-            Math.min(prev.px + prev.pw, cur.px + cur.pw) - Math.max(prev.px, cur.px) > 12
-        );
-        if (horizOverlap.length === 0) continue;
-        const maxOrigBottom = Math.max(...horizOverlap.map((p) => p.py + p.ph));
-        const originalGap = cur.py - maxOrigBottom;
-        if (originalGap < -4 || originalGap > 28) continue; // Only pull blocks immediately stacked below stories (never jump over ad slots)
-        const maxPrevBottom = Math.max(...horizOverlap.map((p) => p.newY + p.newH));
-        const desiredY = Math.round(maxPrevBottom + Math.max(0, originalGap));
-        if (desiredY < cur.newY - 10) {
-          cur.newY = desiredY;
-          cur.el.style.top = `${desiredY}px`;
-        }
+        if (py > 0) el.style.top = `${py}px`;
+        if (ph > 0) el.style.height = `${ph}px`;
       }
     };
 
     const sheetEl = interactiveSheetRef.current;
     if (!sheetEl) return;
-
-    const runInteractiveCompaction = () => compactSheetBlocks(sheetEl);
-    const rafId = requestAnimationFrame(runInteractiveCompaction);
-    let cancelled = false;
-    const onReady = () => {
-      if (!cancelled) requestAnimationFrame(runInteractiveCompaction);
-    };
-    if (typeof document !== 'undefined' && document.fonts) {
-      document.fonts.ready.then(onReady).catch(() => {});
-    }
-
-    const pendingImgs = Array.from(sheetEl.querySelectorAll('img')).filter((img) => !img.complete);
-    pendingImgs.forEach((img) => img.addEventListener('load', onReady, { once: true }));
-
-    const handleBeforePrint = () => {
-      document.querySelectorAll('.print-page-inner').forEach((el) => {
-        compactSheetBlocks(el as HTMLElement);
-      });
-    };
-    window.addEventListener('beforeprint', handleBeforePrint);
-
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
-      pendingImgs.forEach((img) => img.removeEventListener('load', onReady));
-      window.removeEventListener('beforeprint', handleBeforePrint);
-    };
-  }, [currentPageIndex, pages, zoomLevel, selectedBrand.brandId]);
+    syncSheetBlocks(sheetEl);
+    const rafId = requestAnimationFrame(() => syncSheetBlocks(sheetEl));
+    return () => cancelAnimationFrame(rafId);
+  }, [currentPageIndex, pages, zoomLevel, selectedBrand.brandId, failedImageUrls]);
 
   const [showGridLines, setShowGridLines] = useState<boolean>(true);
   const [showGuides, setShowGuides] = useState<boolean>(true);
@@ -1246,6 +1364,18 @@ export const PageDesignerPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'content' | 'inspector' | 'diagnostics' | 'revisions'>('inspector');
   const [storySearchQuery, setStorySearchQuery] = useState<string>('');
   const [storyCategoryFilter, setStoryCategoryFilter] = useState<string>('all');
+  const [smartCropFocusMap, setSmartCropFocusMap] = useState<Record<string, string>>({});
+  const [serverPdfState, setServerPdfState] = useState<{
+    viewPdf: boolean;
+    url: string | null;
+    sizeKb: number;
+    cached: boolean;
+  }>({ viewPdf: false, url: null, sizeKb: 0, cached: false });
+  const [layoutPrepState, setLayoutPrepState] = useState<{
+    active: boolean;
+    progress: number;
+    stage: string;
+  }>({ active: false, progress: 100, stage: '' });
 
   // History for Undo/Redo
   const [history, setHistory] = useState<NewspaperPage[][]>([]);
@@ -1268,53 +1398,589 @@ export const PageDesignerPage: React.FC = () => {
     return own.length > 0 ? own : MOCK_NEWS_ARTICLES;
   });
   const [licenses, setLicenses] = useState<NewsLicense[]>(() => marketplaceService.getLicenses());
+  const [adsSyncTick, setAdsSyncTick] = useState<number>(0);
+  const hydratedWireIdsRef = useRef<Set<string>>(new Set());
+
+  // Purge stale browser localStorage caches so old layouts/stories/ads never interfere with live Firestore data
+  useEffect(() => {
+    try {
+      const purgeFlag = 'newspress_cache_purged_v20261128';
+      if (typeof window !== 'undefined' && window.localStorage && !window.localStorage.getItem(purgeFlag)) {
+        const keysToRemove: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i);
+          if (!k) continue;
+          if (
+            k.startsWith('newspress_active_edition') ||
+            k.startsWith('newspress_edition') ||
+            k.startsWith('newspress_page') ||
+            k.startsWith('newspress_ad') ||
+            k.startsWith('newspress_marketplace')
+          ) {
+            keysToRemove.push(k);
+          }
+        }
+        keysToRemove.forEach((k) => window.localStorage.removeItem(k));
+        window.localStorage.setItem(purgeFlag, '1');
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const getLocalIsoDate = (d: Date = new Date()): string => {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  };
+
+  const selectFreshStoriesForEdition = useCallback(
+    (pool: NewsArticle[], brand: NewspaperBrand, targetEdition: NewspaperEdition): NewsArticle[] => {
+      const freq = brand.frequency || 'daily';
+      const refDate = EditionContentEligibilityService.resolveEditionReferenceDate(targetEdition);
+      const targetPagesCount = Math.max(1, targetEdition.pageCount || brand.pageCount || 4);
+      const minTargetCount = targetPagesCount * 7;
+
+      const brandLang = (brand.language || 'en').toLowerCase().slice(0, 2);
+      const isMixed = brandLang === 'mixed';
+      const isTe = brandLang === 'te' || Boolean(brand.name?.includes('తెలుగు')) || Boolean(brand.name?.includes('ఆంధ్ర'));
+      const isHi = brandLang === 'hi';
+
+      const filterByLang = (list: NewsArticle[]) =>
+        isMixed
+          ? list
+          : list.filter((s) => {
+              const txt = `${s.headline || ''} ${s.bodyContent || ''} ${s.leadParagraph || ''}`;
+              if (isTe) return /[\u0C00-\u0C7F]/.test(txt);
+              if (isHi) return /[\u0900-\u097F]/.test(txt);
+              return !/[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F]/.test(txt);
+            });
+
+      const langPool = filterByLang(pool);
+      const activePool = langPool.length > 0 ? langPool : pool;
+      const freshWithWindow = EditionContentEligibilityService.selectEditionStoriesWithFreshnessFallback(
+        activePool,
+        freq,
+        refDate,
+        minTargetCount
+      );
+      if (freshWithWindow.length > 0) return freshWithWindow;
+      return activePool;
+    },
+    []
+  );
+
+  const frequencyFilteredStories = useMemo(() => {
+    return selectFreshStoriesForEdition(availableStories, selectedBrand, edition);
+  }, [availableStories, selectedBrand, edition, selectFreshStoriesForEdition]);
+
+  const editionFrequencyLabel = useMemo(() => {
+    const refDate = EditionContentEligibilityService.resolveEditionReferenceDate(edition);
+    return EditionContentEligibilityService.getFrequencyDateWindow(selectedBrand.frequency || 'daily', refDate).label;
+  }, [selectedBrand.frequency, edition]);
+
+  const editionIsoDateValue = useMemo(() => {
+    return getLocalIsoDate(EditionContentEligibilityService.resolveEditionReferenceDate(edition));
+  }, [edition]);
+
+  const collectEditionAdvertisements = useCallback(
+    (
+      targetEdition: NewspaperEdition,
+      targetTemplate: NewspaperTemplate,
+      currentPages: NewspaperPage[]
+    ): AdvertisementPlacement[] => {
+      const targetGrid = GridCalculationService.calculatePageGrid(targetTemplate);
+      const totalPages = Math.max(1, targetEdition.pageCount || currentPages.length || 4);
+      const collected: AdvertisementPlacement[] = [];
+      const seenKeys = new Set<string>();
+
+      const pushUnique = (ad: AdvertisementPlacement) => {
+        const key = `${ad.pageId}::${ad.placementId || ad.sponsorLabel}`;
+        if (seenKeys.has(key)) return;
+        seenKeys.add(key);
+        collected.push(ad);
+      };
+
+      // 1. Preserve any ads already placed on the current pages
+      for (const p of currentPages) {
+        for (const ad of p.adPlacements || []) {
+          pushUnique({
+            ...ad,
+            editionId: targetEdition.editionId,
+          });
+        }
+      }
+
+      // 2. Include active reservations from EditionAdvertisementService (edition-specific + tenant-wide)
+      const editionReservations = EditionAdvertisementService.getAdvertisementsForEdition(targetEdition.editionId);
+      const tenantReservations = EditionAdvertisementService.getAdvertisementsForTenant(
+        currentTenant?.tenantId || targetEdition.tenantId
+      );
+      const allReservations = [...editionReservations, ...tenantReservations];
+      const seenResIds = new Set<string>();
+
+      for (const res of allReservations) {
+        if (!res || res.status === 'CANCELLED' || seenResIds.has(res.reservationId)) continue;
+        seenResIds.add(res.reservationId);
+
+        const targetPNum = Math.max(1, Math.min(totalPages, res.pageNumber || 1));
+        const matchedPage = currentPages.find((p) => p.pageNumber === targetPNum);
+        const pageId = matchedPage?.pageId || `page-${targetEdition.editionId}-${targetPNum}`;
+
+        // Skip if already present from currentPages
+        if (collected.some((a) => a.pageId === pageId && a.placementId.includes(res.advertisementId))) {
+          continue;
+        }
+
+        if (res.sizePreset && res.sizePreset !== 'custom') {
+          const geom = AdvertisementLayoutAdapter.calculateAdPlacement(
+            targetGrid,
+            {
+              advertisementId: res.advertisementId,
+              sponsorName: res.sponsorName,
+              imageUrl: res.imageUrl,
+              targetPage: targetPNum,
+              sizePreset: res.sizePreset,
+            },
+            totalPages
+          );
+          pushUnique({
+            ...geom.placement,
+            editionId: targetEdition.editionId,
+            pageId,
+          });
+        } else {
+          pushUnique({
+            placementId: `ad-${res.reservationId}`,
+            editionId: targetEdition.editionId,
+            pageId,
+            tenantId: targetEdition.tenantId,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            columnStart: res.dimensions?.columnStart || 1,
+            columnSpan: res.dimensions?.columnSpan || Math.min(2, targetGrid.columnCount),
+            rowStart: res.dimensions?.rowStart || 28,
+            rowSpan: res.dimensions?.rowSpan || 10,
+            sponsorLabel: res.sponsorName || 'Commercial Sponsor',
+            imageUrl: res.imageUrl,
+            isLocked: true,
+            priority: res.priority || 1,
+          });
+        }
+      }
+
+      // 3. Include template default advertisement zones if not already covered
+      if (collected.length === 0) {
+        const brandLangAd = (selectedBrand.language || 'en').toLowerCase().slice(0, 2);
+        const isTeluguAdBrand =
+          brandLangAd === 'te' ||
+          Boolean(selectedBrand.name?.includes('తెలుగు')) ||
+          Boolean(selectedBrand.name?.includes('ఆంధ్ర'));
+
+        (targetTemplate.advertisementZones || []).forEach((z, idx) => {
+          const rawSponsor = z.sponsor || 'Official Sponsor';
+          const safeSponsor =
+            !isTeluguAdBrand && /[\u0C00-\u0C7F]/.test(rawSponsor)
+              ? 'Manepally Jewellers & Bullion'
+              : rawSponsor;
+          pushUnique({
+            placementId: `ad-pl-${idx}`,
+            editionId: targetEdition.editionId,
+            pageId: `page-${targetEdition.editionId}-1`,
+            tenantId: targetEdition.tenantId,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            columnStart: z.columnStart,
+            columnSpan: z.columnSpan,
+            rowStart: z.rowStart,
+            rowSpan: z.rowSpan,
+            sponsorLabel: safeSponsor,
+            isLocked: true,
+            priority: 1,
+          });
+        });
+      }
+
+      // Normalize any legacy cached Telugu sponsor labels when running a non-Telugu edition
+      const brandLangFinal = (selectedBrand.language || 'en').toLowerCase().slice(0, 2);
+      const isTeluguFinal =
+        brandLangFinal === 'te' ||
+        Boolean(selectedBrand.name?.includes('తెలుగు')) ||
+        Boolean(selectedBrand.name?.includes('ఆంధ్ర'));
+      if (!isTeluguFinal) {
+        for (const ad of collected) {
+          if (ad.sponsorLabel && /[\u0C00-\u0C7F]/.test(ad.sponsorLabel)) {
+            ad.sponsorLabel = 'Manepally Jewellers & Bullion';
+          }
+        }
+      }
+
+      return collected;
+    },
+    [currentTenant?.tenantId]
+  );
 
   useEffect(() => {
     const tenantId = currentTenant?.tenantId;
     if (!tenantId) return;
-    const own = newsSubmissionService.getArticles(tenantId);
-    const tenantLicenses = marketplaceService.getLicenses(tenantId);
-    setLicenses(tenantLicenses);
-    const syndicated: NewsArticle[] = [];
-    for (const lic of tenantLicenses) {
-      if (lic.buyerTenantId === tenantId && lic.status === 'ACTIVE') {
-        const adapted = marketplaceContentWorkspaceService.adaptToNewsroomStory({
-          licenseId: lic.licenseId,
-          tenantId,
-          userId: user?.uid || 'user-editor',
-        });
-        if (adapted.articleId && adapted.headline) {
-          syndicated.push({
-            articleId: adapted.articleId,
+
+    void EditorialFillerService.syncFromFirestore();
+    void EditionAdvertisementService.syncFromFirestore(tenantId).then(() => {
+      setAdsSyncTick((t) => t + 1);
+    });
+
+    const cleanText = (txt?: string) =>
+      (txt || '')
+        .replace(/\[Full Syndicated Wire Dispatch:[\s\S]*?\]/gi, '')
+        .replace(/Authorized for publication under[\s\S]*?terms\.?/gi, '')
+        .trim();
+
+    const cleanWireByline = (raw?: string) => {
+      const cleaned = (raw || '').replace(/\s*\([^)]*wire[^)]*\)/gi, '').trim();
+      if (!cleaned || /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|rss|feed/i.test(cleaned)) {
+        return 'News Bureau';
+      }
+      return cleaned;
+    };
+
+    const syncStoriesForDesigner = () => {
+      const own = newsSubmissionService.getArticles(tenantId);
+      const tenantLicenses = marketplaceService.getLicenses(tenantId);
+      setLicenses(tenantLicenses);
+      const syndicated: NewsArticle[] = [];
+      for (const lic of tenantLicenses) {
+        if (lic.buyerTenantId === tenantId && lic.status === 'ACTIVE') {
+          const adapted = marketplaceContentWorkspaceService.adaptToNewsroomStory({
+            licenseId: lic.licenseId,
             tenantId,
-            headline: adapted.headline,
-            slug: adapted.articleId,
-            summary: adapted.leadParagraph || adapted.headline,
-            leadParagraph: adapted.leadParagraph || '',
-            bodyContent: adapted.bodyContent || adapted.leadParagraph || '',
-            authorId: lic.sellerReporterId || 'wire',
-            byline: adapted.byline || 'Syndicated Wire',
-            authorType: 'syndicated',
-            category: adapted.category || 'General',
-            district: adapted.district || 'Regional',
-            editorialStatus: 'approved',
-            originalityVerdict: 'verified_original',
-            originalityStatus: 'VERIFIED_ORIGINAL',
-            wordCount: (adapted.bodyContent || '').split(/\s+/).filter(Boolean).length || 300,
-            tags: [adapted.category || 'Syndicated'],
-            isMarketplaceListed: false,
-            isMarketplaceEligible: false,
-            createdAt: adapted.createdAt || new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
+            userId: user?.uid || 'user-editor',
           });
+          if (adapted.articleId && adapted.headline) {
+            const cleanLead = cleanText(adapted.leadParagraph);
+            const cleanBody = cleanText(adapted.bodyContent) || cleanLead;
+            const imgUrl = adapted.coverImageUrl || adapted.heroImageUrl || adapted.imageUrl;
+
+            syndicated.push({
+              articleId: adapted.articleId,
+              tenantId,
+              headline: adapted.headline,
+              slug: adapted.articleId,
+              summary: cleanLead || adapted.headline,
+              leadParagraph: cleanLead,
+              bodyContent: cleanBody,
+              authorId: lic.sellerReporterId || 'wire',
+              byline: cleanWireByline(adapted.byline),
+              authorType: 'syndicated',
+              category: adapted.category || 'General',
+              district: adapted.district || 'Regional',
+              coverImageUrl: imgUrl,
+              heroImageUrl: imgUrl,
+              imageUrl: imgUrl,
+              imageCaption: adapted.imageCaption,
+              hasPhotography: Boolean(imgUrl),
+              editorialStatus: 'approved',
+              originalityVerdict: 'verified_original',
+              originalityStatus: 'VERIFIED_ORIGINAL',
+              wordCount: cleanBody.split(/\s+/).filter(Boolean).length || 300,
+              tags: [adapted.category || 'Syndicated'],
+              isMarketplaceListed: false,
+              isMarketplaceEligible: false,
+              createdAt: adapted.createdAt || new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            });
+          }
         }
       }
+
+      const userStories = [...own, ...syndicated];
+      const refDate = EditionContentEligibilityService.resolveEditionReferenceDate(edition);
+      const userFreshInWindow = EditionContentEligibilityService.filterStoriesByEditionFrequency(
+        userStories,
+        selectedBrand.frequency || 'daily',
+        refDate
+      );
+
+      // If the user has fewer than 16 stories for this edition (including 0),
+      // keep all user stories and top up the rest of the paper with free Marketplace stories.
+      if (userFreshInWindow.length < 16) {
+        const freeWireListings = marketplaceService
+          .getListings({ status: 'ACTIVE' })
+          .filter(
+            (l) =>
+              l.sourceType === 'WIRE_FEED' ||
+              l.price === 0 ||
+              Boolean(l.includedInSubscription)
+          )
+          .sort((a, b) => Date.parse(b.publishedAt || '') - Date.parse(a.publishedAt || ''));
+
+        const existingHeadlines = new Set(
+          userStories.map((s) => (s.headline || '').trim().toLowerCase())
+        );
+
+        const targetBrandLang = (selectedBrand.language || 'en').toLowerCase().slice(0, 2);
+        const allowMixedLang = targetBrandLang === 'mixed';
+        const isTeluguBrand =
+          targetBrandLang === 'te' ||
+          Boolean(selectedBrand.name?.includes('తెలుగు')) ||
+          Boolean(selectedBrand.name?.includes('ఆంధ్ర'));
+
+        const freeWireArticles: NewsArticle[] = freeWireListings
+          .filter((l) => !existingHeadlines.has((l.title || '').trim().toLowerCase()))
+          .map((l) => {
+            const cached = marketplaceService.getWireArticle(l.newsId);
+        const lead = cleanText(cached?.leadParagraph || (l as any).leadParagraph || l.shortDescription || l.title);
+            const body = cleanText(cached?.bodyContent || (l as any).bodyContent || cached?.leadParagraph || (l as any).leadParagraph || l.shortDescription || l.title);
+            const imgUrl = cached?.coverImageUrl || cached?.heroImageUrl || cached?.imageUrl || l.featuredImageUrl;
+
+            return {
+              articleId: `free_wire_${l.newsId}`,
+              tenantId,
+              headline: cached?.headline || l.title,
+              slug: `free_wire_${l.newsId}`,
+              summary: lead,
+              leadParagraph: lead,
+              bodyContent: body,
+              authorId: l.reporterId || 'wire',
+              byline: cleanWireByline(cached?.byline || l.reporterByline || l.reporterName),
+              authorType: 'syndicated',
+              category: cached?.category || l.category || 'General',
+              district: cached?.district || l.district || 'Regional',
+              coverImageUrl: imgUrl,
+              heroImageUrl: imgUrl,
+              imageUrl: imgUrl,
+              imageCaption: cached?.imageCaption || l.imageCaption,
+              hasPhotography: Boolean(imgUrl),
+              editorialStatus: 'approved',
+              originalityVerdict: 'verified_original',
+              originalityStatus: 'VERIFIED_ORIGINAL',
+              wordCount: body.split(/\s+/).filter(Boolean).length || l.wordCount || 300,
+              tags: [l.category || 'Wire', ...((cached?.editorialTags || l.editorialTags || []) as string[])],
+              newsScore: cached?.newsScore ?? l.newsScore,
+              publicInterestScore: cached?.publicInterestScore ?? l.publicInterestScore,
+              editorialStance: cached?.editorialStance ?? l.editorialStance,
+              politicalParty: cached?.politicalParty ?? l.politicalParty,
+              targetPageHint: cached?.targetPageHint ?? l.targetPageHint,
+              editorialTags: cached?.editorialTags ?? l.editorialTags,
+              isBreaking: cached?.isBreaking ?? (typeof (cached?.newsScore ?? l.newsScore) === 'number' ? (cached?.newsScore ?? l.newsScore)! >= 85 : false),
+              isMarketplaceListed: false,
+              isMarketplaceEligible: false,
+              publishedAt: l.publishedAt || new Date().toISOString(),
+              createdAt: l.publishedAt || new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            };
+          });
+
+        const langMatchedWire = allowMixedLang
+          ? freeWireArticles
+          : freeWireArticles.filter((art) => {
+              const txt = `${art.headline || ''} ${art.bodyContent || ''} ${art.leadParagraph || ''}`;
+              const hasIndic = /[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F]/.test(txt);
+              if (isTeluguBrand) return /[\u0C00-\u0C7F]/.test(txt);
+              if (targetBrandLang === 'hi') return /[\u0900-\u097F]/.test(txt);
+              return !hasIndic;
+            });
+
+        const finalWirePool = langMatchedWire.length > 0 ? langMatchedWire : freeWireArticles;
+        const combinedInitialPool = [...userStories, ...finalWirePool];
+        const enrichedPool = [...combinedInitialPool];
+
+        // Only fall back to archive stories when live/user story supply is genuinely empty/tiny (< 12 stories)
+        if (enrichedPool.length < 12 && targetBrandLang !== 'hi') {
+          const usedTitles = new Set(enrichedPool.map((s) => (s.headline || '').trim().toLowerCase()));
+          const archiveSource = isTeluguBrand ? TELUGU_NEWS_ARTICLES_100 : MOCK_NEWS_ARTICLES;
+          for (const mockArt of archiveSource) {
+            if (!usedTitles.has((mockArt.headline || '').trim().toLowerCase())) {
+              enrichedPool.push(mockArt);
+            }
+          }
+        }
+
+        if (enrichedPool.length > 0) {
+          // One-time backfill of pixel layoutMetrics for today's stories & all incoming stories (persisted to Firestore)
+          const metricsGrid = GridCalculationService.calculatePageGrid(selectedTemplate);
+          for (const st of enrichedPool) {
+            if (!st.layoutMetrics) {
+              st.layoutMetrics = PagePlanningEngine.computeStoryLayoutMetrics(st, metricsGrid);
+              if (
+                db &&
+                st.articleId &&
+                !st.articleId.startsWith('mock-') &&
+                !st.articleId.startsWith('telugu-')
+              ) {
+                try {
+                  const fsId = st.articleId.replace(/^free_wire_/, '');
+                  const cleanMetrics = JSON.parse(JSON.stringify(st.layoutMetrics));
+                  setDoc(doc(db, 'news', fsId), { layoutMetrics: cleanMetrics }, { merge: true }).catch(() => {});
+                } catch {
+                  // Ignore non-fatal Firestore metric backfill errors
+                }
+              }
+            }
+          }
+        }
+
+        // Hydrate full rewritten article body from Firestore /news/{newsId} — prioritize language-matched stories that don't already include full bodyContent on the listing doc!
+        const prioritizedNewsIds = new Set(
+          finalWirePool.map((art) => art.articleId.replace(/^free_wire_/, ''))
+        );
+        const needsBodyHydration = (l: any) =>
+          Boolean(l.newsId) &&
+          !marketplaceService.getWireArticle(l.newsId) &&
+          (!l.bodyContent || String(l.bodyContent).trim().length < 260);
+        const uncachedWire = [
+          ...freeWireListings.filter(
+            (l) => prioritizedNewsIds.has(l.newsId) && needsBodyHydration(l)
+          ),
+          ...freeWireListings.filter(
+            (l) => !prioritizedNewsIds.has(l.newsId) && needsBodyHydration(l)
+          ),
+        ];
+
+        const needsPrioritizedHydration =
+          Boolean(user?.uid) &&
+          uncachedWire.some((l) => l.newsId && prioritizedNewsIds.has(l.newsId));
+
+        if (user?.uid && uncachedWire.length > 0 && !hydratedWireIdsRef.current.has('__batch_running')) {
+          const toFetch = uncachedWire.filter((l) => !hydratedWireIdsRef.current.has(l.newsId)).slice(0, 400);
+          if (toFetch.length > 0) {
+            hydratedWireIdsRef.current.add('__batch_running');
+            Promise.all(
+              toFetch.map(async (l) => {
+                try {
+                  const full = await wireFeedService.fetchArticleFromFirestore(l.newsId);
+                  if (full && (full.bodyContent || full.leadParagraph)) {
+                    hydratedWireIdsRef.current.add(l.newsId);
+                    marketplaceService.cacheWireArticle(full);
+                    return true;
+                  }
+                } catch {
+                  // Offline fallback uses listing shortDescription safely
+                }
+                return false;
+              })
+            )
+              .then((results) => {
+                hydratedWireIdsRef.current.delete('__batch_running');
+                if (results.some(Boolean)) {
+                  syncStoriesForDesigner();
+                } else if (enrichedPool.length > 0) {
+                  setAvailableStories(enrichedPool);
+                }
+              })
+              .catch(() => {
+                hydratedWireIdsRef.current.delete('__batch_running');
+                if (enrichedPool.length > 0) {
+                  setAvailableStories(enrichedPool);
+                }
+              });
+
+            // Wait for the initial prioritized hydration batch before replacing the layout with shortDescription stubs
+            if (needsPrioritizedHydration) {
+              return;
+            }
+          }
+        }
+
+        if (enrichedPool.length > 0) {
+          setAvailableStories(enrichedPool);
+        }
+        return;
+      }
+
+      if (userStories.length > 0) {
+        setAvailableStories(userStories);
+      }
+    };
+
+    syncStoriesForDesigner();
+
+    const unsubscribe = wireFeedService.subscribeLiveWireListings((liveListings) => {
+      if (liveListings.length > 0) {
+        marketplaceService.upsertLiveWireListings(liveListings);
+        syncStoriesForDesigner();
+      }
+    });
+
+    return () => unsubscribe();
+  }, [currentTenant?.tenantId, user?.uid, selectedBrand.brandId, selectedBrand.language, selectedBrand.frequency, selectedBrand.pageCount, edition.editionDate, edition.publicationDate]);
+
+  // Automatically re-plan today's layout whenever new fresh/marketplace stories arrive
+  // and are not yet placed on the current pages (unless the user has unsaved manual edits).
+  useEffect(() => {
+    if (isDirty || frequencyFilteredStories.length === 0) return;
+
+    const placedIds = new Set(
+      pages.flatMap((p) => (p.blocks || []).map((b) => b.newsId)).filter(Boolean)
+    );
+    const hasUnplacedFreshStories = frequencyFilteredStories.some((s) => !placedIds.has(s.articleId));
+    const hasStaleWireArtifacts = pages.some((p) =>
+      (p.blocks || []).some((b) => {
+        const txt = `${b.leadParagraph || ''} ${b.bodyContent || ''} ${b.byline || ''}`;
+        if (/Full Syndicated Wire Dispatch|Authorized for publication under|newspress_syndication_wire/i.test(txt)) {
+          return true;
+        }
+        const matchedStory = frequencyFilteredStories.find((s) => s.articleId === b.newsId);
+        const storyImg = matchedStory?.coverImageUrl || matchedStory?.heroImageUrl || matchedStory?.imageUrl;
+        return Boolean(storyImg && !b.imageUrl);
+      })
+    );
+    const hasHydratedLongerBody = pages.some((p) =>
+      (p.blocks || []).some((b) => {
+        const matchedStory = frequencyFilteredStories.find((s) => s.articleId === b.newsId);
+        return Boolean(
+          matchedStory &&
+            (matchedStory.bodyContent?.length || 0) > (b.bodyContent?.length || 0) + 60
+        );
+      })
+    );
+    const hasEmptyPagesDespiteStories =
+      (pages[0]?.blocks?.length || 0) === 0 ||
+      (frequencyFilteredStories.length >= pages.length && pages.some((p) => (p.blocks?.length || 0) === 0));
+
+    if (!hasUnplacedFreshStories && !hasStaleWireArtifacts && !hasHydratedLongerBody && !hasEmptyPagesDespiteStories && pages.some((p) => (p.blocks?.length || 0) > 0)) {
+      return;
     }
-    const merged = [...own, ...syndicated];
-    if (merged.length > 0) {
-      setAvailableStories(merged);
+
+    const updatedPlan = PagePlanningEngine.planEditionLayout({
+      edition,
+      template: selectedTemplate,
+      stories: frequencyFilteredStories,
+      advertisements: collectEditionAdvertisements(edition, selectedTemplate, pages),
+      targetPageCount: selectedBrand.pageCount || pages.length || 4,
+    });
+
+    setPages(updatedPlan.pages);
+    setHistory([JSON.parse(JSON.stringify(updatedPlan.pages))]);
+    setHistoryIndex(0);
+    if (updatedPlan.pages[0]?.blocks?.[0]) {
+      setSelectedBlockId(updatedPlan.pages[0].blocks[0].placementId);
     }
-  }, [currentTenant?.tenantId, user?.uid]);
+    setDesignerNotice(null);
+    writeLocalString('newspress_active_edition_id_v1', edition.editionId);
+    EditionPersistenceService.saveEdition(
+      edition,
+      updatedPlan.pages,
+      user?.uid || 'system',
+      `Synced ${frequencyFilteredStories.length} fresh stories for ${editionIsoDateValue}`
+    );
+    UserPortalService.recordGeneratedPaper({
+      editionId: edition.editionId,
+      brandId: selectedBrand.brandId,
+      frequency: selectedBrand.frequency || 'daily',
+      editionTitle: `${selectedBrand.name} — ${editionIsoDateValue}`,
+      editionDate: editionIsoDateValue,
+      language: (selectedBrand.language || 'en').toUpperCase(),
+      pageCount: updatedPlan.pages.length,
+      storyCount: updatedPlan.placements.length,
+      isNightPressLocked: false,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frequencyFilteredStories, edition.editionId, adsSyncTick]);
 
 
   // Push new state to undo/redo history & trigger autosave
@@ -1339,27 +2005,35 @@ export const PageDesignerPage: React.FC = () => {
         const nextTemplate = GridCalculationService.getTemplateForBrand(active);
         setSelectedTemplate(nextTemplate);
 
-        // If paper size, language, or column count changed, adapt layout dynamically across any brand/language
-        if (active.paperSize !== 'broadsheet' || (active.defaultColumnCount && active.defaultColumnCount !== 8) || (active.brandId !== TELUGU_NEWSPAPER_BRAND.brandId && active.brandId !== 'brand-andhra-prabha')) {
+        // Adapt layout dynamically across any brand, frequency, paper size, language, or column count
+        const brandFreq = active.frequency || 'daily';
+        if (
+          active.paperSize !== 'broadsheet' ||
+          (active.defaultColumnCount && active.defaultColumnCount !== 8) ||
+          brandFreq !== 'daily' ||
+          (active.brandId !== TELUGU_NEWSPAPER_BRAND.brandId && active.brandId !== 'brand-andhra-prabha')
+        ) {
           const brandLang = (active.language || 'en').toLowerCase().slice(0, 2);
           const isTe = brandLang === 'te' || Boolean(active.name?.includes('తెలుగు'));
           const combinedPool = availableStories.length > 0 ? availableStories : MOCK_NEWS_ARTICLES;
-          const filtered = isTe
-            ? combinedPool.filter((s) => /[\u0C00-\u0C7F]/.test(`${s.headline || ''} ${s.bodyContent || ''}`))
-            : combinedPool.filter((s) => !/[\u0C00-\u0C7F]/.test(`${s.headline || ''} ${s.bodyContent || ''}`));
-          const relevantStories = filtered.length > 0 ? filtered : combinedPool;
+          const todayIso = getLocalIsoDate();
           const dynamicEdition: NewspaperEdition = {
             ...(isTe ? TELUGU_NEWSPAPER_EDITION : MOCK_CURRENT_EDITION),
             editionId: `ed-${active.brandId}-active`,
             brandId: active.brandId,
             brandName: active.name,
+            editionDate: todayIso,
+            publicationDate: todayIso,
+            editionType: brandFreq,
             pageCount: active.pageCount || 4,
             totalPages: active.pageCount || 4,
           };
+          const relevantStories = selectFreshStoriesForEdition(combinedPool, active, dynamicEdition);
           const adaptedPlan = PagePlanningEngine.planEditionLayout({
             edition: dynamicEdition,
             template: nextTemplate,
             stories: relevantStories,
+            advertisements: collectEditionAdvertisements(dynamicEdition, nextTemplate, pages),
             targetPageCount: active.pageCount || 4,
           });
           setEdition(dynamicEdition);
@@ -1424,14 +2098,9 @@ export const PageDesignerPage: React.FC = () => {
     const isDegenerateLayout = (pgs: NewspaperPage[]): boolean => {
       if (!pgs || pgs.length === 0) return true;
       if (pgs.every((p) => (p.blocks?.length || 0) === 0)) return true;
+      if ((pgs[0]?.blocks?.length || 0) === 0) return true;
+      if (pgs.length >= 2 && pgs.some((p) => (p.blocks?.length || 0) === 0)) return true;
       if (pgs.some((p) => (p.blocks?.length || 0) > 24)) return true;
-      if (
-        pgs.length >= 2 &&
-        (pgs[0]?.blocks?.length || 0) >= 16 &&
-        pgs.some((p) => (p.blocks?.length || 0) === 0)
-      ) {
-        return true;
-      }
       if (
         grid.pageWidth >= 1000 &&
         (pgs[0]?.blocks || []).some((b) => b.y < 185 && b.y !== 154)
@@ -1441,158 +2110,56 @@ export const PageDesignerPage: React.FC = () => {
       if (pgs.length > 1 && (pgs[1]?.blocks || []).some((b) => b.y < 66)) {
         return true;
       }
-      // Also repair previously cached sparse broadsheet builds where short 45-word sample articles sit inside tall multi-col boxes
-      const sparseTallSampleBlocks = pgs
+      // Also repair previously cached sparse broadsheet builds where short sample/stub articles sit inside tall multi-col boxes
+      const sparseTallBlocks = pgs
         .flatMap((p) => p.blocks || [])
         .filter(
           (b) =>
-            (b.newsId || '').startsWith('art-te-') &&
             (b.columnSpan || 1) >= 2 &&
             (b.height || 0) >= 240 &&
-            (`${b.leadParagraph || ''} ${b.bodyContent || ''}`.trim().length < 750)
+            (`${b.leadParagraph || ''} ${b.bodyContent || ''}`.trim().length < 520)
         );
-      if (sparseTallSampleBlocks.length >= 3) {
+      if (sparseTallBlocks.length >= 3) {
         return true;
       }
       return false;
     };
 
     const savedId = readLocalString('newspress_active_edition_id_v1', '');
-    if (savedId) {
+    const openingFromArchive = readLocalString('newspress_autopdf_on_open_v1', '') === '1';
+    if (savedId && (openingFromArchive || savedId === edition.editionId)) {
       const savedPages = EditionPersistenceService.getPagesForEdition(savedId);
-      if (savedPages && savedPages.length > 0) {
-        if (isDegenerateLayout(savedPages)) {
-          if (
-            savedId === TELUGU_NEWSPAPER_EDITION.editionId &&
-            TELUGU_PREPLANNED_PAGES &&
-            TELUGU_PREPLANNED_PAGES.length > 0
-          ) {
-            setPages(TELUGU_PREPLANNED_PAGES);
-            setHistory([JSON.parse(JSON.stringify(TELUGU_PREPLANNED_PAGES))]);
-            setHistoryIndex(0);
-            if (TELUGU_PREPLANNED_PAGES[0]?.blocks?.[0]) {
-              setSelectedBlockId(TELUGU_PREPLANNED_PAGES[0].blocks[0].placementId);
-            }
-            EditionPersistenceService.saveEdition(
-              TELUGU_NEWSPAPER_EDITION,
-              TELUGU_PREPLANNED_PAGES,
-              user?.uid || 'system',
-              'Restored authentic Telugu broadsheet master layout'
-            );
-            return;
-          }
-
-          const isTe =
-            selectedBrand.language === 'te' ||
-            selectedBrand.name?.includes('తెలుగు') ||
-            selectedBrand.name?.includes('ఆంధ్ర');
-          const tenantId = currentTenant?.tenantId || edition.tenantId;
-          const own = newsSubmissionService.getArticles(tenantId).filter((a) =>
-            ['approved', 'published', 'marketplace_listed'].includes(a.editorialStatus)
-          );
-          const licensed: NewsArticle[] = [];
-          for (const lic of marketplaceService.getLicenses(tenantId)) {
-            if (lic.buyerTenantId === tenantId && lic.status === 'ACTIVE') {
-              const adapted = marketplaceContentWorkspaceService.adaptToNewsroomStory({
-                licenseId: lic.licenseId,
-                tenantId,
-                userId: user?.uid || 'user-editor',
-              });
-              if (adapted.articleId && adapted.headline) {
-                licensed.push({
-                  articleId: adapted.articleId,
-                  tenantId,
-                  headline: adapted.headline,
-                  slug: adapted.articleId,
-                  summary: adapted.leadParagraph || adapted.headline,
-                  leadParagraph: adapted.leadParagraph || adapted.headline,
-                  bodyContent: adapted.bodyContent || adapted.leadParagraph || adapted.headline,
-                  authorId: lic.sellerReporterId || 'wire',
-                  byline: adapted.byline || 'Syndicated Wire',
-                  authorType: 'syndicated',
-                  category: adapted.category || 'General',
-                  district: adapted.district || 'Regional',
-                  editorialStatus: 'approved',
-                  originalityVerdict: 'verified_original',
-                  originalityStatus: 'VERIFIED_ORIGINAL',
-                  wordCount: (adapted.bodyContent || '').split(/\s+/).filter(Boolean).length || 300,
-                  tags: [adapted.category || 'Syndicated'],
-                  isMarketplaceListed: false,
-                  isMarketplaceEligible: false,
-                  createdAt: adapted.createdAt || new Date().toISOString(),
-                  updatedAt: new Date().toISOString(),
-                });
-              }
-            }
-          }
-          const combined = [...licensed, ...(own.length > 0 ? own : availableStories)];
-          const relevant = isTe
-            ? combined
-            : combined.filter((s) => s.category !== 'జాతీయం' && s.category !== 'రాష్ట్రీయం' && s.category !== 'జిల్లా వార్తలు');
-          const repairedPlan = PagePlanningEngine.planEditionLayout({
-            edition,
-            template: selectedTemplate,
-            stories: relevant,
-            targetPageCount: selectedBrand.pageCount || savedPages.length || 4,
-          });
-          setPages(repairedPlan.pages);
-          setHistory([JSON.parse(JSON.stringify(repairedPlan.pages))]);
-          setHistoryIndex(0);
-          if (repairedPlan.pages[0]?.blocks?.[0]) {
-            setSelectedBlockId(repairedPlan.pages[0].blocks[0].placementId);
-          }
-          EditionPersistenceService.saveEdition(
-            edition,
-            repairedPlan.pages,
-            user?.uid || 'system',
-            'Repaired broadsheet modular layout across all pages'
-          );
-          return;
-        }
-
+      if (savedPages && savedPages.length > 0 && !isDegenerateLayout(savedPages)) {
         setPages(savedPages);
         setHistory([JSON.parse(JSON.stringify(savedPages))]);
         setHistoryIndex(0);
         if (savedPages[0]?.blocks?.[0]) {
           setSelectedBlockId(savedPages[0].blocks[0].placementId);
         }
+        if (openingFromArchive) {
+          writeLocalString('newspress_autopdf_on_open_v1', '');
+          setTimeout(() => handlePrintPdf(), 400);
+        }
         return;
       }
     }
 
-    if (edition.editionId === TELUGU_NEWSPAPER_EDITION.editionId && TELUGU_PREPLANNED_PAGES && TELUGU_PREPLANNED_PAGES.length > 0) {
-      setPages(TELUGU_PREPLANNED_PAGES);
-      setHistory([JSON.parse(JSON.stringify(TELUGU_PREPLANNED_PAGES))]);
-      setHistoryIndex(0);
-      if (TELUGU_PREPLANNED_PAGES[0]?.blocks?.[0]) {
-        setSelectedBlockId(TELUGU_PREPLANNED_PAGES[0].blocks[0].placementId);
-      }
-      return;
+    // Generate today's fresh layout using frequency-filtered latest stories
+    const freshStories = selectFreshStoriesForEdition(availableStories, selectedBrand, edition);
+    if (freshStories.length === 0) {
+      setDesignerNotice(
+        `No fresh stories found for today's ${editionFrequencyLabel} edition (${editionIsoDateValue}). Approve or submit stories for this period in the Editorial Queue.`
+      );
+    } else {
+      setDesignerNotice(null);
     }
 
-    // Generate initial auto layout
     const initialPlan = PagePlanningEngine.planEditionLayout({
       edition,
       template: selectedTemplate,
-      stories: availableStories,
-      advertisements: selectedTemplate.advertisementZones.map((z, idx) => ({
-        placementId: `ad-pl-${idx}`,
-        editionId: edition.editionId,
-        pageId: `page-${edition.editionId}-1`,
-        tenantId: edition.tenantId,
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-        columnStart: z.columnStart,
-        columnSpan: z.columnSpan,
-        rowStart: z.rowStart,
-        rowSpan: z.rowSpan,
-        sponsorLabel: z.sponsor || 'Official Sponsor',
-        isLocked: true,
-        priority: 1,
-      })),
-      targetPageCount: 2,
+      stories: freshStories,
+      advertisements: collectEditionAdvertisements(edition, selectedTemplate, pages),
+      targetPageCount: selectedBrand.pageCount || 4,
     });
 
     setPages(initialPlan.pages);
@@ -1601,6 +2168,24 @@ export const PageDesignerPage: React.FC = () => {
     if (initialPlan.pages[0]?.blocks?.[0]) {
       setSelectedBlockId(initialPlan.pages[0].blocks[0].placementId);
     }
+    writeLocalString('newspress_active_edition_id_v1', edition.editionId);
+    EditionPersistenceService.saveEdition(
+      edition,
+      initialPlan.pages,
+      user?.uid || 'system',
+      `Planned ${editionFrequencyLabel} edition for ${editionIsoDateValue}`
+    );
+    UserPortalService.recordGeneratedPaper({
+      editionId: edition.editionId,
+      brandId: selectedBrand.brandId,
+      frequency: selectedBrand.frequency || 'daily',
+      editionTitle: `${selectedBrand.name} — ${editionIsoDateValue}`,
+      editionDate: editionIsoDateValue,
+      language: (selectedBrand.language || 'en').toUpperCase(),
+      pageCount: initialPlan.pages.length,
+      storyCount: initialPlan.placements.length,
+      isNightPressLocked: false,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1626,35 +2211,145 @@ export const PageDesignerPage: React.FC = () => {
     }
   };
 
-  // Deterministic AUTO LAYOUT Action
+  // Server-First Async Layout Pipeline (displays progress bar & reveals only the final version)
+  const runServerBackedLayout = useCallback(
+    async (params: {
+      targetEdition: NewspaperEdition;
+      targetTemplate: NewspaperTemplate;
+      stories: NewsArticle[];
+      existingPlacements: ArticlePlacement[];
+      advertisements: AdvertisementPlacement[];
+      targetPageCount: number;
+      preserveLocks: boolean;
+    }) => {
+      setLayoutPrepState({
+        active: true,
+        progress: 18,
+        stage: 'Analyzing stories & broadsheet column geometry...',
+      });
+      await new Promise((r) => setTimeout(r, 25));
+
+      let plannedPages: NewspaperPage[] | null = null;
+      let focusMap: Record<string, string> = {};
+
+      try {
+        setLayoutPrepState({
+          active: true,
+          progress: 48,
+          stage: 'Composing print edition on layout server...',
+        });
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7000);
+        const resp = await fetch('/api/newspaper/plan-edition', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            edition: params.targetEdition,
+            template: params.targetTemplate,
+            stories: params.stories,
+            existingPlacements: params.existingPlacements,
+            advertisements: params.advertisements,
+            targetPageCount: params.targetPageCount,
+            preserveLocks: params.preserveLocks,
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (resp.ok) {
+          const data = await resp.json();
+          if (Array.isArray(data?.pages) && data.pages.length > 0) {
+            plannedPages = data.pages;
+            if (data.smartCropFocusMap && typeof data.smartCropFocusMap === 'object') {
+              focusMap = data.smartCropFocusMap;
+            }
+          }
+        }
+      } catch {
+        // Express backend unavailable (e.g. static hosting) — fall back to async deferred engine below
+      }
+
+      if (!plannedPages) {
+        setLayoutPrepState({
+          active: true,
+          progress: 62,
+          stage: 'Calibrating column-continuous layout & photo framing...',
+        });
+        await new Promise((r) => setTimeout(r, 20));
+        const output = PagePlanningEngine.planEditionLayout({
+          edition: params.targetEdition,
+          template: params.targetTemplate,
+          stories: params.stories,
+          existingPlacements: params.existingPlacements,
+          advertisements: params.advertisements,
+          targetPageCount: params.targetPageCount,
+          preserveLocks: params.preserveLocks,
+        });
+        plannedPages = output.pages;
+      }
+
+      setLayoutPrepState({
+        active: true,
+        progress: 88,
+        stage: 'Verifying bottom-flush justification & print readiness...',
+      });
+      await new Promise((r) => setTimeout(r, 25));
+
+      if (Object.keys(focusMap).length > 0) {
+        setSmartCropFocusMap((prev) => ({ ...prev, ...focusMap }));
+      }
+      setPages(plannedPages);
+      pushHistoryState(plannedPages);
+      setIsDirty(true);
+
+      setLayoutPrepState({
+        active: true,
+        progress: 100,
+        stage: 'Edition ready',
+      });
+      setTimeout(() => {
+        setLayoutPrepState({ active: false, progress: 100, stage: '' });
+      }, 160);
+    },
+    []
+  );
+
+  // Deterministic AUTO LAYOUT Action (Server-First with Progress Bar)
   const handleRunAutoLayout = () => {
-    if (selectedBrand.language === 'te' || selectedBrand.brandId === TELUGU_NEWSPAPER_BRAND.brandId) {
+    const brandFreq = selectedBrand.frequency || 'daily';
+    if (
+      selectedBrand.brandId === TELUGU_NEWSPAPER_BRAND.brandId &&
+      brandFreq === 'daily' &&
+      frequencyFilteredStories.length === 0
+    ) {
       setPages(JSON.parse(JSON.stringify(TELUGU_PREPLANNED_PAGES)));
       pushHistoryState(TELUGU_PREPLANNED_PAGES);
       setIsDirty(true);
       return;
     }
 
+    if (frequencyFilteredStories.length === 0) {
+      setDesignerNotice(
+        `No fresh stories found for this ${editionFrequencyLabel} edition (${editionIsoDateValue}). Approve or submit stories for this period in the Editorial Queue.`
+      );
+    } else {
+      setDesignerNotice(null);
+    }
+
     const currentPlacements: ArticlePlacement[] = [];
-    const currentAds: AdvertisementPlacement[] = [];
     pages.forEach((p) => {
       if (p.blocks) currentPlacements.push(...p.blocks);
-      if (p.adPlacements) currentAds.push(...p.adPlacements);
     });
+    const currentAds = collectEditionAdvertisements(edition, selectedTemplate, pages);
 
-    const output = PagePlanningEngine.planEditionLayout({
-      edition,
-      template: selectedTemplate,
-      stories: availableStories,
+    void runServerBackedLayout({
+      targetEdition: edition,
+      targetTemplate: selectedTemplate,
+      stories: frequencyFilteredStories,
       existingPlacements: currentPlacements,
       advertisements: currentAds,
       targetPageCount: pages.length,
       preserveLocks: true,
     });
-
-    setPages(output.pages);
-    pushHistoryState(output.pages);
-    setIsDirty(true);
   };
 
   // Synchronize @page print dimensions at top-level so both "Download PDF" and Ctrl+P print at exact 1:1 paper size
@@ -1740,9 +2435,111 @@ export const PageDesignerPage: React.FC = () => {
     syncPrintPageStyleSheet();
   }, [syncPrintPageStyleSheet, selectedTemplate]);
 
-  // Print & PDF Export Handler: Dynamically prints in the exact configured paper size (broadsheet, tabloid, A4, etc.)
+  // Server-Side Compressed PDF Generation & Direct Viewer
+  const handleGenerateAndViewServerPdf = async () => {
+    if (serverPdfState.viewPdf && serverPdfState.url) {
+      setServerPdfState((prev) => ({ ...prev, viewPdf: false }));
+      return;
+    }
+
+    setLayoutPrepState({
+      active: true,
+      progress: 22,
+      stage: 'Sending finalized layout to server print engine...',
+    });
+
+    try {
+      const { activeBrand } = syncPrintPageStyleSheet();
+      const template = GridCalculationService.getTemplateForBrand(activeBrand);
+      const widthMm = template.pageWidthMm || 350;
+      const heightMm = template.pageHeightMm || 540;
+      const imprintText = `${activeBrand.name || 'Daily Press Dispatch'} • Printed & Published by ${(activeBrand as any).publisherName || 'NewsPress Media Network'} • RNI No: ${(activeBrand as any).rniNumber || 'DELENG/2001/23451'}`;
+
+      setLayoutPrepState({
+        active: true,
+        progress: 58,
+        stage: 'Rendering compact print-ready PDF on server...',
+      });
+
+      const resp = await fetch('/api/renderEditionPdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          editionId: edition.editionId,
+          brandName: activeBrand.name || 'Daily Press Dispatch',
+          editionDate: editionIsoDateValue,
+          widthMm,
+          heightMm,
+          pageWidthPx: grid.pageWidth,
+          pageHeightPx: grid.pageHeight,
+          pages,
+          smartCropFocusMap,
+          imprintText,
+        }),
+      });
+
+      if (!resp.ok) {
+        throw new Error(`Server PDF HTTP ${resp.status}`);
+      }
+      const data = await resp.json();
+      if (!data?.pdfBase64) {
+        throw new Error('Empty PDF payload');
+      }
+
+      setLayoutPrepState({
+        active: true,
+        progress: 92,
+        stage: 'Preparing direct PDF viewer...',
+      });
+
+      const bin = atob(data.pdfBase64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes], { type: 'application/pdf' });
+      const blobUrl = URL.createObjectURL(blob);
+
+      if (serverPdfState.url) {
+        URL.revokeObjectURL(serverPdfState.url);
+      }
+
+      setServerPdfState({
+        viewPdf: true,
+        url: blobUrl,
+        sizeKb: Math.round((data.sizeBytes || bytes.length) / 1024),
+        cached: Boolean(data.cached),
+      });
+      setLayoutPrepState({ active: false, progress: 100, stage: '' });
+    } catch (err: any) {
+      setLayoutPrepState({ active: false, progress: 100, stage: '' });
+      setDesignerNotice(
+        `Server PDF renderer unavailable (${err?.message || 'network'}). Using browser print preview.`
+      );
+      handlePrintPdf();
+    }
+  };
+
+  // Print & PDF Export Handler: Downloads cached server PDF if ready, or prints exact configured paper size
   const handlePrintPdf = () => {
+    if (serverPdfState.url) {
+      const a = document.createElement('a');
+      a.href = serverPdfState.url;
+      a.download = `${(selectedBrand.name || 'newspaper').replace(/\s+/g, '-')}-${editionIsoDateValue}.pdf`;
+      a.click();
+      return;
+    }
     const { activeBrand, paperFormat } = syncPrintPageStyleSheet();
+
+    UserPortalService.recordGeneratedPaper({
+      editionId: edition.editionId,
+      brandId: activeBrand.brandId,
+      frequency: activeBrand.frequency || 'daily',
+      editionTitle: `${activeBrand.name || 'Newspaper'} — ${editionIsoDateValue}`,
+      editionDate: editionIsoDateValue,
+      language: (activeBrand.language || 'en').toUpperCase(),
+      pageCount: pages.length,
+      storyCount: pages.reduce((acc, p) => acc + (p.blocks?.length || 0), 0),
+      isNightPressLocked: true,
+    });
 
     const originalTitle = document.title;
     document.title = `${activeBrand.name || 'Newspaper'} - ${edition.publicationDate || 'Edition'} (${paperFormat.toUpperCase()})`;
@@ -1767,6 +2564,17 @@ export const PageDesignerPage: React.FC = () => {
       setEdition(res.edition);
       setIsDirty(false);
       setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      UserPortalService.recordGeneratedPaper({
+        editionId: res.edition.editionId,
+        brandId: selectedBrand.brandId,
+        frequency: selectedBrand.frequency || 'daily',
+        editionTitle: `${selectedBrand.name || 'Newspaper'} — ${editionIsoDateValue}`,
+        editionDate: editionIsoDateValue,
+        language: (selectedBrand.language || 'en').toUpperCase(),
+        pageCount: pages.length,
+        storyCount: pages.reduce((acc, p) => acc + (p.blocks?.length || 0), 0),
+        isNightPressLocked: true,
+      });
       const revs = await EditionPersistenceService.getRevisions(edition.editionId);
       setRevisionsList(revs);
     } catch (err) {
@@ -2083,15 +2891,15 @@ export const PageDesignerPage: React.FC = () => {
     }
   };
 
-  // Filtered stories in content library
+  // Filtered stories in content library (scoped to edition frequency & freshest first)
   const filteredStories = useMemo(() => {
-    return availableStories.filter((s) => {
+    return frequencyFilteredStories.filter((s) => {
       const matchesSearch = s.headline.toLowerCase().includes(storySearchQuery.toLowerCase()) ||
         s.byline.toLowerCase().includes(storySearchQuery.toLowerCase());
       const matchesCat = storyCategoryFilter === 'all' || s.category === storyCategoryFilter;
       return matchesSearch && matchesCat;
     });
-  }, [availableStories, storySearchQuery, storyCategoryFilter]);
+  }, [frequencyFilteredStories, storySearchQuery, storyCategoryFilter]);
 
   // Selected block reference
   const selectedBlock = useMemo(() => {
@@ -2120,8 +2928,13 @@ export const PageDesignerPage: React.FC = () => {
       .slice(0, 4)
       .map((b) => `${b.articleTitle || ''} ${b.bodyContent || ''}`)
       .join(' ');
-    const pageScript = detectIndicScript(pageSampleText, selectedBrand.language);
+    const brandPrimaryLang = (selectedBrand.language || '').toLowerCase().slice(0, 2);
+    const pageScript =
+      brandPrimaryLang && brandPrimaryLang !== 'mi'
+        ? detectIndicScript('', selectedBrand.language)
+        : detectIndicScript(pageSampleText, selectedBrand.language);
     const pageLabels = getLocalizedPrintLabels(pageScript);
+    const formatRule = getPaperFormatRule(selectedTemplate?.format, grid.columnCount);
     const isTelugu =
       pageScript === 'te' ||
       selectedBrand.language === 'te' ||
@@ -2140,34 +2953,56 @@ export const PageDesignerPage: React.FC = () => {
 
     return (
       <>
-        {/* 1. PRINT MASTHEAD (Page 1 Only) - Positioned at top: 16px with height: 168px (ends at 184px) so top stories at y=196px have a clean 12px gap */}
+        {/* 1. PRINT MASTHEAD (Page 1 Only) - Strictly bounded inside format mastheadMaxHeightPx; zero overlap with stories below */}
         {pageToRender.pageNumber === 1 && (
           <div
-            className="absolute z-10 overflow-visible"
+            data-masthead-zone="true"
+            className="absolute z-10 overflow-hidden"
             style={{
-              top: '16px',
+              top: `${formatRule.mastheadTopPx}px`,
               left: `${grid.margins.left}px`,
               width: `${grid.contentWidth}px`,
-              height: '168px',
+              height: `${formatRule.mastheadMaxHeightPx}px`,
             }}
           >
             <NewspaperMastheadRenderer
               brand={selectedBrand}
               publicationDate={edition.publicationDate || new Date().toISOString().slice(0, 10)}
               editionName={selectedBrand.editionsList?.[0] || pageLabels.dailyEdition}
+              pageCount={pages.length}
+              paperFormat={selectedTemplate?.format}
             />
           </div>
         )}
 
         {/* 1.5. INNER PAGE FOLIO HEADER (Pages > 1) - Positioned at top: 22px with height: 40px (ends at 62px) so stories at y=74px have a clean 12px gap */}
-        {pageToRender.pageNumber > 1 && (
+        {pageToRender.pageNumber > 1 && (() => {
+          const sectionAccent =
+            pageToRender.pageNumber === 2
+              ? '#b91c1c'
+              : pageToRender.pageNumber === 3
+              ? '#1d4ed8'
+              : pageToRender.pageNumber === 4
+              ? '#047857'
+              : pageToRender.pageNumber === 5 || pageToRender.pageNumber === 6
+              ? '#4338ca'
+              : pageToRender.pageNumber === 7
+              ? '#0e7490'
+              : '#be185d';
+          const rawEditionLabel = selectedBrand.editionsList?.[0] || '';
+          const safeEditionLabel =
+            pageScript === 'en' || !/[A-Za-z]/.test(rawEditionLabel)
+              ? rawEditionLabel || pageLabels.dailyEdition
+              : pageLabels.dailyEdition;
+          return (
           <div
-            className={`absolute border-t-[1.5px] border-b-[2.5px] border-slate-950 bg-[#f8fafc] z-10 overflow-hidden flex items-center justify-between px-2.5 ${pageScript !== 'en' ? 'newspaper-telugu-content' : ''}`}
+            className={`absolute border-b-[2.5px] border-slate-950 bg-gradient-to-r from-slate-50 via-white to-slate-50 z-10 overflow-hidden flex items-center justify-between px-2.5 ${pageScript !== 'en' ? 'newspaper-telugu-content' : ''}`}
             style={{
               top: '22px',
               left: `${grid.margins.left}px`,
               width: `${grid.contentWidth}px`,
               height: '40px',
+              borderTop: `3.5px solid ${sectionAccent}`,
               fontWeight: 400,
               fontSynthesis: 'none',
             }}
@@ -2179,14 +3014,15 @@ export const PageDesignerPage: React.FC = () => {
                   letterSpacing: 'normal',
                   fontWeight: 400,
                   fontSynthesis: 'none',
+                  color: sectionAccent,
                 }}
-                className="text-[#0369a1] font-normal text-[21px] leading-none"
+                className="font-normal text-[21px] leading-none"
               >
                 {selectedBrand.masthead?.title?.trim() || selectedBrand.name}
               </span>
               <span className="text-slate-400">|</span>
               <span className="text-[9.5px] text-slate-700 font-normal" style={{ letterSpacing: 'normal' }}>
-                {selectedBrand.editionsList?.[0] ? `${selectedBrand.editionsList[0]} • ${pageLabels.dailyEdition}` : pageLabels.dailyEdition}
+                {safeEditionLabel}
               </span>
             </div>
 
@@ -2196,8 +3032,9 @@ export const PageDesignerPage: React.FC = () => {
                 letterSpacing: 'normal',
                 fontWeight: 400,
                 fontSynthesis: 'none',
+                backgroundColor: sectionAccent,
               }}
-              className="text-white bg-red-800 font-normal text-[12.5px] px-3.5 py-0.5 flex items-center gap-1.5"
+              className="text-white font-normal text-[12.5px] px-3.5 py-0.5 flex items-center gap-1.5"
             >
               <span>✦</span>
               <span>{pageToRender.sectionName || `${pageLabels.pageWord} ${pageToRender.pageNumber}`}</span>
@@ -2212,7 +3049,8 @@ export const PageDesignerPage: React.FC = () => {
               </span>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* 2. PLACED STORY BLOCKS (Broadsheet Multi-Column Architecture - Dynamic Variations & Pan-Indic Typography) */}
         {(pageToRender.blocks || []).map((block, blockIndex) => {
@@ -2223,19 +3061,19 @@ export const PageDesignerPage: React.FC = () => {
           const specialTemplate = pageSpecialBlocksMap.get(block.placementId);
           const isSpecialBlock = Boolean(specialTemplate) && !isContinuationBlock;
 
-          // Normalize Page 1 top row y/height even if an older edition state was cached in localStorage
+          // Normalize legacy cached Page 1 coordinates cleanly without shifting planned blocks into lower rows
           const effectiveBlockY =
             pageToRender.pageNumber === 1 && block.y === 154
-              ? 196
+              ? 214
               : pageToRender.pageNumber === 1 && block.y === 382 && block.height === 228
-              ? 403
+              ? 410
               : block.y;
 
           const effectiveBlockHeight =
             pageToRender.pageNumber === 1 && block.y === 154 && block.height === 456
-              ? 414
+              ? 392
               : pageToRender.pageNumber === 1 && (block.y === 154 || block.y === 382) && block.height === 228
-              ? 207
+              ? 196
               : block.height;
 
           const blockScript = detectIndicScript(
@@ -2248,7 +3086,8 @@ export const PageDesignerPage: React.FC = () => {
           const effectiveImgPlacement = isContinuationBlock
             ? 'none'
             : getDynamicPhotoPlacement(block, blockIndex, pageToRender.pageNumber);
-          const hasImage = !isContinuationBlock && !!block.imageUrl && effectiveImgPlacement !== 'none';
+          const hasValidImageUrl = Boolean(block.imageUrl && !failedImageUrls.has(block.imageUrl));
+          const hasImage = !isContinuationBlock && hasValidImageUrl && effectiveImgPlacement !== 'none';
           const hasBullets = !isContinuationBlock && !!block.bulletPoints && block.bulletPoints.length > 0;
 
           // Varied regular-weight (400) display fonts per block so characters never clump in Indic scripts
@@ -2256,8 +3095,12 @@ export const PageDesignerPage: React.FC = () => {
             blockScript,
             blockIndex + pageToRender.pageNumber * 2
           );
-          const bodyFontFamily = getBodyFontForScript(blockScript);
-          const subheadFontFamily = getBodyFontForScript(blockScript);
+          const editionBodyScript = detectIndicScript(selectedBrand.name || '', selectedBrand.language);
+          const bodyFontFamily =
+            blockScript === 'te' || editionBodyScript === 'te'
+              ? getBodyFontForScript('te')
+              : selectedBrand.defaultFonts?.bodyFont || getBodyFontForScript(editionBodyScript);
+          const subheadFontFamily = bodyFontFamily;
 
           // Dedicated Pocket Cartoon Renderer
           if (isCartoon) {
@@ -2444,23 +3287,24 @@ export const PageDesignerPage: React.FC = () => {
               {/* Dynamic Varied Headline, Balanced Multi-Line Wrapping, Non-Strip Subheadline & Multi-Column Flow */}
               {(() => {
                 const effectiveColumnCount = Math.max(1, block.columnSpan || 1);
+                const fullBlockTextLen = `${block.leadParagraph || ''} ${block.bodyContent || ''}`.trim().length;
 
-                // Strict Grid Column Discipline:
-                // - Standard blocks strictly use `block.columnSpan` internal columns so every column matches the paper's fixed 8-column grid.
-                // - 3-column Special Boxes (`isSpecialBlock && effectiveColumnCount === 3`) use 2 wider internal columns.
+                // Keep very brief wire reports in 1 readable column so justify spacing never tears words apart!
                 const effectiveInternalCols =
-                  isSpecialBlock && effectiveColumnCount === 3
+                  fullBlockTextLen < 340 || effectiveBlockHeight < 225
+                    ? 1
+                    : isSpecialBlock && effectiveColumnCount === 3
                     ? 2
                     : effectiveColumnCount;
 
-                // Complete story sentences with rich journalistic continuation so multi-column blocks
-                // flow seamlessly in one unified stream and NEVER leave empty white gaps beside or below photos!
+                // Authentic full-sentence stream (zero filler boilerplate, zero silent clipping)
                 const uniqueStorySentences = getUniqueCompleteStorySentences(block, blockIndex, pageToRender.pageNumber);
-                const allowFullStoryFit = !block.continuedOnPage;
+                const allowFullStoryFit = true;
 
-                // Uniform Paper-Wide Body Typography (exact same font size & line height across all blocks)
-                const uniformBodyFontPx = isIndicScript ? 10.0 : 9.4;
-                const uniformBodyLineHeight = isIndicScript ? 1.40 : 1.35;
+                // Strictly Locked Paper-Wide Body Typography (never scaled per box)
+                const lockedBodyTypography = getLockedBodyTypography(editionBodyScript);
+                const uniformBodyFontPx = lockedBodyTypography.fontSizePx;
+                const uniformBodyLineHeight = lockedBodyTypography.lineHeight;
 
                 const blockLabels = getLocalizedPrintLabels(blockScript);
 
@@ -2478,7 +3322,7 @@ export const PageDesignerPage: React.FC = () => {
                             {blockLabels.continuedFrom(block.continuedFromPage || 1)}
                           </span>
                           <span
-                            className="text-[16.5px] text-slate-950 truncate leading-tight"
+                            className="text-[14.5px] text-slate-950 line-clamp-2 leading-snug"
                             style={{ fontFamily: headlineFontFamily }}
                           >
                             {block.articleTitle === 'భారత్ సమ్మిట్‌కు: మోకాలడ్డు'
@@ -2541,15 +3385,22 @@ export const PageDesignerPage: React.FC = () => {
                 );
 
                 // Authentic Inline Dateline (Colored ink at Regular weight 400 — NO synthetic bold clumping)
+                const categoryTheme = getCategoryColorTheme(block.category, blockIndex + pageToRender.pageNumber);
                 const formattedDateline = (() => {
                   const firstText = (block.leadParagraph || block.bodyContent || '').trim();
                   if (/^[^:]{3,38}:/.test(firstText)) return null;
-                  const rawByline = (block.byline || blockLabels.bureauFallback).trim();
+                  const cleanedByline = (block.byline || '')
+                    .replace(/\s*\([^)]*wire[^)]*\)/gi, '')
+                    .trim();
+                  const isTechnicalWire =
+                    !cleanedByline ||
+                    /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|news bureau|rss|feed/i.test(cleanedByline);
+                  const rawByline = isTechnicalWire ? blockLabels.bureauFallback : cleanedByline;
                   return (
                     <span
                       className="font-normal mr-1 inline"
                       style={{
-                        color: isSpecialBlock && specialTemplate ? specialTemplate.headlineColor : '#991b1b',
+                        color: isSpecialBlock && specialTemplate ? specialTemplate.headlineColor : categoryTheme.accentHex,
                         fontWeight: 400,
                         fontSynthesis: 'none',
                       }}
@@ -2564,7 +3415,7 @@ export const PageDesignerPage: React.FC = () => {
 
                 const pinnedContinuedOnBadge = block.continuedOnPage ? (
                   <div
-                    className="absolute bottom-0 right-0 pl-6 pr-1 py-0.5 font-normal text-red-800 text-[9.5px] select-none pointer-events-none flex items-center gap-1"
+                    className="absolute bottom-0 right-0 z-20 pl-6 pr-1 py-0.5 font-normal text-red-800 text-[9.5px] select-none pointer-events-none flex items-center gap-1"
                     style={{
                       lineHeight: '1.25',
                       fontFamily: bodyFontFamily,
@@ -2630,6 +3481,9 @@ export const PageDesignerPage: React.FC = () => {
                 // Deliver uncropped high-resolution photos at their natural aspect ratio (NEVER fit=crop!)
                 const getOptimizedPhotoUrl = (rawUrl: string | undefined, widthPx: number): string => {
                   if (!rawUrl) return '';
+                  if (proxiedImageUrls.has(rawUrl) || rawUrl.startsWith('http://')) {
+                    return getWireImageProxyUrl(rawUrl) || rawUrl;
+                  }
                   if (rawUrl.includes('images.unsplash.com')) {
                     const baseUrl = rawUrl.split('?')[0];
                     const w = Math.max(480, Math.min(1200, Math.round(widthPx * 2)));
@@ -2711,13 +3565,15 @@ export const PageDesignerPage: React.FC = () => {
                   return (
                     <div
                       data-story-headline="true"
-                      className={`mb-1.5 shrink-0 w-full ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
+                      className={`mb-1 shrink-0 w-full ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
                       style={{
                         borderTop:
                           headlineDesignVariant === 'top_double_rule'
-                            ? '3px double #334155'
+                            ? `3px double ${categoryTheme.accentHex}`
+                            : !isSpecialBlock && (isLead || effectiveColumnCount >= 2)
+                            ? `2px solid ${categoryTheme.accentHex}`
                             : undefined,
-                        paddingTop: headlineDesignVariant === 'top_double_rule' ? '3px' : '1px',
+                        paddingTop: headlineDesignVariant === 'top_double_rule' || (!isSpecialBlock && (isLead || effectiveColumnCount >= 2)) ? '3px' : '1px',
                         paddingBottom: '2px',
                       }}
                     >
@@ -2753,13 +3609,9 @@ export const PageDesignerPage: React.FC = () => {
                         })}
                       </h2>
 
-                      {/* Ornamental Diamond Divider for 'diamond_divider' variant */}
+                      {/* Subtle Hairline Rule for 'diamond_divider' variant without orphan symbols */}
                       {headlineDesignVariant === 'diamond_divider' && !block.subheadline && (
-                        <div className="flex items-center justify-center gap-1.5 mt-0.5">
-                          <span className="h-px w-10 bg-slate-300" />
-                          <span className="text-[7.5px] text-red-700 leading-none">◆</span>
-                          <span className="h-px w-10 bg-slate-300" />
-                        </div>
+                        <div className="h-[1px] w-16 bg-slate-300 mx-auto mt-1" />
                       )}
                     </div>
                   );
@@ -2866,7 +3718,7 @@ export const PageDesignerPage: React.FC = () => {
                     : block.bulletPoints;
                   return (
                     <div
-                      className="mb-1 py-0.5 text-slate-900 shrink-0 border-b border-slate-200/80"
+                      className="mb-1 px-1.5 py-1 text-slate-900 shrink-0"
                       style={{
                         fontFamily: bodyFontFamily,
                         fontSize: isIndicScript ? (isLead ? '10px' : '9.4px') : '9px',
@@ -2874,12 +3726,19 @@ export const PageDesignerPage: React.FC = () => {
                         breakInside: 'avoid',
                         fontWeight: 400,
                         fontSynthesis: 'none',
+                        backgroundColor: isSpecialBlock && specialTemplate ? 'rgba(255,255,255,0.65)' : categoryTheme.tintBgHex,
+                        borderLeft: `2.5px solid ${isSpecialBlock && specialTemplate ? specialTemplate.accentRuleColor : categoryTheme.accentHex}`,
                       }}
                     >
                       <ul className="space-y-0.5">
                         {bulletsToShow.map((bp, i) => (
                           <li key={i} className="flex items-start font-normal text-slate-900">
-                            <span className="text-red-700 mr-1 text-[8.5px] leading-snug select-none font-normal">◆</span>
+                            <span
+                              className="mr-1 text-[8.5px] leading-snug select-none font-normal"
+                              style={{ color: isSpecialBlock && specialTemplate ? specialTemplate.accentRuleColor : categoryTheme.accentHex }}
+                            >
+                              ◆
+                            </span>
                             <span>{bp}</span>
                           </li>
                         ))}
@@ -2903,7 +3762,7 @@ export const PageDesignerPage: React.FC = () => {
                   effectiveImgPlacement !== 'top' &&
                   effectiveImgPlacement !== 'middle';
 
-                // Exact Integer Column Partitioning for Photo Zone vs Side Text Zone
+                // Exact Integer Column Partitioning: photoCols + sideCols === effectiveInternalCols
                 const underPhotoCols = (() => {
                   if (effectiveInternalCols <= 2) return 1;
                   if (effectiveInternalCols === 3) {
@@ -2912,21 +3771,10 @@ export const PageDesignerPage: React.FC = () => {
                   if (effectiveInternalCols === 4) return 2;
                   return 3;
                 })();
-
                 const sideCols = Math.max(1, effectiveInternalCols - underPhotoCols);
 
-                // Substantially enlarged, commanding broadsheet photo dimensions (3-col lead = 58%, 3-col story = 50-55%)
-                const photoZoneWidthPercent =
-                  effectiveColumnCount >= 5
-                    ? 58
-                    : effectiveColumnCount === 4
-                    ? 52
-                    : effectiveColumnCount === 3
-                    ? 50
-                    : 50;
-
                 const photoZoneWidthPx = Math.round(
-                  ((block.width - 16) * photoZoneWidthPercent) / 100
+                  ((block.width - 16) * underPhotoCols) / Math.max(1, effectiveInternalCols)
                 );
 
                 const topPhotoWidthPx = Math.max(140, block.width - 16);
@@ -2945,122 +3793,199 @@ export const PageDesignerPage: React.FC = () => {
                   hasImage &&
                   (effectiveImgPlacement === 'top' ||
                     isTwoColTopPhotoArchetype ||
-                    effectiveColumnCount === 1);
+                    effectiveColumnCount <= 3 ||
+                    sideCols < 2);
 
                 // =========================================================================
-                // ARCHETYPE 1: SIDE-BY-SIDE LARGE PHOTO (50-58% width, 100% block height) + CONTINUOUS TEXT
-                // Guarantees huge commanding photo presence (450px wide for lead) with zero reading confusion
+                // VARIED BROADSHEET PHOTO LAYOUT MODES (Matching Real Paper Composition):
+                // - 3+ Col Left/Right Wrap or Split Lead -> FittedTwoZonePhotoStory (photo beside text + multi-col deck below)
+                // - 2+ Col Panoramic Banner -> Top Banner Photo + Unified Multi-Column Stream
+                // - 1 Col Standard/Brief -> Aspect-Safe In-Column Top Photo + Single Column Flow
                 // =========================================================================
-                if (hasImage && !isTopBanner) {
-                  const isRight = effectiveImgPlacement === 'right';
+                const useTwoZonePhotoWrap =
+                  hasImage &&
+                  effectiveColumnCount >= 3 &&
+                  effectiveBlockHeight >= 250 &&
+                  fullBlockTextLen >= 460 &&
+                  (effectiveImgPlacement === 'left' ||
+                    effectiveImgPlacement === 'right' ||
+                    isSplitLeadArchetype);
+                const useTopHeroBanner = hasImage && !useTwoZonePhotoWrap && effectiveColumnCount >= 2;
+                const useInColumnFloatPhoto = hasImage && !useTwoZonePhotoWrap && !useTopHeroBanner;
+                const spanPhotoBounds = getPhotoHeightBounds(effectiveColumnCount);
+                const maxSafePhotoRoom = Math.max(64, effectiveBlockHeight - 115);
+                const rawBannerPhotoH = block.imageHeight
+                  ? Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(64, block.imageHeight))
+                  : isLead
+                  ? Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(spanPhotoBounds.defaultH, Math.round(effectiveBlockHeight * 0.44)))
+                  : Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(Math.min(spanPhotoBounds.minH, maxSafePhotoRoom), Math.round(effectiveBlockHeight * 0.36)));
+                const bannerPhotoH = fullBlockTextLen < 320 ? Math.min(rawBannerPhotoH, 165) : rawBannerPhotoH;
+                const inColPhotoH = block.imageHeight
+                  ? Math.min(maxSafePhotoRoom, 220, Math.max(64, block.imageHeight))
+                  : Math.min(maxSafePhotoRoom, 180, Math.max(64, Math.round(effectiveBlockHeight * 0.34)));
+
+                const inColPhotoFigure = useInColumnFloatPhoto ? (
+                  <figure
+                    data-story-photo-wrap="true"
+                    className="w-full mb-1.5 overflow-hidden border border-slate-300 bg-slate-100 shadow-2xs"
+                    style={{ breakInside: 'avoid' }}
+                  >
+                    <img
+                      data-story-photo="true"
+                      data-base-height={inColPhotoH}
+                      data-base-max-width="100"
+                      data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%'}
+                      src={getOptimizedPhotoUrl(block.imageUrl, Math.round(block.width / Math.max(1, effectiveInternalCols)))}
+                      alt={effectiveTitleText}
+                      loading="eager"
+                      referrerPolicy="no-referrer"
+                      onError={() => {
+                        handleDesignerImageError(block.imageUrl);
+                      }}
+                      style={{
+                        width: '100%',
+                        maxWidth: '100%',
+                        height: `${inColPhotoH}px`,
+                        maxHeight: `${inColPhotoH}px`,
+                        objectFit: 'cover',
+                        objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%',
+                      }}
+                      className="w-full block"
+                    />
+                    {block.imageCaption && (
+                      <figcaption
+                        className="w-full text-[7.5px] text-slate-800 px-1.5 py-0.5 leading-tight font-normal text-left bg-slate-50"
+                        style={{
+                          fontFamily: bodyFontFamily,
+                          borderTop: `2px solid ${categoryTheme.accentHex}`,
+                        }}
+                      >
+                        {block.imageCaption}
+                      </figcaption>
+                    )}
+                  </figure>
+                ) : null;
+
+                if (useTwoZonePhotoWrap) {
+                  const twoZonePhotoH = block.imageHeight
+                    ? Math.min(spanPhotoBounds.maxH, Math.max(spanPhotoBounds.minH, block.imageHeight))
+                    : Math.min(spanPhotoBounds.maxH, Math.max(spanPhotoBounds.minH, Math.round(effectiveBlockHeight * 0.45)));
+                  const twoZonePhotoFigure = (
+                    <figure
+                      data-story-photo-wrap="true"
+                      className="w-full overflow-hidden border border-slate-300 bg-[#f8fafc] shadow-2xs flex flex-col"
+                    >
+                      <img
+                        data-story-photo="true"
+                        data-base-height={twoZonePhotoH}
+                        data-base-max-width="100"
+                        data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 18%'}
+                        src={getOptimizedPhotoUrl(block.imageUrl, photoZoneWidthPx)}
+                        alt={effectiveTitleText}
+                        loading="eager"
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          handleDesignerImageError(block.imageUrl);
+                        }}
+                        style={{
+                          width: '100%',
+                          maxWidth: '100%',
+                          height: `${twoZonePhotoH}px`,
+                          maxHeight: `${twoZonePhotoH}px`,
+                          objectFit: 'cover',
+                          objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%',
+                        }}
+                        className="w-full block"
+                      />
+                      {block.imageCaption && (
+                        <figcaption
+                          className="w-full text-[7.5px] text-slate-800 px-1.5 py-0.5 leading-tight font-normal text-left bg-slate-50"
+                          style={{
+                            fontFamily: bodyFontFamily,
+                            borderTop: `2px solid ${categoryTheme.accentHex}`,
+                          }}
+                        >
+                          {block.imageCaption}
+                        </figcaption>
+                      )}
+                    </figure>
+                  );
+
                   return (
                     <>
-                      {/* 1. Multi-Line Main Headline (Full Width) */}
                       {renderHeadlineElement()}
-
-                      {/* 2. Clean Unboxed Subheadline Deck (Full Width) */}
                       {renderSubheadlineElement()}
-
-                      {/* 3. COMMANDING SIDE-BY-SIDE: Large Photo Frame (450px wide) + Continuous Multi-Column Stream */}
-                      <div
-                        className={`flex-1 min-h-0 flex ${
-                          isRight ? 'flex-row-reverse' : 'flex-row'
-                        } gap-3 items-stretch w-full mt-0.5 overflow-hidden`}
-                      >
-                        {/* A. Massive, High-Impact Photo Frame - Fills 100% of remaining vertical block height */}
-                        <div
-                          data-story-photo-wrap="true"
-                          className="shrink-0 flex flex-col h-full overflow-hidden border border-slate-300/80 bg-white shadow-2xs"
-                          style={{ width: `${photoZoneWidthPercent}%` }}
-                        >
-                          <img
-                            data-story-photo="true"
-                            src={getOptimizedPhotoUrl(block.imageUrl, photoZoneWidthPx)}
-                            alt={effectiveTitleText}
-                            loading="eager"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              const target = e.currentTarget as HTMLImageElement;
-                              target.onerror = null;
-                              target.src = NEWSPAPER_PHOTO_FALLBACK;
-                            }}
-                            className="w-full flex-1 min-h-0 object-cover object-[50%_20%] block"
-                          />
-                          {block.imageCaption && (
-                            <div
-                              className="w-full text-[7.5px] text-slate-700 px-1.5 py-0.5 leading-tight font-normal text-left shrink-0 bg-slate-50/80 border-t border-slate-200/70"
-                              style={{ fontFamily: bodyFontFamily }}
-                            >
-                              {block.imageCaption}
-                            </div>
-                          )}
-                        </div>
-
-                        {/* B. Continuous Text Flow beside the photo (Single unconfusing multi-column stream) */}
-                        <div className="flex-1 min-w-0 relative overflow-hidden h-full flex flex-col">
-                          <FittedSingleZoneMultiColStory
-                            sentences={uniqueStorySentences}
-                            columnCount={sideCols}
-                            columnGap="12px"
-                            baseFontSizePx={uniformBodyFontPx}
-                            baseLineHeight={uniformBodyLineHeight}
-                            fontFamily={bodyFontFamily}
-                            allowFullStoryFit={allowFullStoryFit}
-                            leadingElements={
-                              <>
-                                {inlineCalloutElements}
-                                {renderBulletDeck()}
-                              </>
-                            }
-                            datelineElement={formattedDateline}
-                            trailingElements={inlineContinuedOn}
-                            pinnedBadge={pinnedContinuedOnBadge}
-                            layoutKey={`${block.placementId}-${effectiveBlockHeight}-${block.width}`}
-                          />
-                        </div>
-                      </div>
+                      <FittedTwoZonePhotoStory
+                        sentences={uniqueStorySentences}
+                        isPhotoRight={effectiveImgPlacement === 'right'}
+                        totalCols={effectiveInternalCols}
+                        photoCols={underPhotoCols}
+                        sideCols={sideCols}
+                        baseFontSizePx={uniformBodyFontPx}
+                        baseLineHeight={uniformBodyLineHeight}
+                        fontFamily={bodyFontFamily}
+                        photoHeaderElements={twoZonePhotoFigure}
+                        leadingElements={
+                          <>
+                            {inlineCalloutElements}
+                            {renderBulletDeck()}
+                          </>
+                        }
+                        datelineElement={formattedDateline}
+                        trailingElements={inlineContinuedOn}
+                        pinnedBadge={pinnedContinuedOnBadge}
+                        allowFullStoryFit={allowFullStoryFit}
+                        layoutKey={`${block.placementId}-${effectiveBlockHeight}-${block.width}`}
+                      />
                     </>
                   );
                 }
 
-                // =========================================================================
-                // ARCHETYPE 2: TOP HERO BANNER PHOTO (100% width) + CONTINUOUS MULTI-COLUMN FLOW
-                // =========================================================================
                 return (
                   <>
-                    {/* Top Hero Photo Banner (Spans 100% of article width!) */}
-                    {hasImage && isTopBanner && (
+                    {/* 1. Multi-Line Main Headline (ALWAYS FIRST!) */}
+                    {renderHeadlineElement()}
+
+                    {/* 2. Clean Unboxed Subheadline Deck */}
+                    {renderSubheadlineElement()}
+
+                    {/* 3. Lead / Wide Story Photo Banner (Below Headline & Subheadline) */}
+                    {useTopHeroBanner && (
                       <div
                         data-story-photo-wrap="true"
                         data-story-photo-top="true"
-                        className="mb-1.5 w-full overflow-hidden shrink-0 flex flex-col items-center border border-slate-300/80 bg-white shadow-2xs"
+                        className="mb-1.5 w-full overflow-hidden shrink-0 flex flex-col border border-slate-300 bg-slate-100 shadow-2xs"
                         style={{ breakInside: 'avoid' }}
                       >
                         <img
                           data-story-photo="true"
-                          data-base-height={topPhotoImgH}
+                          data-base-height={bannerPhotoH}
                           data-base-max-width="100"
+                          data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%'}
                           src={getOptimizedPhotoUrl(block.imageUrl, topPhotoWidthPx)}
                           alt={effectiveTitleText}
                           loading="eager"
                           referrerPolicy="no-referrer"
-                          onError={(e) => {
-                            const target = e.currentTarget as HTMLImageElement;
-                            target.onerror = null;
-                            target.src = NEWSPAPER_PHOTO_FALLBACK;
+                          onError={() => {
+                            handleDesignerImageError(block.imageUrl);
                           }}
                           style={{
                             width: '100%',
                             maxWidth: '100%',
-                            height: 'auto',
-                            maxHeight: `${topPhotoImgH}px`,
+                            height: `${bannerPhotoH}px`,
+                            maxHeight: `${bannerPhotoH}px`,
+                            objectFit: 'cover',
+                            objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%',
                           }}
-                          className="w-full h-auto object-cover object-[50%_20%] block"
+                          className="w-full block"
                         />
                         {block.imageCaption && (
                           <div
-                            className="w-full text-[7.5px] text-slate-700 px-1.5 py-0.5 leading-tight font-normal text-left shrink-0 bg-slate-50/80 border-t border-slate-200/70"
-                            style={{ fontFamily: bodyFontFamily }}
+                            className="w-full text-[7.5px] text-slate-800 px-1.5 py-0.5 leading-tight font-normal text-left shrink-0 bg-slate-50"
+                            style={{
+                              fontFamily: bodyFontFamily,
+                              borderTop: `2px solid ${categoryTheme.accentHex}`,
+                            }}
                           >
                             {block.imageCaption}
                           </div>
@@ -3068,23 +3993,18 @@ export const PageDesignerPage: React.FC = () => {
                       </div>
                     )}
 
-                    {/* 1. Multi-Line Main Headline */}
-                    {renderHeadlineElement()}
-
-                    {/* 2. Clean Unboxed Subheadline Deck */}
-                    {renderSubheadlineElement()}
-
-                    {/* 3. SINGLE UNIFIED MULTI-COLUMN STREAM across all columns */}
+                    {/* 4. SINGLE UNIFIED MULTI-COLUMN STREAM across all columns */}
                     <FittedSingleZoneMultiColStory
                       sentences={uniqueStorySentences}
                       columnCount={effectiveInternalCols}
-                      columnGap="12px"
+                      columnGap="13px"
                       baseFontSizePx={uniformBodyFontPx}
                       baseLineHeight={uniformBodyLineHeight}
                       fontFamily={bodyFontFamily}
                       allowFullStoryFit={allowFullStoryFit}
                       leadingElements={
                         <>
+                          {inColPhotoFigure}
                           {inlineCalloutElements}
                           {renderBulletDeck()}
                         </>
@@ -3112,6 +4032,7 @@ export const PageDesignerPage: React.FC = () => {
           return (
             <div
               key={ad.placementId}
+              data-ad-block="true"
               className="absolute bg-white border-2 border-slate-900 overflow-hidden z-10 newspaper-canvas-sheet font-telugu select-none"
               style={{
                 top: `${ad.y}px`,
@@ -3344,29 +4265,132 @@ export const PageDesignerPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
-              ) : (
-                /* F. CUSTOM UPLOADED OR GENERIC COMMERCIAL AD */
-                <div className="w-full h-full relative flex flex-col justify-between bg-white">
+              ) : (() => {
+                const displayAdSponsor =
+                  !isTelugu && /[\u0C00-\u0C7F]/.test(ad.sponsorLabel || '')
+                    ? 'Manepally Jewellers & Bullion'
+                    : ad.sponsorLabel || (isTelugu ? 'వాణిజ్య ప్రకటన' : 'Commercial Advertisement');
+                const computedAdCols = Math.max(
+                  1,
+                  Math.min(
+                    grid.columnCount,
+                    Math.round((ad.width + grid.gutterWidth) / (grid.columnWidth + grid.gutterWidth))
+                  )
+                );
+                const displayAdCols = ad.width > 0 ? computedAdCols : Math.max(1, ad.columnSpan || 2);
+                return (
+                /* F. CUSTOM UPLOADED OR STRUCTURED PRINT DISPLAY AD (Never render empty dark bar!) */
+                <div className="w-full h-full relative flex flex-col justify-between bg-[#fffdf7] border border-amber-700/70 text-slate-950 overflow-hidden">
                   {ad.imageUrl ? (
                     <img
                       src={ad.imageUrl}
-                      alt={ad.sponsorLabel || 'Commercial Advertisement'}
-                      className="w-full flex-1 min-h-0 object-cover bg-white"
+                      alt={displayAdSponsor}
+                      className="w-full flex-1 min-h-0 object-contain bg-white"
                     />
-                  ) : null}
-                  <div className="bg-slate-900 text-white text-[9px] px-2 py-1 flex items-center justify-between shrink-0">
-                    <span className="truncate">{ad.sponsorLabel || 'Commercial Advertisement'}</span>
-                    <span className="text-amber-300 text-[7.5px] ml-2 shrink-0">ADVERTISEMENT ({ad.columnSpan} COLS)</span>
+                  ) : (
+                    <div className="flex-1 min-h-0 flex flex-col justify-between p-3 text-center bg-gradient-to-b from-[#fffbeb] via-white to-[#fef3c7]/50">
+                      <div className="text-[8.5px] font-bold uppercase tracking-widest text-amber-800 border-b border-amber-300 pb-1">
+                        {isTelugu ? 'ప్రకటన • ప్రత్యేక వాణిజ్య స్లాట్' : 'DISPLAY ADVERTISEMENT'}
+                      </div>
+                      <div className="my-auto py-1.5 flex flex-col items-center gap-1.5">
+                        <div className="text-[17px] font-bold text-red-900 leading-snug">
+                          {displayAdSponsor}
+                        </div>
+                        <div className="text-[10px] text-slate-700 max-w-[92%] leading-snug">
+                          {isTelugu
+                            ? 'బ్రాండ్ ప్రచారం, పండుగ ప్రత్యేక ఆఫర్లు మరియు స్థానిక వ్యాపార ప్రకటనల కోసం సంప్రదించండి.'
+                            : 'Prime print showcase space reserved for display campaigns and regional retail editions.'}
+                        </div>
+                      </div>
+                      <div className="bg-amber-200/80 text-red-950 text-[9px] font-semibold px-2.5 py-1 border border-amber-400">
+                        {isTelugu ? '916 హాల్‌మార్క్ & ప్రత్యేక శ్రేణి' : 'Booking Desk • 1800-425-NEWS'}
+                      </div>
+                    </div>
+                  )}
+                  <div className="bg-slate-900 text-white text-[8.5px] px-2 py-1 flex items-center justify-between shrink-0">
+                    <span className="truncate font-semibold">{displayAdSponsor}</span>
+                    <span className="text-amber-300 text-[7.5px] ml-2 shrink-0">AD • {displayAdCols} COLS</span>
                   </div>
+                </div>
+                );
+              })()}
+            </div>
+          );
+        })}
+
+        {/* 3B. EDITORIAL FILLER BOXES (Quotations, Neeti Vakyalu, Read & Share Promos, Almanac) */}
+        {(pageToRender.fillerPlacements || []).map((filler) => {
+          const isPromo = filler.kind === 'promo';
+          const isQuote = filler.kind === 'quote';
+          const isNeeti = filler.kind === 'neeti';
+          const bgClass = isPromo
+            ? 'bg-gradient-to-b from-[#fef2f2] via-white to-[#fffbeb] border-red-800/75'
+            : isQuote
+            ? 'bg-[#f8fafc] border-slate-700/75'
+            : isNeeti
+            ? 'bg-[#fffbeb] border-amber-700/75'
+            : 'bg-[#f0fdf4] border-emerald-800/70';
+          const headerBg = isPromo
+            ? 'bg-red-800 text-amber-200'
+            : isQuote
+            ? 'bg-slate-800 text-white'
+            : isNeeti
+            ? 'bg-amber-800 text-amber-50'
+            : 'bg-emerald-800 text-white';
+
+          return (
+            <div
+              key={filler.fillerId}
+              data-filler-block="true"
+              className={`absolute border ${bgClass} overflow-hidden z-10 flex flex-col justify-between select-none shadow-2xs`}
+              style={{
+                top: `${filler.y}px`,
+                left: `${filler.x}px`,
+                width: `${filler.width}px`,
+                height: `${filler.height}px`,
+                boxSizing: 'border-box',
+                fontFamily: isTelugu ? "'Noto Sans Telugu', 'Mallanna', sans-serif" : "'Georgia', 'Times New Roman', serif",
+              }}
+            >
+              <div className={`${headerBg} px-2 py-0.5 text-[9.5px] font-bold tracking-wide text-center shrink-0 truncate`}>
+                ✦ {filler.title} ✦
+              </div>
+              <div className="flex-1 min-h-0 px-2 py-1 flex flex-col items-center justify-center text-center overflow-hidden">
+                <p
+                  className="text-slate-900 font-normal line-clamp-4"
+                  style={{
+                    fontSize: filler.height >= 104 ? '10.5px' : filler.height >= 90 ? '9.8px' : '9px',
+                    lineHeight: '1.28',
+                  }}
+                >
+                  {filler.body}
+                </p>
+              </div>
+              {filler.attribution && (
+                <div className="px-2 py-0.5 border-t border-slate-200/80 text-[8.5px] text-slate-700 text-right italic shrink-0 truncate bg-white/60">
+                  {filler.attribution}
                 </div>
               )}
             </div>
           );
         })}
 
-        {/* 3.5. STATUTORY PRB ACT IMPRINT BOX ON THE LAST PAGE (Page 4 / Final Page Only) */}
-        {pageToRender.pageNumber === pages.length && (
+        {/* 3.5. STATUTORY PRB ACT IMPRINT BOX ON THE LAST PAGE (Final Page Only) */}
+        {pageToRender.pageNumber === pages.length && (() => {
+          const imp = selectedBrand.imprint;
+          const ownerName = imp?.ownerName || selectedBrand.name || 'NewsPress Media Network';
+          const publisherName = imp?.publisherName || imp?.editorName || 'Chief Publisher';
+          const editorName = imp?.editorName || 'Managing Editor';
+          const rniLabel = imp?.rniNumber || 'RNI Pending Verification';
+          const titleCode = imp?.titleCode || selectedBrand.code || 'NP001';
+          const pressName = imp?.printingPressName || 'Central High-Speed Rotary Press';
+          const pressAddr = imp?.printingPressAddress || imp?.placeOfPublication || 'India';
+          const pubAddr = imp?.publishedAtAddress || imp?.placeOfPublication || 'Editorial Headquarters';
+          const jurisdiction = imp?.legalJurisdiction || (imp?.placeOfPublication ? `Courts of ${imp.placeOfPublication} Only` : 'Jurisdiction: Subject to Local High Court');
+          const contactEmail = imp?.contactEmail || 'desk@newspress.in';
+          return (
           <div
+            data-imprint-box="true"
             className="absolute bg-[#f8fafc] border border-slate-800 px-3 py-1 text-[8.5px] leading-tight text-slate-900 text-center z-10 flex flex-col items-center justify-center overflow-hidden newspaper-canvas-sheet font-telugu"
             style={{
               top: `${footerTop - 46}px`,
@@ -3381,24 +4405,25 @@ export const PageDesignerPage: React.FC = () => {
             <div className="w-full flex items-center justify-center gap-2 border-b border-slate-300 pb-0.5 text-[8.5px] text-center whitespace-nowrap overflow-hidden">
               <span className="truncate">
                 <span className="text-red-800">Imprint (PRB Act):</span>{' '}
-                Printed & Published on behalf of {selectedBrand.imprint?.ownerName || 'NewsPress Media Enterprises Limited'} by P. Raman Murthy •{' '}
-                <span className="text-red-800">Editor:</span> K. Venkateswara Rao* (*Responsible for selection of news under PRB Act) •{' '}
+                Printed & Published on behalf of {ownerName} by {publisherName} •{' '}
+                <span className="text-red-800">Editor:</span> {editorName}* (*Responsible for selection of news under PRB Act) •{' '}
                 <span className="font-mono text-[8px] text-slate-950">
-                  {selectedBrand.imprint?.rniNumber || 'RNI No. TELTEL/2014/56891'} • Title Code: {selectedBrand.imprint?.titleCode || 'TELNEW00341'}
+                  {rniLabel} • Title Code: {titleCode}
                 </span>
               </span>
             </div>
             <div className="w-full flex items-center justify-center gap-2 pt-0.5 text-[8px] text-slate-800 text-center whitespace-nowrap overflow-hidden">
               <span className="truncate">
-                <span className="text-red-800">Printing Press:</span> {selectedBrand.imprint?.printingPressName || 'Satya Sai Rotary Offset Printers'}, Industrial Area, Hyderabad - 500076 •{' '}
-                <span className="text-red-800">Publishing Office:</span> Plot No. 8-2-293/82/A, Jubilee Hills, Hyderabad - 500033 •{' '}
+                <span className="text-red-800">Printing Press:</span> {pressName}, {pressAddr} •{' '}
+                <span className="text-red-800">Publishing Office:</span> {pubAddr} •{' '}
                 <span className="text-slate-950">
-                  <span className="text-red-800">Jurisdiction:</span> Courts of Hyderabad Only • ✉ {selectedBrand.imprint?.contactEmail || 'editor@newspress.com'}
+                  <span className="text-red-800">Jurisdiction:</span> {jurisdiction} • ✉ {contactEmail}
                 </span>
               </span>
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {/* 4. FOOTER (Page Numbering, Imprint & Authentic CMYK Print Calibration Strip) */}
         <div
@@ -3469,8 +4494,10 @@ export const PageDesignerPage: React.FC = () => {
                 const nextTemplate = GridCalculationService.getTemplateForBrand(nextBrand);
                 setSelectedTemplate(nextTemplate);
 
+                const brandFreq = nextBrand.frequency || 'daily';
                 const isBuiltInTeluguSample =
                   nextBrand.paperSize === 'broadsheet' &&
+                  brandFreq === 'daily' &&
                   (nextBrand.brandId === TELUGU_NEWSPAPER_BRAND.brandId || nextBrand.brandId === 'brand-andhra-prabha');
 
                 if (isBuiltInTeluguSample) {
@@ -3478,26 +4505,40 @@ export const PageDesignerPage: React.FC = () => {
                   setEdition(TELUGU_NEWSPAPER_EDITION);
                   setPages(TELUGU_PREPLANNED_PAGES);
                   setCurrentPageIndex(0);
+                  setDesignerNotice(null);
                 } else {
                   const brandLang = (nextBrand.language || 'en').toLowerCase().slice(0, 2);
                   const isTe = brandLang === 'te' || Boolean(nextBrand.name?.includes('తెలుగు'));
                   const combinedPool = availableStories.length > 0 ? availableStories : MOCK_NEWS_ARTICLES;
-                  const filtered = isTe
-                    ? combinedPool.filter((s) => /[\u0C00-\u0C7F]/.test(`${s.headline || ''} ${s.bodyContent || ''}`))
-                    : combinedPool.filter((s) => !/[\u0C00-\u0C7F]/.test(`${s.headline || ''} ${s.bodyContent || ''}`));
-                  const relevantStories = filtered.length > 0 ? filtered : combinedPool;
+                  const todayIso = getLocalIsoDate();
                   const targetEd: NewspaperEdition = {
                     ...(isTe ? TELUGU_NEWSPAPER_EDITION : MOCK_CURRENT_EDITION),
                     editionId: `ed-${nextBrand.brandId}-active`,
                     brandId: nextBrand.brandId,
                     brandName: nextBrand.name,
+                    editionDate: todayIso,
+                    publicationDate: todayIso,
+                    editionType: brandFreq,
                     pageCount: nextBrand.pageCount || 4,
                     totalPages: nextBrand.pageCount || 4,
                   };
+                  const relevantStories = selectFreshStoriesForEdition(combinedPool, nextBrand, targetEd);
+                  if (relevantStories.length === 0) {
+                    const winLabel = EditionContentEligibilityService.getFrequencyDateWindow(
+                      brandFreq,
+                      EditionContentEligibilityService.resolveEditionReferenceDate(targetEd)
+                    ).label;
+                    setDesignerNotice(
+                      `No fresh stories found for this ${winLabel} edition (${todayIso}). Approve or submit stories for this period in the Editorial Queue.`
+                    );
+                  } else {
+                    setDesignerNotice(null);
+                  }
                   const dynamicPlan = PagePlanningEngine.planEditionLayout({
                     edition: targetEd,
                     template: nextTemplate,
                     stories: relevantStories,
+                    advertisements: collectEditionAdvertisements(targetEd, nextTemplate, pages),
                     targetPageCount: nextBrand.pageCount || 4,
                   });
                   writeLocalString('newspress_active_edition_id_v1', targetEd.editionId);
@@ -3519,10 +4560,48 @@ export const PageDesignerPage: React.FC = () => {
 
           <div className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-slate-700" />
 
-          {/* Date */}
-          <div className="hidden md:flex items-center space-x-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-1.5 rounded-md whitespace-nowrap">
-            <Calendar className="w-3.5 h-3.5 text-red-600 shrink-0" />
-            <span>{edition.publicationDate || 'Friday, 30 October 2026'}</span>
+          {/* Frequency Badge & Edition Date */}
+          <div className="hidden md:flex items-center space-x-2">
+            <span className="inline-flex items-center px-2 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 whitespace-nowrap">
+              {editionFrequencyLabel}
+            </span>
+            <label className="flex items-center space-x-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-md whitespace-nowrap cursor-pointer">
+              <Calendar className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <input
+                type="date"
+                aria-label="Edition Date"
+                value={editionIsoDateValue}
+                onChange={(e) => {
+                  const nextDate = e.target.value;
+                  if (!nextDate) return;
+                  const updatedEdition: NewspaperEdition = {
+                    ...edition,
+                    editionDate: nextDate,
+                    publicationDate: nextDate,
+                  };
+                  setEdition(updatedEdition);
+                  const combinedPool = availableStories.length > 0 ? availableStories : MOCK_NEWS_ARTICLES;
+                  const relevantStories = selectFreshStoriesForEdition(combinedPool, selectedBrand, updatedEdition);
+                  if (relevantStories.length === 0) {
+                    setDesignerNotice(
+                      `No fresh stories found for this ${editionFrequencyLabel} edition (${nextDate}). Approve or submit stories for this period in the Editorial Queue.`
+                    );
+                  } else {
+                    setDesignerNotice(null);
+                  }
+                  const updatedPlan = PagePlanningEngine.planEditionLayout({
+                    edition: updatedEdition,
+                    template: selectedTemplate,
+                    stories: relevantStories,
+                    advertisements: collectEditionAdvertisements(updatedEdition, selectedTemplate, pages),
+                    targetPageCount: pages.length || selectedBrand.pageCount || 4,
+                  });
+                  setPages(updatedPlan.pages);
+                  pushHistoryState(updatedPlan.pages);
+                }}
+                className="bg-transparent text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+              />
+            </label>
           </div>
         </div>
 
@@ -3551,8 +4630,19 @@ export const PageDesignerPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Single Download PDF Button */}
-        <div className="flex items-center">
+        {/* Right: Server PDF Preview Toggle + Single Download PDF Button */}
+        <div className="flex items-center gap-2">
+          <button
+            onClick={handleGenerateAndViewServerPdf}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer border transition-colors shrink-0 ${
+              serverPdfState.viewPdf
+                ? 'bg-slate-800 text-white border-slate-800'
+                : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600 hover:bg-slate-50'
+            }`}
+            title="Render compact PDF on server and display directly"
+          >
+            {serverPdfState.viewPdf ? 'Layout Editor' : 'Server PDF View'}
+          </button>
           <button
             onClick={handlePrintPdf}
             className="flex items-center space-x-1.5 px-3 sm:px-4 py-1.5 sm:py-2 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-medium cursor-pointer shadow-xs transition-colors shrink-0"
@@ -3580,33 +4670,84 @@ export const PageDesignerPage: React.FC = () => {
       {/* NEWSPAPER PAGE PREVIEW CANVAS - 100% WIDTH WITH NATURAL VERTICAL SCROLL */}
       <div
         ref={canvasScrollRef}
-        className="flex-1 min-h-0 bg-[#d5d8de] dark:bg-[#151518] overflow-y-auto overflow-x-hidden p-3 flex flex-col items-center justify-start print:hidden"
+        className="flex-1 min-h-0 bg-[#d5d8de] dark:bg-[#151518] overflow-y-auto overflow-x-hidden p-3 flex flex-col items-center justify-start print:hidden relative"
       >
-        {/* 100% Width Responsive Centered Canvas Sheet Container */}
-        <div
-          className="shrink-0 relative transition-all duration-100 shadow-2xl mx-auto my-3"
-          style={{
-            width: `${Math.round(grid.pageWidth * zoomLevel)}px`,
-            height: `${Math.round(grid.pageHeight * zoomLevel)}px`,
-          }}
-        >
+        {/* Edition Layout Preparation Progress Overlay (Hides intermediate states until final version is ready) */}
+        {layoutPrepState.active && (
+          <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#d5d8de]/90 dark:bg-[#151518]/90 backdrop-blur-sm">
+            <div className="w-full max-w-md mx-4 rounded-2xl bg-white dark:bg-[#202124] border border-[#dadce0] dark:border-[#3c4043] shadow-2xl p-6">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-semibold text-[#202124] dark:text-[#e8eaed]">
+                  Preparing Print Edition
+                </span>
+                <span className="text-xs font-mono font-bold text-[#1a73e8] dark:text-[#8ab4f8]">
+                  {layoutPrepState.progress}%
+                </span>
+              </div>
+              <div className="w-full h-2.5 bg-[#e8eaed] dark:bg-[#3c4043] rounded-full overflow-hidden mb-3">
+                <div
+                  className="h-full bg-[#1a73e8] dark:bg-[#8ab4f8] transition-all duration-200 ease-out rounded-full"
+                  style={{ width: `${layoutPrepState.progress}%` }}
+                />
+              </div>
+              <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
+                {layoutPrepState.stage}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Direct Server-Rendered PDF Viewer (Minimal Egress & Zero Browser Layout Shift) */}
+        {serverPdfState.viewPdf && serverPdfState.url && !layoutPrepState.active ? (
+          <div className="w-full h-full flex flex-col max-w-6xl mx-auto bg-white dark:bg-[#202124] rounded-xl shadow-2xl border border-slate-300 dark:border-slate-700 overflow-hidden">
+            <div className="px-4 py-2 bg-slate-900 text-white text-xs flex items-center justify-between shrink-0">
+              <span>
+                Print-Ready PDF ({pages.length} Pages • {serverPdfState.sizeKb} KB
+                {serverPdfState.cached ? ' • Cached' : ''})
+              </span>
+              <button
+                type="button"
+                onClick={() => setServerPdfState((prev) => ({ ...prev, viewPdf: false }))}
+                className="underline text-amber-300 hover:text-amber-200 cursor-pointer"
+              >
+                Switch to Layout Editor
+              </button>
+            </div>
+            <iframe
+              src={serverPdfState.url}
+              title="Newspaper Print PDF"
+              className="w-full flex-1 min-h-[75vh] border-0"
+            />
+          </div>
+        ) : (
+          /* 100% Width Responsive Centered Canvas Sheet Container */
           <div
-            ref={interactiveSheetRef}
-            className="bg-white text-slate-950 shadow-2xl border border-slate-300 dark:border-slate-800 absolute top-0 left-0 newspaper-canvas-sheet"
+            className={`shrink-0 relative transition-all duration-100 shadow-2xl mx-auto my-3 ${
+              layoutPrepState.active ? 'opacity-0 pointer-events-none' : 'opacity-100'
+            }`}
             style={{
-              width: `${grid.pageWidth}px`,
-              height: `${grid.pageHeight}px`,
-              transform: `scale(${zoomLevel})`,
-              transformOrigin: 'top left',
-              boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.45)',
-              fontWeight: 400,
-              fontSynthesis: 'none',
+              width: `${Math.round(grid.pageWidth * zoomLevel)}px`,
+              height: `${Math.round(grid.pageHeight * zoomLevel)}px`,
             }}
           >
-            {/* Page Elements (Masthead/Folio, Placed Stories, Ads, Footer) - Interactive Canvas */}
-            {currentPage && renderPageCanvasElements(currentPage, true)}
+            <div
+              ref={interactiveSheetRef}
+              className="bg-white text-slate-950 shadow-2xl border border-slate-300 dark:border-slate-800 absolute top-0 left-0 newspaper-canvas-sheet"
+              style={{
+                width: `${grid.pageWidth}px`,
+                height: `${grid.pageHeight}px`,
+                transform: `scale(${zoomLevel})`,
+                transformOrigin: 'top left',
+                boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.45)',
+                fontWeight: 400,
+                fontSynthesis: 'none',
+              }}
+            >
+              {/* Page Elements (Masthead/Folio, Placed Stories, Ads, Footer) - Interactive Canvas */}
+              {currentPage && renderPageCanvasElements(currentPage, true)}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Floating Mobile Reading Zoom Dock */}
         <div className="fixed bottom-20 right-3 z-30 lg:hidden flex items-center gap-1 bg-white/95 dark:bg-[#28292a]/95 backdrop-blur-md rounded-full shadow-xl border border-[#dadce0] dark:border-[#444746] p-1 text-xs select-none">
