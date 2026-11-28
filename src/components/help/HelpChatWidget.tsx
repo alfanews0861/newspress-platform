@@ -287,7 +287,7 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
             setTimeout(() => inputRef.current?.focus(), 120);
           }}
           className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40 h-12 px-4 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white shadow-lg hover:shadow-xl transition-all flex items-center gap-2 text-xs sm:text-sm font-semibold cursor-pointer"
-          aria-label="Open NewsPress Help Desk"
+          aria-label="Open YouPress Help Desk"
           title="Help Desk & Support"
         >
           <HelpCircle className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
@@ -300,7 +300,7 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
         <div
           className="fixed bottom-20 lg:bottom-6 right-3 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[400px] h-[min(560px,calc(100dvh-7rem))] bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
           role="dialog"
-          aria-label="NewsPress Help Desk Chat"
+          aria-label="YouPress Help Desk Chat"
         >
           {/* Header */}
           <div className="px-4 py-3 bg-[#1a73e8] text-white flex items-center justify-between gap-2 shrink-0">
@@ -310,7 +310,7 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-semibold leading-tight truncate">
-                  NewsPress Help Desk
+                  YouPress Help Desk
                 </div>
                 <div className="text-[11px] text-white/85 truncate">
                   Editorial &amp; Publishing Support

@@ -132,7 +132,7 @@ export const AppContent: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#f8fafd] dark:bg-[#202124] flex items-center justify-center">
         <LoadingState
-          message="Initializing NewsPress SaaS Platform..."
+          message="Initializing YouPress Platform..."
           submessage="Resolving multi-tenant permissions and newsroom schema"
         />
       </div>

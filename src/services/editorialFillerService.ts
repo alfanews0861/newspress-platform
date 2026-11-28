@@ -229,9 +229,16 @@ export class EditorialFillerService {
     if (availHeightPx < 58) return null;
 
     const pool = this.getPool(language);
-    const eligible = pool.filter(
-      (f) => !usedIds.has(f.id) && f.minHeightPx <= availHeightPx && widthCols <= Math.max(1, f.maxCols)
+    let eligible = pool.filter(
+      (f) => !usedIds.has(f.id) && f.minHeightPx <= availHeightPx && widthCols <= Math.max(4, f.maxCols)
     );
+    if (eligible.length === 0) {
+      // Fall back to height-compatible pool items if all unique fillers have already appeared on earlier pages
+      eligible = pool.filter((f) => f.minHeightPx <= availHeightPx);
+    }
+    if (eligible.length === 0) {
+      eligible = pool;
+    }
     if (eligible.length === 0) return null;
 
     const idx = Math.abs(seed) % eligible.length;

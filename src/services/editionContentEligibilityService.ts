@@ -290,7 +290,7 @@ export class EditionContentEligibilityService {
         return a.articleId.localeCompare(b.articleId);
       });
 
-    for (const lookbackDays of [2, 7, 30]) {
+    for (const lookbackDays of [2, 7, 30, 90]) {
       if (result.length >= minTargetCount) break;
       const startMs = new Date(
         refDate.getFullYear(),

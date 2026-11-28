@@ -36,5 +36,8 @@ export const firebaseConfig: FirebaseClientConfig = {
 };
 
 export const isFirebaseConfigured = Boolean(
-  firebaseConfig.apiKey && firebaseConfig.projectId
+  firebaseConfig.apiKey &&
+    firebaseConfig.projectId &&
+    !firebaseConfig.apiKey.startsWith('YOUR_') &&
+    !firebaseConfig.projectId.startsWith('YOUR_')
 );

@@ -5,6 +5,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { UnifiedPlatformHeader } from '../../components/navigation/UnifiedPlatformHeader';
+import { BrandLogo } from '../../components/common/BrandLogo';
 import { INDIAN_MEDIA } from '../../data/indianMediaAssets';
 import {
   ArrowRight,
@@ -323,17 +324,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
             <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <svg className="w-5 h-5 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <rect x="2.5" y="3.5" width="19" height="17" rx="4" stroke="#4285f4" strokeWidth="2.2" />
-                  <line x1="6.5" y1="8.5" x2="12.5" y2="8.5" stroke="#ea4335" strokeWidth="2.2" strokeLinecap="round" />
-                  <line x1="6.5" y1="12.5" x2="17.5" y2="12.5" stroke="#fbbc04" strokeWidth="2.2" strokeLinecap="round" />
-                  <line x1="6.5" y1="16.5" x2="14.5" y2="16.5" stroke="#34a853" strokeWidth="2.2" strokeLinecap="round" />
-                  <circle cx="16.2" cy="8.5" r="1.6" fill="#4285f4" />
-                </svg>
-                <span className="font-bold text-lg tracking-tight text-[#202124] dark:text-[#f8f9fa]">
-                  NewsPress
-                </span>
+              <div className="flex items-center">
+                <BrandLogo size="md" />
               </div>
               <p className="text-xs max-w-sm">
                 Newspaper publishing, field reporter wire, and broadcast studio for Indian media teams.
@@ -368,7 +360,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
           </div>
 
           <div className="border-t border-[#e0e3e7] dark:border-[#3c4043] pt-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs">
-            <span>© 2026 NewsPress India</span>
+            <span>© 2026 YouPress India</span>
             <span>desk@newspress-india.org</span>
           </div>
         </div>

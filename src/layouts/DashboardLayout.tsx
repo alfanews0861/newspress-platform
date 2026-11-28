@@ -9,6 +9,7 @@ import { UnifiedPlatformHeader } from '../components/navigation/UnifiedPlatformH
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
 import { QuickStoryModal } from '../components/editorial/QuickStoryModal';
 import { HelpChatWidget } from '../components/help/HelpChatWidget';
+import { BrandLogo } from '../components/common/BrandLogo';
 
 export interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -78,7 +79,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
 
           {!isFullBleed && (
             <footer className="hidden lg:flex py-3 px-6 border-t border-[#e0e3e7] dark:border-[#3c4043] text-xs text-[#5f6368] dark:text-[#9aa0a6] items-center justify-between bg-white dark:bg-[#1a1c1e]">
-              <span>NewsPress</span>
+              <BrandLogo size="xs" />
               <span>Editorial &amp; Publishing Suite</span>
             </footer>
           )}

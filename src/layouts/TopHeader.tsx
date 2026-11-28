@@ -29,6 +29,7 @@ import { formatTimeLeft } from '../utils/formatters';
 import { MOCK_CURRENT_EDITION } from '../services/mockDataService';
 import { navigateTo } from '../utils/navigation';
 import { getInitialsAvatarDataUrl } from '../utils/avatarFallback';
+import { BrandLogo } from '../components/common/BrandLogo';
 
 export interface TopHeaderProps {
   onToggleMobileMenu: () => void;
@@ -74,23 +75,14 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleMobileMenu }) => {
             <Menu className="w-5 h-5" />
           </button>
 
-          {/* Quick NewsPress Brand Badge */}
+          {/* Quick YouPress Brand Logo */}
           <button
             onClick={() => navigateTo('/')}
-            className="flex items-center gap-2 group cursor-pointer pr-2 border-r border-slate-200 dark:border-slate-800"
+            className="flex items-center gap-2 group cursor-pointer pr-2.5 border-r border-slate-200 dark:border-slate-800"
             title="Go to Public Landing Page"
+            aria-label="YouPress Home"
           >
-            <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-sans font-black text-xs shadow-xs group-hover:scale-105 transition-transform">
-              NP
-            </div>
-            <div className="hidden xl:block text-left">
-              <span className="font-sans font-black text-xs tracking-tight text-slate-900 dark:text-white group-hover:text-blue-600 dark:group-hover:text-blue-400 block leading-tight">
-                NEWSPRESS
-              </span>
-              <span className="text-[9px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-bold block leading-none">
-                Newsroom
-              </span>
-            </div>
+            <BrandLogo size="sm" />
           </button>
 
           {/* Tenant Selector Dropdown trigger */}

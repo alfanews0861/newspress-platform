@@ -29,6 +29,7 @@ import { TenantSwitcherModal } from '../../layouts/TenantSwitcherModal';
 import { QuickStoryModal } from '../editorial/QuickStoryModal';
 import { navigateTo as navigateToUtil } from '../../utils/navigation';
 import { getInitialsAvatarDataUrl } from '../../utils/avatarFallback';
+import { BrandLogo } from '../common/BrandLogo';
 
 export interface UnifiedPlatformHeaderProps {
   currentPath?: string;
@@ -126,25 +127,10 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
           <button
             type="button"
             onClick={() => navigateTo('/')}
-            className="flex items-center gap-2 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8] rounded-lg"
-            aria-label="NewsPress Home"
+            className="flex items-center cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8] rounded-lg"
+            aria-label="YouPress Home"
           >
-            <svg className="w-6 h-6 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <rect x="2.5" y="3.5" width="19" height="17" rx="4" stroke="#4285f4" strokeWidth="2.2" />
-              <line x1="6.5" y1="8.5" x2="12.5" y2="8.5" stroke="#ea4335" strokeWidth="2.2" strokeLinecap="round" />
-              <line x1="6.5" y1="12.5" x2="17.5" y2="12.5" stroke="#fbbc04" strokeWidth="2.2" strokeLinecap="round" />
-              <line x1="6.5" y1="16.5" x2="14.5" y2="16.5" stroke="#34a853" strokeWidth="2.2" strokeLinecap="round" />
-              <circle cx="16.2" cy="8.5" r="1.6" fill="#4285f4" />
-            </svg>
-            <span className="font-bold text-lg sm:text-xl tracking-tight whitespace-nowrap shrink-0">
-              <span className="text-[#4285f4]">N</span>
-              <span className="text-[#ea4335]">e</span>
-              <span className="text-[#fbbc04]">w</span>
-              <span className="text-[#4285f4]">s</span>
-              <span className="text-[#34a853]">P</span>
-              <span className="text-[#ea4335]">r</span>
-              <span className="text-[#202124] dark:text-[#f8f9fa]">ess</span>
-            </span>
+            <BrandLogo size="md" />
           </button>
 
           {/* Zone 2: 4 Concise Nav Links */}
@@ -274,26 +260,12 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
 
             <button
               type="button"
-              className="flex items-center gap-2 cursor-pointer shrink-0"
+              className="flex items-center cursor-pointer shrink-0"
               onClick={() => navigateTo('/dashboard')}
-              title="NewsPress Home"
+              title="YouPress Home"
+              aria-label="YouPress Home"
             >
-              <svg className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="2.5" y="3.5" width="19" height="17" rx="4" stroke="#4285f4" strokeWidth="2.2" />
-                <line x1="6.5" y1="8.5" x2="12.5" y2="8.5" stroke="#ea4335" strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="6.5" y1="12.5" x2="17.5" y2="12.5" stroke="#fbbc04" strokeWidth="2.2" strokeLinecap="round" />
-                <line x1="6.5" y1="16.5" x2="14.5" y2="16.5" stroke="#34a853" strokeWidth="2.2" strokeLinecap="round" />
-                <circle cx="16.2" cy="8.5" r="1.6" fill="#4285f4" />
-              </svg>
-              <span className="font-bold text-base sm:text-lg tracking-tight whitespace-nowrap">
-                <span className="text-[#4285f4]">N</span>
-                <span className="text-[#ea4335]">e</span>
-                <span className="text-[#fbbc04]">w</span>
-                <span className="text-[#4285f4]">s</span>
-                <span className="text-[#34a853]">P</span>
-                <span className="text-[#ea4335]">r</span>
-                <span className="text-[#202124] dark:text-[#f8f9fa]">ess</span>
-              </span>
+              <BrandLogo size="sm" />
             </button>
 
             <button

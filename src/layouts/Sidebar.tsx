@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { NAVIGATION_SECTIONS } from '../config/navigation';
 import { usePermission } from '../hooks/usePermission';
+import { BrandLogo } from '../components/common/BrandLogo';
 
 const ICON_MAP: Record<string, React.ReactNode> = {
   dashboard: <LayoutDashboard className="w-4 h-4" />,
@@ -86,7 +87,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {/* Top bar inside sidebar */}
         <div className="h-14 px-4 border-b border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between shrink-0 lg:h-12">
-          <span className={`text-xs font-semibold text-[#5f6368] dark:text-[#9aa0a6] ${isCollapsed ? 'lg:hidden' : ''}`}>
+          <span className="lg:hidden">
+            <BrandLogo size="sm" />
+          </span>
+          <span className={`hidden lg:inline text-xs font-semibold text-[#5f6368] dark:text-[#9aa0a6] ${isCollapsed ? 'lg:hidden' : ''}`}>
             Navigation
           </span>
 

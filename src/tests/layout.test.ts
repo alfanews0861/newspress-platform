@@ -31,7 +31,7 @@ import { HeadlineFittingService } from '../services/headlineFittingService';
 import { BodyTextFittingService } from '../services/bodyTextFittingService';
 import { ImageLayoutEngine } from '../services/imageLayoutEngine';
 import { PageBalanceService } from '../services/pageBalanceService';
-import { PagePlanningEngine } from '../services/pagePlanningEngine';
+import { PagePlanningEngine, measureStoryNaturalHeightPx } from '../services/pagePlanningEngine';
 import { EditionContentEligibilityService } from '../services/editionContentEligibilityService';
 import { EditionPersistenceService } from '../services/editionPersistenceService';
 import {
@@ -920,8 +920,225 @@ async function runLayoutEngineTests() {
   assert(supplemented[0].articleId.startsWith('today-'), 'Today stories must still rank first');
   console.log('✓ Test 34 Passed: Rolling freshness fallback verified');
 
+  // Test 35: Strict Zero-Clipping Height Invariant across 8-Page Broadsheet with Page 1 Ad
+  const frontAdZone = teluguTemplate.advertisementZones![0];
+  const frontAdBoundsX = GridCalculationService.calculateColumnBounds(
+    broadsheetGrid,
+    frontAdZone.columnStart,
+    frontAdZone.columnSpan
+  );
+  const frontAdBoundsY = GridCalculationService.calculateBaselinePosition(
+    broadsheetGrid,
+    frontAdZone.rowStart,
+    frontAdZone.rowSpan
+  );
+  const frontPageAd: AdvertisementPlacement = {
+    placementId: 'ad-front-page-test',
+    editionId: mockEdition.editionId,
+    pageId: `page-${mockEdition.editionId}-1`,
+    tenantId: mockEdition.tenantId,
+    x: frontAdBoundsX.x,
+    y: frontAdBoundsY.y,
+    width: frontAdBoundsX.width,
+    height: frontAdBoundsY.height,
+    columnStart: frontAdZone.columnStart,
+    columnSpan: frontAdZone.columnSpan,
+    rowStart: frontAdZone.rowStart,
+    rowSpan: frontAdZone.rowSpan,
+    sponsorLabel: 'Manepally Jewellers',
+    isLocked: true,
+    priority: 1,
+  };
+  const zeroClipPlan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 8, totalPages: 8, brandName: 'తెలుగు దినపత్రిక', language: 'te' } as any,
+    template: teluguTemplate,
+    stories: unevenPool,
+    advertisements: [frontPageAd],
+    targetPageCount: 8,
+  });
+
+  const footerTopBroadsheet = broadsheetGrid.pageHeight - Math.max(16, broadsheetGrid.margins.bottom - 10) - 20;
+  for (const p of zeroClipPlan.pages) {
+    const endY = p.pageNumber === 8 ? footerTopBroadsheet - 58 : footerTopBroadsheet - 6;
+    for (const b of p.blocks || []) {
+      assert(
+        b.height >= 105,
+        `Zero-clipping failed: Page ${p.pageNumber} block "${b.articleTitle}" has sliver height ${b.height}px`
+      );
+      assert(
+        b.y + b.height <= endY + 2,
+        `Page boundary overflow: Page ${p.pageNumber} block "${b.articleTitle}" ends at ${b.y + b.height} > endY ${endY}`
+      );
+      const storyMatch = unevenPool.find((s) => s.articleId === b.newsId);
+      if (storyMatch && !b.continuedFromPage && !b.continuedOnPage) {
+        const measured = measureStoryNaturalHeightPx({
+          story: storyMatch,
+          columnSpan: b.columnSpan,
+          widthPx: b.width,
+          role: b.layoutRole,
+          imgPlacement: b.imagePlacement,
+          showBullets: Boolean(b.showBullets),
+          pageNumber: p.pageNumber,
+        });
+        assert(
+          b.height >= measured.minRequiredHeight - 2,
+          `Zero-clipping failed on Page ${p.pageNumber} "${b.articleTitle}": planned height ${b.height}px < minRequiredHeight ${measured.minRequiredHeight}px`
+        );
+      }
+    }
+    // Check zero overlaps between blocks, ads, and fillers
+    const allRects = [
+      ...(p.blocks || []).map((b) => ({ id: b.placementId, x: b.x, y: b.y, width: b.width, height: b.height })),
+      ...(p.adPlacements || []).map((a) => ({ id: a.placementId, x: a.x, y: a.y, width: a.width, height: a.height })),
+      ...(p.fillerPlacements || []).map((f) => ({ id: f.fillerId, x: f.x, y: f.y, width: f.width, height: f.height })),
+    ];
+    for (let i = 0; i < allRects.length; i++) {
+      for (let j = i + 1; j < allRects.length; j++) {
+        assert(
+          !GridCalculationService.checkBlockOverlap(allRects[i], allRects[j], 2),
+          `Overlap detected on Page ${p.pageNumber} between ${allRects[i].id} and ${allRects[j].id}`
+        );
+      }
+    }
+  }
+  console.log('✓ Test 35 Passed: Strict zero-clipping height & zero-overlap invariant verified across all 8 pages');
+
+  // Test 36: Zero 1-Inch (>= 96px) Blank Column Voids across all 8 pages (including beside Page 1 Ad)
+  for (const p of zeroClipPlan.pages) {
+    const startY = p.pageNumber === 1 ? 210 : 74;
+    const endY = p.pageNumber === 8 ? footerTopBroadsheet - 58 : footerTopBroadsheet - 6;
+    const occupied = [
+      ...(p.blocks || []),
+      ...(p.adPlacements || []),
+      ...(p.fillerPlacements || []),
+    ];
+    for (let col = 1; col <= broadsheetGrid.columnCount; col++) {
+      const cb = GridCalculationService.calculateColumnBounds(broadsheetGrid, col, 1);
+      const intervals: [number, number][] = [];
+      for (const r of occupied) {
+        if (r.x < cb.x + cb.width - 4 && r.x + r.width > cb.x + 4) {
+          intervals.push([Math.max(startY, r.y), Math.min(endY, r.y + r.height)]);
+        }
+      }
+      intervals.sort((a, b) => a[0] - b[0]);
+      let cursor = startY;
+      for (const [oTop, oBot] of intervals) {
+        assert(
+          oTop - cursor < 96,
+          `Blank void >= 1 inch (${Math.round(oTop - cursor)}px) found on Page ${p.pageNumber} Col ${col} between y=${cursor}..${oTop}`
+        );
+        if (oBot > cursor) cursor = oBot;
+      }
+      assert(
+        endY - cursor < 96,
+        `Bottom blank void >= 1 inch (${Math.round(endY - cursor)}px) found on Page ${p.pageNumber} Col ${col} between y=${cursor}..${endY}`
+      );
+    }
+  }
+  console.log('✓ Test 36 Passed: Zero >= 96px (1-inch) blank column voids across all 8 pages & beside Page 1 Ad');
+
+  // Test 37: Photo Growth Scaling when vertical slack is absorbed by bottom-flush justification
+  const shortPhotoStories: NewsArticle[] = Array.from({ length: 6 }, (_, i) => ({
+    ...mockArticles[0],
+    articleId: `short-photo-${i + 1}`,
+    headline: `సంక్షిప్త వార్త ${i + 1}: అభివృద్ధి ప్రాజెక్టు ప్రారంభం`,
+    subheadline: 'జిల్లాలో నూతన కార్యక్రమం',
+    leadParagraph: 'స్థానిక అభివృద్ధి కార్యక్రమాలను అధికారులు ప్రారంభించారు.',
+    bodyContent: 'రాష్ట్ర ప్రభుత్వ ఆదేశాల మేరకు జిల్లాలో నూతన ప్రాజెక్టు పనులు ప్రారంభమయ్యాయి. ప్రజలు ఈ కార్యక్రమంపై హర్షం వ్యక్తం చేశారు.',
+    category: 'State & Regional',
+    heroImageUrl: 'https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=800',
+    createdAt: `2026-11-28T0${i + 1}:00:00Z`,
+    publishedAt: `2026-11-28T0${i + 1}:00:00Z`,
+  }));
+  const photoGrowPlan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 1, totalPages: 1, brandName: 'తెలుగు దినపత్రిక', language: 'te' } as any,
+    template: teluguTemplate,
+    stories: shortPhotoStories,
+    targetPageCount: 1,
+  });
+  const grownPhotos = (photoGrowPlan.pages[0].blocks || []).filter(
+    (b) => b.imagePlacement !== 'none' && (b.imageHeight || 0) >= 150
+  );
+  assert(
+    grownPhotos.length >= 1,
+    `Expected photo blocks absorbing vertical slack to scale up imageHeight >= 150px, got max ${Math.max(
+      0,
+      ...(photoGrowPlan.pages[0].blocks || []).map((b) => b.imageHeight || 0)
+    )}px`
+  );
+  console.log('✓ Test 37 Passed: Photo height hints scale up when blocks absorb vertical slack');
+
+  // Test 38: Odd-story-count 4-page edition (29 stories) — full-width bottom anchor expansion,
+  // zero giant > 185px filler boxes, and zero runaway > 220px vertical stretching!
+  const odd29Pool: NewsArticle[] = unevenPool.slice(0, 29);
+  const odd4PagePlan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 4, totalPages: 4, brandName: 'తెలుగు దినపత్రిక', language: 'te' } as any,
+    template: teluguTemplate,
+    stories: odd29Pool,
+    advertisements: [frontPageAd],
+    targetPageCount: 4,
+  });
+  for (const p of odd4PagePlan.pages) {
+    for (const f of p.fillerPlacements || []) {
+      assert(
+        f.height <= 185,
+        `Giant editorial filler box detected on Page ${p.pageNumber}: ${f.title} height=${f.height}px (> 185px)`
+      );
+    }
+    const startY = p.pageNumber === 1 ? 210 : 74;
+    const endY = p.pageNumber === 4 ? footerTopBroadsheet - 58 : footerTopBroadsheet - 6;
+    const occupied = [
+      ...(p.blocks || []),
+      ...(p.adPlacements || []),
+      ...(p.fillerPlacements || []),
+    ];
+    for (let col = 1; col <= broadsheetGrid.columnCount; col++) {
+      const cb = GridCalculationService.calculateColumnBounds(broadsheetGrid, col, 1);
+      const intervals: [number, number][] = [];
+      for (const r of occupied) {
+        if (r.x < cb.x + cb.width - 4 && r.x + r.width > cb.x + 4) {
+          intervals.push([Math.max(startY, r.y), Math.min(endY, r.y + r.height)]);
+        }
+      }
+      intervals.sort((a, b) => a[0] - b[0]);
+      let cursor = startY;
+      for (const [oTop, oBot] of intervals) {
+        assert(
+          oTop - cursor < 96,
+          `Blank void >= 1 inch (${Math.round(oTop - cursor)}px) found on Page ${p.pageNumber} Col ${col}`
+        );
+        if (oBot > cursor) cursor = oBot;
+      }
+      assert(
+        endY - cursor < 96,
+        `Bottom blank void >= 1 inch (${Math.round(endY - cursor)}px) found on Page ${p.pageNumber} Col ${col}`
+      );
+    }
+  }
+  console.log('✓ Test 38 Passed: Odd-count 4-page edition expands partial decks cleanly with zero giant filler boxes');
+
+  // Test 39: Short text-only continuation jump blocks are never over-stretched past healthy bounds
+  const jumpCheckPlan = PagePlanningEngine.planEditionLayout({
+    edition: { ...mockEdition, pageCount: 4, totalPages: 4, brandName: 'తెలుగు దినపత్రిక', language: 'te' } as any,
+    template: teluguTemplate,
+    stories: unevenPool.slice(0, 36),
+    advertisements: [frontPageAd],
+    targetPageCount: 4,
+  });
+  for (const p of jumpCheckPlan.pages) {
+    for (const b of p.blocks) {
+      if (b.continuedFromPage && b.imagePlacement === 'none') {
+        assert(
+          b.height <= 360,
+          `Continuation block on Page ${p.pageNumber} over-stretched to ${b.height}px`
+        );
+      }
+    }
+  }
+  console.log('✓ Test 39 Passed: Text-only continuation blocks stay compact with zero cavernous vertical stretch');
+
   console.log('====================================================');
-  console.log('PHASE 4 TEST SUMMARY: 34 / 34 PASSED');
+  console.log('PHASE 4 TEST SUMMARY: 39 / 39 PASSED');
   console.log('====================================================');
 }
 

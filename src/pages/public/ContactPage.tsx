@@ -292,7 +292,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/90 hover:text-white cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Back to NewsPress</span>
+                <span>Back to YouPress</span>
               </button>
             )}
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-xs font-semibold">
@@ -300,7 +300,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
               <span>Multi-Purpose Contact &amp; Operations Desk</span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-              Connect with the NewsPress Team
+              Connect with the YouPress Team
             </h1>
             <p className="text-sm text-white/90">
               Reach our editorial support, enterprise onboarding, print production,

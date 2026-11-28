@@ -77,7 +77,7 @@ import {
 import { brandManagementService } from '../../services/brandManagementService';
 import { NewspaperMastheadRenderer } from '../../components/newspaper/NewspaperMastheadRenderer';
 import { GridCalculationService } from '../../services/gridCalculationService';
-import { PagePlanningEngine } from '../../services/pagePlanningEngine';
+import { PagePlanningEngine, getSectionNameForPage } from '../../services/pagePlanningEngine';
 import { PageBalanceService } from '../../services/pageBalanceService';
 import { EditionPersistenceService } from '../../services/editionPersistenceService';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
@@ -356,24 +356,30 @@ function compactHeadlineToFit(
 
 /**
  * Applies aspect-safe height/object-fit on a story photo so subjects/text inside photos
- * are never cropped off at extreme ratios, while letting photos actually scale when resized.
+ * are never cropped off at extreme ratios, while genuinely allowing photos to grow up to
+ * ~1.62x their natural aspect height (via face-safe object-fit: cover) to clear blank space!
  */
-function applyAspectSafePhotoHeight(photoImg: HTMLImageElement, targetMaxH: number, _maxWidthPct = 100) {
+function applyAspectSafePhotoHeight(
+  photoImg: HTMLImageElement,
+  targetMaxH: number,
+  _maxWidthPct = 100,
+  allowFillGrowth = false
+) {
   const natW = photoImg.naturalWidth || 0;
   const natH = photoImg.naturalHeight || 0;
   const boxW = photoImg.parentElement?.clientWidth || photoImg.clientWidth || 0;
   let resolvedH = Math.round(targetMaxH);
-  let useContain = false;
   if (natW > 0 && natH > 0 && boxW > 40) {
     const aspectH = Math.round((boxW * natH) / natW);
-    const minReasonableH = Math.min(72, Math.round(targetMaxH));
-    resolvedH = Math.max(minReasonableH, Math.min(Math.round(targetMaxH), aspectH));
-    const natAspect = natW / natH;
-    const boxAspect = boxW / Math.max(1, resolvedH);
-    const distortion = Math.max(natAspect / boxAspect, boxAspect / natAspect);
-    if (distortion > NEWSPAPER_DESIGN_RULES.maxSafeCoverAspectDistortion) {
-      useContain = true;
-    }
+    // object-fit: cover preserves 1:1 natural pixel aspect ratio without stretching.
+    // When actively filling broadsheet column gaps, allow up to 3.4x framing height so wide 16:9 photos
+    // can cleanly fill editorial 4:3 / 1:1 / vertical side-photo slots instead of leaving white voids.
+    const maxCoverRatio = allowFillGrowth
+      ? 3.4
+      : Math.min(1.55, NEWSPAPER_DESIGN_RULES.maxSafeCoverAspectDistortion);
+    const maxCoverSafeH = Math.max(aspectH, Math.round(aspectH * maxCoverRatio));
+    const minReasonableH = Math.min(84, Math.round(targetMaxH));
+    resolvedH = Math.max(minReasonableH, Math.min(Math.round(targetMaxH), maxCoverSafeH));
   }
   photoImg.style.width = '100%';
   photoImg.style.maxWidth = '100%';
@@ -381,9 +387,9 @@ function applyAspectSafePhotoHeight(photoImg: HTMLImageElement, targetMaxH: numb
   photoImg.style.marginRight = '0';
   photoImg.style.height = `${resolvedH}px`;
   photoImg.style.maxHeight = `${resolvedH}px`;
-  photoImg.style.objectFit = useContain ? 'contain' : 'cover';
-  photoImg.style.backgroundColor = useContain ? '#f8fafc' : '';
-  photoImg.style.objectPosition = useContain ? 'center center' : (photoImg.dataset.smartFocus || '50% 18%');
+  photoImg.style.objectFit = 'cover';
+  photoImg.style.backgroundColor = '';
+  photoImg.style.objectPosition = photoImg.dataset.smartFocus || '50% 22%';
 }
 
 /**
@@ -436,6 +442,23 @@ function tryExpandBlockIntoSafeGap(blockRoot: HTMLElement | null, fitsCleanly: (
   blockRoot.dataset.safeExpanded = '';
   blockRoot.style.height = `${origH}px`;
   return false;
+}
+
+/**
+ * Returns the display transform scale of the fixed broadsheet sheet (e.g. 0.28 zoomed preview, 1.0 print)
+ * by measuring the full broadsheet canvas container (`1366 x 2040px`) for sub-pixel exactness,
+ * ensuring all text & photo fitting operates strictly in fixed unscaled broadsheet coordinates.
+ */
+function getElementZoomScale(el: HTMLElement | null): { scaleX: number; scaleY: number } {
+  if (!el) return { scaleX: 1, scaleY: 1 };
+  const refEl = (el.closest('.newspaper-canvas-sheet') as HTMLElement | null) || el;
+  const rect = refEl.getBoundingClientRect();
+  const sx = refEl.offsetWidth > 0 && rect.width > 0 ? rect.width / refEl.offsetWidth : 1;
+  const sy = refEl.offsetHeight > 0 && rect.height > 0 ? rect.height / refEl.offsetHeight : 1;
+  return {
+    scaleX: sx > 0.05 && sx < 5 ? sx : 1,
+    scaleY: sy > 0.05 && sy < 5 ? sy : 1,
+  };
 }
 
 /**
@@ -492,7 +515,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
       }
 
       const rawBasePhotoH = photoImg
-        ? parseFloat(photoImg.dataset.baseHeight || String(photoImg.getBoundingClientRect().height || 130))
+        ? parseFloat(photoImg.dataset.baseHeight || String(photoImg.offsetHeight || 130))
         : 0;
       const rawBaseMaxW = photoImg ? parseFloat(photoImg.dataset.baseMaxWidth || '100') : 100;
 
@@ -500,6 +523,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
       colEl.style.lineHeight = String(baseLineHeight);
       colEl.style.fontSize = `${baseFontSizePx}px`;
       colEl.style.columnFill = 'auto';
+      colEl.style.columnCount = String(columnCount);
+      colEl.style.columnRule = columnCount >= 2 ? '1px solid #cbd5e1' : 'none';
 
       if (colEl.clientWidth <= 10) {
         textSpan.textContent = sentences.join(' ');
@@ -527,10 +552,10 @@ const FittedSingleZoneMultiColStory: React.FC<{
       if (canResizePhoto && photoImg && effectiveBasePhotoH > 0) {
         applyAspectSafePhotoHeight(photoImg, effectiveBasePhotoH, rawBaseMaxW);
         if (isPhotoInsideCol && photoImg.parentElement) {
-          const photoBoxRect = photoImg.parentElement.getBoundingClientRect();
-          const imgRect = photoImg.getBoundingClientRect();
-          const chromeH = Math.max(0, photoBoxRect.height - imgRect.height);
-          if (photoBoxRect.height > colEl.clientHeight - 8) {
+          const parentBoxH = photoImg.parentElement.offsetHeight;
+          const imgBoxH = photoImg.offsetHeight;
+          const chromeH = Math.max(0, parentBoxH - imgBoxH);
+          if (parentBoxH > colEl.clientHeight - 8) {
             effectiveBasePhotoH = Math.max(92, Math.floor(colEl.clientHeight - chromeH - 8));
             applyAspectSafePhotoHeight(photoImg, effectiveBasePhotoH, rawBaseMaxW);
           }
@@ -550,17 +575,21 @@ const FittedSingleZoneMultiColStory: React.FC<{
 
       const getRemainingSpacePx = () => {
         if (!markerEl) return 0;
+        const { scaleX, scaleY } = getElementZoomScale(colEl);
         const colRect = colEl.getBoundingClientRect();
         const markerRect = markerEl.getBoundingClientRect();
         if (colRect.width <= 0 || colRect.height <= 0) return 0;
-        const colStep = colRect.width / Math.max(1, columnCount);
+        const unscaledW = colRect.width / scaleX;
+        const unscaledH = colRect.height / scaleY;
+        const colStep = unscaledW / Math.max(1, columnCount);
+        const relLeft = (markerRect.left - colRect.left) / scaleX;
         const markerColIdx = Math.min(
           Math.max(0, columnCount - 1),
-          Math.max(0, Math.floor((markerRect.left - colRect.left + 4) / colStep))
+          Math.max(0, Math.floor((relLeft + 4) / colStep))
         );
         const emptyColsAfter = Math.max(0, columnCount - 1 - markerColIdx);
-        const remInMarkerCol = Math.max(0, colRect.bottom - markerRect.bottom);
-        return emptyColsAfter * colRect.height + remInMarkerCol;
+        const remInMarkerCol = Math.max(0, (colRect.bottom - markerRect.bottom) / scaleY);
+        return emptyColsAfter * unscaledH + remInMarkerCol;
       };
 
       const tryGrowPhotoToFill = (startPhotoH: number) => {
@@ -571,11 +600,11 @@ const FittedSingleZoneMultiColStory: React.FC<{
         const blockH = blockRoot?.offsetHeight || colEl.clientHeight + startPhotoH;
         const capBounds = getPhotoHeightBounds(columnCount);
         const textLen = (textSpan.textContent || '').trim().length;
-        // International newspaper proportion: photo must never dominate a short story (>= 54% reserved for headline + copy)
-        if (textLen < 220 && columnCount < 4) return;
-        const maxPhotoRatio = columnCount >= 4 ? 0.52 : 0.44;
+        // Allow photos on ALL stories (including brief/medium stories) to grow cleanly to absorb whitespace
+        const maxPhotoRatio =
+          columnCount >= 4 ? 0.68 : textLen < 360 ? 0.70 : 0.64;
         const maxPhotoH = Math.min(
-          capBounds.maxH,
+          Math.round(capBounds.maxH * 1.45),
           Math.max(startPhotoH, Math.round(blockH * maxPhotoRatio))
         );
 
@@ -583,14 +612,14 @@ const FittedSingleZoneMultiColStory: React.FC<{
         let bestMaxW = rawBaseMaxW;
         for (let hTry = startPhotoH + 8; hTry <= maxPhotoH; hTry += 8) {
           const wTry = Math.min(100, Math.max(rawBaseMaxW, 96) + Math.round(((hTry - startPhotoH) / 8) * 2));
-          applyAspectSafePhotoHeight(photoImg, hTry, wTry);
+          applyAspectSafePhotoHeight(photoImg, hTry, wTry, true);
           if (fitsCleanly()) {
             bestPhotoH = hTry;
             bestMaxW = Math.min(100, wTry);
             remaining = getRemainingSpacePx();
             if (remaining <= 10) break;
           } else {
-            applyAspectSafePhotoHeight(photoImg, bestPhotoH, bestMaxW);
+            applyAspectSafePhotoHeight(photoImg, bestPhotoH, bestMaxW, true);
             break;
           }
         }
@@ -606,7 +635,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
         // Subtle newspaper leading feathering when bottom-flush block still has vertical whitespace
         if (getRemainingSpacePx() > 18) {
           let bestLh = baseLineHeight;
-          for (let step = 1; step <= 9; step++) {
+          for (let step = 1; step <= 10; step++) {
             const tryLh = Math.round((baseLineHeight + step * 0.02) * 100) / 100;
             colEl.style.lineHeight = String(tryLh);
             if (fitsCleanly()) {
@@ -618,8 +647,25 @@ const FittedSingleZoneMultiColStory: React.FC<{
             }
           }
         }
+        // For text-only multi-column blocks (e.g. continuation jumps) that still have > 105px vertical void,
+        // step columnCount down cleanly (e.g. 3 -> 2) so text fills top-to-bottom without empty bottom space!
+        let activeCols = columnCount;
+        if (!photoImg && activeCols >= 2 && getRemainingSpacePx() > 105) {
+          for (let tryCols = activeCols - 1; tryCols >= 1; tryCols--) {
+            colEl.style.columnCount = String(tryCols);
+            colEl.style.columnRule = tryCols >= 2 ? '1px solid #cbd5e1' : 'none';
+            if (fitsCleanly()) {
+              activeCols = tryCols;
+              if (getRemainingSpacePx() <= 90) break;
+            } else {
+              colEl.style.columnCount = String(activeCols);
+              colEl.style.columnRule = activeCols >= 2 ? '1px solid #cbd5e1' : 'none';
+              break;
+            }
+          }
+        }
         // Only apply column balancing if balanced columns STILL fit strictly inside cW/cH!
-        if (columnCount > 1) {
+        if (activeCols > 1) {
           colEl.style.columnFill = 'balance';
           if (!fitsCleanly()) {
             colEl.style.columnFill = 'auto';
@@ -635,9 +681,9 @@ const FittedSingleZoneMultiColStory: React.FC<{
         return;
       }
 
-      // 1. Shrink photo down cleanly within span bounds before ever touching text
-      if (canResizePhoto && photoImg && effectiveBasePhotoH > 72) {
-        const spanMinH = Math.max(68, Math.round(getPhotoHeightBounds(columnCount).minH * 0.68));
+      // 1. Shrink photo down cleanly within readable span floor before ever touching text
+      if (canResizePhoto && photoImg && effectiveBasePhotoH > 84) {
+        const spanMinH = Math.max(82, Math.round(getPhotoHeightBounds(columnCount).minH * 0.78));
         const minPhotoH = Math.min(effectiveBasePhotoH, spanMinH);
         for (let hTry = effectiveBasePhotoH - 4; hTry >= minPhotoH; hTry -= 4) {
           applyAspectSafePhotoHeight(photoImg, hTry, rawBaseMaxW);
@@ -655,7 +701,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
       }
 
       // 2. Compact headline slightly to absorb overflow while keeping 100% of body copy intact
-      const minHeadlineFloor = columnCount >= 5 ? 36 : columnCount >= 3 ? 24 : 15;
+      const minHeadlineFloor = columnCount >= 5 ? 34 : columnCount >= 3 ? 22 : 14.5;
       if (compactHeadlineToFit(blockRoot, fitsCleanly, minHeadlineFloor)) {
         if (columnCount > 1) {
           colEl.style.columnFill = 'balance';
@@ -697,12 +743,25 @@ const FittedSingleZoneMultiColStory: React.FC<{
       textSpan.textContent = sentences.join(' ');
     };
 
-    runFit();
+    let cancelled = false;
+    const safeRunFit = () => {
+      if (!cancelled) runFit();
+    };
+
+    safeRunFit();
     if (photoImg && !photoImg.complete) {
-      photoImg.addEventListener('load', runFit);
-      return () => photoImg.removeEventListener('load', runFit);
+      photoImg.addEventListener('load', safeRunFit);
     }
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(safeRunFit).catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+      if (photoImg) photoImg.removeEventListener('load', safeRunFit);
+    };
   }, [sentences, columnCount, baseFontSizePx, baseLineHeight, allowFullStoryFit, layoutKey]);
+
+  const isIndicContent = /[\u0900-\u0D7F]/.test(sentences[0] || '');
 
   return (
     <div
@@ -728,9 +787,11 @@ const FittedSingleZoneMultiColStory: React.FC<{
           columnGap,
           columnRule: columnCount >= 2 ? '1px solid #cbd5e1' : 'none',
           columnFill: 'auto',
-          textAlign: columnCount === 1 || sentences.length <= 2 ? 'left' : 'justify',
+          // Avoid wide justified word-rivers in narrow Telugu/Indic broadsheet columns
+          textAlign: isIndicContent || columnCount === 1 || sentences.length <= 2 ? 'left' : 'justify',
+          textAlignLast: 'left',
           textJustify: 'inter-word',
-          paddingBottom: pinnedBadge ? '16px' : undefined,
+          paddingBottom: pinnedBadge ? '18px' : '3px',
         }}
       >
         {leadingElements}
@@ -792,6 +853,22 @@ const FittedTwoZonePhotoStory: React.FC<{
   const secondColRef = useRef<HTMLDivElement>(null);
   const secondTextSpanRef = useRef<HTMLSpanElement>(null);
   const secondEndMarkerRef = useRef<HTMLSpanElement>(null);
+  const [flushLeftPhotoMode, setFlushLeftPhotoMode] = useState(false);
+  const [extraPhotoCols, setExtraPhotoCols] = useState(0);
+  const flushRejectedRef = useRef(false);
+  const adaptiveTransitionsRef = useRef(0);
+
+  const activePhotoCols = Math.min(Math.max(1, totalCols - 1), photoCols + extraPhotoCols);
+  const activeSideCols = Math.max(1, totalCols - activePhotoCols);
+  const sentencesFingerprint = `${sentences.length}:${(sentences[0] || '').slice(0, 24)}:${(sentences[sentences.length - 1] || '').slice(-24)}`;
+
+  // Reset adaptive state cleanly whenever the story layout changes
+  useLayoutEffect(() => {
+    flushRejectedRef.current = false;
+    adaptiveTransitionsRef.current = 0;
+    setFlushLeftPhotoMode(false);
+    setExtraPhotoCols(0);
+  }, [layoutKey, isPhotoRight, photoCols, sideCols]);
 
   useLayoutEffect(() => {
     const photoGroupEl = photoGroupRef.current;
@@ -801,13 +878,118 @@ const FittedTwoZonePhotoStory: React.FC<{
     const secondEl = secondColRef.current;
     const secondSpan = secondTextSpanRef.current;
     const secondMarker = secondEndMarkerRef.current;
-    if (!photoGroupEl || !firstEl || !firstSpan || !secondEl || !secondSpan || sentences.length === 0) return;
+    if (!photoGroupEl || sentences.length === 0) return;
 
     const blockRoot = photoGroupEl.closest('[data-story-block-root="true"]') as HTMLElement | null;
     const photoImg = photoGroupEl.querySelector('img[data-story-photo="true"]') as HTMLImageElement | null;
 
-    const firstColCount = isPhotoRight ? sideCols : photoCols;
-    const secondColCount = isPhotoRight ? photoCols : sideCols;
+    // Flush-Bottom Left-Photo Mode: full-height editorial photo on left + balanced full-height text columns on right
+    if (flushLeftPhotoMode && !isPhotoRight) {
+      if (!secondEl || !secondSpan) return;
+      const runFlushLeftFit = () => {
+        if (blockRoot && blockRoot.dataset.plannedH) {
+          blockRoot.dataset.safeExpanded = '';
+          blockRoot.style.height = `${blockRoot.dataset.plannedH}px`;
+        }
+        const captionEl = photoGroupEl.querySelector('figcaption') as HTMLElement | null;
+        const captionChromeH = (captionEl?.offsetHeight || 22) + 8;
+        const groupH = photoGroupEl.clientHeight || 320;
+        const flushH = Math.max(120, groupH - captionChromeH - 4);
+        if (photoImg) {
+          applyAspectSafePhotoHeight(photoImg, flushH, 100, true);
+        }
+        secondEl.style.fontSize = `${baseFontSizePx}px`;
+        secondEl.style.lineHeight = String(baseLineHeight);
+        secondEl.style.columnFill = 'auto';
+        secondSpan.textContent = sentences.join(' ');
+        const fits =
+          secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
+          secondEl.scrollHeight <= secondEl.clientHeight + 1;
+        if (!fits) {
+          // Story needs the under-photo columns too — permanently block re-entering flush mode for this layout to prevent render loops
+          flushRejectedRef.current = true;
+          setFlushLeftPhotoMode(false);
+          return;
+        }
+        // Grow headline gently if right-hand column still has vertical slack (re-flushing left photo after header adjusts)
+        const { scaleY } = getElementZoomScale(secondEl);
+        const getSideRem = () => {
+          if (!secondMarker) return 0;
+          const r = secondEl.getBoundingClientRect();
+          const m = secondMarker.getBoundingClientRect();
+          return Math.max(0, (r.bottom - m.bottom) / scaleY);
+        };
+        const checkFlushSideFits = () => {
+          const curGroupH = photoGroupEl.clientHeight || 320;
+          const curFlushH = Math.max(120, curGroupH - captionChromeH - 4);
+          if (photoImg) {
+            applyAspectSafePhotoHeight(photoImg, curFlushH, 100, true);
+          }
+          return (
+            secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
+            secondEl.scrollHeight <= secondEl.clientHeight + 1
+          );
+        };
+        if (getSideRem() > 26) {
+          growHeadlineToFillWhitespace(
+            blockRoot,
+            checkFlushSideFits,
+            getSideRem,
+            () => {
+              checkFlushSideFits();
+            }
+          );
+        }
+        // Subtle leading feathering if vertical slack remains in right-hand columns
+        if (getSideRem() > 16) {
+          let bestLh = baseLineHeight;
+          for (let step = 1; step <= 12; step++) {
+            const tryLh = Math.round((baseLineHeight + step * 0.02) * 100) / 100;
+            secondEl.style.lineHeight = String(tryLh);
+            if (
+              secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
+              secondEl.scrollHeight <= secondEl.clientHeight + 1
+            ) {
+              bestLh = tryLh;
+              if (getSideRem() <= 14) break;
+            } else {
+              secondEl.style.lineHeight = String(bestLh);
+              break;
+            }
+          }
+        }
+        if (activeSideCols > 1) {
+          secondEl.style.columnFill = 'balance';
+          if (
+            secondEl.scrollWidth > secondEl.clientWidth + 1 ||
+            secondEl.scrollHeight > secondEl.clientHeight + 1
+          ) {
+            secondEl.style.columnFill = 'auto';
+          }
+        }
+        // If even after flush-left photo + leading feathering, side columns STILL have > 82px vertical void
+        // AND we have >= 2 side columns, widen the side photo by +1 column to absorb the gap cleanly!
+        if (
+          activeSideCols >= 2 &&
+          activePhotoCols < totalCols - 1 &&
+          adaptiveTransitionsRef.current < 2 &&
+          getSideRem() > 82
+        ) {
+          adaptiveTransitionsRef.current += 1;
+          flushRejectedRef.current = false;
+          setFlushLeftPhotoMode(false);
+          setExtraPhotoCols((prev) => Math.min(totalCols - 1 - photoCols, prev + 1));
+          return;
+        }
+      };
+      runFlushLeftFit();
+      return;
+    }
+
+    if (!firstEl || !firstSpan || !secondEl || !secondSpan) return;
+
+    const firstColCount = isPhotoRight ? activeSideCols : activePhotoCols;
+    const secondColCount = isPhotoRight ? activePhotoCols : activeSideCols;
 
     const runFit = () => {
       if (blockRoot && blockRoot.dataset.plannedH) {
@@ -815,12 +997,25 @@ const FittedTwoZonePhotoStory: React.FC<{
         blockRoot.style.height = `${blockRoot.dataset.plannedH}px`;
       }
 
+      const captionEl = photoGroupEl.querySelector('figcaption') as HTMLElement | null;
+      const captionChromeH = (captionEl?.offsetHeight || 22) + 10;
+      const photoGroupTotalH = photoGroupEl.clientHeight || (blockRoot?.offsetHeight ? blockRoot.offsetHeight - 110 : 320);
+      // Preserve a crisp readable wrap strip below left photos (relaxed cleanly down to 22-34px / 1-2 lines
+      // when needed so wide 3-4 col left photos grow smoothly and eliminate side-column voids!)
+      const minUnderPhotoFloorH = isPhotoRight
+        ? 44
+        : Math.min(34, Math.max(22, Math.round(photoGroupTotalH * 0.08)));
+      const hardPhotoCeilingH = Math.max(88, photoGroupTotalH - captionChromeH - minUnderPhotoFloorH);
+
       const basePhotoH = photoImg
-        ? parseFloat(photoImg.dataset.baseHeight || String(photoImg.getBoundingClientRect().height || 175))
+        ? Math.min(
+            isPhotoRight ? Math.max(88, photoGroupTotalH - captionChromeH - 4) : hardPhotoCeilingH,
+            parseFloat(photoImg.dataset.baseHeight || String(photoImg.offsetHeight || 175))
+          )
         : 0;
       const baseMaxW = photoImg ? parseFloat(photoImg.dataset.baseMaxWidth || '100') : 100;
       if (photoImg && basePhotoH > 0) {
-        applyAspectSafePhotoHeight(photoImg, basePhotoH, baseMaxW);
+        applyAspectSafePhotoHeight(photoImg, basePhotoH, baseMaxW, true);
       }
 
       const fullText = sentences.join(' ');
@@ -837,12 +1032,15 @@ const FittedTwoZonePhotoStory: React.FC<{
         secondEl.style.fontSize = `${baseFontSizePx}px`;
         secondEl.style.lineHeight = String(baseLineHeight);
         secondEl.style.columnFill = 'auto';
+        if (secondEl.parentElement) {
+          secondEl.parentElement.style.display = '';
+        }
 
         const firstW = firstEl.clientWidth;
         const firstH = firstEl.clientHeight;
 
         let splitWordIdx = 0;
-        if (firstW > 15 && firstH > 18) {
+        if (firstW > 15 && firstH > 22) {
           let wLow = 1;
           let wHigh = allWords.length;
           let bestW = 0;
@@ -866,7 +1064,7 @@ const FittedTwoZonePhotoStory: React.FC<{
         const remainingText = allWords.slice(splitWordIdx).join(' ').trim();
         if (!remainingText) {
           secondSpan.textContent = '';
-          return { splitIdx: splitWordIdx, allFit: true, hasSecond: false };
+          return { splitIdx: splitWordIdx, allFit: firstEl.scrollHeight <= firstEl.clientHeight + 1, hasSecond: false };
         }
 
         const secondW = secondEl.clientWidth;
@@ -879,36 +1077,48 @@ const FittedTwoZonePhotoStory: React.FC<{
         }
 
         secondSpan.textContent = remainingText;
-        const fitsSecond = secondEl.scrollWidth <= secondW + 1 && secondEl.scrollHeight <= secondH + 1;
+        const fitsSecond =
+          firstEl.scrollWidth <= firstEl.clientWidth + 1 &&
+          firstEl.scrollHeight <= firstEl.clientHeight + 1 &&
+          secondEl.scrollWidth <= secondW + 1 &&
+          secondEl.scrollHeight <= secondH + 1;
         return { splitIdx: splitWordIdx, allFit: fitsSecond, hasSecond: true };
       };
 
       const getRemainingSpacePx = (hasSecond: boolean) => {
         if (hasSecond && secondMarker && secondSpan.textContent) {
+          const { scaleX, scaleY } = getElementZoomScale(secondEl);
           const rect = secondEl.getBoundingClientRect();
           const mRect = secondMarker.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0) return 0;
-          const colStep = rect.width / Math.max(1, secondColCount);
+          const unscaledW = rect.width / scaleX;
+          const unscaledH = rect.height / scaleY;
+          const colStep = unscaledW / Math.max(1, secondColCount);
+          const relLeft = (mRect.left - rect.left) / scaleX;
           const colIdx = Math.min(
             Math.max(0, secondColCount - 1),
-            Math.max(0, Math.floor((mRect.left - rect.left + 4) / colStep))
+            Math.max(0, Math.floor((relLeft + 4) / colStep))
           );
           const emptyCols = Math.max(0, secondColCount - 1 - colIdx);
-          const remInCol = Math.max(0, rect.bottom - mRect.bottom);
-          return emptyCols * rect.height + remInCol;
+          const remInCol = Math.max(0, (rect.bottom - mRect.bottom) / scaleY);
+          return emptyCols * unscaledH + remInCol;
         }
         if (firstMarker && firstSpan.textContent) {
+          const { scaleX, scaleY } = getElementZoomScale(firstEl);
           const fRect = firstEl.getBoundingClientRect();
           const mRect = firstMarker.getBoundingClientRect();
           const sRect = secondEl.getBoundingClientRect();
-          const colStep = fRect.width / Math.max(1, firstColCount);
+          const unscaledW = fRect.width / scaleX;
+          const unscaledH = fRect.height / scaleY;
+          const colStep = unscaledW / Math.max(1, firstColCount);
+          const relLeft = (mRect.left - fRect.left) / scaleX;
           const colIdx = Math.min(
             Math.max(0, firstColCount - 1),
-            Math.max(0, Math.floor((mRect.left - fRect.left + 4) / colStep))
+            Math.max(0, Math.floor((relLeft + 4) / colStep))
           );
           const emptyFirstCols = Math.max(0, firstColCount - 1 - colIdx);
-          const remFirst = emptyFirstCols * fRect.height + Math.max(0, fRect.bottom - mRect.bottom);
-          return remFirst + sRect.height;
+          const remFirst = emptyFirstCols * unscaledH + Math.max(0, (fRect.bottom - mRect.bottom) / scaleY);
+          return remFirst + sRect.height / scaleY;
         }
         return 0;
       };
@@ -917,8 +1127,8 @@ const FittedTwoZonePhotoStory: React.FC<{
       let activePhotoH = basePhotoH;
 
       // 1. Shrink photo height cleanly if needed (NEVER shrink body font size or alter column width!)
-      if (!result.allFit && photoImg && basePhotoH > 84) {
-        const minPhotoH = Math.max(72, Math.round(basePhotoH * 0.48));
+      if (!result.allFit && photoImg && basePhotoH > 86) {
+        const minPhotoH = Math.max(84, Math.round(basePhotoH * 0.52));
         for (let hTry = basePhotoH - 6; hTry >= minPhotoH; hTry -= 6) {
           applyAspectSafePhotoHeight(photoImg, hTry, baseMaxW);
           const attempt = fitContinuousColumns();
@@ -946,7 +1156,7 @@ const FittedTwoZonePhotoStory: React.FC<{
             }
             return false;
           },
-          totalCols >= 5 ? 36 : 22,
+          totalCols >= 5 ? 34 : 21,
           () => {
             result = fitContinuousColumns();
           }
@@ -965,35 +1175,45 @@ const FittedTwoZonePhotoStory: React.FC<{
         });
       }
 
-      // 4. Grow photo height (locked to exact photoCols width) to balance columns when whitespace remains
+      // 4. Grow photo height smoothly (with cover-safe fill framing) to absorb ALL excess whitespace
+      // in the story box so side columns finish flush to the bottom with ZERO blank voids!
       if (photoImg && activePhotoH > 0 && result.allFit) {
-        const blockH = blockRoot?.offsetHeight || 540;
-        const maxPhotoH = Math.min(
-          getPhotoHeightBounds(totalCols).maxH,
-          Math.max(activePhotoH, Math.round(blockH * 0.62))
+        const refreshedGroupH = photoGroupEl.clientHeight || photoGroupTotalH;
+        const effectiveFloorH = isPhotoRight && !result.hasSecond ? 4 : minUnderPhotoFloorH;
+        const maxAllowedByGroup = Math.max(
+          activePhotoH,
+          refreshedGroupH - captionChromeH - effectiveFloorH
         );
+        const maxPhotoH = maxAllowedByGroup;
         const remaining = getRemainingSpacePx(result.hasSecond);
 
-        if (remaining > 12) {
+        if ((remaining > 12 || (isPhotoRight && !result.hasSecond)) && maxPhotoH > activePhotoH + 4) {
           let bestPhotoH = activePhotoH;
           for (let hTry = activePhotoH + 8; hTry <= maxPhotoH; hTry += 8) {
-            applyAspectSafePhotoHeight(photoImg, hTry, baseMaxW);
+            applyAspectSafePhotoHeight(photoImg, hTry, baseMaxW, true);
             const attempt = fitContinuousColumns();
-            if (attempt.allFit) {
+            const underFlowEl = isPhotoRight ? secondEl : firstEl;
+            const underZoneSafe =
+              (!isPhotoRight &&
+                underFlowEl.clientHeight >= minUnderPhotoFloorH - 4 &&
+                firstSpan.textContent.trim().length >= 16) ||
+              (isPhotoRight && (!attempt.hasSecond || underFlowEl.clientHeight >= 40));
+            if (attempt.allFit && underZoneSafe) {
               bestPhotoH = hTry;
               result = attempt;
-              if (getRemainingSpacePx(attempt.hasSecond) <= 12 && attempt.hasSecond) break;
+              if (attempt.hasSecond && getRemainingSpacePx(attempt.hasSecond) <= 12) break;
             } else {
-              applyAspectSafePhotoHeight(photoImg, bestPhotoH, baseMaxW);
+              applyAspectSafePhotoHeight(photoImg, bestPhotoH, baseMaxW, true);
               result = fitContinuousColumns();
               break;
             }
           }
+          activePhotoH = bestPhotoH;
         }
       }
 
       // 5. Grow headline size gently if bottom whitespace still remains
-      if (result.allFit && result.hasSecond && getRemainingSpacePx(true) > 16) {
+      if (result.allFit && getRemainingSpacePx(result.hasSecond) > 16) {
         growHeadlineToFillWhitespace(
           blockRoot,
           () => fitContinuousColumns().allFit,
@@ -1005,26 +1225,164 @@ const FittedTwoZonePhotoStory: React.FC<{
       }
 
       // 5b. Subtle leading feathering if bottom-flush block still has vertical whitespace
-      if (result.allFit && result.hasSecond && getRemainingSpacePx(true) > 20) {
+      if (result.allFit && getRemainingSpacePx(result.hasSecond) > 20) {
         let bestLh = baseLineHeight;
-        for (let step = 1; step <= 8; step++) {
+        for (let step = 1; step <= 12; step++) {
           const tryLh = Math.round((baseLineHeight + step * 0.02) * 100) / 100;
           firstEl.style.lineHeight = String(tryLh);
           secondEl.style.lineHeight = String(tryLh);
-          if (
-            firstEl.scrollWidth <= firstEl.clientWidth + 1 &&
-            firstEl.scrollHeight <= firstEl.clientHeight + 1 &&
-            secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
-            secondEl.scrollHeight <= secondEl.clientHeight + 1
-          ) {
+          const attempt = fitContinuousColumns();
+          if (attempt.allFit) {
             bestLh = tryLh;
-            if (getRemainingSpacePx(true) <= 14) break;
+            result = attempt;
+            if (getRemainingSpacePx(attempt.hasSecond) <= 14) break;
           } else {
             firstEl.style.lineHeight = String(bestLh);
             secondEl.style.lineHeight = String(bestLh);
+            result = fitContinuousColumns();
             break;
           }
         }
+      }
+
+      // 5c. Balanced Bottom-Baseline Word Split (100% zoom-scale normalized!):
+      // If Zone 1 packed to the floor while Zone 2 stayed empty or much shorter, move words
+      // smoothly from Zone 1 into Zone 2 so BOTH zones finish at the SAME crisp visual baseline
+      // and right-hand side columns on left-photo stories NEVER remain empty!
+      if (result.allFit && allWords.length >= 16 && firstEl.clientHeight >= 48 && secondEl.clientHeight >= 48) {
+        const { scaleY } = getElementZoomScale(firstEl);
+        const measureBottomGapDiff = (): { valid: boolean; diff: number; firstRem: number; secondRem: number; filledFirstH: number } => {
+          const valid =
+            firstEl.scrollWidth <= firstEl.clientWidth + 1 &&
+            firstEl.scrollHeight <= firstEl.clientHeight + 1 &&
+            secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
+            secondEl.scrollHeight <= secondEl.clientHeight + 1;
+          if (!valid) return { valid: false, diff: Infinity, firstRem: 0, secondRem: 0, filledFirstH: 0 };
+          const fRect = firstEl.getBoundingClientRect();
+          const sRect = secondEl.getBoundingClientRect();
+          const fBot = firstMarker && firstSpan.textContent ? firstMarker.getBoundingClientRect().bottom : fRect.top;
+          const sBot = secondMarker && secondSpan.textContent ? secondMarker.getBoundingClientRect().bottom : sRect.top;
+          const firstRem = Math.max(0, (fRect.bottom - fBot) / scaleY);
+          const secondRem = Math.max(0, (sRect.bottom - sBot) / scaleY);
+          const filledFirstH = Math.max(0, (fBot - fRect.top) / scaleY);
+          return { valid: true, diff: Math.abs(fBot - sBot) / scaleY, firstRem, secondRem, filledFirstH };
+        };
+
+        const initialMetric = measureBottomGapDiff();
+        const needsLeftPhotoSideFill = !isPhotoRight && !secondSpan.textContent.trim();
+        if (
+          initialMetric.valid &&
+          (needsLeftPhotoSideFill || initialMetric.secondRem > initialMetric.firstRem + 18)
+        ) {
+          const maxSplit = result.splitIdx;
+          let bestBalancedSplit = maxSplit;
+          let bestDiff = needsLeftPhotoSideFill ? Infinity : initialMetric.diff;
+
+          if (firstColCount > 1) firstEl.style.columnFill = 'balance';
+          if (secondColCount > 1) secondEl.style.columnFill = 'balance';
+
+          const step = Math.max(1, Math.floor(maxSplit / 26));
+          // On left-photo stories, keep a clean 3+ line opening block beneath the photo while ensuring Zone 2 fills evenly
+          const minLeftWords = !isPhotoRight
+            ? Math.min(Math.max(6, Math.floor(allWords.length * 0.22)), Math.max(10, firstColCount * 8))
+            : 4;
+          for (let trySplit = Math.max(minLeftWords, maxSplit - step); trySplit >= minLeftWords; trySplit -= step) {
+            firstSpan.textContent = allWords.slice(0, trySplit).join(' ');
+            secondSpan.textContent = allWords.slice(trySplit).join(' ').trim();
+            const m = measureBottomGapDiff();
+            if (!m.valid) break;
+            if (!isPhotoRight && m.filledFirstH < 38 && !needsLeftPhotoSideFill) break;
+            if (m.diff < bestDiff) {
+              bestDiff = m.diff;
+              bestBalancedSplit = trySplit;
+            }
+            if (!needsLeftPhotoSideFill && m.firstRem >= m.secondRem) break;
+          }
+
+          firstSpan.textContent = allWords.slice(0, bestBalancedSplit).join(' ');
+          secondSpan.textContent = allWords.slice(bestBalancedSplit).join(' ').trim();
+          result = {
+            splitIdx: bestBalancedSplit,
+            allFit: true,
+            hasSecond: Boolean(secondSpan.textContent),
+          };
+          if (firstEl.scrollWidth > firstEl.clientWidth + 1 || firstEl.scrollHeight > firstEl.clientHeight + 1) {
+            firstEl.style.columnFill = 'auto';
+          }
+          if (secondEl.scrollWidth > secondEl.clientWidth + 1 || secondEl.scrollHeight > secondEl.clientHeight + 1) {
+            secondEl.style.columnFill = 'auto';
+          }
+        }
+      }
+
+      // 5d. Flush-Bottom Left-Photo Rescue: if a left-photo story STILL has a noticeable void (> 56px)
+      // in its right-hand side columns even after maximizing photo height, check if 100% of the story
+      // fits cleanly inside the right-hand side columns alone so the left photo can run flush top-to-bottom!
+      if (
+        !isPhotoRight &&
+        !flushRejectedRef.current &&
+        adaptiveTransitionsRef.current < 2 &&
+        result.allFit &&
+        photoImg
+      ) {
+        const sideRemAfterWrap = getRemainingSpacePx(result.hasSecond);
+        const { scaleY } = getElementZoomScale(secondEl);
+        const sRect = secondEl.getBoundingClientRect();
+        const sBot = secondMarker && secondSpan.textContent ? secondMarker.getBoundingClientRect().bottom : sRect.top;
+        const directSideVoid = Math.max(0, (sRect.bottom - sBot) / scaleY);
+        if (sideRemAfterWrap > 64 || directSideVoid > 58) {
+          const prevFirst = firstSpan.textContent;
+          const prevSecond = secondSpan.textContent;
+          const prevSecondFill = secondEl.style.columnFill;
+          secondEl.style.columnFill = 'auto';
+          secondSpan.textContent = fullText;
+          // Reserve headroom for datelineElement/leadingElements that will relocate into secondEl in flush mode
+          const leadReservePx = (datelineElement ? 24 : 0) + (leadingElements ? 36 : 0);
+          const fitsInSideAlone =
+            secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
+            secondEl.scrollHeight <= Math.max(40, secondEl.clientHeight - leadReservePx) + 1;
+          secondSpan.textContent = prevSecond;
+          firstSpan.textContent = prevFirst;
+          secondEl.style.columnFill = prevSecondFill;
+          if (fitsInSideAlone) {
+            adaptiveTransitionsRef.current += 1;
+            setFlushLeftPhotoMode(true);
+            return;
+          } else {
+            flushRejectedRef.current = true;
+          }
+        }
+      }
+
+      // 5e. Automatic +1 Photo Column Widening if a significant gap (> 88px) STILL remains
+      // and we have >= 2 side columns available (e.g. 3-col right-photo or 4-5 col stories with excess height)
+      if (
+        result.allFit &&
+        photoImg &&
+        activeSideCols >= 2 &&
+        activePhotoCols < totalCols - 1 &&
+        adaptiveTransitionsRef.current < 2
+      ) {
+        const { scaleY } = getElementZoomScale(firstEl);
+        const fRect = firstEl.getBoundingClientRect();
+        const fBot = firstMarker && firstSpan.textContent ? firstMarker.getBoundingClientRect().bottom : fRect.top;
+        const firstDirectGap = Math.max(0, (fRect.bottom - fBot) / scaleY);
+        const sRect = secondEl.getBoundingClientRect();
+        const sBot = secondMarker && secondSpan.textContent ? secondMarker.getBoundingClientRect().bottom : sRect.top;
+        const secondDirectGap = secondSpan.textContent?.trim()
+          ? Math.max(0, (sRect.bottom - sBot) / scaleY)
+          : 0;
+        const maxDirectGap = Math.max(firstDirectGap, secondDirectGap);
+        if (maxDirectGap > 88 || getRemainingSpacePx(result.hasSecond) > 105) {
+          adaptiveTransitionsRef.current += 1;
+          setExtraPhotoCols((prev) => Math.min(totalCols - 1 - photoCols, prev + 1));
+          return;
+        }
+      }
+
+      // If right-side photo absorbed all vertical space and secondSpan is completely empty, let photo fill cleanly & hide empty wrapper
+      if (isPhotoRight && !secondSpan.textContent.trim() && secondEl.parentElement) {
+        secondEl.parentElement.style.display = 'none';
       }
 
       // 6. Balance columns in the final zone only if balanced state stays within strict bounds
@@ -1041,20 +1399,32 @@ const FittedTwoZonePhotoStory: React.FC<{
       }
     };
 
-    runFit();
+    let cancelled = false;
+    const safeRunFit = () => {
+      if (!cancelled) runFit();
+    };
+
+    safeRunFit();
     if (photoImg && !photoImg.complete) {
-      photoImg.addEventListener('load', runFit);
-      return () => photoImg.removeEventListener('load', runFit);
+      photoImg.addEventListener('load', safeRunFit);
     }
-  }, [sentences, isPhotoRight, totalCols, photoCols, sideCols, baseFontSizePx, baseLineHeight, allowFullStoryFit, layoutKey]);
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      document.fonts.ready.then(safeRunFit).catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+      if (photoImg) photoImg.removeEventListener('load', safeRunFit);
+    };
+  }, [sentencesFingerprint, isPhotoRight, totalCols, photoCols, sideCols, activePhotoCols, activeSideCols, baseFontSizePx, baseLineHeight, allowFullStoryFit, layoutKey, flushLeftPhotoMode]);
 
   const gapPx = 13;
   const totalGapsPx = Math.max(0, totalCols - 1) * gapPx;
-  const photoGroupWidthCss = `calc((100% - ${totalGapsPx}px) * ${photoCols / totalCols} + ${Math.max(0, photoCols - 1) * gapPx}px)`;
-  const sideGroupWidthCss = `calc((100% - ${totalGapsPx}px) * ${sideCols / totalCols} + ${Math.max(0, sideCols - 1) * gapPx}px)`;
+  const photoGroupWidthCss = `calc((100% - ${totalGapsPx}px) * ${activePhotoCols / totalCols} + ${Math.max(0, activePhotoCols - 1) * gapPx}px)`;
+  const sideGroupWidthCss = `calc((100% - ${totalGapsPx}px) * ${activeSideCols / totalCols} + ${Math.max(0, activeSideCols - 1) * gapPx}px)`;
 
-  const firstColCount = isPhotoRight ? sideCols : photoCols;
-  const secondColCount = isPhotoRight ? photoCols : sideCols;
+  const firstColCount = isPhotoRight ? activeSideCols : activePhotoCols;
+  const secondColCount = isPhotoRight ? activePhotoCols : activeSideCols;
+  const isIndicContent = /[\u0900-\u0D7F]/.test(sentences[0] || '');
 
   const firstColFlow = (
     <div className="flex-1 min-h-0 relative overflow-hidden w-full">
@@ -1069,8 +1439,10 @@ const FittedTwoZonePhotoStory: React.FC<{
           columnGap: `${gapPx}px`,
           columnRule: firstColCount >= 2 ? '1px solid #cbd5e1' : 'none',
           columnFill: 'auto',
-          textAlign: firstColCount === 1 || sentences.length <= 3 ? 'left' : 'justify',
+          textAlign: isIndicContent || firstColCount === 1 || sentences.length <= 3 ? 'left' : 'justify',
+          textAlignLast: 'left',
           textJustify: 'inter-word',
+          paddingBottom: '3px',
         }}
       >
         {datelineElement}
@@ -1094,11 +1466,17 @@ const FittedTwoZonePhotoStory: React.FC<{
           columnGap: `${gapPx}px`,
           columnRule: secondColCount >= 2 ? '1px solid #cbd5e1' : 'none',
           columnFill: 'auto',
-          textAlign: secondColCount === 1 || sentences.length <= 4 ? 'left' : 'justify',
+          textAlign: isIndicContent || secondColCount === 1 || sentences.length <= 4 ? 'left' : 'justify',
+          textAlignLast: 'left',
           textJustify: 'inter-word',
+          paddingBottom: pinnedBadge ? '18px' : '3px',
         }}
       >
-        <span ref={secondTextSpanRef} data-story-text-span="true">{sentences.slice(3).join(' ')}</span>
+        {flushLeftPhotoMode && !isPhotoRight && datelineElement}
+        {flushLeftPhotoMode && !isPhotoRight && leadingElements}
+        <span ref={secondTextSpanRef} data-two-zone-second="true" data-story-text-span="true">
+          {flushLeftPhotoMode && !isPhotoRight ? sentences.join(' ') : sentences.slice(3).join(' ')}
+        </span>
         {trailingElements}
         <span ref={secondEndMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
       </div>
@@ -1112,8 +1490,10 @@ const FittedTwoZonePhotoStory: React.FC<{
       className="shrink-0 flex flex-col overflow-hidden h-full"
       style={{ width: photoGroupWidthCss }}
     >
-      <div className="shrink-0 mb-1.5">{photoHeaderElements}</div>
-      {isPhotoRight ? secondColFlow : firstColFlow}
+      <div className={flushLeftPhotoMode && !isPhotoRight ? 'flex-1 min-h-0 flex flex-col justify-start' : 'shrink-0 mb-1.5'}>
+        {photoHeaderElements}
+      </div>
+      {!(flushLeftPhotoMode && !isPhotoRight) && (isPhotoRight ? secondColFlow : firstColFlow)}
     </div>
   );
 
@@ -1334,28 +1714,21 @@ export const PageDesignerPage: React.FC = () => {
     };
   }, [grid.pageWidth, isManualZoom]);
 
-  // Synchronize exact planned coordinates so blocks NEVER overlap or leave uneven bottom blank gaps
+  // Synchronize exact planned coordinates so blocks NEVER overlap or drift when switching pages
   useLayoutEffect(() => {
-    const syncSheetBlocks = (sheetEl: HTMLElement | null) => {
-      if (!sheetEl) return;
-      const blockEls = Array.from(
-        sheetEl.querySelectorAll('[data-story-block-root="true"]')
-      ) as HTMLElement[];
-      for (const el of blockEls) {
-        if (el.dataset.safeExpanded === 'true') continue;
-        const py = parseFloat(el.dataset.plannedY || '0');
-        const ph = parseFloat(el.dataset.plannedH || '0');
-        if (py > 0) el.style.top = `${py}px`;
-        if (ph > 0) el.style.height = `${ph}px`;
-      }
-    };
-
     const sheetEl = interactiveSheetRef.current;
     if (!sheetEl) return;
-    syncSheetBlocks(sheetEl);
-    const rafId = requestAnimationFrame(() => syncSheetBlocks(sheetEl));
-    return () => cancelAnimationFrame(rafId);
-  }, [currentPageIndex, pages, zoomLevel, selectedBrand.brandId, failedImageUrls]);
+    const blockEls = Array.from(
+      sheetEl.querySelectorAll('[data-story-block-root="true"]')
+    ) as HTMLElement[];
+    for (const el of blockEls) {
+      if (el.dataset.safeExpanded === 'true') continue;
+      const py = parseFloat(el.dataset.plannedY || '0');
+      const ph = parseFloat(el.dataset.plannedH || '0');
+      if (py > 0) el.style.top = `${py}px`;
+      if (ph > 0) el.style.height = `${ph}px`;
+    }
+  }, [currentPageIndex, pages, selectedBrand.brandId, failedImageUrls]);
 
   const [showGridLines, setShowGridLines] = useState<boolean>(true);
   const [showGuides, setShowGuides] = useState<boolean>(true);
@@ -1404,7 +1777,7 @@ export const PageDesignerPage: React.FC = () => {
   // Purge stale browser localStorage caches so old layouts/stories/ads never interfere with live Firestore data
   useEffect(() => {
     try {
-      const purgeFlag = 'newspress_cache_purged_v20261128';
+      const purgeFlag = 'newspress_cache_purged_v20261129_zclip9';
       if (typeof window !== 'undefined' && window.localStorage && !window.localStorage.getItem(purgeFlag)) {
         const keysToRemove: string[] = [];
         for (let i = 0; i < window.localStorage.length; i++) {
@@ -1440,7 +1813,7 @@ export const PageDesignerPage: React.FC = () => {
       const freq = brand.frequency || 'daily';
       const refDate = EditionContentEligibilityService.resolveEditionReferenceDate(targetEdition);
       const targetPagesCount = Math.max(1, targetEdition.pageCount || brand.pageCount || 4);
-      const minTargetCount = targetPagesCount * 7;
+      const minTargetCount = targetPagesCount * 9;
 
       const brandLang = (brand.language || 'en').toLowerCase().slice(0, 2);
       const isMixed = brandLang === 'mixed';
@@ -2108,6 +2481,18 @@ export const PageDesignerPage: React.FC = () => {
         return true;
       }
       if (pgs.length > 1 && (pgs[1]?.blocks || []).some((b) => b.y < 66)) {
+        return true;
+      }
+      // Reject legacy cached layouts with generic section labels (e.g. "విభాగం 5", "Edition Page 5")
+      if (
+        pgs.some((p) =>
+          /^(విభాగం\s*\d+|Edition Page\s*\d+|Section\s*[A-Z0-9]+)$/i.test((p.sectionName || '').trim())
+        )
+      ) {
+        return true;
+      }
+      // Reject legacy cached layouts with clipped sliver blocks (< 105px tall) or over-stretched cavernous blocks (> 780px tall)
+      if (pgs.some((p) => (p.blocks || []).some((b) => (b.height || 0) < 105 || (b.height || 0) > 780))) {
         return true;
       }
       // Also repair previously cached sparse broadsheet builds where short sample/stub articles sit inside tall multi-col boxes
@@ -3037,7 +3422,15 @@ export const PageDesignerPage: React.FC = () => {
               className="text-white font-normal text-[12.5px] px-3.5 py-0.5 flex items-center gap-1.5"
             >
               <span>✦</span>
-              <span>{pageToRender.sectionName || `${pageLabels.pageWord} ${pageToRender.pageNumber}`}</span>
+              <span>
+                {(() => {
+                  const rawSec = (pageToRender.sectionName || '').trim();
+                  if (!rawSec || /^(విభాగం\s*\d+|Edition Page\s*\d+|Section\s*[A-Z0-9]+)$/i.test(rawSec)) {
+                    return getSectionNameForPage(pageToRender.pageNumber, pageScript, pages.length);
+                  }
+                  return rawSec;
+                })()}
+              </span>
               <span>✦</span>
             </div>
 
@@ -3259,22 +3652,24 @@ export const PageDesignerPage: React.FC = () => {
               } ${isIndicScript ? 'font-telugu newspaper-telugu-content' : ''}`}
               style={blockContainerStyle}
             >
-              {/* Ornamental Corner Accents for Special Blocks */}
+              {/* Subtle Top Ornamental Accent Bar for Special Blocks (never overlaps headline text) */}
               {isSpecialBlock && specialTemplate && (
-                <>
+                <div className="w-full flex items-center justify-center gap-1.5 mb-0.5 shrink-0 select-none pointer-events-none">
                   <span
-                    className="absolute top-0.5 left-1 text-[8px] leading-none select-none pointer-events-none"
+                    className="h-[1px] flex-1 opacity-55"
+                    style={{ backgroundColor: specialTemplate.accentRuleColor }}
+                  />
+                  <span
+                    className="text-[7px] leading-none"
                     style={{ color: specialTemplate.cornerOrnamentColor || specialTemplate.accentRuleColor }}
                   >
                     ❖
                   </span>
                   <span
-                    className="absolute top-0.5 right-1 text-[8px] leading-none select-none pointer-events-none"
-                    style={{ color: specialTemplate.cornerOrnamentColor || specialTemplate.accentRuleColor }}
-                  >
-                    ❖
-                  </span>
-                </>
+                    className="h-[1px] flex-1 opacity-55"
+                    style={{ backgroundColor: specialTemplate.accentRuleColor }}
+                  />
+                </div>
               )}
 
               {/* Lock Indicator - only visible when specifically selected in editor */}
@@ -3762,13 +4157,50 @@ export const PageDesignerPage: React.FC = () => {
                   effectiveImgPlacement !== 'top' &&
                   effectiveImgPlacement !== 'middle';
 
-                // Exact Integer Column Partitioning: photoCols + sideCols === effectiveInternalCols
+                // 2D Area-Conservation Integer Column Partitioning (`photoCols + sideCols === effectiveInternalCols`):
+                // Dynamically selects photoCols directly from fixed broadsheet geometry vs. story text volume so
+                // the side photo absorbs exact excess area instead of leaving half-empty columns or bottom voids!
+                const singleColWidthPx = Math.max(
+                  100,
+                  (block.width - 16 - Math.max(0, effectiveInternalCols - 1) * 13) / Math.max(1, effectiveInternalCols)
+                );
+                const estHeaderChromeH = isLead ? 124 : effectiveColumnCount >= 4 ? 104 : 88;
+                const estBodyAvailH = Math.max(130, effectiveBlockHeight - estHeaderChromeH);
+                const estCharsPerLine = isIndicScript
+                  ? Math.max(11, (singleColWidthPx - 4) / 7.55)
+                  : Math.max(18, (singleColWidthPx - 4) / 4.75);
+                const estLineHeightPx = uniformBodyFontPx * uniformBodyLineHeight;
+                const estTextColPx =
+                  (Math.ceil(fullBlockTextLen / estCharsPerLine) +
+                    (formattedDateline ? 1 : 0) +
+                    (shouldShowBullets && block.bulletPoints?.length ? block.bulletPoints.length * 2.2 : 0)) *
+                  estLineHeightPx;
+                const totalBodyColPx = effectiveInternalCols * estBodyAvailH;
+                const targetPhotoColPx = Math.max(0, totalBodyColPx - estTextColPx);
+
                 const underPhotoCols = (() => {
                   if (effectiveInternalCols <= 2) return 1;
                   if (effectiveInternalCols === 3) {
+                    // Upgrade 3-col stories from 1-col sliver to 2-col editorial side photo whenever 1 col
+                    // cannot absorb the vertical slack (prevents bottom-left white voids on 3-col stories!)
+                    if (targetPhotoColPx > estBodyAvailH * 0.88) return 2;
                     return (block.priority?.editorialPriority ?? 0) >= 9 && effectiveBlockHeight >= 420 ? 2 : 1;
                   }
-                  if (effectiveInternalCols === 4) return 2;
+                  if (effectiveInternalCols === 4) {
+                    if (targetPhotoColPx > estBodyAvailH * 1.92 && estTextColPx < estBodyAvailH * 1.95) return 3;
+                    return 2;
+                  }
+                  if (effectiveInternalCols === 5) {
+                    // If even a full-height 3-col photo leaves significant empty space in the 2 right columns,
+                    // widen side photo to 4 cols (leaving 1 crisp side col + balanced wrap beneath)
+                    if (targetPhotoColPx > estBodyAvailH * 2.95 && estTextColPx < estBodyAvailH * 1.85) return 4;
+                    return 3;
+                  }
+                  if (effectiveInternalCols === 6) {
+                    return targetPhotoColPx > estBodyAvailH * 2.95 ? 4 : 3;
+                  }
+                  if (effectiveInternalCols >= 8 && fullBlockTextLen < 1250) return 4;
+                  if (effectiveInternalCols === 7 && fullBlockTextLen < 1100) return 4;
                   return 3;
                 })();
                 const sideCols = Math.max(1, effectiveInternalCols - underPhotoCols);
@@ -3805,24 +4237,24 @@ export const PageDesignerPage: React.FC = () => {
                 const useTwoZonePhotoWrap =
                   hasImage &&
                   effectiveColumnCount >= 3 &&
-                  effectiveBlockHeight >= 250 &&
-                  fullBlockTextLen >= 460 &&
+                  effectiveBlockHeight >= (effectiveColumnCount >= 6 ? 200 : 310) &&
+                  fullBlockTextLen >= (effectiveColumnCount >= 6 ? 480 : 620) &&
                   (effectiveImgPlacement === 'left' ||
                     effectiveImgPlacement === 'right' ||
                     isSplitLeadArchetype);
                 const useTopHeroBanner = hasImage && !useTwoZonePhotoWrap && effectiveColumnCount >= 2;
                 const useInColumnFloatPhoto = hasImage && !useTwoZonePhotoWrap && !useTopHeroBanner;
                 const spanPhotoBounds = getPhotoHeightBounds(effectiveColumnCount);
-                const maxSafePhotoRoom = Math.max(64, effectiveBlockHeight - 115);
+                const maxSafePhotoRoom = Math.max(84, effectiveBlockHeight - 110);
                 const rawBannerPhotoH = block.imageHeight
-                  ? Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(64, block.imageHeight))
+                  ? Math.min(maxSafePhotoRoom, Math.round(spanPhotoBounds.maxH * 1.15), Math.max(88, block.imageHeight))
                   : isLead
-                  ? Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(spanPhotoBounds.defaultH, Math.round(effectiveBlockHeight * 0.44)))
-                  : Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(Math.min(spanPhotoBounds.minH, maxSafePhotoRoom), Math.round(effectiveBlockHeight * 0.36)));
-                const bannerPhotoH = fullBlockTextLen < 320 ? Math.min(rawBannerPhotoH, 165) : rawBannerPhotoH;
+                  ? Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(spanPhotoBounds.defaultH, Math.round(effectiveBlockHeight * 0.46)))
+                  : Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(Math.min(spanPhotoBounds.minH, maxSafePhotoRoom), Math.round(effectiveBlockHeight * 0.42)));
+                const bannerPhotoH = rawBannerPhotoH;
                 const inColPhotoH = block.imageHeight
-                  ? Math.min(maxSafePhotoRoom, 220, Math.max(64, block.imageHeight))
-                  : Math.min(maxSafePhotoRoom, 180, Math.max(64, Math.round(effectiveBlockHeight * 0.34)));
+                  ? Math.min(maxSafePhotoRoom, 240, Math.max(86, block.imageHeight))
+                  : Math.min(maxSafePhotoRoom, 210, Math.max(86, Math.round(effectiveBlockHeight * 0.40)));
 
                 const inColPhotoFigure = useInColumnFloatPhoto ? (
                   <figure
@@ -3867,9 +4299,20 @@ export const PageDesignerPage: React.FC = () => {
                 ) : null;
 
                 if (useTwoZonePhotoWrap) {
-                  const twoZonePhotoH = block.imageHeight
-                    ? Math.min(spanPhotoBounds.maxH, Math.max(spanPhotoBounds.minH, block.imageHeight))
-                    : Math.min(spanPhotoBounds.maxH, Math.max(spanPhotoBounds.minH, Math.round(effectiveBlockHeight * 0.45)));
+                  // Compute 2D area-targeted initial photo height directly from fixed broadsheet geometry
+                  const areaTargetPhotoH =
+                    underPhotoCols > 0 ? Math.round(targetPhotoColPx / underPhotoCols) - 24 : 180;
+                  const maxTwoZoneStartH = Math.max(spanPhotoBounds.minH, Math.round(estBodyAvailH - 64));
+                  const twoZonePhotoH = Math.min(
+                    maxTwoZoneStartH,
+                    Math.max(
+                      spanPhotoBounds.minH,
+                      Math.max(
+                        block.imageHeight || Math.round(effectiveBlockHeight * 0.45),
+                        Math.min(maxTwoZoneStartH, areaTargetPhotoH)
+                      )
+                    )
+                  );
                   const twoZonePhotoFigure = (
                     <figure
                       data-story-photo-wrap="true"

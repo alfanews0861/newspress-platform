@@ -14,6 +14,7 @@ import { auth } from '../../services/firebase';
 import { GoogleProfileOnboardingModal } from '../../components/auth/GoogleProfileOnboardingModal';
 import { UserPortalService } from '../../services/userPortalService';
 import { INDIAN_MEDIA } from '../../data/indianMediaAssets';
+import { BrandLogo } from '../../components/common/BrandLogo';
 
 export interface LoginPageProps {
   onSuccess: () => void;
@@ -94,7 +95,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
               <div className="absolute bottom-5 left-6 right-6 text-white space-y-1">
-                <div className="text-xs text-white/80">NewsPress India</div>
+                <div className="text-xs text-white/80">YouPress India</div>
                 <h2 className="text-xl font-bold text-white leading-snug">
                   Print editions, field stories, and broadcast bulletins in one workspace.
                 </h2>
@@ -122,24 +123,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
             <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl sm:rounded-3xl overflow-hidden shadow-sm">
               <div className="h-1 w-full google-spectrum-bar" />
               <div className="p-5 sm:p-8 space-y-5">
-                <div className="text-center space-y-1">
-                  <div className="inline-flex items-center justify-center gap-2">
-                    <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                      <rect x="2.5" y="3.5" width="19" height="17" rx="4" stroke="#4285f4" strokeWidth="2.2" />
-                      <line x1="6.5" y1="8.5" x2="12.5" y2="8.5" stroke="#ea4335" strokeWidth="2.2" strokeLinecap="round" />
-                      <line x1="6.5" y1="12.5" x2="17.5" y2="12.5" stroke="#fbbc04" strokeWidth="2.2" strokeLinecap="round" />
-                      <line x1="6.5" y1="16.5" x2="14.5" y2="16.5" stroke="#34a853" strokeWidth="2.2" strokeLinecap="round" />
-                      <circle cx="16.2" cy="8.5" r="1.6" fill="#4285f4" />
-                    </svg>
-                    <span className="font-bold text-xl tracking-tight">
-                      <span className="text-[#4285f4]">N</span>
-                      <span className="text-[#ea4335]">e</span>
-                      <span className="text-[#fbbc04]">w</span>
-                      <span className="text-[#4285f4]">s</span>
-                      <span className="text-[#34a853]">P</span>
-                      <span className="text-[#ea4335]">r</span>
-                      <span className="text-[#202124] dark:text-[#f8f9fa]">ess</span>
-                    </span>
+                <div className="text-center space-y-2">
+                  <div className="inline-flex items-center justify-center">
+                    <BrandLogo size="lg" />
                   </div>
                   <h1 className="text-lg sm:text-xl font-bold text-[#202124] dark:text-[#f8f9fa]">
                     {mode === 'signin' ? 'Sign in' : 'Create account'}

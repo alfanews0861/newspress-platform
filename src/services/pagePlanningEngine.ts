@@ -84,7 +84,7 @@ function resolveArticleImage(story: NewsArticle): string | undefined {
   return story.heroImageUrl || (story as any).imageUrl || (story as any).coverImageUrl || undefined;
 }
 
-function getSectionNameForPage(pageNumber: number, script: IndicScriptCode, totalPages: number = 8): string {
+export function getSectionNameForPage(pageNumber: number, script: IndicScriptCode, totalPages: number = 8): string {
   if (script === 'te') {
     if (pageNumber === 1) return 'ముఖ్యాంశాలు';
     if (pageNumber === 2) return 'జాతీయం & రాజకీయం';
@@ -157,6 +157,8 @@ interface DynamicPlacedDraft {
   width: number;
   y: number;
   height: number;
+  naturalBaseH: number;
+  minRequiredHeight: number;
   role: StoryLayoutRole;
   headlineSizePt: number;
   imgPlacement: ArticlePlacement['imagePlacement'];
@@ -167,10 +169,10 @@ interface DynamicPlacedDraft {
 }
 
 /**
- * Computes the EXACT natural height (in px) required by a story at a given column span,
- * based strictly on its own headline, subheadline, photo, and body text length.
+ * Computes the EXACT natural height and non-clipping minimum height (in px) required by a story
+ * at a given column span, based strictly on its headline, subheadline, photo, and full body text length.
  */
-function measureStoryNaturalHeightPx(params: {
+export function measureStoryNaturalHeightPx(params: {
   story: NewsArticle;
   columnSpan: number;
   widthPx: number;
@@ -178,93 +180,166 @@ function measureStoryNaturalHeightPx(params: {
   imgPlacement: ArticlePlacement['imagePlacement'];
   showBullets: boolean;
   pageNumber: number;
-}): { naturalHeight: number; headlineSizePt: number; recommendedPhotoH: number } {
+}): {
+  naturalHeight: number;
+  minRequiredHeight: number;
+  headlineSizePt: number;
+  recommendedPhotoH: number;
+  minPhotoH: number;
+} {
   const { story, columnSpan, widthPx, role, imgPlacement, showBullets, pageNumber } = params;
   const headline = (story.headline || '').trim();
   const subheadline = (story.subheadline || '').trim();
   const fullBody = `${story.leadParagraph || ''} ${story.bodyContent || ''}`.trim();
   const isIndic = /[\u0900-\u0D7F]/.test(headline + fullBody);
 
+  // Align headline estimate with computeVariedHeadlineSize() in newspaperTypographyEngine.ts
   const headlineSizePt =
     role === 'LEAD'
       ? pageNumber === 1
         ? columnSpan >= 5
-          ? 38
-          : 32
-        : 32
+          ? 42
+          : 34
+        : columnSpan >= 5
+        ? 36
+        : 33
       : role === 'SECONDARY_LEAD'
-      ? columnSpan >= 3
-        ? 27
-        : 23
+      ? columnSpan >= 4
+        ? 30
+        : columnSpan === 3
+        ? 29.5
+        : 26.5
       : role === 'FEATURE'
-      ? columnSpan >= 3
-        ? 25
-        : 22
-      : columnSpan >= 3
-      ? 23
+      ? columnSpan >= 4
+        ? 30
+        : columnSpan === 3
+        ? 28.5
+        : 24.5
+      : columnSpan >= 4
+      ? 28
+      : columnSpan === 3
+      ? 26.5
       : columnSpan === 2
-      ? 20
-      : 17;
+      ? 23.5
+      : 19;
 
-  const unitPerChar = isIndic ? 0.58 : 0.52;
+  // Telugu/Indic vowel matras & viramas combine onto base consonants (~42% of JS UTF-16 code units are zero/narrow-width marks)
+  const unitPerChar = isIndic ? 0.48 : 0.54;
   const headlineUnits = Math.max(4, headline.length * unitPerChar);
-  const lineCapUnits = Math.max(7, (widthPx - 16) / headlineSizePt);
+  const lineCapUnits = Math.max(6.5, (widthPx - 18) / headlineSizePt);
   const headlineLines = Math.min(columnSpan === 1 ? 3 : 2, Math.max(1, Math.ceil(headlineUnits / lineCapUnits)));
-  const headlineH = Math.round(headlineLines * headlineSizePt * (isIndic ? 1.25 : 1.15) + 12);
+  const headlineH = Math.round(headlineLines * headlineSizePt * (isIndic ? 1.24 : 1.16) + 14);
 
   const subheadH = subheadline
-    ? Math.min(48, Math.max(18, Math.ceil((subheadline.length * 5.2) / Math.max(75, widthPx - 16)) * 13 + 8))
+    ? Math.min(
+        48,
+        Math.max(
+          18,
+          Math.ceil((subheadline.length * (isIndic ? 4.35 : 5.0)) / Math.max(75, widthPx - 18)) *
+            (isIndic ? 13.5 : 13) +
+            8
+        )
+      )
     : 0;
-  const bulletsH = showBullets ? 42 : 0;
+  const bulletList = Array.isArray((story as any).bulletPoints) ? (story as any).bulletPoints : [];
+  const bulletsH = showBullets && bulletList.length > 0 ? Math.min(64, bulletList.length * 17 + 12) : 0;
 
   const hasImg = Boolean(resolveArticleImage(story)) && imgPlacement !== 'none';
   const internalCols = fullBody.length < 340 ? 1 : Math.max(1, columnSpan);
-  const innerColW = Math.max(85, (widthPx - 16 - Math.max(0, internalCols - 1) * 12) / internalCols);
-  const charsPerLine = Math.max(13, Math.floor(innerColW / (isIndic ? 4.95 : 4.65)));
-  const linePx = isIndic ? 14.0 : 12.7;
-  const totalBodyLines = Math.max(2, Math.ceil(Math.max(40, fullBody.length) / charsPerLine));
+  const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
+  const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
+  const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
+  // Live Chromium Mallanna 10px measurement: ~3.75px/UTF-16 unit; using 3.98 * 1.06 (~4.22px) adds ~12% safe zero-clip buffer without inflating boxes
+  const charsPerLine = Math.max(12, Math.floor(innerColW / (isIndic ? 3.98 : 4.85)));
+  const wrapSlack = isIndic ? 1.06 : 1.06;
+  const linePx = isIndic ? 14.1 : 12.8;
+  const totalBodyLines = Math.max(3, Math.ceil((effectiveBodyLen / charsPerLine) * wrapSlack));
 
   let bodyAndMediaH = 0;
+  let minBodyAndMediaH = 0;
   let recommendedPhotoH = 0;
+  let minPhotoH = 0;
+
   if (hasImg) {
     const bodyLen = fullBody.length;
-    if (internalCols <= 2 || imgPlacement === 'top') {
-      // Proportional photo height: short 1-2 sentence stories get compact thumbnails, longer stories get fuller editorial photos
-      const imgH =
-        bodyLen < 220
-          ? internalCols === 1 ? 58 : 78
-          : bodyLen < 480
-          ? internalCols === 1 ? 82 : 112
-          : internalCols === 1 ? 115 : 155;
-      recommendedPhotoH = imgH;
-      const captionH = 16;
-      const linesPerCol = Math.ceil(totalBodyLines / internalCols);
-      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx;
-    } else {
-      const underPhotoCols = internalCols >= 5 ? 3 : internalCols === 4 ? 2 : 1;
+    const isTwoZoneWrap =
+      (internalCols >= 6 && imgPlacement !== 'top' && bodyLen >= 480) ||
+      (internalCols >= 3 && imgPlacement !== 'top' && bodyLen >= 620);
+    if (!isTwoZoneWrap) {
+      // Top panoramic banner or 1-2 col top photo with unified multi-column text below
       const imgH =
         bodyLen < 240
-          ? 110
-          : internalCols >= 5 ? 235 : internalCols === 4 ? 205 : 175;
+          ? internalCols === 1
+            ? 100
+            : internalCols === 2
+            ? 128
+            : 152
+          : bodyLen < 500
+          ? internalCols === 1
+            ? 116
+            : internalCols === 2
+            ? 148
+            : 176
+          : internalCols === 1
+          ? 132
+          : internalCols === 2
+          ? 166
+          : 196;
+      minPhotoH = internalCols === 1 ? 86 : internalCols === 2 ? 108 : 128;
       recommendedPhotoH = imgH;
-      const captionH = 18;
-      const photoZoneH = imgH + captionH + bulletsH;
+      const captionH = internalCols === 1 ? 24 : 20;
+      const linesPerCol = Math.ceil(totalBodyLines / internalCols);
+      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx + 12;
+      minBodyAndMediaH = minPhotoH + captionH + bulletsH + linesPerCol * linePx + 10;
+    } else {
+      const underPhotoCols =
+        internalCols >= 8 && bodyLen < 1250
+          ? 4
+          : internalCols === 7 && bodyLen < 1100
+          ? 4
+          : internalCols >= 5
+          ? 3
+          : internalCols === 4
+          ? 2
+          : 1;
+      const imgH = internalCols >= 6 ? 182 : internalCols === 5 ? 208 : internalCols === 4 ? 186 : 164;
+      minPhotoH = internalCols >= 6 ? 132 : internalCols === 5 ? 148 : internalCols === 4 ? 130 : 114;
+      recommendedPhotoH = imgH;
+      const captionH = 22;
+
+      const photoZoneH = imgH + captionH + bulletsH + 8;
       const photoEquivLines = Math.ceil(photoZoneH / linePx) * underPhotoCols;
       const totalRows = Math.ceil((totalBodyLines + photoEquivLines) / internalCols);
-      bodyAndMediaH = Math.max(photoZoneH + 36, totalRows * linePx);
+      // Wide 6-8 col horizontal anchors with right-side photo let the photo fill the right zone cleanly;
+      // 3-5 col left-photo stories preserve >= 82px (~5 crisp lines) beneath the photo so no 1.5-line stubs form.
+      const underFloor = internalCols >= 6 && imgPlacement === 'right' ? 14 : 82;
+      bodyAndMediaH = Math.max(photoZoneH + underFloor, totalRows * linePx + 12);
+
+      const minPhotoZoneH = minPhotoH + captionH + bulletsH + 8;
+      const minPhotoEquivLines = Math.ceil(minPhotoZoneH / linePx) * underPhotoCols;
+      const minTotalRows = Math.ceil((totalBodyLines + minPhotoEquivLines) / internalCols);
+      const minUnderFloor = internalCols >= 6 && imgPlacement === 'right' ? 10 : 68;
+      minBodyAndMediaH = Math.max(minPhotoZoneH + minUnderFloor, minTotalRows * linePx + 10);
     }
   } else {
     const linesPerCol = Math.ceil(totalBodyLines / internalCols);
-    bodyAndMediaH = bulletsH + linesPerCol * linePx;
+    bodyAndMediaH = bulletsH + linesPerCol * linePx + 10;
+    minBodyAndMediaH = bulletsH + linesPerCol * linePx + 8;
   }
 
-  const totalH = Math.round(18 + headlineH + subheadH + bodyAndMediaH);
-  const minH = internalCols === 1 ? 88 : 118;
-  const maxH = internalCols >= 4 ? 620 : 520;
+  const totalH = Math.round(20 + headlineH + subheadH + bodyAndMediaH);
+  const rawMinH = Math.round(18 + headlineH + subheadH + minBodyAndMediaH);
+  const minFloor = internalCols === 1 ? 105 : 120;
+  const maxCap = internalCols >= 4 ? 980 : 820;
+  const naturalHeight = Math.max(minFloor, Math.min(maxCap, totalH));
+  const minRequiredHeight = Math.max(minFloor, Math.min(naturalHeight, rawMinH));
+
   return {
-    naturalHeight: Math.max(minH, Math.min(maxH, totalH)),
+    naturalHeight,
+    minRequiredHeight,
     headlineSizePt,
     recommendedPhotoH,
+    minPhotoH,
   };
 }
 
@@ -422,27 +497,50 @@ function pickDynamicDeckGroups(
   if (columnCount >= 8) {
     if (deckIndex === 0) {
       if (pageNumber === 1) {
+        // Only use the 1-col brief sidebar on Page 1 when there is an actual short brief (< 520 chars)
+        // AND >= 6 stories on the page; otherwise use a balanced 5+3 lead deck so a 790-char story
+        // never creates a 650-880px tall skyscraper column that stretches the Lead Story beside it!
+        const hasTrueBriefForCol1 =
+          remainingPool.length >= 6 &&
+          remainingPool.some(
+            (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length < 520
+          );
+        if (hasTrueBriefForCol1) {
+          return [
+            { columnStart: 1, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
+            { columnStart: 2, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
+            { columnStart: 7, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+          ];
+        }
+        const sparsePage = remainingPool.length <= 5;
         return [
-          { columnStart: 1, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
-          { columnStart: 2, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
-          { columnStart: 7, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+          {
+            columnStart: 1,
+            columnSpan: 5,
+            roleHint: 'LEAD',
+            preferPhoto: true,
+            imgPlacement: sparsePage ? 'top' : 'left',
+            showBullets: true,
+          },
+          { columnStart: 6, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
         ];
       }
+      const sparseInnerPage = remainingPool.length <= 5;
       if (pageNumber % 3 === 2) {
         return [
-          { columnStart: 1, columnSpan: 4, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
-          { columnStart: 5, columnSpan: 4, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'right' },
+          { columnStart: 1, columnSpan: 4, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'left', showBullets: true },
+          { columnStart: 5, columnSpan: 4, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'right' },
         ];
       }
       if (pageNumber % 3 === 0) {
         return [
-          { columnStart: 1, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
+          { columnStart: 1, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'left', showBullets: true },
           { columnStart: 6, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
         ];
       }
       return [
-        { columnStart: 1, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'left' },
-        { columnStart: 4, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
+        { columnStart: 1, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'left' },
+        { columnStart: 4, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'left', showBullets: true },
       ];
     }
 
@@ -488,14 +586,15 @@ function pickDynamicDeckGroups(
       (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length >= 460
     ).length;
     if (remainingPool.length <= 5 && longCount >= 2) {
+      const useTopBannerOnSparse = deckIndex <= 1 && remainingPool.length <= 3;
       const sparseWide: ColumnGroupSpec[][] = [
         [
-          { columnStart: 1, columnSpan: 5, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: 'left', showBullets: true },
-          { columnStart: 6, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'right' },
+          { columnStart: 1, columnSpan: 4, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: useTopBannerOnSparse ? 'top' : 'left', showBullets: true },
+          { columnStart: 5, columnSpan: 4, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: useTopBannerOnSparse ? 'top' : 'right' },
         ],
         [
-          { columnStart: 1, columnSpan: 4, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: 'left' },
-          { columnStart: 5, columnSpan: 4, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'right' },
+          { columnStart: 1, columnSpan: 5, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: useTopBannerOnSparse ? 'top' : 'left', showBullets: true },
+          { columnStart: 6, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: useTopBannerOnSparse ? 'top' : 'right' },
         ],
       ];
       return sparseWide[(deckIndex + pageNumber) % sparseWide.length];
@@ -1406,85 +1505,185 @@ export class PagePlanningEngine {
       const overlapsObstacle = (rect: { x: number; y: number; width: number; height: number }) =>
         obstacleRects.some((r) => GridCalculationService.checkBlockOverlap(rect, r, 2));
 
-      const takeStoryForGroup = (group: ColumnGroupSpec): BatchItem | null => {
+      const resolveStoryImagePlacement = (
+        entry: BatchItem,
+        group: ColumnGroupSpec,
+        trackAvailH: number
+      ): ArticlePlacement['imagePlacement'] => {
+        if (!entry.priority.hasImage || entry.continuedFromPage) return 'none';
+        const len = storyTextLen(entry);
+        if (group.columnSpan >= 3) {
+          if (group.imgPlacement === 'top') return 'top';
+          // Only use two-zone side photo wrap on substantial stories with enough vertical room;
+          // shorter 3-col stories use panoramic 'top' banner so side columns never stay blank!
+          if (len >= 620 && trackAvailH >= 310) {
+            return group.imgPlacement === 'right' ? 'right' : 'left';
+          }
+          return 'top';
+        }
+        if (group.columnSpan === 2) {
+          return group.preferPhoto !== false ? 'top' : 'none';
+        }
+        return group.preferPhoto && trackAvailH >= 240 ? 'top' : 'none';
+      };
+
+      const pickFittingStoryForGroup = (
+        group: ColumnGroupSpec,
+        trackAvailH: number,
+        widthPx: number,
+        resolvedRole: StoryLayoutRole
+      ): {
+        entry: BatchItem;
+        imgPlace: ArticlePlacement['imagePlacement'];
+        measured: ReturnType<typeof measureStoryNaturalHeightPx>;
+      } | null => {
         const candidatesLeft = candidatePool.filter((s) => !usedOnPage.has(s.story.articleId));
         if (candidatesLeft.length === 0) return null;
 
         let pool = candidatesLeft;
-        // Wide multi-column tracks (3+ cols) must strongly prefer substantial stories (>= 420 chars)
         if (group.columnSpan >= 3) {
           const longMatches = pool.filter((s) => storyTextLen(s) >= 420 || s.continuedFromPage);
           if (longMatches.length > 0) pool = longMatches;
         }
-        if (group.preferPhoto) {
-          const photoMatches = pool.filter((s) => s.priority.hasImage);
-          if (photoMatches.length > 0) pool = photoMatches;
-        } else if (group.columnSpan === 1) {
-          const plainMatches = pool.filter((s) => !s.priority.hasImage);
-          if (plainMatches.length > 0) pool = plainMatches;
+
+        const preferShort = trackAvailH < 270 || group.columnSpan === 1;
+        const orderedPool = [...pool].sort((a, b) => {
+          if (group.preferPhoto && a.priority.hasImage !== b.priority.hasImage) {
+            return a.priority.hasImage ? -1 : 1;
+          }
+          if (!group.preferPhoto && group.columnSpan === 1 && a.priority.hasImage !== b.priority.hasImage) {
+            return a.priority.hasImage ? 1 : -1;
+          }
+          return preferShort ? storyTextLen(a) - storyTextLen(b) : storyTextLen(b) - storyTextLen(a);
+        });
+
+        // Fallback list includes remaining candidates if the preferred subset didn't fit cleanly
+        const fullSearchList =
+          orderedPool.length === candidatesLeft.length
+            ? orderedPool
+            : [
+                ...orderedPool,
+                ...candidatesLeft
+                  .filter((c) => !orderedPool.includes(c))
+                  .sort((a, b) => storyTextLen(a) - storyTextLen(b)),
+              ];
+
+        let bestFallbackNoPhoto: {
+          entry: BatchItem;
+          imgPlace: ArticlePlacement['imagePlacement'];
+          measured: ReturnType<typeof measureStoryNaturalHeightPx>;
+        } | null = null;
+
+        for (const cand of fullSearchList) {
+          const jumpExtra = cand.continuedOnPage ? 18 : 0;
+          const preferredImgPlace = resolveStoryImagePlacement(cand, group, trackAvailH);
+          const measured = measureStoryNaturalHeightPx({
+            story: cand.story,
+            columnSpan: group.columnSpan,
+            widthPx,
+            role: resolvedRole,
+            imgPlacement: preferredImgPlace,
+            showBullets: Boolean(group.showBullets) && !cand.continuedFromPage,
+            pageNumber: page.pageNumber,
+          });
+
+          // STRICT ZERO-CLIPPING RULE: never accept a story whose minimum non-clipping height exceeds trackAvailH!
+          if (measured.minRequiredHeight + jumpExtra <= trackAvailH) {
+            usedOnPage.add(cand.story.articleId);
+            return { entry: cand, imgPlace: preferredImgPlace, measured };
+          }
+
+          // For compact bottom tracks (< 250px), allow clean text-only fallback if a story's body fits cleanly without photo
+          if (!bestFallbackNoPhoto && preferredImgPlace !== 'none' && trackAvailH < 250) {
+            const noPhotoMeasured = measureStoryNaturalHeightPx({
+              story: cand.story,
+              columnSpan: group.columnSpan,
+              widthPx,
+              role: resolvedRole,
+              imgPlacement: 'none',
+              showBullets: false,
+              pageNumber: page.pageNumber,
+            });
+            if (noPhotoMeasured.minRequiredHeight + jumpExtra <= trackAvailH) {
+              bestFallbackNoPhoto = { entry: cand, imgPlace: 'none', measured: noPhotoMeasured };
+            }
+          }
         }
 
-        const sorted = [...pool].sort((a, b) =>
-          group.columnSpan >= 3
-            ? storyTextLen(b) - storyTextLen(a)
-            : group.columnSpan === 1
-            ? storyTextLen(a) - storyTextLen(b)
-            : storyTextLen(b) - storyTextLen(a)
-        );
-        const picked = sorted[0];
-        if (!picked) return null;
-        usedOnPage.add(picked.story.articleId);
-        return picked;
+        if (bestFallbackNoPhoto) {
+          usedOnPage.add(bestFallbackNoPhoto.entry.story.articleId);
+          return bestFallbackNoPhoto;
+        }
+        return null;
+      };
+
+      const getColumnBottomLimit = (colIdx: number, yCur: number): number => {
+        const cBounds = calculateBroadsheetFlushXBounds(grid, colIdx, 1);
+        const obsBelow = obstacleRects
+          .filter((r) => r.y > yCur + 12 && r.x < cBounds.x + cBounds.width - 2 && r.x + r.width > cBounds.x + 2)
+          .map((r) => r.y - 4);
+        return Math.min(endY, ...obsBelow);
       };
 
       const resolveUnblockedGroups = (rawGroups: ColumnGroupSpec[], yCur: number, probeH: number): ColumnGroupSpec[] => {
         const result: ColumnGroupSpec[] = [];
         for (const g of rawGroups) {
-          const bounds = calculateBroadsheetFlushXBounds(grid, g.columnStart, g.columnSpan);
-          if (!overlapsObstacle({ x: bounds.x, y: yCur, width: bounds.width, height: probeH })) {
-            result.push(g);
-            continue;
-          }
+          // Check each column individually for BOTH immediate overlap at yCur AND differing obstacle ceilings below
+          // so a partial-width ad (e.g. cols 7-8 on Page 1) never forces adjacent col 6 into an empty void!
           let runStart = -1;
           let runLen = 0;
+          let runBottomCap = -1;
+
+          const flushRun = () => {
+            if (runStart !== -1 && runLen >= 1) {
+              const isFullOriginal = runStart === g.columnStart && runLen === g.columnSpan;
+              result.push(
+                isFullOriginal
+                  ? g
+                  : {
+                      columnStart: runStart,
+                      columnSpan: runLen,
+                      roleHint: runLen >= 3 ? g.roleHint || 'FEATURE' : 'STANDARD',
+                      preferPhoto: runLen >= 2 ? g.preferPhoto !== false : false,
+                      imgPlacement: runLen >= 3 ? g.imgPlacement || 'left' : runLen === 2 ? 'top' : 'none',
+                      showBullets: runLen >= 3 ? g.showBullets : false,
+                    }
+              );
+            }
+            runStart = -1;
+            runLen = 0;
+            runBottomCap = -1;
+          };
+
           for (let c = g.columnStart; c < g.columnStart + g.columnSpan; c++) {
             const cBounds = calculateBroadsheetFlushXBounds(grid, c, 1);
-            const colBlocked = overlapsObstacle({ x: cBounds.x, y: yCur, width: cBounds.width, height: probeH });
-            if (!colBlocked) {
-              if (runStart === -1) {
-                runStart = c;
-                runLen = 1;
-              } else {
-                runLen++;
-              }
+            const colBlockedNow = overlapsObstacle({ x: cBounds.x, y: yCur, width: cBounds.width, height: probeH });
+            if (colBlockedNow) {
+              flushRun();
+              continue;
+            }
+            const colLimit = getColumnBottomLimit(c, yCur);
+            // Bucket bottom limits by whether an obstacle cuts this column within the next 440px
+            const effectiveBucket = colLimit < endY - 12 && colLimit - yCur < 440 ? Math.round(colLimit / 20) * 20 : endY;
+            if (runStart === -1) {
+              runStart = c;
+              runLen = 1;
+              runBottomCap = effectiveBucket;
+            } else if (Math.abs(effectiveBucket - runBottomCap) <= 24) {
+              runLen++;
             } else {
-              if (runStart !== -1 && runLen >= 1) {
-                result.push({
-                  columnStart: runStart,
-                  columnSpan: runLen,
-                  roleHint: runLen >= 3 ? g.roleHint || 'FEATURE' : 'STANDARD',
-                  preferPhoto: runLen >= 2 ? g.preferPhoto : false,
-                  imgPlacement: runLen >= 3 ? g.imgPlacement || 'left' : runLen === 2 ? 'top' : 'none',
-                });
-              }
-              runStart = -1;
-              runLen = 0;
+              flushRun();
+              runStart = c;
+              runLen = 1;
+              runBottomCap = effectiveBucket;
             }
           }
-          if (runStart !== -1 && runLen >= 1) {
-            result.push({
-              columnStart: runStart,
-              columnSpan: runLen,
-              roleHint: runLen >= 3 ? g.roleHint || 'FEATURE' : 'STANDARD',
-              preferPhoto: runLen >= 2 ? g.preferPhoto : false,
-              imgPlacement: runLen >= 3 ? g.imgPlacement || 'left' : runLen === 2 ? 'top' : 'none',
-            });
-          }
+          flushRun();
         }
         return result;
       };
 
-      while (state.curY < endY - 95) {
+      while (state.curY < endY - 115) {
         if (stopAtTargetRatio !== undefined) {
           const spanRatio = (state.curY - state.startY) / Math.max(1, endY - state.startY);
           if (spanRatio >= stopAtTargetRatio) break;
@@ -1494,7 +1693,7 @@ export class PagePlanningEngine {
 
         const remY = endY - state.curY;
         const shortStoriesLeft = remainingPoolForPage.filter((s) => storyTextLen(s) < 520).length;
-        if (pageDrafts.length > 0 && remY < 125 && shortStoriesLeft < 1) {
+        if (pageDrafts.length > 0 && remY < 130 && shortStoriesLeft < 1) {
           break;
         }
 
@@ -1517,45 +1716,27 @@ export class PagePlanningEngine {
         const tracks: { group: ColumnGroupSpec; items: DynamicPlacedDraft[]; totalH: number; maxTrackY: number }[] = [];
 
         for (const group of orderedGroups) {
-          const entry = takeStoryForGroup(group);
-          if (!entry) continue;
-
           const { x, width } = calculateBroadsheetFlushXBounds(grid, group.columnStart, group.columnSpan);
           const obsBelow = obstacleRects
-            .filter((r) => r.y > state.curY + 20 && r.x < x + width - 2 && r.x + r.width > x + 2)
+            .filter((r) => r.y > state.curY + 12 && r.x < x + width - 2 && r.x + r.width > x + 2)
             .map((r) => r.y - 4);
           const trackBottomLimit = Math.min(endY, ...obsBelow);
           const trackAvailH = trackBottomLimit - state.curY;
-          if (trackAvailH < 105) {
-            usedOnPage.delete(entry.story.articleId);
+          if (trackAvailH < 115) {
             continue;
           }
 
           const resolvedRole: StoryLayoutRole =
             group.roleHint ||
             (group.columnSpan >= 4 ? 'FEATURE' : group.columnSpan === 1 ? 'BRIEF' : 'STANDARD');
-          const imgPlace: ArticlePlacement['imagePlacement'] = entry.priority.hasImage
-            ? group.columnSpan >= 3
-              ? group.imgPlacement === 'right'
-                ? 'right'
-                : 'left'
-              : group.preferPhoto !== false
-              ? 'top'
-              : 'none'
-            : 'none';
 
-          const measured = measureStoryNaturalHeightPx({
-            story: entry.story,
-            columnSpan: group.columnSpan,
-            widthPx: width,
-            role: resolvedRole,
-            imgPlacement: imgPlace,
-            showBullets: Boolean(group.showBullets),
-            pageNumber: page.pageNumber,
-          });
+          const picked = pickFittingStoryForGroup(group, trackAvailH, width, resolvedRole);
+          if (!picked) continue;
 
+          const { entry, imgPlace, measured } = picked;
           const jumpExtra = entry.continuedOnPage ? 18 : 0;
-          const firstH = Math.min(trackAvailH, measured.naturalHeight + jumpExtra);
+          const minNeededH = measured.minRequiredHeight + jumpExtra;
+          const firstH = Math.min(trackAvailH, Math.max(minNeededH, measured.naturalHeight + jumpExtra));
           const firstDraft: DynamicPlacedDraft = {
             entry,
             placementIdOverride: entry.placementIdOverride,
@@ -1565,6 +1746,8 @@ export class PagePlanningEngine {
             width,
             y: state.curY,
             height: firstH,
+            naturalBaseH: measured.naturalHeight + jumpExtra,
+            minRequiredHeight: minNeededH,
             role: resolvedRole,
             headlineSizePt: measured.headlineSizePt,
             imgPlacement: imgPlace,
@@ -1576,13 +1759,184 @@ export class PagePlanningEngine {
           tracks.push({ group, items: [firstDraft], totalH: firstH, maxTrackY: trackBottomLimit });
         }
 
+        if (tracks.length === 0 && remainingPoolForPage.length > 0 && remY >= 135) {
+          // Try the widest contiguous unblocked column run at state.curY (e.g., cols 1..6 beside a cols 7..8 ad)
+          // so a remaining story can anchor cleanly beside the ad instead of abandoning the band to filler boxes.
+          let bestRunStart = -1;
+          let bestRunLen = 0;
+          let curStart = -1;
+          let curLen = 0;
+          const probeH = Math.min(115, remY);
+          for (let c = 1; c <= grid.columnCount; c++) {
+            const cb = calculateBroadsheetFlushXBounds(grid, c, 1);
+            const blocked = overlapsObstacle({ x: cb.x, y: state.curY, width: cb.width, height: probeH });
+            if (!blocked) {
+              if (curStart === -1) curStart = c;
+              curLen++;
+              if (curLen > bestRunLen) {
+                bestRunStart = curStart;
+                bestRunLen = curLen;
+              }
+            } else {
+              curStart = -1;
+              curLen = 0;
+            }
+          }
+          if (bestRunStart !== -1 && bestRunLen >= 3) {
+            const { x, width } = calculateBroadsheetFlushXBounds(grid, bestRunStart, bestRunLen);
+            const obsBelow = obstacleRects
+              .filter((r) => r.y > state.curY + 12 && r.x < x + width - 2 && r.x + r.width > x + 2)
+              .map((r) => r.y - 4);
+            const trackBottomLimit = Math.min(endY, ...obsBelow);
+            const trackAvailH = trackBottomLimit - state.curY;
+            if (trackAvailH >= 135) {
+              const wideGroup: ColumnGroupSpec = {
+                columnStart: bestRunStart,
+                columnSpan: bestRunLen,
+                roleHint: bestRunLen >= 4 ? 'FEATURE' : 'STANDARD',
+                preferPhoto: trackAvailH >= 200,
+                imgPlacement: bestRunLen >= 4 ? 'left' : 'top',
+                showBullets: false,
+              };
+              const picked = pickFittingStoryForGroup(wideGroup, trackAvailH, width, wideGroup.roleHint || 'STANDARD');
+              if (picked) {
+                const { entry, imgPlace, measured } = picked;
+                const jumpExtra = entry.continuedOnPage ? 18 : 0;
+                const minNeededH = measured.minRequiredHeight + jumpExtra;
+                const firstH = Math.min(trackAvailH, Math.max(minNeededH, measured.naturalHeight + jumpExtra));
+                tracks.push({
+                  group: wideGroup,
+                  items: [
+                    {
+                      entry,
+                      placementIdOverride: entry.placementIdOverride,
+                      columnStart: wideGroup.columnStart,
+                      columnSpan: wideGroup.columnSpan,
+                      x,
+                      width,
+                      y: state.curY,
+                      height: firstH,
+                      naturalBaseH: measured.naturalHeight + jumpExtra,
+                      minRequiredHeight: minNeededH,
+                      role: wideGroup.roleHint || 'STANDARD',
+                      headlineSizePt: measured.headlineSizePt,
+                      imgPlacement: imgPlace,
+                      imageHeightHint: measured.recommendedPhotoH,
+                      showBullets: false,
+                      continuedOnPage: entry.continuedOnPage,
+                      continuedFromPage: entry.continuedFromPage,
+                    },
+                  ],
+                  totalH: firstH,
+                  maxTrackY: trackBottomLimit,
+                });
+              }
+            }
+          }
+        }
+
         if (tracks.length === 0) break;
 
-        let deckTargetH = Math.min(remY, Math.max(...tracks.map((t) => Math.min(t.totalH, t.maxTrackY - state.curY))));
+        // Full-Width Partial-Deck Horizontal Expansion:
+        // If a deck only had enough remaining stories to populate part of the row (e.g., 1 story in cols 1..5
+        // while cols 6..8 are completely unobstructed), expand the placed track(s) horizontally to claim
+        // all adjacent unobstructed columns so we NEVER leave half-empty bottom corners or giant quote boxes!
+        {
+          tracks.sort((a, b) => a.group.columnStart - b.group.columnStart);
+          const isColOpenAtCurY = (colIdx: number, minLimitY: number): boolean => {
+            if (colIdx < 1 || colIdx > grid.columnCount) return false;
+            const cb = calculateBroadsheetFlushXBounds(grid, colIdx, 1);
+            if (overlapsObstacle({ x: cb.x, y: state.curY, width: cb.width, height: Math.min(115, remY) })) {
+              return false;
+            }
+            return getColumnBottomLimit(colIdx, state.curY) >= minLimitY;
+          };
+
+          for (let ti = 0; ti < tracks.length; ti++) {
+            const tr = tracks[ti];
+            const prevEnd = ti > 0 ? tracks[ti - 1].group.columnStart + tracks[ti - 1].group.columnSpan - 1 : 0;
+            const nextStart =
+              ti < tracks.length - 1 ? tracks[ti + 1].group.columnStart : grid.columnCount + 1;
+            const minSafeLimitY = state.curY + 115;
+
+            let newStart = tr.group.columnStart;
+            let newEnd = tr.group.columnStart + tr.group.columnSpan - 1;
+
+            // Expand left into uncovered unobstructed columns
+            while (newStart - 1 > prevEnd && isColOpenAtCurY(newStart - 1, minSafeLimitY)) {
+              newStart--;
+            }
+            // Expand right into uncovered unobstructed columns
+            while (newEnd + 1 < nextStart && isColOpenAtCurY(newEnd + 1, minSafeLimitY)) {
+              newEnd++;
+            }
+
+            const newSpan = newEnd - newStart + 1;
+            if (newStart !== tr.group.columnStart || newSpan !== tr.group.columnSpan) {
+              const expBounds = calculateBroadsheetFlushXBounds(grid, newStart, newSpan);
+              const expObsBelow = obstacleRects
+                .filter(
+                  (r) =>
+                    r.y > state.curY + 12 &&
+                    r.x < expBounds.x + expBounds.width - 2 &&
+                    r.x + r.width > expBounds.x + 2
+                )
+                .map((r) => r.y - 4);
+              const expBottomLimit = Math.min(endY, ...expObsBelow);
+              const expAvailH = expBottomLimit - state.curY;
+              const draft = tr.items[0];
+              const expandedRole: StoryLayoutRole = newSpan >= 5 ? 'FEATURE' : draft.role;
+              const expandedImgPlace: ArticlePlacement['imagePlacement'] =
+                draft.entry.priority.hasImage && !draft.entry.continuedFromPage
+                  ? newSpan >= 6
+                    ? 'right'
+                    : newSpan >= 3 && storyTextLen(draft.entry) >= 620 && expAvailH >= 310
+                    ? draft.imgPlacement === 'right'
+                      ? 'right'
+                      : 'left'
+                    : 'top'
+                  : 'none';
+              const expMeasured = measureStoryNaturalHeightPx({
+                story: draft.entry.story,
+                columnSpan: newSpan,
+                widthPx: expBounds.width,
+                role: expandedRole,
+                imgPlacement: expandedImgPlace,
+                showBullets: draft.showBullets,
+                pageNumber: page.pageNumber,
+              });
+              const jumpExtra = draft.continuedOnPage ? 18 : 0;
+              const minNeed = expMeasured.minRequiredHeight + jumpExtra;
+              if (minNeed <= expAvailH) {
+                const nextH = Math.min(expAvailH, Math.max(minNeed, expMeasured.naturalHeight + jumpExtra));
+                tr.group = { ...tr.group, columnStart: newStart, columnSpan: newSpan };
+                draft.columnStart = newStart;
+                draft.columnSpan = newSpan;
+                draft.x = expBounds.x;
+                draft.width = expBounds.width;
+                draft.height = nextH;
+                draft.naturalBaseH = expMeasured.naturalHeight + jumpExtra;
+                draft.minRequiredHeight = minNeed;
+                draft.role = expandedRole;
+                draft.headlineSizePt = expMeasured.headlineSizePt;
+                draft.imgPlacement = expandedImgPlace;
+                draft.imageHeightHint = expMeasured.recommendedPhotoH;
+                tr.totalH = nextH;
+                tr.maxTrackY = expBottomLimit;
+              }
+            }
+          }
+        }
+
+        // Deck height is driven by the tallest track (clamped cleanly to remY)
+        let deckTargetH = Math.min(
+          remY,
+          Math.max(...tracks.map((t) => Math.min(t.totalH, t.maxTrackY - state.curY)))
+        );
 
         for (const tr of tracks) {
           const trackCapH = Math.min(deckTargetH, tr.maxTrackY - state.curY);
-          while (tr.items.length < 3 && trackCapH - tr.totalH >= 122) {
+          while (tr.items.length < 3 && trackCapH - tr.totalH >= 132) {
             const subCandidates = candidatePool.filter((s) => !usedOnPage.has(s.story.articleId));
             if (subCandidates.length === 0) break;
 
@@ -1590,37 +1944,51 @@ export class PagePlanningEngine {
             const remTrackH = trackCapH - tr.totalH;
             let bestCand: BatchItem | null = null;
             let bestDiff = Infinity;
-            let bestMeasured = { naturalHeight: 150, headlineSizePt: 18, recommendedPhotoH: 96 };
+            let bestMeasured: ReturnType<typeof measureStoryNaturalHeightPx> | null = null;
             let bestImgPlace: ArticlePlacement['imagePlacement'] = 'none';
 
-            for (const cand of subCandidates.slice(0, 14)) {
-              const candImgPlace: ArticlePlacement['imagePlacement'] =
-                cand.priority.hasImage && !cand.continuedFromPage && remTrackH >= 135
-                  ? tr.group.columnSpan >= 3
+            for (const cand of subCandidates.slice(0, 18)) {
+              const jumpExtra = cand.continuedOnPage ? 16 : 0;
+              const candLen = storyTextLen(cand);
+              const primaryImgPlace: ArticlePlacement['imagePlacement'] =
+                cand.priority.hasImage && !cand.continuedFromPage && remTrackH >= 185
+                  ? tr.group.columnSpan >= 3 && candLen >= 620 && remTrackH >= 310
                     ? 'right'
                     : 'top'
                   : 'none';
-              const m = measureStoryNaturalHeightPx({
-                story: cand.story,
-                columnSpan: tr.group.columnSpan,
-                widthPx: tr.items[0].width,
-                role: subRole,
-                imgPlacement: candImgPlace,
-                showBullets: false,
-                pageNumber: page.pageNumber,
-              });
-              const diff = Math.abs(m.naturalHeight - remTrackH) + (m.naturalHeight > remTrackH + 45 ? 140 : 0);
-              if (diff < bestDiff) {
-                bestDiff = diff;
-                bestCand = cand;
-                bestMeasured = m;
-                bestImgPlace = candImgPlace;
+
+              const tryPlacements: ArticlePlacement['imagePlacement'][] =
+                primaryImgPlace !== 'none' ? [primaryImgPlace, 'none'] : ['none'];
+
+              for (const tryImg of tryPlacements) {
+                const m = measureStoryNaturalHeightPx({
+                  story: cand.story,
+                  columnSpan: tr.group.columnSpan,
+                  widthPx: tr.items[0].width,
+                  role: subRole,
+                  imgPlacement: tryImg,
+                  showBullets: false,
+                  pageNumber: page.pageNumber,
+                });
+                // STRICT ZERO-CLIPPING: never stack a story whose minRequiredHeight exceeds remTrackH
+                if (m.minRequiredHeight + jumpExtra > remTrackH) continue;
+                const photoBonus = tryImg !== 'none' ? -24 : 0;
+                const diff = Math.abs(m.naturalHeight + jumpExtra - remTrackH) + photoBonus;
+                if (diff < bestDiff) {
+                  bestDiff = diff;
+                  bestCand = cand;
+                  bestMeasured = m;
+                  bestImgPlace = tryImg;
+                }
+                break; // Prefer photo placement if it already fits cleanly
               }
             }
 
-            if (!bestCand) break;
+            if (!bestCand || !bestMeasured) break;
             usedOnPage.add(bestCand.story.articleId);
-            const stackedH = Math.min(remTrackH, bestMeasured.naturalHeight + (bestCand.continuedOnPage ? 16 : 0));
+            const jumpExtra = bestCand.continuedOnPage ? 16 : 0;
+            const minNeed = bestMeasured.minRequiredHeight + jumpExtra;
+            const stackedH = Math.min(remTrackH, Math.max(minNeed, bestMeasured.naturalHeight + jumpExtra));
             tr.items.push({
               entry: bestCand,
               placementIdOverride: bestCand.placementIdOverride,
@@ -1630,6 +1998,8 @@ export class PagePlanningEngine {
               width: tr.items[0].width,
               y: state.curY + tr.totalH,
               height: stackedH,
+              naturalBaseH: bestMeasured.naturalHeight + jumpExtra,
+              minRequiredHeight: minNeed,
               role: subRole,
               headlineSizePt: bestMeasured.headlineSizePt,
               imgPlacement: bestImgPlace,
@@ -1642,23 +2012,58 @@ export class PagePlanningEngine {
           }
         }
 
-        const maxStackedH = Math.max(...tracks.map((t) => Math.min(t.totalH, t.maxTrackY - state.curY)));
+        const maxStackedH = Math.max(
+          ...tracks.map((t) =>
+            Math.min(
+              Math.max(
+                t.totalH,
+                t.items.reduce((s, it) => s + it.minRequiredHeight, 0)
+              ),
+              t.maxTrackY - state.curY
+            )
+          )
+        );
         deckTargetH = Math.min(remY, Math.max(120, maxStackedH));
 
         for (const tr of tracks) {
           const trackFinalH = Math.min(deckTargetH, tr.maxTrackY - state.curY);
-          const sumH = tr.items.reduce((s, it) => s + it.height, 0);
-          if (sumH > 0 && trackFinalH > 0) {
+          const sumMinH = tr.items.reduce((s, it) => s + it.minRequiredHeight, 0);
+          const sumNatH = tr.items.reduce((s, it) => s + it.height, 0);
+          if (sumNatH > 0 && trackFinalH > 0) {
             let runningY = state.curY;
+            const extraAboveMin = Math.max(0, trackFinalH - sumMinH);
+            const weights = tr.items.map((it) =>
+              Math.max(12, it.height - it.minRequiredHeight + (it.imgPlacement !== 'none' ? 56 : 18))
+            );
+            const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+
             for (let idx = 0; idx < tr.items.length; idx++) {
               const it = tr.items[idx];
               it.y = Math.round(runningY);
+              let finalItemH: number;
               if (idx === tr.items.length - 1) {
-                it.height = Math.max(90, Math.round(state.curY + trackFinalH) - it.y);
+                finalItemH = Math.max(it.minRequiredHeight, Math.round(state.curY + trackFinalH) - it.y);
+                // Guard against exceeding track's physical ceiling
+                finalItemH = Math.min(finalItemH, Math.max(it.minRequiredHeight, Math.round(tr.maxTrackY) - it.y));
+                // Never over-stretch a text-only item (e.g. a short Page 2 continuation stub) into a cavernous
+                // empty box: cap its height near its natural copy height so Pass C3 fills the space below with
+                // a reserve story or compact editorial brief instead of leaving a 200px blank void!
+                if (it.imgPlacement === 'none') {
+                  const maxHealthyTextH = Math.max(it.minRequiredHeight + 24, Math.round(it.naturalBaseH * 1.22));
+                  if (finalItemH - maxHealthyTextH >= 105) {
+                    finalItemH = maxHealthyTextH;
+                  }
+                }
               } else {
-                const scaled = Math.max(90, Math.round((it.height / sumH) * trackFinalH));
-                it.height = scaled;
-                runningY += scaled;
+                const share = Math.round((weights[idx] / totalWeight) * extraAboveMin);
+                finalItemH = it.minRequiredHeight + share;
+                runningY += finalItemH;
+              }
+              it.height = finalItemH;
+              // Grow photo hint directly when extra vertical space is allocated to this box
+              if (it.imgPlacement !== 'none' && finalItemH > it.naturalBaseH) {
+                const gained = finalItemH - it.naturalBaseH;
+                it.imageHeightHint = Math.round((it.imageHeightHint || 120) + gained * 0.72);
               }
               pageDrafts.push(it);
               if (!it.continuedFromPage) {
@@ -1770,101 +2175,369 @@ export class PagePlanningEngine {
       }
     }
 
-    // Pass C: Editorial Filler Boxes for remaining pockets + Gentle Bottom-Flush Justification
+    // Pass C: Zero-Blank-Space Photo-First Bottom-Flush Justification + 2D Pocket Hunter
     const usedFillerIds = new Set<string>();
     const fillerLang: 'te' | 'en' = editionScript === 'te' ? 'te' : 'en';
 
     for (let pIdx = 0; pIdx < pageStates.length; pIdx++) {
       const state = pageStates[pIdx];
-      const remY = state.endY - state.curY;
-      const overlapsStateObstacle = (rect: { x: number; y: number; width: number; height: number }) =>
+      const overlapsStaticObstacle = (rect: { x: number; y: number; width: number; height: number }) =>
         state.obstacleRects.some((r) => GridCalculationService.checkBlockOverlap(rect, r, 2)) ||
         state.fillerPlacements.some((f) => GridCalculationService.checkBlockOverlap(rect, f, 2));
 
-      if (state.pageDrafts.length > 0 && remY >= 68 && remY <= 136) {
-        const fillerSlices =
-          grid.columnCount >= 8
-            ? [
-                { colStart: 1, colSpan: 3 },
-                { colStart: 4, colSpan: 3 },
-                { colStart: 7, colSpan: 2 },
-              ]
-            : grid.columnCount >= 6
-            ? [
-                { colStart: 1, colSpan: 2 },
-                { colStart: 3, colSpan: 2 },
-                { colStart: 5, colSpan: 2 },
-              ]
-            : grid.columnCount === 5
-            ? [
-                { colStart: 1, colSpan: 3 },
-                { colStart: 4, colSpan: 2 },
-              ]
-            : [
-                { colStart: 1, colSpan: 2 },
-                { colStart: 3, colSpan: 2 },
-              ];
+      const overlapsAnyOccupied = (
+        rect: { x: number; y: number; width: number; height: number },
+        ignoreDraft?: DynamicPlacedDraft
+      ) =>
+        overlapsStaticObstacle(rect) ||
+        state.pageDrafts.some(
+          (d) => d !== ignoreDraft && GridCalculationService.checkBlockOverlap(rect, d, 2)
+        );
 
-        const fillerH = Math.min(118, Math.max(66, remY - 4));
-        let placedAnyFiller = false;
-        fillerSlices.forEach((sl, sIdx) => {
-          const bounds = calculateBroadsheetFlushXBounds(grid, sl.colStart, sl.colSpan);
-          const candidateRect = { x: bounds.x, y: state.curY + 2, width: bounds.width, height: fillerH };
-          if (candidateRect.y + candidateRect.height > state.endY) return;
-          if (overlapsStateObstacle(candidateRect)) return;
-
-          const pickedFiller = EditorialFillerService.pickFillerForSlot({
-            widthCols: sl.colSpan,
-            availHeightPx: fillerH,
-            language: fillerLang,
-            brandName: edition.brandName || 'Daily Press Dispatch',
-            usedIds: usedFillerIds,
-            seed: pIdx * 11 + sIdx + 1,
+      // Step C1: Uniform proportional photo-first flush stretch down to endY when unobstructed by ads
+      const maxDraftBottom =
+        state.pageDrafts.length > 0
+          ? Math.max(...state.pageDrafts.map((d) => d.y + d.height))
+          : state.startY;
+      if (state.pageDrafts.length > 0 && maxDraftBottom < state.endY - 4 && maxDraftBottom > state.startY + 140) {
+        const usedSpan = maxDraftBottom - state.startY;
+        const targetSpan = state.endY - state.startY;
+        const rawScaleY = targetSpan / usedSpan;
+        const hasPhotoDrafts = state.pageDrafts.some((d) => d.imgPlacement !== 'none');
+        // Never over-stretch decks into cavernous 850px+ boxes with huge empty voids below text:
+        // cap uniform stretch strictly at 1.18x (photo pages) / 1.14x (text-only pages)
+        const effectiveScaleY = Math.min(rawScaleY, hasPhotoDrafts ? 1.18 : 1.14);
+        const canScaleUniformly =
+          state.fillerPlacements.length === 0 &&
+          effectiveScaleY > 1.01 &&
+          state.pageDrafts.every((d) => {
+            const sy = Math.round(state.startY + (d.y - state.startY) * effectiveScaleY);
+            const sh = Math.round(d.height * effectiveScaleY);
+            return (
+              sy + sh <= state.endY + 1 &&
+              !overlapsStaticObstacle({ x: d.x, y: sy, width: d.width, height: sh })
+            );
           });
-          if (pickedFiller) {
-            state.fillerPlacements.push({
-              fillerId: `${pickedFiller.id}-p${state.page.pageNumber}-${sIdx}`,
-              pageId: state.page.pageId,
-              editionId: edition.editionId,
-              kind: pickedFiller.kind,
-              title: pickedFiller.title,
-              body: pickedFiller.body,
-              attribution: pickedFiller.attribution,
-              columnStart: sl.colStart,
-              columnSpan: sl.colSpan,
-              x: candidateRect.x,
-              y: candidateRect.y,
-              width: candidateRect.width,
-              height: candidateRect.height,
-            });
-            placedAnyFiller = true;
+
+        if (canScaleUniformly) {
+          for (const d of state.pageDrafts) {
+            const oldH = d.height;
+            const nextTop = Math.round(state.startY + (d.y - state.startY) * effectiveScaleY);
+            const nextBot = Math.min(
+              state.endY,
+              Math.round(state.startY + (d.y + d.height - state.startY) * effectiveScaleY)
+            );
+            const nextH = Math.max(d.minRequiredHeight, nextBot - nextTop);
+            d.y = nextTop;
+            d.height = nextH;
+            if (d.imgPlacement !== 'none' && nextH > oldH) {
+              d.imageHeightHint = Math.round((d.imageHeightHint || 120) + (nextH - oldH) * 0.88);
+            }
+            if (
+              !d.showBullets &&
+              !d.continuedFromPage &&
+              d.imgPlacement !== 'none' &&
+              d.columnSpan >= 3 &&
+              nextH >= 390 &&
+              (state.pageDrafts.length <= 7 || nextH - d.naturalBaseH >= 48) &&
+              Array.isArray((d.entry.story as { bulletPoints?: unknown[] }).bulletPoints) &&
+              ((d.entry.story as { bulletPoints?: unknown[] }).bulletPoints?.length || 0) > 0
+            ) {
+              d.showBullets = true;
+            }
           }
-        });
-        if (placedAnyFiller) {
-          state.curY += fillerH + 4;
+          state.curY = Math.min(state.endY, Math.round(state.startY + usedSpan * effectiveScaleY));
         }
       }
 
-      // Gentle flush justification down to endY when bottom gap is moderate (<= 1.24x)
-      if (state.pageDrafts.length > 0 && state.curY < state.endY - 4 && state.curY > state.startY + 120) {
-        const usedSpan = state.curY - state.startY;
-        const targetSpan = state.endY - state.startY;
-        const scaleY = targetSpan / usedSpan;
-        const canScaleCleanly =
-          state.fillerPlacements.length === 0 &&
-          state.pageDrafts.every((d) => {
-            const sy = Math.round(state.startY + (d.y - state.startY) * scaleY);
-            const sh = Math.round(d.height * scaleY);
-            return !overlapsStateObstacle({ x: d.x, y: sy, width: d.width, height: sh });
-          });
-        if (canScaleCleanly && scaleY <= 1.24) {
-          for (const d of state.pageDrafts) {
-            const nextTop = Math.round(state.startY + (d.y - state.startY) * scaleY);
-            const nextBot = Math.round(state.startY + (d.y + d.height - state.startY) * scaleY);
-            d.y = nextTop;
-            d.height = Math.max(90, nextBot - nextTop);
+      // Step C2: Per-draft downward flush extension into unobstructed space directly beneath
+      // (closes modest gaps above ads, beside ads, or at bottom of pages where uniform scaling was blocked by an ad)
+      const draftsBottomUp = [...state.pageDrafts].sort((a, b) => b.y + b.height - (a.y + a.height));
+      for (const d of draftsBottomUp) {
+        const curBottom = d.y + d.height;
+        if (curBottom >= state.endY - 2) continue;
+
+        let limitY = state.endY;
+        for (const r of state.obstacleRects) {
+          if (r.y >= curBottom - 2 && r.x < d.x + d.width - 2 && r.x + r.width > d.x + 2) {
+            limitY = Math.min(limitY, r.y - 4);
           }
         }
+        for (const other of state.pageDrafts) {
+          if (other === d) continue;
+          if (other.y >= curBottom - 2 && other.x < d.x + d.width - 2 && other.x + other.width > d.x + 2) {
+            limitY = Math.min(limitY, other.y);
+          }
+        }
+        const availGap = Math.round(limitY - curBottom);
+        const maxComfortableExtend = d.imgPlacement !== 'none' ? Math.max(135, Math.round(d.height * 0.42)) : Math.max(85, Math.round(d.height * 0.28));
+        if (availGap >= 4 && availGap <= maxComfortableExtend) {
+          const testRect = { x: d.x, y: d.y, width: d.width, height: d.height + availGap };
+          if (!overlapsAnyOccupied(testRect, d)) {
+            d.height += availGap;
+            if (d.imgPlacement !== 'none') {
+              d.imageHeightHint = Math.round((d.imageHeightHint || 120) + availGap * 0.72);
+            }
+          }
+        }
+      }
+
+      // Step C3: 2D Column-Pocket Hunter — detect ANY remaining unoccupied rectangular void (>= 64px tall)
+      // across columns 1..grid.columnCount (e.g., beside ads or under short tracks) and eliminate it!
+      const collectFreeColumnIntervals = (): { col: number; top: number; bot: number }[] => {
+        const free: { col: number; top: number; bot: number }[] = [];
+        for (let c = 1; c <= grid.columnCount; c++) {
+          const cb = calculateBroadsheetFlushXBounds(grid, c, 1);
+          const occupiedY: [number, number][] = [];
+          const pushIfColOverlap = (r: { x: number; y: number; width: number; height: number }) => {
+            if (r.x < cb.x + cb.width - 4 && r.x + r.width > cb.x + 4) {
+              occupiedY.push([Math.max(state.startY, r.y), Math.min(state.endY, r.y + r.height)]);
+            }
+          };
+          state.pageDrafts.forEach(pushIfColOverlap);
+          state.obstacleRects.forEach(pushIfColOverlap);
+          state.fillerPlacements.forEach(pushIfColOverlap);
+
+          occupiedY.sort((a, b) => a[0] - b[0]);
+          let cursor = state.startY;
+          for (const [oTop, oBot] of occupiedY) {
+            if (oTop - cursor >= 64) {
+              free.push({ col: c, top: Math.round(cursor), bot: Math.round(oTop) });
+            }
+            if (oBot > cursor) cursor = oBot;
+          }
+          if (state.endY - cursor >= 64) {
+            free.push({ col: c, top: Math.round(cursor), bot: Math.round(state.endY) });
+          }
+        }
+        return free;
+      };
+
+      const mergePockets = (intervals: { col: number; top: number; bot: number }[]) => {
+        const pockets: { colStart: number; colSpan: number; top: number; bot: number }[] = [];
+        const sorted = [...intervals].sort((a, b) => a.top - b.top || a.col - b.col);
+        const used = new Array(sorted.length).fill(false);
+
+        for (let i = 0; i < sorted.length; i++) {
+          if (used[i]) continue;
+          used[i] = true;
+          let colStart = sorted[i].col;
+          let colEnd = sorted[i].col;
+          let top = sorted[i].top;
+          let bot = sorted[i].bot;
+
+          let extended = true;
+          while (extended) {
+            extended = false;
+            for (let j = 0; j < sorted.length; j++) {
+              if (used[j]) continue;
+              if (
+                sorted[j].col === colEnd + 1 &&
+                Math.abs(sorted[j].top - top) <= 10 &&
+                Math.abs(sorted[j].bot - bot) <= 10
+              ) {
+                used[j] = true;
+                colEnd = sorted[j].col;
+                top = Math.max(top, sorted[j].top);
+                bot = Math.min(bot, sorted[j].bot);
+                extended = true;
+              }
+            }
+          }
+          if (bot - top >= 64) {
+            pockets.push({ colStart, colSpan: colEnd - colStart + 1, top, bot });
+          }
+        }
+        return pockets;
+      };
+
+      const pockets = mergePockets(collectFreeColumnIntervals());
+      for (const pocket of pockets) {
+        const pocketH = pocket.bot - pocket.top;
+        if (pocketH < 64) continue;
+        const pBounds = calculateBroadsheetFlushXBounds(grid, pocket.colStart, pocket.colSpan);
+
+        // Option 1: Try placing a clean, non-clipped reserve story into this pocket
+        let filledByStory = false;
+        if (pocketH >= 122) {
+          const reserveCands = globalReserveQueue
+            .filter((e) => !globalUsedStoryIds.has(e.story.articleId) && !state.usedOnPage.has(e.story.articleId))
+            .sort((a, b) => storyTextLen(a) - storyTextLen(b));
+
+          const roleForPocket: StoryLayoutRole = pocket.colSpan >= 3 ? 'STANDARD' : 'BRIEF';
+          for (const cand of reserveCands) {
+            const tryImgList: ArticlePlacement['imagePlacement'][] =
+              cand.priority.hasImage && pocketH >= 195
+                ? [pocket.colSpan >= 3 && storyTextLen(cand) >= 620 && pocketH >= 310 ? 'left' : 'top', 'none']
+                : ['none'];
+
+            for (const tryImg of tryImgList) {
+              const m = measureStoryNaturalHeightPx({
+                story: cand.story,
+                columnSpan: pocket.colSpan,
+                widthPx: pBounds.width,
+                role: roleForPocket,
+                imgPlacement: tryImg,
+                showBullets: false,
+                pageNumber: state.page.pageNumber,
+              });
+              if (m.minRequiredHeight <= pocketH) {
+                const candidateRect = { x: pBounds.x, y: pocket.top, width: pBounds.width, height: pocketH };
+                if (!overlapsAnyOccupied(candidateRect)) {
+                  const extraH = Math.max(0, pocketH - m.naturalHeight);
+                  state.usedOnPage.add(cand.story.articleId);
+                  globalUsedStoryIds.add(cand.story.articleId);
+                  state.pageDrafts.push({
+                    entry: cand,
+                    placementIdOverride: cand.placementIdOverride,
+                    columnStart: pocket.colStart,
+                    columnSpan: pocket.colSpan,
+                    x: pBounds.x,
+                    y: pocket.top,
+                    width: pBounds.width,
+                    height: pocketH,
+                    naturalBaseH: m.naturalHeight,
+                    minRequiredHeight: m.minRequiredHeight,
+                    role: roleForPocket,
+                    headlineSizePt: m.headlineSizePt,
+                    imgPlacement: tryImg,
+                    imageHeightHint:
+                      tryImg !== 'none' ? Math.round(m.recommendedPhotoH + extraH * 0.72) : undefined,
+                    showBullets: false,
+                  });
+                  filledByStory = true;
+                  break;
+                }
+              }
+            }
+            if (filledByStory) break;
+          }
+        }
+        if (filledByStory) continue;
+
+        // Option 1.5: Horizontal Neighbor Expansion if an adjacent draft shares this exact vertical band
+        const sideNeighbor = state.pageDrafts.find(
+          (d) =>
+            Math.abs(d.y - pocket.top) <= 12 &&
+            Math.abs(d.y + d.height - pocket.bot) <= 16 &&
+            (d.columnStart + d.columnSpan === pocket.colStart ||
+              pocket.colStart + pocket.colSpan === d.columnStart)
+        );
+        if (sideNeighbor) {
+          const mergedStart = Math.min(sideNeighbor.columnStart, pocket.colStart);
+          const mergedSpan = sideNeighbor.columnSpan + pocket.colSpan;
+          const mergedBounds = calculateBroadsheetFlushXBounds(grid, mergedStart, mergedSpan);
+          const testMerged = {
+            x: mergedBounds.x,
+            y: sideNeighbor.y,
+            width: mergedBounds.width,
+            height: sideNeighbor.height,
+          };
+          if (!overlapsAnyOccupied(testMerged, sideNeighbor)) {
+            sideNeighbor.columnStart = mergedStart;
+            sideNeighbor.columnSpan = mergedSpan;
+            sideNeighbor.x = mergedBounds.x;
+            sideNeighbor.width = mergedBounds.width;
+            if (mergedSpan >= 6 && sideNeighbor.imgPlacement !== 'none') {
+              sideNeighbor.imgPlacement = 'right';
+            }
+            continue;
+          }
+        }
+
+        // Option 2: Extend a matching-span draft immediately above ONLY within comfortable visual ratio
+        // (never blindly stretch an above story by +400px into a cavernous empty box!)
+        const aboveMatch = state.pageDrafts.find(
+          (d) =>
+            d.columnStart === pocket.colStart &&
+            d.columnSpan === pocket.colSpan &&
+            Math.abs(d.y + d.height - pocket.top) <= 10
+        );
+        if (aboveMatch) {
+          const addedH = pocket.bot - (aboveMatch.y + aboveMatch.height);
+          const maxAboveExtend =
+            aboveMatch.imgPlacement !== 'none'
+              ? Math.min(165, Math.round(aboveMatch.height * 0.42))
+              : Math.min(105, Math.round(aboveMatch.height * 0.28));
+          if (addedH <= maxAboveExtend) {
+            const testRect = {
+              x: aboveMatch.x,
+              y: aboveMatch.y,
+              width: aboveMatch.width,
+              height: pocket.bot - aboveMatch.y,
+            };
+            if (!overlapsAnyOccupied(testRect, aboveMatch)) {
+              aboveMatch.height += addedH;
+              if (aboveMatch.imgPlacement !== 'none') {
+                aboveMatch.imageHeightHint = Math.round((aboveMatch.imageHeightHint || 120) + addedH * 0.72);
+              }
+              continue;
+            }
+          }
+        }
+
+        // Option 3: Slice pockets into compact, balanced editorial filler boxes (<= 3 cols wide each) flush to pocket.bot
+        // (never create a cavernous > 175px tall single quote box — stack vertically when taller!)
+        const subSlices: { colStart: number; colSpan: number }[] = [];
+        {
+          let cCursor = pocket.colStart;
+          let remCols = pocket.colSpan;
+          while (remCols > 0) {
+            const take =
+              remCols >= 6 ? 3 : remCols === 5 ? 3 : remCols === 4 ? 2 : remCols;
+            subSlices.push({ colStart: cCursor, colSpan: take });
+            cCursor += take;
+            remCols -= take;
+          }
+        }
+
+        const verticalLayers = pocketH > 175 ? Math.max(2, Math.ceil(pocketH / 160)) : 1;
+        const layerH = Math.floor((pocketH - 4 - (verticalLayers - 1) * 4) / verticalLayers);
+
+        subSlices.forEach((sl, sIdx) => {
+          const slBounds = calculateBroadsheetFlushXBounds(grid, sl.colStart, sl.colSpan);
+          for (let vIdx = 0; vIdx < verticalLayers; vIdx++) {
+            const vTop = pocket.top + 2 + vIdx * (layerH + 4);
+            const vH =
+              vIdx === verticalLayers - 1
+                ? Math.max(60, pocket.bot - 2 - vTop)
+                : Math.max(60, layerH);
+            const candidateRect = {
+              x: slBounds.x,
+              y: vTop,
+              width: slBounds.width,
+              height: vH,
+            };
+            if (candidateRect.y + candidateRect.height > state.endY + 1) continue;
+            if (overlapsAnyOccupied(candidateRect)) continue;
+
+            const pickedFiller = EditorialFillerService.pickFillerForSlot({
+              widthCols: sl.colSpan,
+              availHeightPx: candidateRect.height,
+              language: fillerLang,
+              brandName: edition.brandName || 'Daily Press Dispatch',
+              usedIds: usedFillerIds,
+              seed: pIdx * 13 + sl.colStart * 3 + sIdx * 7 + vIdx + 1,
+            });
+            if (pickedFiller) {
+              state.fillerPlacements.push({
+                fillerId: `${pickedFiller.id}-p${state.page.pageNumber}-${sl.colStart}-${vTop}`,
+                pageId: state.page.pageId,
+                editionId: edition.editionId,
+                kind: pickedFiller.kind,
+                title: pickedFiller.title,
+                body: pickedFiller.body,
+                attribution: pickedFiller.attribution,
+                columnStart: sl.colStart,
+                columnSpan: sl.colSpan,
+                x: candidateRect.x,
+                y: candidateRect.y,
+                width: candidateRect.width,
+                height: candidateRect.height,
+              });
+            }
+          }
+        });
       }
 
       state.page.fillerPlacements = state.fillerPlacements;

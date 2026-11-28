@@ -956,17 +956,20 @@ export function getDynamicPhotoPlacement(
   }
 
   const cols = Math.max(1, block.columnSpan || 1);
+  const bodyLen = `${block.leadParagraph || ''} ${block.bodyContent || ''}`.trim().length;
   if (block.layoutRole === 'LEAD' && cols >= 5) {
     return pageNumber % 2 === 1 ? 'left' : 'right';
   }
   if (cols === 2) {
-    const canFit2ColTop = (block.height || 0) >= 250;
-    const twoColPatterns: ('top' | 'left' | 'right')[] = canFit2ColTop
-      ? ['top', 'left', 'right', 'top']
-      : ['left', 'right', 'left', 'right'];
-    return twoColPatterns[(blockIndex + pageNumber) % twoColPatterns.length];
+    return 'top';
   }
   if (cols >= 3) {
+    if (block.imagePlacement === 'top' || bodyLen < 620 || (block.height || 0) < 310) {
+      return 'top';
+    }
+    if (block.imagePlacement === 'left' || block.imagePlacement === 'right') {
+      return block.imagePlacement;
+    }
     const multiColPatterns: ('left' | 'right')[] = ['left', 'right', 'left', 'right'];
     return multiColPatterns[(blockIndex + pageNumber) % multiColPatterns.length];
   }
