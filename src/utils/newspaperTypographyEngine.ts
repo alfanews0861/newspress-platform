@@ -862,26 +862,32 @@ export function computeVariedHeadlineSize(
   const stepCycle = [0, 2, -1, 2.5, 1, -0.5, 1.5];
   const delta = stepCycle[(blockIndex + pageNumber * 3) % stepCycle.length];
 
+  let rawSize = 19.5;
   if (isLead && cols >= 5) {
-    return pageNumber === 1 ? 42 : 36;
-  }
-  if (cols >= 5) {
-    return Math.round((34 + delta) * 2) / 2;
-  }
-  if (cols === 4) {
+    rawSize = pageNumber === 1 ? 42 : 36;
+  } else if (cols >= 5) {
+    rawSize = Math.round((34 + delta) * 2) / 2;
+  } else if (cols === 4) {
     const base = isLead ? 33 : h >= 440 ? 30 : 27;
-    return Math.round((base + delta) * 2) / 2;
-  }
-  if (cols === 3) {
+    rawSize = Math.round((base + delta) * 2) / 2;
+  } else if (cols === 3) {
     const base = isSecondaryLead ? 29.5 : h >= 420 ? 28.5 : h >= 300 ? 26.5 : 24.5;
-    return Math.round((base + delta) * 2) / 2;
-  }
-  if (cols === 2) {
+    rawSize = Math.round((base + delta) * 2) / 2;
+  } else if (cols === 2) {
     const base = isSecondaryLead ? 26.5 : h >= 360 ? 24.5 : 22;
-    return Math.round((base + delta * 0.8) * 2) / 2;
+    rawSize = Math.round((base + delta * 0.8) * 2) / 2;
+  } else {
+    // 1-column brief / rail
+    rawSize = h >= 260 ? 19.5 : 17;
   }
-  // 1-column brief / rail
-  return h >= 260 ? 19.5 : 17;
+
+  // Height-aware ceiling: ensure headline NEVER crowds out body text on shallow/compact blocks
+  // (guarantees >= 4 readable body lines beneath headline + subheadline).
+  if (h > 0 && h < 230) {
+    const maxAllowedForHeight = h < 150 ? 18 : h < 185 ? 22 : 26;
+    return Math.min(rawSize, maxAllowedForHeight);
+  }
+  return rawSize;
 }
 
 /**
@@ -1261,3 +1267,105 @@ export function getUniqueCompleteStorySentences(
   const fallback = (block.articleTitle || '').trim();
   return fallback ? [/[.!?।]$/.test(fallback) ? fallback : `${fallback}.`] : [];
 }
+
+const INDIC_VIRAMA_RE = /^[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D]$/;
+const INDIC_COMBINING_TAIL_RE =
+  /^[\u200C\u200D\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962\u0963\u0981-\u0983\u09BC\u09BE-\u09CC\u09D7\u09E2\u09E3\u0A01-\u0A03\u0A3C\u0A3E-\u0A4C\u0A51\u0A70\u0A71\u0A81-\u0A83\u0ABC\u0ABE-\u0ACC\u0AE2\u0AE3\u0B01-\u0B03\u0B3C\u0B3E-\u0B4C\u0B55-\u0B57\u0B62\u0B63\u0B82\u0B83\u0BBE-\u0BCC\u0BD7\u0C00-\u0C04\u0C3C\u0C3E-\u0C4C\u0C55\u0C56\u0C62\u0C63\u0C81-\u0C83\u0CBC\u0CBE-\u0CCC\u0CD5\u0CD6\u0CE2\u0CE3\u0D00-\u0D03\u0D3B\u0D3C\u0D3E-\u0D4C\u0D57\u0D62\u0D63]$/;
+const INDIC_LETTER_RE = /^[\u0900-\u0D7F]$/;
+
+/**
+ * Segments an Indic word into intact orthographic aksharas (syllable clusters) so that
+ * base consonants, virama conjuncts (vattulu/samyuktaksharalu), vowel matras, and anusvara
+ * are NEVER torn apart during hyphenated line-wrapping.
+ */
+export function segmentIndicAksharas(word: string): string[] {
+  const clusters: string[] = [];
+  let i = 0;
+  const n = word.length;
+  while (i < n) {
+    let cluster = word[i];
+    i++;
+    if (INDIC_LETTER_RE.test(cluster)) {
+      // Absorb virama + conjunct consonant sequences (e.g. క్ష, స్త, ర్థ, ప్త)
+      while (i < n) {
+        if (INDIC_VIRAMA_RE.test(word[i])) {
+          cluster += word[i];
+          i++;
+          // Optional ZWNJ/ZWJ after virama
+          if (i < n && (word[i] === '\u200C' || word[i] === '\u200D')) {
+            cluster += word[i];
+            i++;
+          }
+          // If followed by another Indic consonant, bind into the same akshara
+          if (i < n && INDIC_LETTER_RE.test(word[i]) && !INDIC_COMBINING_TAIL_RE.test(word[i]) && !INDIC_VIRAMA_RE.test(word[i])) {
+            cluster += word[i];
+            i++;
+            continue;
+          }
+          break;
+        }
+        if (INDIC_COMBINING_TAIL_RE.test(word[i])) {
+          cluster += word[i];
+          i++;
+          continue;
+        }
+        break;
+      }
+    }
+    clusters.push(cluster);
+  }
+  return clusters;
+}
+
+/**
+ * Inserts invisible soft hyphens (\u00AD) at linguistically valid akshara boundaries inside
+ * long Telugu/Indic words (and long Latin words) so justified narrow newspaper columns break
+ * cleanly with a crisp '-' hyphen instead of stretching huge gaps between words.
+ */
+export function hyphenateWordForJustify(word: string): string {
+  if (!word || word.length < 6 || word.includes('\u00AD')) return word;
+  // Skip URLs, numbers, currency tokens, or already-hyphenated short fragments
+  if (/^[0-9₹$€£.,:%+\-/()]+$/.test(word) || /^https?:\/\//i.test(word)) return word;
+
+  if (/[\u0900-\u0D7F]/.test(word)) {
+    // Preserve leading/trailing punctuation attached to the word
+    const match = word.match(/^([^A-Za-z0-9\u0900-\u0D7F]*)(.*?)([^A-Za-z0-9\u0900-\u0D7F]*)$/);
+    if (!match) return word;
+    const [, leadPunct, core, trailPunct] = match;
+    if (!core || core.length < 6) return word;
+
+    const aksharas = segmentIndicAksharas(core);
+    // Require at least 4 aksharas so we keep >= 2 aksharas on the top line and >= 2 on the wrapped line
+    if (aksharas.length < 4) return word;
+
+    let out = '';
+    for (let idx = 0; idx < aksharas.length; idx++) {
+      out += aksharas[idx];
+      // Insert soft-hyphen break opportunity after aksharas [1 .. length-3]
+      // (never leave a lonely 1-akshara stub before or after the hyphen)
+      if (idx >= 1 && idx <= aksharas.length - 3) {
+        const nextAkshara = aksharas[idx + 1] || '';
+        // Avoid placing soft hyphen immediately adjacent to an explicit hyphen/punctuation
+        if (!/[-–—/:]/.test(aksharas[idx]) && !/[-–—/:]/.test(nextAkshara)) {
+          out += '\u00AD';
+        }
+      }
+    }
+    return `${leadPunct}${out}${trailPunct}`;
+  }
+
+  return word;
+}
+
+/**
+ * Applies akshara-aware soft-hyphenation across all words in a paragraph/sentence stream
+ * for tight, print-grade justified newspaper columns.
+ */
+export function hyphenateTextForJustify(text: string): string {
+  if (!text) return '';
+  return text
+    .split(/(\s+)/)
+    .map((token) => (token.trim().length >= 6 ? hyphenateWordForJustify(token) : token))
+    .join('');
+}
+

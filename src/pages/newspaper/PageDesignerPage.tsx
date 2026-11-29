@@ -114,6 +114,7 @@ import {
   getRealStorySentences,
   getCategoryColorTheme,
   getLocalizedCategoryLabel,
+  hyphenateTextForJustify,
 } from '../../utils/newspaperTypographyEngine';
 import {
   getLockedBodyTypography,
@@ -355,9 +356,13 @@ function compactHeadlineToFit(
 }
 
 /**
- * Applies aspect-safe height/object-fit on a story photo so subjects/text inside photos
- * are never cropped off at extreme ratios, while genuinely allowing photos to grow up to
- * ~1.62x their natural aspect height (via face-safe object-fit: cover) to clear blank space!
+ * Applies bidirectional aspect-safe framing and top-face focus on a story photo so
+ * people's heads/faces and key subjects are NEVER sliced off in wide or tall slots.
+ * - Bounds rendered aspect distortion strictly within [0.78x, 1.32x] of natural ratio.
+ * - If a portrait/square photo lands in a wide horizontal slot where full width would
+ *   slice vertically past 22%, matches container width to natural aspect ratio cleanly.
+ * - Anchors focus to top-head framing ('50% 10%' portrait/square, '50% 14%' landscape)
+ *   unless explicit focal coordinates are supplied in dataset.smartFocus.
  */
 function applyAspectSafePhotoHeight(
   photoImg: HTMLImageElement,
@@ -369,27 +374,49 @@ function applyAspectSafePhotoHeight(
   const natH = photoImg.naturalHeight || 0;
   const boxW = photoImg.parentElement?.clientWidth || photoImg.clientWidth || 0;
   let resolvedH = Math.round(targetMaxH);
+  let resolvedWStyle = '100%';
+  let centerHoriz = false;
+  let defaultFocus = '50% 12%';
+
   if (natW > 0 && natH > 0 && boxW > 40) {
+    const natAspect = natW / natH;
     const aspectH = Math.round((boxW * natH) / natW);
-    // object-fit: cover preserves 1:1 natural pixel aspect ratio without stretching.
-    // When actively filling broadsheet column gaps, allow up to 3.4x framing height so wide 16:9 photos
-    // can cleanly fill editorial 4:3 / 1:1 / vertical side-photo slots instead of leaving white voids.
-    const maxCoverRatio = allowFillGrowth
-      ? 3.4
-      : Math.min(1.55, NEWSPAPER_DESIGN_RULES.maxSafeCoverAspectDistortion);
+    defaultFocus = natAspect <= 1.15 ? '50% 10%' : '50% 14%';
+
+    // Bidirectional safe aspect bounds: never stretch vertically > 1.32x (crops sides)
+    // and never compress vertically < 0.78x at full width (crops heads/faces!).
+    const maxCoverRatio = allowFillGrowth ? 1.32 : 1.24;
     const maxCoverSafeH = Math.max(aspectH, Math.round(aspectH * maxCoverRatio));
     const minReasonableH = Math.min(84, Math.round(targetMaxH));
     resolvedH = Math.max(minReasonableH, Math.min(Math.round(targetMaxH), maxCoverSafeH));
+
+    // Portrait/headshot protection in wide horizontal slots:
+    // If full boxW would force rendered aspect > natAspect * 1.28 (chopping >22% vertically, cutting off heads),
+    // match photo frame width closely to natural image ratio and center it cleanly in the photo frame!
+    const renderedAspectAtFullW = boxW / Math.max(1, resolvedH);
+    const maxSafeWideAspect = natAspect * 1.26;
+    if (renderedAspectAtFullW > maxSafeWideAspect) {
+      const safeWidthPx = Math.max(
+        Math.round(boxW * 0.42),
+        Math.min(boxW, Math.round(resolvedH * maxSafeWideAspect))
+      );
+      if (safeWidthPx < boxW - 6) {
+        resolvedWStyle = `${safeWidthPx}px`;
+        centerHoriz = true;
+      }
+    }
   }
-  photoImg.style.width = '100%';
+
+  photoImg.style.width = resolvedWStyle;
   photoImg.style.maxWidth = '100%';
-  photoImg.style.marginLeft = '0';
-  photoImg.style.marginRight = '0';
+  photoImg.style.marginLeft = centerHoriz ? 'auto' : '0';
+  photoImg.style.marginRight = centerHoriz ? 'auto' : '0';
   photoImg.style.height = `${resolvedH}px`;
   photoImg.style.maxHeight = `${resolvedH}px`;
   photoImg.style.objectFit = 'cover';
-  photoImg.style.backgroundColor = '';
-  photoImg.style.objectPosition = photoImg.dataset.smartFocus || '50% 22%';
+  photoImg.style.backgroundColor = centerHoriz ? '#f1f5f9' : '';
+  const explicitFocus = (photoImg.dataset.smartFocus || '').trim();
+  photoImg.style.objectPosition = explicitFocus || defaultFocus;
 }
 
 /**
@@ -498,15 +525,20 @@ const FittedSingleZoneMultiColStory: React.FC<{
   const colRef = useRef<HTMLDivElement>(null);
   const textSpanRef = useRef<HTMLSpanElement>(null);
   const endMarkerRef = useRef<HTMLSpanElement>(null);
+  const hyphenatedSentences = useMemo(
+    () => sentences.map((s) => hyphenateTextForJustify(s)),
+    [sentences]
+  );
 
   useLayoutEffect(() => {
     const colEl = colRef.current;
     const textSpan = textSpanRef.current;
     const markerEl = endMarkerRef.current;
-    if (!colEl || !textSpan || sentences.length === 0) return;
+    if (!colEl || !textSpan || hyphenatedSentences.length === 0) return;
 
     const blockRoot = colEl.closest('[data-story-block-root="true"]') as HTMLElement | null;
     const photoImg = blockRoot?.querySelector('img[data-story-photo="true"]') as HTMLImageElement | null;
+    const minBodyFourLinesH = Math.ceil(4 * baseFontSizePx * baseLineHeight);
 
     const runFit = () => {
       if (blockRoot && blockRoot.dataset.plannedH) {
@@ -519,28 +551,37 @@ const FittedSingleZoneMultiColStory: React.FC<{
         : 0;
       const rawBaseMaxW = photoImg ? parseFloat(photoImg.dataset.baseMaxWidth || '100') : 100;
 
+      // Enforce Maximum Single-Column Measure Law: wide blocks never collapse below ~255px per column
+      const minColsForWidth =
+        columnCount >= 2 ? Math.max(2, Math.ceil((colEl.clientWidth || 150) / 255)) : 1;
+      const enforcedInitialCols = Math.max(minColsForWidth, columnCount);
+
       // Lock uniform paper-wide body typography (NEVER alter body font size or line-height!)
       colEl.style.lineHeight = String(baseLineHeight);
       colEl.style.fontSize = `${baseFontSizePx}px`;
       colEl.style.columnFill = 'auto';
-      colEl.style.columnCount = String(columnCount);
-      colEl.style.columnRule = columnCount >= 2 ? '1px solid #cbd5e1' : 'none';
+      colEl.style.columnCount = String(enforcedInitialCols);
+      colEl.style.columnRule = enforcedInitialCols >= 2 ? '1px solid #cbd5e1' : 'none';
 
       if (colEl.clientWidth <= 10) {
-        textSpan.textContent = sentences.join(' ');
+        textSpan.textContent = hyphenatedSentences.join(' ');
         return;
       }
-      // If initial photo/headline chrome left almost zero vertical text space, rescue space BEFORE fitting
-      if (colEl.clientHeight <= 18 && blockRoot) {
-        if (photoImg) {
-          applyAspectSafePhotoHeight(photoImg, Math.max(48, Math.round((rawBasePhotoH || 100) * 0.45)), rawBaseMaxW);
+      // Headline-Only Strip Guard: if headline/photo chrome squeezed body area below 4 readable lines,
+      // shrink photo & compact headline first so body text is ALWAYS clearly visible!
+      if (colEl.clientHeight < minBodyFourLinesH && blockRoot) {
+        if (photoImg && rawBasePhotoH > 88) {
+          applyAspectSafePhotoHeight(photoImg, Math.max(84, Math.round(rawBasePhotoH * 0.65)), rawBaseMaxW);
+        }
+        if (colEl.clientHeight < minBodyFourLinesH) {
+          compactHeadlineToFit(blockRoot, () => colEl.clientHeight >= minBodyFourLinesH, 13.5);
         }
         if (colEl.clientHeight <= 18) {
-          tryExpandBlockIntoSafeGap(blockRoot, () => colEl.clientHeight >= 48);
+          tryExpandBlockIntoSafeGap(blockRoot, () => colEl.clientHeight >= minBodyFourLinesH);
         }
       }
       if (colEl.clientHeight <= 10) {
-        textSpan.textContent = sentences.join(' ');
+        textSpan.textContent = hyphenatedSentences.join(' ');
         return;
       }
 
@@ -556,7 +597,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
           const imgBoxH = photoImg.offsetHeight;
           const chromeH = Math.max(0, parentBoxH - imgBoxH);
           if (parentBoxH > colEl.clientHeight - 8) {
-            effectiveBasePhotoH = Math.max(92, Math.floor(colEl.clientHeight - chromeH - 8));
+            effectiveBasePhotoH = Math.max(88, Math.floor(colEl.clientHeight - chromeH - 8));
             applyAspectSafePhotoHeight(photoImg, effectiveBasePhotoH, rawBaseMaxW);
           }
         }
@@ -567,7 +608,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
         const cW = colEl.clientWidth;
         const cH = colEl.clientHeight;
         if (cW <= 10 || cH <= 10) return false;
-        if (columnCount > 1) {
+        const curCols = parseInt(colEl.style.columnCount || String(enforcedInitialCols), 10) || 1;
+        if (curCols > 1) {
           return colEl.scrollWidth <= cW + 1 && colEl.scrollHeight <= cH + 1;
         }
         return colEl.scrollHeight <= cH + 1;
@@ -579,15 +621,16 @@ const FittedSingleZoneMultiColStory: React.FC<{
         const colRect = colEl.getBoundingClientRect();
         const markerRect = markerEl.getBoundingClientRect();
         if (colRect.width <= 0 || colRect.height <= 0) return 0;
+        const curCols = parseInt(colEl.style.columnCount || String(enforcedInitialCols), 10) || 1;
         const unscaledW = colRect.width / scaleX;
         const unscaledH = colRect.height / scaleY;
-        const colStep = unscaledW / Math.max(1, columnCount);
+        const colStep = unscaledW / Math.max(1, curCols);
         const relLeft = (markerRect.left - colRect.left) / scaleX;
         const markerColIdx = Math.min(
-          Math.max(0, columnCount - 1),
+          Math.max(0, curCols - 1),
           Math.max(0, Math.floor((relLeft + 4) / colStep))
         );
-        const emptyColsAfter = Math.max(0, columnCount - 1 - markerColIdx);
+        const emptyColsAfter = Math.max(0, curCols - 1 - markerColIdx);
         const remInMarkerCol = Math.max(0, (colRect.bottom - markerRect.bottom) / scaleY);
         return emptyColsAfter * unscaledH + remInMarkerCol;
       };
@@ -598,14 +641,12 @@ const FittedSingleZoneMultiColStory: React.FC<{
         if (remaining <= 10) return;
 
         const blockH = blockRoot?.offsetHeight || colEl.clientHeight + startPhotoH;
-        const capBounds = getPhotoHeightBounds(columnCount);
-        const textLen = (textSpan.textContent || '').trim().length;
-        // Allow photos on ALL stories (including brief/medium stories) to grow cleanly to absorb whitespace
-        const maxPhotoRatio =
-          columnCount >= 4 ? 0.68 : textLen < 360 ? 0.70 : 0.64;
+        const capBounds = getPhotoHeightBounds(enforcedInitialCols);
+        // Keep photo strictly balanced (<= 48% of block height and within natural aspect ratio bounds)
+        // so tall photos never squeeze text or distort portraits
         const maxPhotoH = Math.min(
-          Math.round(capBounds.maxH * 1.45),
-          Math.max(startPhotoH, Math.round(blockH * maxPhotoRatio))
+          Math.round(capBounds.maxH * 1.05),
+          Math.max(startPhotoH, Math.round(blockH * 0.48))
         );
 
         let bestPhotoH = startPhotoH;
@@ -613,7 +654,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
         for (let hTry = startPhotoH + 8; hTry <= maxPhotoH; hTry += 8) {
           const wTry = Math.min(100, Math.max(rawBaseMaxW, 96) + Math.round(((hTry - startPhotoH) / 8) * 2));
           applyAspectSafePhotoHeight(photoImg, hTry, wTry, true);
-          if (fitsCleanly()) {
+          if (fitsCleanly() && colEl.clientHeight >= minBodyFourLinesH) {
             bestPhotoH = hTry;
             bestMaxW = Math.min(100, wTry);
             remaining = getRemainingSpacePx();
@@ -630,7 +671,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
           tryGrowPhotoToFill(effectiveBasePhotoH);
         }
         if (getRemainingSpacePx() > 14) {
-          growHeadlineToFillWhitespace(blockRoot, fitsCleanly, getRemainingSpacePx);
+          growHeadlineToFillWhitespace(blockRoot, () => fitsCleanly() && colEl.clientHeight >= minBodyFourLinesH, getRemainingSpacePx);
         }
         // Subtle newspaper leading feathering when bottom-flush block still has vertical whitespace
         if (getRemainingSpacePx() > 18) {
@@ -647,11 +688,11 @@ const FittedSingleZoneMultiColStory: React.FC<{
             }
           }
         }
-        // For text-only multi-column blocks (e.g. continuation jumps) that still have > 105px vertical void,
-        // step columnCount down cleanly (e.g. 3 -> 2) so text fills top-to-bottom without empty bottom space!
-        let activeCols = columnCount;
-        if (!photoImg && activeCols >= 2 && getRemainingSpacePx() > 105) {
-          for (let tryCols = activeCols - 1; tryCols >= 1; tryCols--) {
+        // For text-only multi-column blocks with vertical slack, step columnCount down ONLY down to
+        // `minColsForWidth` (never collapsing wide 4-8 col blocks into 1 giant horizontal column!)
+        let activeCols = enforcedInitialCols;
+        if (!photoImg && activeCols > minColsForWidth && getRemainingSpacePx() > 105) {
+          for (let tryCols = activeCols - 1; tryCols >= minColsForWidth; tryCols--) {
             colEl.style.columnCount = String(tryCols);
             colEl.style.columnRule = tryCols >= 2 ? '1px solid #cbd5e1' : 'none';
             if (fitsCleanly()) {
@@ -673,8 +714,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
         }
       };
 
-      // Always begin with 100% of authentic story sentences
-      textSpan.textContent = sentences.join(' ');
+      // Always begin with 100% of authentic story sentences (akshara soft-hyphenated for crisp justification)
+      textSpan.textContent = hyphenatedSentences.join(' ');
 
       if (fitsCleanly()) {
         expandPhotoOrHeadlineAndBalance();
@@ -683,7 +724,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
 
       // 1. Shrink photo down cleanly within readable span floor before ever touching text
       if (canResizePhoto && photoImg && effectiveBasePhotoH > 84) {
-        const spanMinH = Math.max(82, Math.round(getPhotoHeightBounds(columnCount).minH * 0.78));
+        const spanMinH = Math.max(82, Math.round(getPhotoHeightBounds(enforcedInitialCols).minH * 0.72));
         const minPhotoH = Math.min(effectiveBasePhotoH, spanMinH);
         for (let hTry = effectiveBasePhotoH - 4; hTry >= minPhotoH; hTry -= 4) {
           applyAspectSafePhotoHeight(photoImg, hTry, rawBaseMaxW);
@@ -691,7 +732,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
             if (getRemainingSpacePx() > 14) {
               growHeadlineToFillWhitespace(blockRoot, fitsCleanly, getRemainingSpacePx);
             }
-            if (columnCount > 1) {
+            if (enforcedInitialCols > 1) {
               colEl.style.columnFill = 'balance';
               if (!fitsCleanly()) colEl.style.columnFill = 'auto';
             }
@@ -701,9 +742,9 @@ const FittedSingleZoneMultiColStory: React.FC<{
       }
 
       // 2. Compact headline slightly to absorb overflow while keeping 100% of body copy intact
-      const minHeadlineFloor = columnCount >= 5 ? 34 : columnCount >= 3 ? 22 : 14.5;
+      const minHeadlineFloor = enforcedInitialCols >= 5 ? 28 : enforcedInitialCols >= 3 ? 20 : 14;
       if (compactHeadlineToFit(blockRoot, fitsCleanly, minHeadlineFloor)) {
-        if (columnCount > 1) {
+        if (enforcedInitialCols > 1) {
           colEl.style.columnFill = 'balance';
           if (!fitsCleanly()) colEl.style.columnFill = 'auto';
         }
@@ -712,7 +753,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
 
       // 3. Expand block vertically ONLY into collision-free gap below so 100% story renders with ZERO truncation & ZERO overlaps
       if (tryExpandBlockIntoSafeGap(blockRoot, fitsCleanly)) {
-        if (columnCount > 1) {
+        if (enforcedInitialCols > 1) {
           colEl.style.columnFill = 'balance';
           if (!fitsCleanly()) colEl.style.columnFill = 'auto';
         }
@@ -722,11 +763,11 @@ const FittedSingleZoneMultiColStory: React.FC<{
       // 4. Only if hard physical boundaries prevent expansion on a jump-enabled box, keep as many whole sentences as fit cleanly (never chop mid-sentence)
       if (!allowFullStoryFit) {
         let low = 1;
-        let high = sentences.length;
+        let high = hyphenatedSentences.length;
         let bestK = 1;
         while (low <= high) {
           const mid = Math.floor((low + high) / 2);
-          textSpan.textContent = sentences.slice(0, mid).join(' ');
+          textSpan.textContent = hyphenatedSentences.slice(0, mid).join(' ');
           if (fitsCleanly()) {
             bestK = mid;
             low = mid + 1;
@@ -734,13 +775,13 @@ const FittedSingleZoneMultiColStory: React.FC<{
             high = mid - 1;
           }
         }
-        textSpan.textContent = sentences.slice(0, bestK).join(' ');
+        textSpan.textContent = hyphenatedSentences.slice(0, bestK).join(' ');
         expandPhotoOrHeadlineAndBalance();
         return;
       }
 
       // Preserve 100% of real story copy when allowFullStoryFit is true (default)
-      textSpan.textContent = sentences.join(' ');
+      textSpan.textContent = hyphenatedSentences.join(' ');
     };
 
     let cancelled = false;
@@ -759,7 +800,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
       cancelled = true;
       if (photoImg) photoImg.removeEventListener('load', safeRunFit);
     };
-  }, [sentences, columnCount, baseFontSizePx, baseLineHeight, allowFullStoryFit, layoutKey]);
+  }, [hyphenatedSentences, columnCount, baseFontSizePx, baseLineHeight, allowFullStoryFit, layoutKey]);
 
   const isIndicContent = /[\u0900-\u0D7F]/.test(sentences[0] || '');
 
@@ -779,6 +820,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
       <div
         ref={colRef}
         data-story-col-flow="true"
+        lang={isIndicContent ? 'te' : 'en'}
         className="overflow-hidden flex-1 min-h-0 relative w-full h-full"
         style={{
           position: 'absolute',
@@ -787,16 +829,18 @@ const FittedSingleZoneMultiColStory: React.FC<{
           columnGap,
           columnRule: columnCount >= 2 ? '1px solid #cbd5e1' : 'none',
           columnFill: 'auto',
-          // Avoid wide justified word-rivers in narrow Telugu/Indic broadsheet columns
-          textAlign: isIndicContent || columnCount === 1 || sentences.length <= 2 ? 'left' : 'justify',
+          // Print-grade justified paragraphs with akshara-aware soft hyphenation (no wide word-river gaps)
+          textAlign: 'justify',
           textAlignLast: 'left',
           textJustify: 'inter-word',
+          hyphens: isIndicContent ? 'manual' : 'auto',
+          WebkitHyphens: isIndicContent ? 'manual' : 'auto',
           paddingBottom: pinnedBadge ? '18px' : '3px',
         }}
       >
         {leadingElements}
         {datelineElement}
-        <span ref={textSpanRef} data-story-text-span="true">{sentences.join(' ')}</span>
+        <span ref={textSpanRef} data-story-text-span="true">{hyphenatedSentences.join(' ')}</span>
         {trailingElements}
         <span ref={endMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
       </div>
@@ -860,7 +904,11 @@ const FittedTwoZonePhotoStory: React.FC<{
 
   const activePhotoCols = Math.min(Math.max(1, totalCols - 1), photoCols + extraPhotoCols);
   const activeSideCols = Math.max(1, totalCols - activePhotoCols);
-  const sentencesFingerprint = `${sentences.length}:${(sentences[0] || '').slice(0, 24)}:${(sentences[sentences.length - 1] || '').slice(-24)}`;
+  const hyphenatedSentences = useMemo(
+    () => sentences.map((s) => hyphenateTextForJustify(s)),
+    [sentences]
+  );
+  const sentencesFingerprint = `${hyphenatedSentences.length}:${(hyphenatedSentences[0] || '').slice(0, 24)}:${(hyphenatedSentences[hyphenatedSentences.length - 1] || '').slice(-24)}`;
 
   // Reset adaptive state cleanly whenever the story layout changes
   useLayoutEffect(() => {
@@ -878,7 +926,7 @@ const FittedTwoZonePhotoStory: React.FC<{
     const secondEl = secondColRef.current;
     const secondSpan = secondTextSpanRef.current;
     const secondMarker = secondEndMarkerRef.current;
-    if (!photoGroupEl || sentences.length === 0) return;
+    if (!photoGroupEl || hyphenatedSentences.length === 0) return;
 
     const blockRoot = photoGroupEl.closest('[data-story-block-root="true"]') as HTMLElement | null;
     const photoImg = photoGroupEl.querySelector('img[data-story-photo="true"]') as HTMLImageElement | null;
@@ -901,7 +949,7 @@ const FittedTwoZonePhotoStory: React.FC<{
         secondEl.style.fontSize = `${baseFontSizePx}px`;
         secondEl.style.lineHeight = String(baseLineHeight);
         secondEl.style.columnFill = 'auto';
-        secondSpan.textContent = sentences.join(' ');
+        secondSpan.textContent = hyphenatedSentences.join(' ');
         const fits =
           secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
           secondEl.scrollHeight <= secondEl.clientHeight + 1;
@@ -982,8 +1030,21 @@ const FittedTwoZonePhotoStory: React.FC<{
           return;
         }
       };
-      runFlushLeftFit();
-      return;
+      let flushCancelled = false;
+      const safeRunFlushLeftFit = () => {
+        if (!flushCancelled) runFlushLeftFit();
+      };
+      safeRunFlushLeftFit();
+      if (photoImg && !photoImg.complete) {
+        photoImg.addEventListener('load', safeRunFlushLeftFit);
+      }
+      if (typeof document !== 'undefined' && document.fonts?.ready) {
+        document.fonts.ready.then(safeRunFlushLeftFit).catch(() => {});
+      }
+      return () => {
+        flushCancelled = true;
+        if (photoImg) photoImg.removeEventListener('load', safeRunFlushLeftFit);
+      };
     }
 
     if (!firstEl || !firstSpan || !secondEl || !secondSpan) return;
@@ -1000,11 +1061,12 @@ const FittedTwoZonePhotoStory: React.FC<{
       const captionEl = photoGroupEl.querySelector('figcaption') as HTMLElement | null;
       const captionChromeH = (captionEl?.offsetHeight || 22) + 10;
       const photoGroupTotalH = photoGroupEl.clientHeight || (blockRoot?.offsetHeight ? blockRoot.offsetHeight - 110 : 320);
-      // Preserve a crisp readable wrap strip below left photos (relaxed cleanly down to 22-34px / 1-2 lines
-      // when needed so wide 3-4 col left photos grow smoothly and eliminate side-column voids!)
-      const minUnderPhotoFloorH = isPhotoRight
-        ? 44
-        : Math.min(34, Math.max(22, Math.round(photoGroupTotalH * 0.08)));
+      // STRICT MINIMUM 4 LINES UNDER PHOTO RULE:
+      // Any text zone beneath a photo must hold >= 4 full lines (~60-64px) per column;
+      // NEVER leave a 1-line or 2-line orphan strip under a photo!
+      const singleLinePx = baseFontSizePx * baseLineHeight;
+      const minFourLinesUnderPhotoH = Math.ceil(4 * singleLinePx) + 6;
+      const minUnderPhotoFloorH = minFourLinesUnderPhotoH;
       const hardPhotoCeilingH = Math.max(88, photoGroupTotalH - captionChromeH - minUnderPhotoFloorH);
 
       const basePhotoH = photoImg
@@ -1018,7 +1080,7 @@ const FittedTwoZonePhotoStory: React.FC<{
         applyAspectSafePhotoHeight(photoImg, basePhotoH, baseMaxW, true);
       }
 
-      const fullText = sentences.join(' ');
+      const fullText = hyphenatedSentences.join(' ');
       const allWords = fullText.split(' ');
 
       const fitContinuousColumns = (): {
@@ -1175,8 +1237,7 @@ const FittedTwoZonePhotoStory: React.FC<{
         });
       }
 
-      // 4. Grow photo height smoothly (with cover-safe fill framing) to absorb ALL excess whitespace
-      // in the story box so side columns finish flush to the bottom with ZERO blank voids!
+      // 4. Grow photo height smoothly (strictly respecting >= 4 full lines under photo AND natural aspect bounds!)
       if (photoImg && activePhotoH > 0 && result.allFit) {
         const refreshedGroupH = photoGroupEl.clientHeight || photoGroupTotalH;
         const effectiveFloorH = isPhotoRight && !result.hasSecond ? 4 : minUnderPhotoFloorH;
@@ -1193,11 +1254,22 @@ const FittedTwoZonePhotoStory: React.FC<{
             applyAspectSafePhotoHeight(photoImg, hTry, baseMaxW, true);
             const attempt = fitContinuousColumns();
             const underFlowEl = isPhotoRight ? secondEl : firstEl;
+            const underMarker = isPhotoRight ? secondMarker : firstMarker;
+            const underSpan = isPhotoRight ? secondSpan : firstSpan;
+            const { scaleY: uScaleY } = getElementZoomScale(underFlowEl);
+            const uRect = underFlowEl.getBoundingClientRect();
+            const uBot = underMarker && underSpan.textContent?.trim()
+              ? underMarker.getBoundingClientRect().bottom
+              : uRect.top;
+            const uFilledH = Math.max(0, (uBot - uRect.top) / uScaleY);
+            const minFilledUnderH = Math.ceil(3.4 * singleLinePx);
             const underZoneSafe =
               (!isPhotoRight &&
-                underFlowEl.clientHeight >= minUnderPhotoFloorH - 4 &&
-                firstSpan.textContent.trim().length >= 16) ||
-              (isPhotoRight && (!attempt.hasSecond || underFlowEl.clientHeight >= 40));
+                underFlowEl.clientHeight >= minFourLinesUnderPhotoH - 4 &&
+                uFilledH >= minFilledUnderH) ||
+              (isPhotoRight &&
+                (!attempt.hasSecond ||
+                  (underFlowEl.clientHeight >= minFourLinesUnderPhotoH - 4 && uFilledH >= minFilledUnderH)));
             if (attempt.allFit && underZoneSafe) {
               bestPhotoH = hTry;
               result = attempt;
@@ -1380,6 +1452,111 @@ const FittedTwoZonePhotoStory: React.FC<{
         }
       }
 
+      // 5f. STRICT ANTI-ORPHAN UNDER-PHOTO GUARD (Fixes 1-2 line stubs under Page 1 Modi & Jurel Test photos!):
+      // If text rendered under the photo has > 0 text but fewer than 3.4 lines (~48px),
+      // either relocate all copy cleanly into the adjacent side columns (flush photo = 0 lines beneath),
+      // OR shrink the photo height slightly so at least 4 crisp lines appear under the photo!
+      if (result.allFit && photoImg) {
+        const underEl = isPhotoRight ? secondEl : firstEl;
+        const underSpan = isPhotoRight ? secondSpan : firstSpan;
+        const underMarker = isPhotoRight ? secondMarker : firstMarker;
+        const hasUnderText = Boolean(underSpan.textContent?.trim());
+        if (hasUnderText && underMarker) {
+          const { scaleY: uScaleY } = getElementZoomScale(underEl);
+          const uRect = underEl.getBoundingClientRect();
+          const uBot = underMarker.getBoundingClientRect().bottom;
+          const underFilledH = Math.max(0, (uBot - uRect.top) / uScaleY);
+          const minHealthyUnderH = Math.ceil(3.4 * singleLinePx);
+
+          if (underFilledH < minHealthyUnderH || underEl.clientHeight < minFourLinesUnderPhotoH - 4) {
+            // Option A1 (Left photo): if 100% of story fits inside right-hand side columns alone, move stray lines there!
+            if (!isPhotoRight && !flushRejectedRef.current && adaptiveTransitionsRef.current < 2) {
+              const prevFirst = firstSpan.textContent;
+              const prevSecond = secondSpan.textContent;
+              const prevSecondFill = secondEl.style.columnFill;
+              secondEl.style.columnFill = 'auto';
+              secondSpan.textContent = fullText;
+              const leadReservePx = (datelineElement ? 24 : 0) + (leadingElements ? 36 : 0);
+              const fitsInSideAlone =
+                secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
+                secondEl.scrollHeight <= Math.max(40, secondEl.clientHeight - leadReservePx) + 1;
+              secondSpan.textContent = prevSecond;
+              firstSpan.textContent = prevFirst;
+              secondEl.style.columnFill = prevSecondFill;
+              if (fitsInSideAlone) {
+                adaptiveTransitionsRef.current += 1;
+                setFlushLeftPhotoMode(true);
+                return;
+              }
+            }
+
+            // Option A2 (Right photo): if only 1-2 stray lines spilled beneath the right-side photo,
+            // first try gently pulling those stray lines into the left full-height columns (via tiny leading tuck)
+            // so the right photo runs cleanly flush with 0 orphan lines beneath it!
+            let resolvedOrphan = false;
+            if (isPhotoRight) {
+              const prevLh = firstEl.style.lineHeight || String(baseLineHeight);
+              const minTuckLh = Math.max(1.24, Math.round((baseLineHeight - 0.12) * 100) / 100);
+              for (let tryLh = baseLineHeight - 0.02; tryLh >= minTuckLh; tryLh = Math.round((tryLh - 0.02) * 100) / 100) {
+                firstEl.style.lineHeight = String(tryLh);
+                firstSpan.textContent = fullText;
+                const fitsLeftAlone =
+                  firstEl.scrollWidth <= firstEl.clientWidth + 1 &&
+                  firstEl.scrollHeight <= firstEl.clientHeight + 1;
+                if (fitsLeftAlone) {
+                  secondSpan.textContent = '';
+                  secondEl.style.lineHeight = String(tryLh);
+                  result = { splitIdx: allWords.length, allFit: true, hasSecond: false };
+                  // Let right photo expand gently into the freed space while staying aspect-safe
+                  const refreshedGroupH = photoGroupEl.clientHeight || photoGroupTotalH;
+                  const flushRightH = Math.max(activePhotoH, refreshedGroupH - captionChromeH - 6);
+                  applyAspectSafePhotoHeight(photoImg, flushRightH, baseMaxW, true);
+                  resolvedOrphan = true;
+                  break;
+                }
+              }
+              if (!resolvedOrphan) {
+                firstEl.style.lineHeight = prevLh;
+                result = fitContinuousColumns();
+              }
+            }
+
+            // Option B: Shrink photo height in 6px steps until >= 3.5-4 crisp lines sit under the photo!
+            if (!resolvedOrphan) {
+              const currentPhotoH = photoImg.offsetHeight || activePhotoH;
+              const shrinkFloorH = Math.max(88, Math.round(currentPhotoH * 0.54));
+              let bestUnderH = underFilledH;
+              let bestPhotoH = currentPhotoH;
+              for (let hTry = currentPhotoH - 6; hTry >= shrinkFloorH; hTry -= 6) {
+                applyAspectSafePhotoHeight(photoImg, hTry, baseMaxW, false);
+                const attempt = fitContinuousColumns();
+                const nextRect = underEl.getBoundingClientRect();
+                const nextBot = underMarker && underSpan.textContent?.trim()
+                  ? underMarker.getBoundingClientRect().bottom
+                  : nextRect.top;
+                const nextFilledH = Math.max(0, (nextBot - nextRect.top) / uScaleY);
+                if (attempt.allFit && nextFilledH > bestUnderH) {
+                  bestUnderH = nextFilledH;
+                  bestPhotoH = hTry;
+                  result = attempt;
+                  activePhotoH = hTry;
+                }
+                if (attempt.allFit && underEl.clientHeight >= minFourLinesUnderPhotoH - 4 && nextFilledH >= minHealthyUnderH) {
+                  result = attempt;
+                  activePhotoH = hTry;
+                  resolvedOrphan = true;
+                  break;
+                }
+              }
+              if (!resolvedOrphan) {
+                applyAspectSafePhotoHeight(photoImg, bestPhotoH, baseMaxW, false);
+                result = fitContinuousColumns();
+              }
+            }
+          }
+        }
+      }
+
       // If right-side photo absorbed all vertical space and secondSpan is completely empty, let photo fill cleanly & hide empty wrapper
       if (isPhotoRight && !secondSpan.textContent.trim() && secondEl.parentElement) {
         secondEl.parentElement.style.display = 'none';
@@ -1431,6 +1608,7 @@ const FittedTwoZonePhotoStory: React.FC<{
       <div
         ref={firstColRef}
         data-story-col-flow="true"
+        lang={isIndicContent ? 'te' : 'en'}
         className="overflow-hidden w-full h-full"
         style={{
           position: 'absolute',
@@ -1439,15 +1617,17 @@ const FittedTwoZonePhotoStory: React.FC<{
           columnGap: `${gapPx}px`,
           columnRule: firstColCount >= 2 ? '1px solid #cbd5e1' : 'none',
           columnFill: 'auto',
-          textAlign: isIndicContent || firstColCount === 1 || sentences.length <= 3 ? 'left' : 'justify',
+          textAlign: 'justify',
           textAlignLast: 'left',
           textJustify: 'inter-word',
+          hyphens: isIndicContent ? 'manual' : 'auto',
+          WebkitHyphens: isIndicContent ? 'manual' : 'auto',
           paddingBottom: '3px',
         }}
       >
         {datelineElement}
         {leadingElements}
-        <span ref={firstTextSpanRef} data-story-text-span="true">{sentences.slice(0, 3).join(' ')}</span>
+        <span ref={firstTextSpanRef} data-story-text-span="true">{hyphenatedSentences.slice(0, 3).join(' ')}</span>
         <span ref={firstEndMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
       </div>
     </div>
@@ -1458,6 +1638,7 @@ const FittedTwoZonePhotoStory: React.FC<{
       <div
         ref={secondColRef}
         data-story-col-flow="true"
+        lang={isIndicContent ? 'te' : 'en'}
         className="overflow-hidden w-full h-full"
         style={{
           position: 'absolute',
@@ -1466,16 +1647,18 @@ const FittedTwoZonePhotoStory: React.FC<{
           columnGap: `${gapPx}px`,
           columnRule: secondColCount >= 2 ? '1px solid #cbd5e1' : 'none',
           columnFill: 'auto',
-          textAlign: isIndicContent || secondColCount === 1 || sentences.length <= 4 ? 'left' : 'justify',
+          textAlign: 'justify',
           textAlignLast: 'left',
           textJustify: 'inter-word',
+          hyphens: isIndicContent ? 'manual' : 'auto',
+          WebkitHyphens: isIndicContent ? 'manual' : 'auto',
           paddingBottom: pinnedBadge ? '18px' : '3px',
         }}
       >
         {flushLeftPhotoMode && !isPhotoRight && datelineElement}
         {flushLeftPhotoMode && !isPhotoRight && leadingElements}
         <span ref={secondTextSpanRef} data-two-zone-second="true" data-story-text-span="true">
-          {flushLeftPhotoMode && !isPhotoRight ? sentences.join(' ') : sentences.slice(3).join(' ')}
+          {flushLeftPhotoMode && !isPhotoRight ? hyphenatedSentences.join(' ') : hyphenatedSentences.slice(3).join(' ')}
         </span>
         {trailingElements}
         <span ref={secondEndMarkerRef} className="inline-block w-0 h-0 overflow-hidden" />
@@ -3684,13 +3867,20 @@ export const PageDesignerPage: React.FC = () => {
                 const effectiveColumnCount = Math.max(1, block.columnSpan || 1);
                 const fullBlockTextLen = `${block.leadParagraph || ''} ${block.bodyContent || ''}`.trim().length;
 
-                // Keep very brief wire reports in 1 readable column so justify spacing never tears words apart!
+                // Enforce Maximum Single-Column Measure Law (~255px max per column):
+                // Multi-column blocks & continuations NEVER collapse to 1 giant horizontal column!
+                const minColsForMeasure =
+                  effectiveColumnCount >= 2
+                    ? Math.max(2, Math.ceil((block.width - 16) / 255))
+                    : 1;
                 const effectiveInternalCols =
-                  fullBlockTextLen < 340 || effectiveBlockHeight < 225
+                  effectiveColumnCount <= 1
                     ? 1
+                    : fullBlockTextLen < 240
+                    ? Math.min(effectiveColumnCount, Math.max(minColsForMeasure, 2))
                     : isSpecialBlock && effectiveColumnCount === 3
                     ? 2
-                    : effectiveColumnCount;
+                    : Math.max(minColsForMeasure, effectiveColumnCount);
 
                 // Authentic full-sentence stream (zero filler boilerplate, zero silent clipping)
                 const uniqueStorySentences = getUniqueCompleteStorySentences(block, blockIndex, pageToRender.pageNumber);
@@ -4266,7 +4456,7 @@ export const PageDesignerPage: React.FC = () => {
                       data-story-photo="true"
                       data-base-height={inColPhotoH}
                       data-base-max-width="100"
-                      data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%'}
+                      data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || ''}
                       src={getOptimizedPhotoUrl(block.imageUrl, Math.round(block.width / Math.max(1, effectiveInternalCols)))}
                       alt={effectiveTitleText}
                       loading="eager"
@@ -4280,7 +4470,7 @@ export const PageDesignerPage: React.FC = () => {
                         height: `${inColPhotoH}px`,
                         maxHeight: `${inColPhotoH}px`,
                         objectFit: 'cover',
-                        objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%',
+                        objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 12%',
                       }}
                       className="w-full block"
                     />
@@ -4322,7 +4512,7 @@ export const PageDesignerPage: React.FC = () => {
                         data-story-photo="true"
                         data-base-height={twoZonePhotoH}
                         data-base-max-width="100"
-                        data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 18%'}
+                        data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || ''}
                         src={getOptimizedPhotoUrl(block.imageUrl, photoZoneWidthPx)}
                         alt={effectiveTitleText}
                         loading="eager"
@@ -4336,7 +4526,7 @@ export const PageDesignerPage: React.FC = () => {
                           height: `${twoZonePhotoH}px`,
                           maxHeight: `${twoZonePhotoH}px`,
                           objectFit: 'cover',
-                          objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%',
+                          objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 12%',
                         }}
                         className="w-full block"
                       />
@@ -4404,7 +4594,7 @@ export const PageDesignerPage: React.FC = () => {
                           data-story-photo="true"
                           data-base-height={bannerPhotoH}
                           data-base-max-width="100"
-                          data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%'}
+                          data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || ''}
                           src={getOptimizedPhotoUrl(block.imageUrl, topPhotoWidthPx)}
                           alt={effectiveTitleText}
                           loading="eager"
@@ -4418,7 +4608,7 @@ export const PageDesignerPage: React.FC = () => {
                             height: `${bannerPhotoH}px`,
                             maxHeight: `${bannerPhotoH}px`,
                             objectFit: 'cover',
-                            objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 20%',
+                            objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 12%',
                           }}
                           className="w-full block"
                         />
