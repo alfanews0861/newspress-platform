@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  * 
@@ -295,7 +295,7 @@ export const ProductionQueuePage: React.FC = () => {
           <div className="p-12 text-center text-slate-500 space-y-2">
             <Clock className="w-8 h-8 mx-auto text-slate-400 dark:text-slate-600" />
             <p className="text-sm">The production queue is currently empty.</p>
-            <p className="text-xs text-slate-400 dark:text-slate-500">Finalize an edition in the Page Designer to queue it for automated overnight rendering.</p>
+            <p className="text-xs text-slate-400 dark:text-slate-500">Finalize an edition in Print Edition or Review &amp; Finalize to queue it for overnight rendering.</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-800/80">

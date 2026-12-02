@@ -82,6 +82,8 @@ export interface StoryLayoutPriority {
   publisherPriority: number;
   editorOverridePriority?: number;
   calculatedScore: number;
+  publicationTier?: 1 | 2 | 3;
+  storyOrigin?: 'USER_OWNER' | 'MARKETPLACE_PURCHASED' | 'FREE_APP_NEWS';
 }
 
 export interface SectionStyle {

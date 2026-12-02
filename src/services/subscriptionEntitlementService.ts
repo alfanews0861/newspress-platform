@@ -128,7 +128,7 @@ export class SubscriptionEntitlementService {
   }
 
   /**
-   * Evaluate effective features and limits for tenant including active promotional grants
+   * Evaluate effective features and limits for tenant including active promotional & add-on grants
    */
   public static getEffectiveEntitlements(tenantId: string): {
     features: PlanFeatures;
@@ -139,18 +139,64 @@ export class SubscriptionEntitlementService {
     let effectiveFeatures = { ...snapshot.features };
     let effectiveLimits = { ...snapshot.limits };
 
-    // Apply active promotional grants
+    // Apply active promotional & purchased add-on grants
     const activeGrants = EntitlementGrantService.getActiveGrants(tenantId);
     for (const grant of activeGrants) {
       if (grant.features) {
         effectiveFeatures = { ...effectiveFeatures, ...grant.features };
       }
       if (grant.limits) {
-        effectiveLimits = { ...effectiveLimits, ...grant.limits };
+        const isAddOnGrant = grant.reason.startsWith('ADDON_PACK:');
+        if (isAddOnGrant) {
+          if (typeof grant.limits.editionLimit === 'number' && effectiveLimits.editionLimit >= 0) {
+            effectiveLimits.editionLimit += grant.limits.editionLimit;
+          }
+          if (typeof grant.limits.youtubeVideoLimit === 'number' && effectiveLimits.youtubeVideoLimit >= 0) {
+            effectiveLimits.youtubeVideoLimit += grant.limits.youtubeVideoLimit;
+          }
+          if (typeof grant.limits.monthlyAIUsageLimit === 'number' && effectiveLimits.monthlyAIUsageLimit >= 0) {
+            effectiveLimits.monthlyAIUsageLimit += grant.limits.monthlyAIUsageLimit;
+          }
+          if (typeof grant.limits.reporterLimit === 'number' && effectiveLimits.reporterLimit >= 0) {
+            effectiveLimits.reporterLimit += grant.limits.reporterLimit;
+          }
+          if (typeof grant.limits.storageLimitMb === 'number' && effectiveLimits.storageLimitMb >= 0) {
+            effectiveLimits.storageLimitMb += grant.limits.storageLimitMb;
+          }
+        } else {
+          effectiveLimits = { ...effectiveLimits, ...grant.limits };
+        }
       }
     }
 
     return { features: effectiveFeatures, limits: effectiveLimits, sub };
+  }
+
+  /**
+   * Apply a purchased modular Add-On Pack immediately to the tenant's active billing cycle
+   */
+  public static applyAddOnPack(
+    tenantId: string,
+    packId: import('../types/billing').AddOnPackId,
+    actorId: string = 'publisher_admin'
+  ) {
+    const pack = PlanCatalogService.getAddOnPack(packId);
+    if (!pack) {
+      throw new Error(`Add-on pack ${packId} not found.`);
+    }
+    const { subscription: sub } = this.getOrCreateSubscription(tenantId);
+    const now = new Date();
+    const endsAt = new Date(Math.max(new Date(sub.currentPeriodEnd).getTime(), now.getTime() + 30 * 86400 * 1000));
+
+    return EntitlementGrantService.createGrant({
+      tenantId,
+      source: 'PARTNER',
+      reason: `ADDON_PACK:${pack.packId} (${pack.name} — ${pack.allowanceSummary})`,
+      grantedBy: actorId,
+      startsAt: now.toISOString(),
+      endsAt: endsAt.toISOString(),
+      limits: pack.limitIncrements,
+    });
   }
 
   /**
@@ -165,7 +211,6 @@ export class SubscriptionEntitlementService {
     }
 
     if (sub.status === 'GRACE_PERIOD') {
-      // Grace period permits read and restricted operations, but flag warning
       return { operational: true, reason: 'Subscription is in GRACE_PERIOD due to pending payment.' };
     }
 
@@ -204,11 +249,11 @@ export class SubscriptionEntitlementService {
   }
 
   /**
-   * Can tenant use AI operation?
+   * Can tenant run an Editorial Desk operation?
    */
   public static canUseAI(
     tenantId: string,
-    operationType?: string,
+    _operationType?: string,
     requestedTier?: 'NONE' | 'LIGHT' | 'ADVANCED'
   ): { allowed: boolean; reason?: string } {
     const { features, limits, sub } = this.getEffectiveEntitlements(tenantId);
@@ -217,35 +262,38 @@ export class SubscriptionEntitlementService {
       return { allowed: false, reason: statusCheck.reason };
     }
 
-    if (!features.generativeAiAllowed || sub.planId === 'BASIC' || features.aiTier === 'NONE') {
+    if (!features.generativeAiAllowed || features.aiTier === 'NONE') {
       return {
         allowed: false,
-        reason: 'Basic plan does not permit advanced editorial assistance. Upgrade to Standard or Premium.',
+        reason: 'Your current plan does not include Editorial Desk assistance. Upgrade to Newsroom Pro or Media House Max.',
       };
     }
 
     if (requestedTier === 'ADVANCED' && features.aiTier !== 'ADVANCED') {
       return {
         allowed: false,
-        reason: 'Advanced model tier features require the Premium Publishing Plan.',
+        reason: 'Advanced desk capabilities require the Media House Max plan or Pay As You Go.',
       };
     }
 
-    // Monthly AI quota check
-    const usedAI = UsageMeteringService.getUsageForPeriod(
-      tenantId,
-      [
-        'AI_HEADLINE',
-        'AI_SUMMARY',
-        'AI_COPY_EDIT',
-        'AI_RESTRUCTURE',
-        'AI_CAPTION',
-        'AI_SECTION_CLASSIFICATION',
-        'AI_PHOTO_ANALYSIS',
-      ],
-      sub.currentPeriodStart,
-      sub.currentPeriodEnd
-    );
+    // Metered PAYG (-1) passes through
+    if (limits.monthlyAIUsageLimit === -1) {
+      return { allowed: true };
+    }
+
+    const aiMetrics: UsageMetric[] = [
+      'AI_HEADLINE',
+      'AI_SUMMARY',
+      'AI_COPY_EDIT',
+      'AI_RESTRUCTURE',
+      'AI_CAPTION',
+      'AI_SECTION_CLASSIFICATION',
+      'AI_PHOTO_ANALYSIS',
+    ];
+
+    const usedAI = limits.isLifetimeCap
+      ? UsageMeteringService.getLifetimeUsage(tenantId, aiMetrics)
+      : UsageMeteringService.getUsageForPeriod(tenantId, aiMetrics, sub.currentPeriodStart, sub.currentPeriodEnd);
 
     if (limits.monthlyAIUsageLimit > 0 && usedAI >= limits.monthlyAIUsageLimit) {
       AuditService.logEvent({
@@ -256,12 +304,14 @@ export class SubscriptionEntitlementService {
         action: 'USAGE_LIMIT_REACHED',
         entityType: 'PublisherSubscription',
         entityId: sub.subscriptionId,
-        reason: `Monthly editorial operations limit of ${limits.monthlyAIUsageLimit} reached.`,
+        reason: `Editorial operations limit of ${limits.monthlyAIUsageLimit} reached.`,
       });
 
       return {
         allowed: false,
-        reason: `Monthly editorial operations limit of ${limits.monthlyAIUsageLimit} reached for current billing cycle.`,
+        reason: limits.isLifetimeCap
+          ? `Free Trial allowance of ${limits.monthlyAIUsageLimit} editorial desk operations reached. Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro.`
+          : `Monthly editorial operations limit of ${limits.monthlyAIUsageLimit} reached. Add the Extra Editorial Desk Pack (₹799) or upgrade your plan.`,
       };
     }
 
@@ -269,7 +319,8 @@ export class SubscriptionEntitlementService {
   }
 
   /**
-   * Can tenant create a newspaper edition?
+   * Can tenant create / compile a newspaper edition?
+   * Free Trial enforces a strict non-resetting lifetime cap of 2 editions.
    */
   public static canCreateEdition(tenantId: string): { allowed: boolean; reason?: string } {
     const { limits, sub } = this.getEffectiveEntitlements(tenantId);
@@ -278,21 +329,82 @@ export class SubscriptionEntitlementService {
       return { allowed: false, reason: statusCheck.reason };
     }
 
-    const usedEditions = UsageMeteringService.getUsageForPeriod(
-      tenantId,
-      'EDITION_CREATED',
-      sub.currentPeriodStart,
-      sub.currentPeriodEnd
-    );
+    if (limits.editionLimit === -1) {
+      return { allowed: true };
+    }
+
+    const usedEditions = limits.isLifetimeCap
+      ? UsageMeteringService.getLifetimeUsage(tenantId, 'EDITION_CREATED')
+      : UsageMeteringService.getUsageForPeriod(
+          tenantId,
+          'EDITION_CREATED',
+          sub.currentPeriodStart,
+          sub.currentPeriodEnd
+        );
 
     if (limits.editionLimit > 0 && usedEditions >= limits.editionLimit) {
       return {
         allowed: false,
-        reason: `Monthly newspaper edition creation limit of ${limits.editionLimit} reached for current plan. Upgrade plan for higher capacity.`,
+        reason: limits.isLifetimeCap
+          ? `Free Trial limit reached (${limits.editionLimit} of ${limits.editionLimit} newspaper editions used). Upgrade to Newsroom Pro (₹2,999/mo) or recharge Pay As You Go (₹499) to continue publishing.`
+          : `Monthly newspaper edition limit of ${limits.editionLimit} reached. Purchase the Extra Print Pack (+15 editions for ₹999) or upgrade your plan.`,
       };
     }
 
     return { allowed: true };
+  }
+
+  /**
+   * Can tenant produce / publish a YouTube broadcast news video?
+   * Free Trial enforces a strict non-resetting lifetime cap of 2 videos.
+   */
+  public static canGenerateVideo(tenantId: string): { allowed: boolean; reason?: string } {
+    const { limits, sub } = this.getEffectiveEntitlements(tenantId);
+    const statusCheck = this.isSubscriptionOperational(sub);
+    if (!statusCheck.operational) {
+      return { allowed: false, reason: statusCheck.reason };
+    }
+
+    if (limits.youtubeVideoLimit === -1) {
+      return { allowed: true };
+    }
+
+    const usedVideos = limits.isLifetimeCap
+      ? UsageMeteringService.getLifetimeUsage(tenantId, 'YOUTUBE_VIDEO_GENERATED')
+      : UsageMeteringService.getUsageForPeriod(
+          tenantId,
+          'YOUTUBE_VIDEO_GENERATED',
+          sub.currentPeriodStart,
+          sub.currentPeriodEnd
+        );
+
+    if (limits.youtubeVideoLimit > 0 && usedVideos >= limits.youtubeVideoLimit) {
+      return {
+        allowed: false,
+        reason: limits.isLifetimeCap
+          ? `Free Trial limit reached (${limits.youtubeVideoLimit} of ${limits.youtubeVideoLimit} YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Broadcast Pro (₹3,499/mo · 120 videos).`
+          : `Monthly YouTube broadcast limit of ${limits.youtubeVideoLimit} videos reached. Add the Extra Broadcast Pack (+15 videos for ₹499) or upgrade to Broadcast Pro (120 videos/mo).`,
+      };
+    }
+
+    return { allowed: true };
+  }
+
+  /**
+   * Record a completed YouTube broadcast video generation against tenant usage
+   */
+  public static recordVideoGeneration(tenantId: string, sourceEntityId?: string): void {
+    const { sub } = this.getEffectiveEntitlements(tenantId);
+    UsageMeteringService.recordUsage({
+      tenantId,
+      subscriptionId: sub.subscriptionId,
+      planId: sub.planId,
+      metric: 'YOUTUBE_VIDEO_GENERATED',
+      quantity: 1,
+      unit: 'VIDEOS',
+      sourceEntityType: 'YouTubeBroadcast',
+      sourceEntityId,
+    });
   }
 
   /**
@@ -323,7 +435,7 @@ export class SubscriptionEntitlementService {
     if (limits.reporterLimit > 0 && currentReporterCount >= limits.reporterLimit) {
       return {
         allowed: false,
-        reason: `Reporter limit of ${limits.reporterLimit} reached for ${sub.planId} plan.`,
+        reason: `Reporter limit of ${limits.reporterLimit} reached for ${sub.planId} plan. Add the Extra Team & Storage Pack (₹799/mo) or upgrade.`,
       };
     }
     return { allowed: true };
@@ -346,16 +458,19 @@ export class SubscriptionEntitlementService {
     if (pdfType === 'digital' && !features.digitalPdfGeneration) {
       return { allowed: false, reason: 'Digital PDF generation is not enabled for your plan.' };
     }
-    return { allowed: true };
+    return this.canCreateEdition(tenantId);
   }
 
   /**
    * Can tenant use news marketplace?
    */
   public static canUseMarketplace(tenantId: string): { allowed: boolean; reason?: string } {
-    const { features, sub } = this.getEffectiveEntitlements(tenantId);
+    const { features } = this.getEffectiveEntitlements(tenantId);
     if (!features.marketplaceAccess) {
-      return { allowed: false, reason: 'Marketplace syndication access is not enabled on your current plan.' };
+      return {
+        allowed: false,
+        reason: 'Marketplace syndication access is unlocked on Pay As You Go, Newsroom Pro, Broadcast Pro, and Media House Max.',
+      };
     }
     return { allowed: true };
   }
@@ -366,7 +481,7 @@ export class SubscriptionEntitlementService {
   public static getRemainingUsage(
     tenantId: string,
     metric: UsageMetric
-  ): { used: number; limit: number; remaining: number } {
+  ): { used: number; limit: number; remaining: number; isLifetimeCap?: boolean } {
     const { limits, sub } = this.getEffectiveEntitlements(tenantId);
 
     let limit = 0;
@@ -394,6 +509,9 @@ export class SubscriptionEntitlementService {
       case 'EDITION_CREATED':
         limit = limits.editionLimit;
         break;
+      case 'YOUTUBE_VIDEO_GENERATED':
+        limit = limits.youtubeVideoLimit;
+        break;
       case 'NEWS_PROCESSED':
         limit = limits.monthlyNewsProcessingLimit;
         break;
@@ -407,15 +525,17 @@ export class SubscriptionEntitlementService {
         limit = 0;
     }
 
-    const used = UsageMeteringService.getUsageForPeriod(
-      tenantId,
-      metricsToSum,
-      sub.currentPeriodStart,
-      sub.currentPeriodEnd
-    );
+    const used = limits.isLifetimeCap
+      ? UsageMeteringService.getLifetimeUsage(tenantId, metricsToSum)
+      : UsageMeteringService.getUsageForPeriod(
+          tenantId,
+          metricsToSum,
+          sub.currentPeriodStart,
+          sub.currentPeriodEnd
+        );
 
-    const remaining = limit <= 0 ? (limit === -1 ? Infinity : 0) : Math.max(0, limit - used);
+    const remaining = limit === -1 ? Infinity : limit <= 0 ? 0 : Math.max(0, limit - used);
 
-    return { used, limit, remaining };
+    return { used, limit, remaining, isLifetimeCap: Boolean(limits.isLifetimeCap) };
   }
 }

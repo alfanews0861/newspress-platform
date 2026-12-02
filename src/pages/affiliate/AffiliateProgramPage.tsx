@@ -157,8 +157,14 @@ export const AffiliateProgramPage: React.FC = () => {
     }
   };
 
-  // Tier info calculation
-  const nextTierTarget = partner.tier === 'SILVER' ? 6 : 21;
+  // Tier info calculation (Silver 1–10: 15%, Gold 11–25: 18%, Platinum 26+: 20% for first 12 billing cycles)
+  const nextTierTarget = partner.tier === 'SILVER' ? 11 : 26;
+  const nextTierLabel =
+    partner.tier === 'SILVER'
+      ? 'GOLD (18% · 12 Months)'
+      : partner.tier === 'GOLD'
+      ? 'PLATINUM (20% · 12 Months)'
+      : 'PLATINUM TIER MAXED (20%)';
   const currentReferrals = partner.activeReferralsCount;
   const progressPercent = Math.min(100, Math.round((currentReferrals / nextTierTarget) * 100));
 
@@ -173,17 +179,17 @@ export const AffiliateProgramPage: React.FC = () => {
             <div className="flex items-center gap-2.5">
               <span className="px-3 py-1 rounded-full bg-white/20 backdrop-blur-md text-white text-xs font-bold tracking-wide uppercase flex items-center gap-1.5 border border-white/20">
                 <Award className="w-3.5 h-3.5 text-amber-300" />
-                <span>{partner.tier} PARTNER ({partner.commissionRatePercent}% RECURRING)</span>
+                <span>{partner.tier} PARTNER ({partner.commissionRatePercent}% · 12 MONTHS)</span>
               </span>
               <span className="text-blue-100 text-xs hidden sm:inline">
                 ID: {partner.affiliateId}
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              NewsPress Strategic Partner & Affiliate Dashboard
+              NewsPress Strategic Partner &amp; Affiliate Dashboard
             </h1>
             <p className="text-sm text-blue-100 max-w-2xl font-normal leading-relaxed">
-              Refer newspapers, press centers, and digital creators. Earn 20% to 30% monthly recurring commissions settled directly to your UPI account.
+              Refer Indian newspapers, district bureaus, and YouTube news channels. Earn 15% to 20% recurring commissions for the first 12 billing cycles on subscriptions, plus 10% on Pay As You Go recharges &amp; Add-On packs.
             </p>
           </div>
 
@@ -301,7 +307,7 @@ export const AffiliateProgramPage: React.FC = () => {
             </div>
           </div>
           <div className="text-[11px] text-purple-700 dark:text-purple-300 font-medium bg-purple-50 dark:bg-purple-950/40 p-2 rounded-xl border border-purple-100 dark:border-purple-900">
-            Estimated Monthly Revenue: ~₹5,500/mo
+            Estimated Monthly Commission: ~₹2,550/mo (12-mo cycle)
           </div>
         </div>
 
@@ -309,7 +315,7 @@ export const AffiliateProgramPage: React.FC = () => {
         <div className="bg-white dark:bg-[#202124] border border-[#dadce0] dark:border-[#3c4043] rounded-3xl p-5 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#5f6368] dark:text-[#8e918f]">
-              Clicks & Conversion Rate
+              Clicks &amp; Conversion Rate
             </span>
             <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-amber-600 dark:text-amber-400 flex items-center justify-center">
               <Percent className="w-4 h-4" />
@@ -320,11 +326,11 @@ export const AffiliateProgramPage: React.FC = () => {
               {partner.clicksCount} <span className="text-sm font-normal text-slate-500">Clicks</span>
             </div>
             <div className="text-[11px] text-[#5f6368] dark:text-[#c4c7c5] mt-1">
-              Conversion Rate: <strong>2.3%</strong> (8 Subscriptions)
+              Conversion Rate: <strong>2.3%</strong> (8 Paid Accounts)
             </div>
           </div>
           <div className="text-[11px] text-amber-700 dark:text-amber-300 font-medium bg-amber-50 dark:bg-amber-950/40 p-2 rounded-xl border border-amber-100 dark:border-amber-900">
-            Cookie Lifetime: 60 Days Validity
+            Cookie Lifetime: 60 Days · 10% on PAYG &amp; Add-Ons
           </div>
         </div>
       </div>
@@ -335,14 +341,14 @@ export const AffiliateProgramPage: React.FC = () => {
           <div>
             <h3 className="text-sm font-bold text-[#202124] dark:text-[#f2f2f2] flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-amber-500" />
-              <span>Partner Tier Progression</span>
+              <span>Partner Tier Progression (First 12 Billing Cycles per Referral)</span>
             </h3>
             <p className="text-xs text-[#5f6368] dark:text-[#c4c7c5] mt-0.5">
-              You are currently on <strong>{partner.tier} ({partner.commissionRatePercent}%)</strong>. Refer <strong>{Math.max(0, nextTierTarget - currentReferrals)}</strong> more publications to unlock the next tier.
+              You are currently on <strong>{partner.tier} ({partner.commissionRatePercent}%)</strong>. Refer <strong>{Math.max(0, nextTierTarget - currentReferrals)}</strong> more active paying publications to unlock the next tier.
             </p>
           </div>
           <span className="text-xs font-bold px-3 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800 shrink-0">
-            Next Tier: PLATINUM (30% Commission)
+            Next Tier: {nextTierLabel}
           </span>
         </div>
 
@@ -353,10 +359,10 @@ export const AffiliateProgramPage: React.FC = () => {
             style={{ width: `${progressPercent}%` }}
           />
         </div>
-        <div className="flex justify-between items-center text-[10px] text-slate-500 mt-2 font-medium">
-          <span>Silver (1-5) • 20%</span>
-          <span>Gold (6-20) • 25% (Current Tier)</span>
-          <span>Platinum (21+) • 30%</span>
+        <div className="flex justify-between items-center text-[10px] text-slate-500 mt-2 font-medium tabular-nums">
+          <span>Silver (1–10) · 15% (12 mo)</span>
+          <span>Gold (11–25) · 18% (12 mo)</span>
+          <span>Platinum (26+) · 20% (12 mo)</span>
         </div>
       </div>
 

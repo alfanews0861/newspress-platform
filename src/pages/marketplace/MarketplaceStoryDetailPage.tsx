@@ -517,9 +517,9 @@ export const MarketplaceStoryDetailPage: React.FC = () => {
                       <Button
                         variant="primary"
                         size="sm"
-                        onClick={() => navigateTo('/newspaper/page-designer')}
+                        onClick={() => navigateTo('/newspaper/print-edition')}
                       >
-                        Open Page Designer
+                        Open Print Edition
                       </Button>
                     </div>
                   ) : (
@@ -654,14 +654,14 @@ export const MarketplaceStoryDetailPage: React.FC = () => {
               onClick={
                 isFreeWire
                   ? isAddedToPaper
-                    ? () => navigateTo('/newspaper/page-designer')
+                    ? () => navigateTo('/newspaper/print-edition')
                     : handlePrimaryAcquire
                   : handlePrimaryAcquire
               }
             >
               {isFreeWire
                 ? isAddedToPaper
-                  ? 'Open Page Designer'
+                  ? 'Open Print Edition'
                   : isAddingToPaper
                   ? 'Adding...'
                   : 'Add to Paper'

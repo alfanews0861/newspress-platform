@@ -96,13 +96,47 @@ export type SupportLevel = 'COMMUNITY' | 'STANDARD' | 'PRIORITY' | 'DEDICATED';
 export type PriorityLevel = 'NORMAL' | 'HIGH' | 'URGENT';
 
 export interface PlanLimits {
-  staffMemberLimit: number; // e.g. 3, 10, 50, -1 for unlimited
-  reporterLimit: number; // e.g. 5, 25, 100
-  editionLimit: number; // e.g. 2, 20, 100 per month
-  monthlyNewsProcessingLimit: number; // e.g. 50, 500, 5000
-  monthlyAIUsageLimit: number; // e.g. 0, 500, 2500 operations
-  storageLimitMb: number; // e.g. 1000 (1GB), 20000 (20GB), 100000 (100GB)
-  imageProcessingLimit: number; // e.g. 10, 100, 1000 per month
+  staffMemberLimit: number; // e.g. 2, 5, 25
+  reporterLimit: number; // e.g. 3, 15, 60
+  editionLimit: number; // e.g. 2 (trial lifetime), 30, 90 per month
+  youtubeVideoLimit: number; // e.g. 2 (trial lifetime), 8, 30 per month (-1 metered)
+  monthlyNewsProcessingLimit: number; // e.g. 50, 500, 2500
+  monthlyAIUsageLimit: number; // Editorial desk operations e.g. 20, 200, 600 (-1 metered)
+  storageLimitMb: number; // e.g. 500 (0.5GB), 15000 (15GB), 60000 (60GB)
+  imageProcessingLimit: number; // e.g. 10, 150, 500 per month
+  isLifetimeCap?: boolean; // True for strict one-time Free Trial cap (never resets)
+}
+
+export interface PlanMeteredRates {
+  editionInr: number;
+  videoInr: number;
+  editorialOpInr: number;
+  minWalletTopUpInr: number;
+}
+
+export interface PlanUnitEconomics {
+  worstCaseVariableCostInr: number;
+  gatewayFeePercent: number;
+  affiliateCommissionPercent: number;
+  worstCaseDirectCostInr: number;
+  worstCaseDirectMarginPercent: number;
+}
+
+export type AddOnPackId =
+  | 'EXTRA_PRINT_15'
+  | 'EXTRA_BROADCAST_15'
+  | 'EXTRA_EDITORIAL_500'
+  | 'EXTRA_TEAM_STORAGE';
+
+export interface AddOnPack {
+  packId: AddOnPackId;
+  name: string;
+  tagline: string;
+  priceInr: number;
+  billingType: 'ONE_TIME' | 'MONTHLY';
+  estimatedDirectCostInr: number;
+  allowanceSummary: string;
+  limitIncrements: Partial<PlanLimits>;
 }
 
 export interface PlanFeatures {
@@ -130,12 +164,19 @@ export interface PlanRecord {
   planId: PublishingPlanId;
   version: number;
   name: string;
+  audienceLabel?: string;
   description: string;
   status: PlanStatus;
   billingInterval: BillingInterval;
-  currency: string; // e.g. 'INR', 'USD'
-  price: number; // e.g. 0, 4999, 14999
-  trialDays: number; // e.g. 0, 14
+  currency: string; // e.g. 'INR'
+  price: number; // Monthly rate in INR excl. 18% GST
+  annualMonthlyPrice?: number; // Effective monthly rate when billed annually
+  featured?: boolean;
+  trialDays: number; // e.g. 14 for Free Trial, 0 for paid plans
+  highlights?: string[];
+  meteredRates?: PlanMeteredRates;
+  estimatedMaxDirectCostInr?: number;
+  unitEconomics?: PlanUnitEconomics;
   features: PlanFeatures;
   limits: PlanLimits;
   createdAt: string;
@@ -202,6 +243,7 @@ export type UsageMetric =
   | 'AI_PHOTO_ANALYSIS'
   | 'IMAGE_ENHANCEMENT'
   | 'PDF_GENERATION'
+  | 'YOUTUBE_VIDEO_GENERATED'
   | 'STORAGE_BYTES'
   | 'NEWS_PROCESSED'
   | 'EDITION_CREATED';

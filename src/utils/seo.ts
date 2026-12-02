@@ -97,9 +97,13 @@ export const ROUTE_SEO_MAP: Record<string, RouteSEOMetadata> = {
     title: 'Front Page A1 Planner & Layout Engine | YouPress',
     description: 'Strategic page layout engine for Page A1 lead banners, second leads, anchor stories, and above-the-fold visual framing.',
   },
+  '/newspaper/print-edition': {
+    title: 'Print Edition PDF Desk | YouPress',
+    description: 'Server-composed press-ready newspaper PDF viewer and direct edition downloads.',
+  },
   '/newspaper/page-designer': {
-    title: '8-Column Newspaper Layout Designer Canvas | YouPress',
-    description: 'Linotype-precise 8-column layout designer with modular typography grids, automated column flow, and crop mark previews.',
+    title: 'Print Edition PDF Desk | YouPress',
+    description: 'Server-composed press-ready newspaper PDF viewer and direct edition downloads.',
   },
   '/newspaper/readiness': {
     title: 'Edition Readiness & Preflight Verification | YouPress',

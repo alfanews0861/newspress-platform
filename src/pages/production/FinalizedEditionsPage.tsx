@@ -88,7 +88,7 @@ export const FinalizedEditionsPage: React.FC = () => {
       if (res.success) {
         setShowCorrectionModal(false);
         setActionNotice(
-          `Correction Revision (v${res.newRevision?.version}) created. Edition unlocked in Page Designer.`
+          `Correction Revision (v${res.newRevision?.version}) created. Edition unlocked for regeneration in Print Edition.`
         );
         await loadData();
       } else {
@@ -200,7 +200,7 @@ export const FinalizedEditionsPage: React.FC = () => {
           <div className="p-12 text-center text-slate-500 space-y-2">
             <Lock className="w-8 h-8 mx-auto text-slate-400" />
             <p className="text-sm">No finalized editions found yet.</p>
-            <p className="text-xs text-slate-400">Open an edition in the Page Designer and click &quot;FINALIZE&quot; to authorize print production.</p>
+            <p className="text-xs text-slate-400">Open an edition in Print Edition or Review &amp; Finalize to authorize print production.</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800">

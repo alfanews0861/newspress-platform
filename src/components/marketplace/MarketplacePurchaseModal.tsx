@@ -13,6 +13,7 @@ import { Button } from '../ui/Button';
 import { Select } from '../ui/Select';
 import { MarketplaceListing, LicenseType, MarketplacePurchase, NewsLicense } from '../../types/marketplace';
 import { marketplacePurchaseFlowService } from '../../services/marketplacePurchaseFlowService';
+import { reporterEcosystemService } from '../../services/reporterEcosystemService';
 import { LicenseComparisonPanel } from './LicenseComparisonPanel';
 import { formatINR } from '../../utils/formatters';
 import { navigateTo } from '../../utils/navigation';
@@ -311,13 +312,13 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
                 )}
 
                 {!useEntitlement && (
-                  <div className="space-y-2">
+                  <div className="space-y-3">
                     <label className="text-xs text-slate-600 dark:text-slate-400 font-medium font-sans block">Select Payment Channel:</label>
                     <div className="grid grid-cols-3 gap-3">
                       <button
                         type="button"
                         onClick={() => setPaymentMethod('mock')}
-                        className={`p-3 rounded-lg border text-xs font-semibold flex flex-col items-center justify-center gap-1.5 transition-all ${
+                        className={`p-3 rounded-lg border text-xs font-semibold flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
                           paymentMethod === 'mock'
                             ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 ring-2 ring-blue-600/20'
                             : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300'
@@ -329,7 +330,7 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
                       <button
                         type="button"
                         onClick={() => setPaymentMethod('razorpay')}
-                        className={`p-3 rounded-lg border text-xs font-semibold flex flex-col items-center justify-center gap-1.5 transition-all ${
+                        className={`p-3 rounded-lg border text-xs font-semibold flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
                           paymentMethod === 'razorpay'
                             ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 ring-2 ring-blue-600/20'
                             : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300'
@@ -341,7 +342,7 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
                       <button
                         type="button"
                         onClick={() => setPaymentMethod('stripe')}
-                        className={`p-3 rounded-lg border text-xs font-semibold flex flex-col items-center justify-center gap-1.5 transition-all ${
+                        className={`p-3 rounded-lg border text-xs font-semibold flex flex-col items-center justify-center gap-1.5 transition-all cursor-pointer ${
                           paymentMethod === 'stripe'
                             ? 'border-blue-600 bg-blue-50/50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 ring-2 ring-blue-600/20'
                             : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-slate-300'
@@ -351,6 +352,35 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
                         <span>Stripe Card</span>
                       </button>
                     </div>
+
+                    {/* RBI PA-Compliant Route Auto-Split & 24h Buyer Protection Breakdown */}
+                    {(() => {
+                      const split = reporterEcosystemService.calculateMarketplaceSplit({
+                        grossInr: listing.price,
+                        reporterId: listing.reporterId,
+                      });
+                      return (
+                        <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5 tabular-nums">
+                          <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-100">
+                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span>Gateway Auto-Split &amp; 24-Hour Buyer Protection</span>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-600 dark:text-slate-300">
+                            <span>Direct Reporter Settlement (held {split.holdWindowHours}h for verification)</span>
+                            <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                              {formatINR(split.reporterNetInr)} ({100 - split.platformFeePercent}%)
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between text-slate-500 dark:text-slate-400">
+                            <span>Platform Facilitation Fee ({split.platformFeePercent}%, incl. 18% GST ledger)</span>
+                            <span>{formatINR(split.platformFeeInr)}</span>
+                          </div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-200 dark:border-slate-700">
+                            Funds route directly via RBI-authorized Razorpay Route settlement. Full refund window applies for 24 hours if plagiarism or fabrication is verified.
+                          </p>
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
               </>

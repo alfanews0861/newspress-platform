@@ -1508,7 +1508,211 @@ service cloud.firestore {
       allow get, list: if isPlatformAdmin();
       allow create, update, delete: if isPlatformAdmin() && isValidId(urlHash);
     }
+
+    // =========================================================================
+    // PHASE 18: REPORTER ECOSYSTEM, AFFILIATIONS, RATINGS & SETTLEMENT KYC
+    // =========================================================================
+
+    function isValidReporterRating(data) {
+      return data.keys().hasAll([
+          'ratingId', 'reporterId', 'reviewerTenantId', 'reviewerUserId',
+          'verificationBasis', 'referenceId', 'stars', 'createdAt'
+        ]) &&
+        data.ratingId is string && data.ratingId.size() > 0 && data.ratingId.size() <= 128 &&
+        data.reporterId is string && data.reporterId.size() > 0 && data.reporterId.size() <= 128 &&
+        data.reviewerTenantId is string && data.reviewerTenantId.size() > 0 && data.reviewerTenantId.size() <= 128 &&
+        data.reviewerUserId is string && data.reviewerUserId == request.auth.uid &&
+        data.verificationBasis in ['MARKETPLACE_PURCHASE', 'NEWSROOM_APPROVAL'] &&
+        data.referenceId is string && data.referenceId.size() > 0 && data.referenceId.size() <= 128 &&
+        data.stars is number && data.stars >= 1 && data.stars <= 5 &&
+        (!('comment' in data) || (data.comment is string && data.comment.size() <= 400));
+    }
+
+    function isValidSettlementKyc(data) {
+      return data.keys().hasAll([
+          'reporterId', 'userId', 'legalName', 'panMasked',
+          'settlementMethod', 'routeStatus', 'annualMarketplaceGrossInr', 'updatedAt'
+        ]) &&
+        data.reporterId is string && data.reporterId.size() > 0 && data.reporterId.size() <= 128 &&
+        data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+        data.legalName is string && data.legalName.size() > 0 && data.legalName.size() <= 120 &&
+        data.panMasked is string && data.panMasked.size() >= 8 && data.panMasked.size() <= 20 &&
+        data.settlementMethod in ['BANK', 'UPI'] &&
+        data.routeStatus in ['NOT_STARTED', 'PENDING', 'VERIFIED', 'RESTRICTED'] &&
+        data.annualMarketplaceGrossInr is number && data.annualMarketplaceGrossInr >= 0;
+    }
+
+    // --- Hybrid Reporter Affiliations ---
+    match /reporterAffiliations/{affiliationId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+        isValidId(affiliationId) &&
+        request.resource.data.affiliationId == affiliationId &&
+        (isTenantEditor(request.resource.data.tenantId) ||
+         request.resource.data.userId == request.auth.uid);
+      allow update: if isSignedIn() && (
+        isTenantEditor(resource.data.tenantId) ||
+        (resource.data.userId == request.auth.uid &&
+         request.resource.data.tenantId == resource.data.tenantId &&
+         request.resource.data.reporterId == resource.data.reporterId)
+      );
+      allow delete: if isTenantAdmin(resource.data.tenantId);
+    }
+
+    // --- Organization Reporter Invites (Shareable Links & Direct Invites) ---
+    match /reporterOrgInvites/{inviteId} {
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        isTenantEditor(resource.data.tenantId) ||
+        resource.data.invitedByUserId == request.auth.uid ||
+        resource.data.status == 'PENDING'
+      );
+      allow create: if isSignedIn() &&
+        isValidId(inviteId) &&
+        request.resource.data.inviteId == inviteId &&
+        isTenantEditor(request.resource.data.tenantId) &&
+        request.resource.data.invitedByUserId == request.auth.uid;
+      allow update: if isSignedIn() && (
+        isTenantEditor(resource.data.tenantId) ||
+        (resource.data.status == 'PENDING' &&
+         request.resource.data.status in ['ACCEPTED', 'DECLINED'] &&
+         request.resource.data.tenantId == resource.data.tenantId &&
+         request.resource.data.token == resource.data.token)
+      );
+      allow delete: if isTenantAdmin(resource.data.tenantId);
+    }
+
+    // --- Reporter Applications to Media Houses ---
+    match /reporterApplications/{applicationId} {
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.userId == request.auth.uid ||
+        isTenantEditor(resource.data.tenantId)
+      );
+      allow create: if isSignedIn() &&
+        isValidId(applicationId) &&
+        request.resource.data.applicationId == applicationId &&
+        request.resource.data.userId == request.auth.uid &&
+        request.resource.data.status == 'PENDING';
+      allow update: if isSignedIn() && (
+        isTenantEditor(resource.data.tenantId) ||
+        (resource.data.userId == request.auth.uid &&
+         request.resource.data.status == 'WITHDRAWN' &&
+         request.resource.data.tenantId == resource.data.tenantId)
+      );
+      allow delete: if isPlatformAdmin() || isTenantAdmin(resource.data.tenantId);
+    }
+
+    // --- Verified-Only Publisher Ratings (Immutable After Creation) ---
+    match /reporterRatings/{ratingId} {
+      allow get, list: if isSignedIn();
+      allow create: if isSignedIn() &&
+        isValidId(ratingId) &&
+        request.resource.data.ratingId == ratingId &&
+        isTenantEditor(request.resource.data.reviewerTenantId) &&
+        isValidReporterRating(request.resource.data);
+      allow update: if false;
+      allow delete: if isPlatformAdmin();
+    }
+
+    // --- Marketplace-Only Settlement KYC (Strict Owner/Admin PII Isolation) ---
+    match /reporterSettlementKyc/{reporterId} {
+      allow get: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.userId == request.auth.uid
+      );
+      allow list: if isPlatformAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(reporterId) &&
+        request.resource.data.reporterId == reporterId &&
+        request.resource.data.userId == request.auth.uid &&
+        isValidSettlementKyc(request.resource.data);
+      allow update: if isSignedIn() && (
+        isPlatformAdmin() ||
+        (resource.data.userId == request.auth.uid &&
+         request.resource.data.userId == resource.data.userId &&
+         request.resource.data.reporterId == resource.data.reporterId &&
+         isValidSettlementKyc(request.resource.data))
+      );
+      allow delete: if isPlatformAdmin();
+    }
+
+    // =========================================================================
+    // PHASE 19: PRINT EDITION SERVER PDF DAILY QUOTA (3/DAY STANDARD, UNLIMITED ADMIN)
+    // =========================================================================
+
+    function isValidEditionPdfQuota(data) {
+      return data.keys().hasAll([
+          'quotaId', 'userId', 'dateKey', 'generationCount', 'dailyLimit', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'quotaId', 'userId', 'dateKey', 'generationCount', 'dailyLimit',
+          'lastEditionId', 'lastBrandName', 'lastGeneratedAt', 'updatedAt'
+        ]) &&
+        data.quotaId is string && isValidId(data.quotaId) &&
+        data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+        data.dateKey is string && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.generationCount is int && data.generationCount >= 0 && data.generationCount <= 10000 &&
+        data.dailyLimit is int && data.dailyLimit == 3 &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64 &&
+        (!('lastEditionId' in data) || (data.lastEditionId is string && data.lastEditionId.size() <= 160)) &&
+        (!('lastBrandName' in data) || (data.lastBrandName is string && data.lastBrandName.size() <= 160)) &&
+        (!('lastGeneratedAt' in data) || (data.lastGeneratedAt is string && data.lastGeneratedAt.size() <= 64));
+    }
+
+    match /editionPdfQuotas/{quotaId} {
+      allow get: if isSignedIn() && isValidId(quotaId) && (
+        isPlatformAdmin() ||
+        quotaId.matches('^' + request.auth.uid + '_[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.userId == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(quotaId) &&
+        isValidEditionPdfQuota(request.resource.data) &&
+        request.resource.data.quotaId == quotaId && (
+          isPlatformAdmin() ||
+          (quotaId == request.auth.uid + '_' + request.resource.data.dateKey &&
+           request.resource.data.userId == request.auth.uid &&
+           request.resource.data.generationCount == 1)
+        );
+      allow update: if isSignedIn() &&
+        isValidId(quotaId) &&
+        isValidEditionPdfQuota(request.resource.data) &&
+        request.resource.data.quotaId == quotaId && (
+          isPlatformAdmin() ||
+          (resource.data.userId == request.auth.uid &&
+           request.resource.data.userId == resource.data.userId &&
+           request.resource.data.dateKey == resource.data.dateKey &&
+           request.resource.data.generationCount == resource.data.generationCount + 1 &&
+           request.resource.data.generationCount <= 3)
+        );
+      allow delete: if isPlatformAdmin();
+    }
+
+    // =========================================================================
+    // PHASE 20: SERVER-ONLY YOUTUBE BROADCAST QUOTA POOL & TOKEN VAULT
+    // Strictly inaccessible from browser SDKs; accessed solely by Cloud Functions Admin SDK.
+    // =========================================================================
+    match /youtube_oauth_pool/{nodeId} {
+      allow read, write: if false;
+    }
+
+    match /youtube_quota_usage/{usageId} {
+      allow read, write: if false;
+    }
+
+    match /youtube_server_tokens/{channelId} {
+      allow read, write: if false;
+    }
+
+    match /youtube_oauth_clients/{clientId} {
+      allow read, write: if false;
+    }
   }
 }
+
 
 

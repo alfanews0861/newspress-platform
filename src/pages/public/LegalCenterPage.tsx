@@ -23,8 +23,6 @@ import {
   Phone,
   MapPin,
   ChevronRight,
-  Sun,
-  Moon,
   Youtube,
   Play,
   Lock,
@@ -71,19 +69,6 @@ export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
     window.addEventListener('languagechange', handleLang);
     return () => window.removeEventListener('languagechange', handleLang);
   }, []);
-
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('newspress_theme');
-      return saved === 'dark' ? 'dark' : 'light';
-    }
-    return 'light';
-  });
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('newspress_theme', theme);
-  }, [theme]);
 
   const navigate = (path: string) => {
     if (onNavigate) {
@@ -467,6 +452,48 @@ const PrivacyPolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
         All Alfa New Gen Platforms databases, archives, and financial ledgers are hosted exclusively in MeitY-empanelled Google Cloud regions in India: <strong>Mumbai (asia-south1)</strong> and <strong>Delhi (asia-south2)</strong>. Personal data never leaves the sovereign borders of the Republic of India.
       </p>
     </section>
+
+    <section className="space-y-3">
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">5. Google &amp; YouTube API Services Data Usage (Limited Use Disclosure)</h3>
+      <p>
+        YouPress (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://youpress.in</code>), operated by Alfa New Gen Platforms, uses Google OAuth 2.0 and YouTube API Services strictly to allow authorized news publishers to connect their own YouTube channels and publish broadcast videos directly from their newsroom workspace. YouPress&apos;s use and transfer to any other app of information received from Google APIs strictly adheres to the{' '}
+        <a
+          href="https://developers.google.com/terms/api-services-user-data-policy"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5"
+        >
+          Google API Services User Data Policy <ExternalLink className="w-3 h-3" />
+        </a>
+        , including the <strong>Limited Use</strong> requirements.
+      </p>
+      <ul className="list-disc pl-5 space-y-1.5">
+        <li>
+          <strong>YouTube Upload Scope</strong> (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.upload</code>): Used exclusively to upload publisher-approved news broadcast videos, titles, descriptions, tags, and custom thumbnails to the specific YouTube channel selected by the publisher.
+        </li>
+        <li>
+          <strong>YouTube Read-Only Scope</strong> (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.readonly</code>): Used exclusively to list the publisher&apos;s own YouTube channels during channel selection (channel title, handle, avatar, subscriber count) and check upload processing status.
+        </li>
+        <li>
+          <strong>Data Protection &amp; Limited Use:</strong> Google and YouTube user data is never sold, shared with advertisers or data brokers, or used to train generalized machine learning models.
+        </li>
+        <li>
+          <strong>YouTube Terms &amp; Revocation:</strong> By connecting a YouTube channel, you agree to the{' '}
+          <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5">
+            YouTube Terms of Service <ExternalLink className="w-3 h-3" />
+          </a>{' '}
+          and{' '}
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5">
+            Google Privacy Policy <ExternalLink className="w-3 h-3" />
+          </a>
+          . You may disconnect your channel anytime in Channel Settings or revoke access at{' '}
+          <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5">
+            https://myaccount.google.com/permissions <ExternalLink className="w-3 h-3" />
+          </a>
+          .
+        </li>
+      </ul>
+    </section>
   </article>
 );
 
@@ -483,24 +510,24 @@ const GoogleYouTubePolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
         Google OAuth 2.0 & YouTube API Services Terms
       </h2>
       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-        Mandatory Disclosures for Google Sign-In and Automated YouTube Video Publishing
+        Mandatory Disclosures for Google Sign-In and YouTube Video Publishing on YouPress (youpress.in)
       </p>
     </div>
 
     <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-900 dark:text-red-200">
-      <strong>Google &amp; YouTube Protection: </strong> Alfa New Gen Platforms strictly complies with Google API Limited Use policies. Connecting a YouTube channel grants only scoped permission to publish video packages. Alfa New Gen Platforms assumes no liability for copyright strikes or community guidelines actions arising on connected channels.
+      <strong>Google &amp; YouTube Protection: </strong> YouPress (Alfa New Gen Platforms) strictly complies with Google API Limited Use policies. Connecting a YouTube channel grants only scoped permission to list your channels and publish video packages. Alfa New Gen Platforms assumes no liability for copyright strikes or community guidelines actions arising on connected channels.
     </div>
 
     <section className="space-y-3">
       <h3 className="text-base font-bold text-slate-900 dark:text-white">1. Google API Services User Data Policy Compliance</h3>
       <p>
-        Alfa New Gen Platforms&apos; use and transfer to any other app of information received from Google APIs will adhere to the <strong>Google API Services User Data Policy</strong>, including the <strong>Limited Use</strong> requirements:
+        YouPress and Alfa New Gen Platforms&apos; use and transfer to any other app of information received from Google APIs will adhere to the <strong>Google API Services User Data Policy</strong>, including the <strong>Limited Use</strong> requirements:
       </p>
       <ul className="list-disc pl-5 space-y-1.5">
-        <li><strong>Requested Scopes:</strong> We request only basic identity scopes (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">openid</code>, <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">profile</code>, <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">email</code>) and, if you opt into YouTube Automation, the YouTube upload scope (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.upload</code>).</li>
+        <li><strong>Requested Scopes:</strong> We request only basic identity scopes (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">openid</code>, <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">profile</code>, <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">email</code>) and, when you connect a YouTube channel, the YouTube upload scope (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.upload</code>) and YouTube read-only scope (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.readonly</code>).</li>
         <li><strong>No Sale of Google Data:</strong> We never sell, transfer, or license user data obtained via Google APIs to third parties, data brokers, or advertisement providers.</li>
         <li><strong>No Human Inspection:</strong> Humans are not permitted to read user Google data unless required for technical support with explicit user consent or to comply with law.</li>
-        <li><strong>No Generalized AI Model Training:</strong> Google user data is never used to train generalized machine learning or foundational AI models.</li>
+        <li><strong>No Generalized Model Training:</strong> Google user data is never used to train generalized machine learning or automated models.</li>
       </ul>
     </section>
 

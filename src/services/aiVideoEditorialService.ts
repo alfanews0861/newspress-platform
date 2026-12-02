@@ -13,6 +13,7 @@ import {
   VOICE_ACTORS,
   EmotionalNewsStyle,
 } from '../types/youtube';
+import { getComposeVideoBaseUrl } from '../config/videoServiceConfig';
 
 export interface PolicyComplianceResult {
   isCompliant: boolean;
@@ -335,7 +336,7 @@ export class AIVideoEditorialService {
     if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
       const endpoints = [
         '/api/studio/compliance',
-        'https://composevideo-vz346mffwa-uc.a.run.app?action=compliance',
+        `${getComposeVideoBaseUrl()}?action=compliance`,
       ];
       for (const endpoint of endpoints) {
         try {
@@ -382,7 +383,7 @@ export class AIVideoEditorialService {
 
     const endpoints = [
       '/api/studio/draft-from-video',
-      'https://composevideo-vz346mffwa-uc.a.run.app?action=draft_from_video',
+      `${getComposeVideoBaseUrl()}?action=draft_from_video`,
     ];
     for (const endpoint of endpoints) {
       try {
@@ -433,7 +434,7 @@ export class AIVideoEditorialService {
 
     if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
       const endpoints = [
-        'https://composevideo-vz346mffwa-uc.a.run.app?action=broadcast_package',
+        `${getComposeVideoBaseUrl()}?action=broadcast_package`,
         '/api/studio/broadcast-package',
       ];
       for (const endpoint of endpoints) {
@@ -736,9 +737,9 @@ export class AIVideoEditorialService {
       }
     }
 
-    // 2. Secondary: Cloud Run TTS fallback
+    // 2. Secondary: Regional Cloud Function TTS fallback
     try {
-      const endpoint = `https://composevideo-vz346mffwa-uc.a.run.app?action=tts&lang=${encodeURIComponent(language)}&text=${encodeURIComponent(scriptText)}&speaker=${encodeURIComponent(googleVoice)}&rate=${rate}&style=${encodeURIComponent(styleDirective)}`;
+      const endpoint = `${getComposeVideoBaseUrl()}?action=tts&lang=${encodeURIComponent(language)}&text=${encodeURIComponent(scriptText)}&speaker=${encodeURIComponent(googleVoice)}&rate=${rate}&style=${encodeURIComponent(styleDirective)}`;
       const res = await fetch(endpoint);
       if (res.ok) {
         const audioBlob = await res.blob();
@@ -752,7 +753,7 @@ export class AIVideoEditorialService {
     }
 
     throw new Error(
-      'Unable to synthesize studio anchor voice narration right now. Please verify server connectivity and click Re-Record Voice to try again.'
+      'Unable to synthesize studio anchor voice narration right now. Please verify server connectivity and retry publishing.'
     );
   }
 

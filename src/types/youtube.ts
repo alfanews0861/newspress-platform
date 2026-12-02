@@ -187,6 +187,75 @@ export interface YouTubeChannelBrandingSettings {
   privacyStatus: 'public' | 'unlisted' | 'private';
 }
 
+export type PublisherOAuthMode = 'platform_pool' | 'publisher_json' | 'publisher_client_id';
+
+export interface PublisherYouTubeOAuthConfig {
+  clientId: string;
+  projectId?: string;
+  hasServerSecret: boolean;
+  oauthMode: PublisherOAuthMode;
+  configuredAt: string;
+}
+
+export interface YouTubeDiscoveredChannel {
+  channelId: string;
+  channelTitle: string;
+  channelCustomUrl?: string;
+  channelAvatar?: string;
+  subscriberCount: number;
+  videoCount?: number;
+}
+
+export interface YouTubeConnectDiscoveryResult {
+  channels: YouTubeDiscoveredChannel[];
+  accessToken: string;
+  refreshToken?: string;
+  hasRefreshToken: boolean;
+  tokenExpiresAt: number;
+  clientId: string;
+  poolNodeId?: string;
+  googleEmail?: string;
+}
+
+export interface YouTubeQuotaPoolNodeSummary {
+  nodeId: string;
+  label: string;
+  clientIdMasked: string;
+  clientId?: string;
+  projectId?: string;
+  dailyUnitLimit: number;
+  unitsUsedToday: number;
+  uploadsCompletedToday: number;
+  remainingUnitsToday: number;
+  estimatedUploadsRemaining: number;
+  utilizationPercent: number;
+  enabled: boolean;
+  priority: number;
+  hasServerSecret: boolean;
+  isPrimaryDefault?: boolean;
+  status: 'active' | 'near_limit' | 'cooling_down' | 'paused';
+  cooldownUntil?: string | null;
+  updatedAt?: string;
+}
+
+export interface YouTubeQuotaPoolOverview {
+  dateKeyPt: string;
+  nextResetAtUtc: string;
+  totalDailyUnits: number;
+  totalUnitsUsed: number;
+  totalUploadsCompletedToday: number;
+  totalRemainingUnits: number;
+  estimatedUploadsRemaining: number;
+  aggregateUtilizationPercent: number;
+  activeNodeCount: number;
+  totalNodeCount: number;
+  scaleUpAdvisory: boolean;
+  scaleUpMessage: string | null;
+  productionOrigin: string;
+  backendEndpoint: string;
+  nodes: YouTubeQuotaPoolNodeSummary[];
+}
+
 export interface YouTubeConnectedAccount {
   isConnected: boolean;
   channelId?: string;
@@ -199,6 +268,8 @@ export interface YouTubeConnectedAccount {
   refreshToken?: string;
   tokenExpiresAt?: number;
   clientId?: string;
+  poolNodeId?: string;
+  oauthMode?: PublisherOAuthMode;
   connectedAt?: string;
   googleEmail?: string;
   hasRefreshToken?: boolean;

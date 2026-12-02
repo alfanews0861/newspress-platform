@@ -1,107 +1,107 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/</loc>
+    <loc>https://youpress.in/</loc>
     <changefreq>daily</changefreq>
     <priority>1.0</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newsroom/news</loc>
+    <loc>https://youpress.in/newsroom/news</loc>
     <changefreq>hourly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newsroom/submissions</loc>
+    <loc>https://youpress.in/newsroom/submissions</loc>
     <changefreq>hourly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newsroom/editorial-queue</loc>
+    <loc>https://youpress.in/newsroom/editorial-queue</loc>
     <changefreq>hourly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newsroom/assignments</loc>
+    <loc>https://youpress.in/newsroom/assignments</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newsroom/reporters</loc>
+    <loc>https://youpress.in/newsroom/reporters</loc>
     <changefreq>weekly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newsroom/staff</loc>
+    <loc>https://youpress.in/newsroom/staff</loc>
     <changefreq>weekly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newspaper/editions</loc>
+    <loc>https://youpress.in/newspaper/editions</loc>
     <changefreq>daily</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newspaper/front-page</loc>
+    <loc>https://youpress.in/newspaper/front-page</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newspaper/page-designer</loc>
+    <loc>https://youpress.in/newspaper/page-designer</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newspaper/calendar</loc>
+    <loc>https://youpress.in/newspaper/calendar</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newspaper/readiness</loc>
+    <loc>https://youpress.in/newspaper/readiness</loc>
     <changefreq>daily</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/newspaper/brands</loc>
+    <loc>https://youpress.in/newspaper/brands</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/marketplace</loc>
+    <loc>https://youpress.in/marketplace</loc>
     <changefreq>hourly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/marketplace/search</loc>
+    <loc>https://youpress.in/marketplace/search</loc>
     <changefreq>hourly</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/marketplace/licensed</loc>
+    <loc>https://youpress.in/marketplace/licensed</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/production/queue</loc>
+    <loc>https://youpress.in/production/queue</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/production/downloads</loc>
+    <loc>https://youpress.in/production/downloads</loc>
     <changefreq>daily</changefreq>
     <priority>0.8</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/finance/billing</loc>
+    <loc>https://youpress.in/finance/billing</loc>
     <changefreq>monthly</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/analytics</loc>
+    <loc>https://youpress.in/analytics</loc>
     <changefreq>daily</changefreq>
     <priority>0.7</priority>
   </url>
   <url>
-    <loc>https://alfa-news-service-test-project.web.app/legal</loc>
+    <loc>https://youpress.in/legal</loc>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>

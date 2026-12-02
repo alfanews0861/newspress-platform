@@ -5,7 +5,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  HelpCircle,
   X,
   Send,
   RotateCcw,
@@ -38,7 +37,7 @@ const WELCOME_MESSAGE: HelpChatMessage = {
   id: 'help-welcome',
   role: 'assistant',
   content:
-    'Welcome to the NewsPress Help Desk. Ask any question about writing stories, the 8-Column Page Designer, Broadcast Studio, Wire Marketplace, billing, or account settings.',
+    'Welcome to the NewsPress Help Desk. Ask any question about writing stories, Print Edition PDF generation, Broadcast Studio, Wire Marketplace, billing, or account settings.',
   suggestedLinks: [{ label: 'Browse Help Center', path: '/help' }],
   createdAt: new Date().toISOString(),
 };
@@ -278,23 +277,6 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
 
   return (
     <>
-      {/* Floating Help Desk Launcher */}
-      {!isOpen && (
-        <button
-          type="button"
-          onClick={() => {
-            setIsOpen(true);
-            setTimeout(() => inputRef.current?.focus(), 120);
-          }}
-          className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40 h-12 px-4 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white shadow-lg hover:shadow-xl transition-all flex items-center gap-2 text-xs sm:text-sm font-semibold cursor-pointer"
-          aria-label="Open YouPress Help Desk"
-          title="Help Desk & Support"
-        >
-          <HelpCircle className="w-4 h-4 sm:w-5 sm:h-5 shrink-0" />
-          <span className="hidden sm:inline">Help Desk</span>
-        </button>
-      )}
-
       {/* Expandable Help Desk Chat Drawer */}
       {isOpen && (
         <div

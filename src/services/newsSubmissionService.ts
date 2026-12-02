@@ -20,8 +20,10 @@ import {
   doc,
   getDoc,
   getDocs,
+  query,
   setDoc,
   updateDoc,
+  where,
   serverTimestamp
 } from 'firebase/firestore';
 import { db, auth } from './firebase';
@@ -175,8 +177,16 @@ export interface DraftStoryInput {
   category: string;
   subcategory?: string;
   location?: string;
+  mandal?: string;
   district?: string;
   state?: string;
+  language?: string;
+  coverImageUrl?: string;
+  coverImageCaption?: string;
+  imageUrl?: string;
+  heroImageUrl?: string;
+  hasPhotography?: boolean;
+  editingNeeded?: boolean;
   eventDateTime?: string;
   sourceType?: string;
   reporterDeclaration?: ReporterDeclaration;
@@ -233,11 +243,21 @@ export class NewsSubmissionService {
       byline: input.byline,
       authorId: input.authorId,
       authorType: input.authorType || 'staff',
+      publicationTier: input.authorType === 'syndicated' ? 2 : 1,
+      storyOrigin: input.authorType === 'syndicated' ? 'MARKETPLACE_PURCHASED' : 'USER_OWNER',
       category: input.category,
       subcategory: input.subcategory || '',
       location: input.location || '',
+      mandal: input.mandal || '',
       district: input.district || '',
       state: input.state || '',
+      language: input.language || 'en',
+      coverImageUrl: input.coverImageUrl || input.imageUrl || undefined,
+      heroImageUrl: input.heroImageUrl || input.coverImageUrl || input.imageUrl || undefined,
+      imageUrl: input.imageUrl || input.coverImageUrl || undefined,
+      coverImageCaption: input.coverImageCaption || '',
+      hasPhotography: Boolean(input.hasPhotography || input.coverImageUrl || input.imageUrl),
+      editingNeeded: Boolean(input.editingNeeded),
       eventDateTime: input.eventDateTime || now,
       sourceType: input.sourceType || 'field_reporting',
       tags: input.tags || [input.category],
@@ -736,16 +756,24 @@ export class NewsSubmissionService {
       updatedAssessment
     );
 
+    const resolvedPublishedAt =
+      targetEditorialStatus === 'approved' || targetEditorialStatus === 'published'
+        ? article.publishedAt || now
+        : article.publishedAt;
+
     // Update Article
     const updatedArticle: NewsArticle = {
       ...article,
       editorialStatus: targetEditorialStatus,
       originalityStatus: updatedStatus,
       originalityVerdict: updatedStatus === 'VERIFIED_ORIGINAL' ? 'verified_original' : article.originalityVerdict,
+      publicationTier: article.authorType === 'syndicated' ? 2 : 1,
+      storyOrigin: article.authorType === 'syndicated' ? 'MARKETPLACE_PURCHASED' : 'USER_OWNER',
       isMarketplaceEligible: marketplaceCheck.eligible,
       marketplaceIneligibilityReason: marketplaceCheck.reason,
       reviewNotes: action.notes || article.reviewNotes,
       assignedEditorId: action.editorId,
+      publishedAt: resolvedPublishedAt,
       updatedAt: now
     };
     memoryArticles.set(article.articleId, updatedArticle);
@@ -774,6 +802,7 @@ export class NewsSubmissionService {
           marketplaceIneligibilityReason: marketplaceCheck.reason || null,
           assignedEditorId: action.editorId,
           reviewNotes: action.notes || null,
+          publishedAt: resolvedPublishedAt || null,
           updatedAt: now
         }));
         await setDoc(doc(db, 'originalityAssessments', updatedAssessment.assessmentId), sanitizeFirestore(updatedAssessment));
@@ -848,6 +877,39 @@ export class NewsSubmissionService {
       return all.filter(a => a.tenantId === tenantId);
     }
     return all;
+  }
+
+  async syncTenantArticlesFromFirestore(tenantId: string): Promise<number> {
+    if (!tenantId || !isFirebaseConfigured || !db || !auth?.currentUser) {
+      return 0;
+    }
+    try {
+      const q = query(collection(db, 'news'), where('tenantId', '==', tenantId));
+      const snap = await getDocs(q);
+      let loadedCount = 0;
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as NewsArticle;
+        if (!data || !data.headline) return;
+        const articleId = data.articleId || docSnap.id;
+        const existing = memoryArticles.get(articleId);
+        if (!existing || Date.parse(data.updatedAt || '') >= Date.parse(existing.updatedAt || '')) {
+          memoryArticles.set(articleId, {
+            ...data,
+            articleId,
+            tenantId: data.tenantId || tenantId,
+            publicationTier: data.authorType === 'syndicated' ? 2 : 1,
+            storyOrigin: data.authorType === 'syndicated' ? 'MARKETPLACE_PURCHASED' : 'USER_OWNER',
+          });
+          loadedCount++;
+        }
+      });
+      if (loadedCount > 0) {
+        persistNewsroomState();
+      }
+      return loadedCount;
+    } catch {
+      return 0;
+    }
   }
 
   getArticle(articleId: string): NewsArticle | undefined {

@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  * 
- * NewsPress Phase 7 — Publisher Subscription, Billing & Usage Management Page
+ * NewsPress Phase 7 — Publisher Subscription, Billing, Usage Meters & Add-On Packs Page
  */
 
 import React, { useState, useEffect } from 'react';
@@ -12,19 +12,15 @@ import {
   Crown,
   Check,
   AlertTriangle,
-  CreditCard,
   Download,
-  Calendar,
   Layers,
-  Users,
-  HardDrive,
   FileText,
   Sparkles,
-  ArrowUpRight,
   RefreshCw,
-  XCircle,
-  HelpCircle,
   Award,
+  Youtube,
+  Plus,
+  Wallet,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -34,13 +30,31 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
-import { PlanCatalogService } from '../../services/planCatalogService';
+import { PlanCatalogService, ADDON_PACK_CATALOG } from '../../services/planCatalogService';
+import { getPlanGoogleTheme } from '../../config/planThemeConfig';
 import { SubscriptionUpgradeService } from '../../services/subscriptionUpgradeService';
 import { InvoiceService } from '../../services/invoiceService';
 import { EntitlementGrantService } from '../../services/entitlementGrantService';
 import { PaymentProviderFactory } from '../../services/payment/PaymentProviderFactory';
-import { fetchRazorpayConfig, openRazorpayCheckout, RazorpayClientConfig } from '../../services/payment/razorpayCheckoutClient';
-import { PublishingPlanId, PublisherSubscription, Invoice, PlanRecord, EntitlementGrant } from '../../types/billing';
+import {
+  fetchRazorpayConfig,
+  openRazorpayCheckout,
+  RazorpayClientConfig,
+} from '../../services/payment/razorpayCheckoutClient';
+import {
+  PublisherSubscription,
+  Invoice,
+  PlanRecord,
+  EntitlementGrant,
+  AddOnPack,
+} from '../../types/billing';
+
+interface UsageMeterSummary {
+  used: number;
+  limit: number;
+  remaining: number;
+  isLifetimeCap?: boolean;
+}
 
 export const PublisherBillingPage: React.FC = () => {
   const { currentTenant } = useTenant();
@@ -50,43 +64,52 @@ export const PublisherBillingPage: React.FC = () => {
   const [plans, setPlans] = useState<PlanRecord[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [grants, setGrants] = useState<EntitlementGrant[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'annual'>('monthly');
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Upgrade/Downgrade Modal state
+  // Plan Switch Modal state
   const [selectedPlanForChange, setSelectedPlanForChange] = useState<PlanRecord | null>(null);
   const [showPlanModal, setShowPlanModal] = useState(false);
+
+  // Add-On Pack Purchase Modal state
+  const [selectedAddOnPack, setSelectedAddOnPack] = useState<AddOnPack | null>(null);
+  const [showAddOnModal, setShowAddOnModal] = useState(false);
+
   const [processingPayment, setProcessingPayment] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [gatewayConfig, setGatewayConfig] = useState<RazorpayClientConfig | null>(null);
 
-  // Usage state
-  const [aiUsage, setAiUsage] = useState({ used: 0, limit: 0, remaining: 0 });
-  const [editionUsage, setEditionUsage] = useState({ used: 0, limit: 0, remaining: 0 });
-  const [newsUsage, setNewsUsage] = useState({ used: 0, limit: 0, remaining: 0 });
+  // 4 Core Usage Meters
+  const [editionUsage, setEditionUsage] = useState<UsageMeterSummary>({ used: 0, limit: 2, remaining: 2, isLifetimeCap: true });
+  const [videoUsage, setVideoUsage] = useState<UsageMeterSummary>({ used: 0, limit: 2, remaining: 2, isLifetimeCap: true });
+  const [deskOpUsage, setDeskOpUsage] = useState<UsageMeterSummary>({ used: 0, limit: 20, remaining: 20, isLifetimeCap: true });
+  const [newsUsage, setNewsUsage] = useState<UsageMeterSummary>({ used: 0, limit: 40, remaining: 40, isLifetimeCap: true });
 
   const loadBillingData = () => {
     if (!currentTenant) return;
-    setLoading(true);
 
-    const { subscription: sub } = SubscriptionEntitlementService.getOrCreateSubscription(currentTenant.tenantId);
+    const { subscription: sub } = SubscriptionEntitlementService.getOrCreateSubscription(
+      currentTenant.tenantId
+    );
     setSubscription(sub);
 
-    const catalogPlans = PlanCatalogService.getActivePlans();
-    setPlans(catalogPlans);
+    setPlans(PlanCatalogService.getActivePlans());
+    setInvoices(InvoiceService.getTenantInvoices(currentTenant.tenantId));
+    setGrants(EntitlementGrantService.getActiveGrants(currentTenant.tenantId));
 
-    const tenantInvoices = InvoiceService.getTenantInvoices(currentTenant.tenantId);
-    setInvoices(tenantInvoices);
-
-    const activeGrants = EntitlementGrantService.getActiveGrants(currentTenant.tenantId);
-    setGrants(activeGrants);
-
-    setAiUsage(SubscriptionEntitlementService.getRemainingUsage(currentTenant.tenantId, 'AI_HEADLINE'));
-    setEditionUsage(SubscriptionEntitlementService.getRemainingUsage(currentTenant.tenantId, 'EDITION_CREATED'));
-    setNewsUsage(SubscriptionEntitlementService.getRemainingUsage(currentTenant.tenantId, 'NEWS_PROCESSED'));
-
-    setLoading(false);
+    setEditionUsage(
+      SubscriptionEntitlementService.getRemainingUsage(currentTenant.tenantId, 'EDITION_CREATED')
+    );
+    setVideoUsage(
+      SubscriptionEntitlementService.getRemainingUsage(currentTenant.tenantId, 'YOUTUBE_VIDEO_GENERATED')
+    );
+    setDeskOpUsage(
+      SubscriptionEntitlementService.getRemainingUsage(currentTenant.tenantId, 'AI_HEADLINE')
+    );
+    setNewsUsage(
+      SubscriptionEntitlementService.getRemainingUsage(currentTenant.tenantId, 'NEWS_PROCESSED')
+    );
   };
 
   useEffect(() => {
@@ -95,12 +118,37 @@ export const PublisherBillingPage: React.FC = () => {
   }, [currentTenant]);
 
   if (!currentTenant) {
-    return <div className="p-8 text-slate-400">Please select an organization tenant to view billing.</div>;
+    return (
+      <div className="p-8 text-slate-500 dark:text-slate-400">
+        Please select a publication workspace to manage billing.
+      </div>
+    );
   }
+
+  const currentPlanRecord = subscription
+    ? PlanCatalogService.getPlan(subscription.planId)
+    : undefined;
+  const isFreeTrialActive = subscription?.planId === 'BASIC';
+
+  const getEffectivePlanAmountInr = (plan: PlanRecord): number => {
+    if (plan.planId === 'PAY_AS_YOU_GO') {
+      return plan.meteredRates?.minWalletTopUpInr || 499;
+    }
+    if (billingPeriod === 'annual' && typeof plan.annualMonthlyPrice === 'number') {
+      return plan.annualMonthlyPrice * 12;
+    }
+    return plan.price;
+  };
 
   const handleOpenPlanModal = (plan: PlanRecord) => {
     setSelectedPlanForChange(plan);
     setShowPlanModal(true);
+    setActionError(null);
+  };
+
+  const handleOpenAddOnModal = (pack: AddOnPack) => {
+    setSelectedAddOnPack(pack);
+    setShowAddOnModal(true);
     setActionError(null);
   };
 
@@ -110,53 +158,67 @@ export const PublisherBillingPage: React.FC = () => {
     setActionError(null);
 
     try {
-      const isUpgrade = selectedPlanForChange.price >= subscription.price;
+      const isPayg = selectedPlanForChange.planId === 'PAY_AS_YOU_GO';
+      const isUpgrade =
+        selectedPlanForChange.price >= subscription.price ||
+        (subscription.planId === 'BASIC' && isPayg);
+      const chargeSubtotal = getEffectivePlanAmountInr(selectedPlanForChange);
 
       if (isUpgrade) {
-        const totalDueInr = Math.round(selectedPlanForChange.price * 1.18);
+        const totalDueInr = Math.round(chargeSubtotal * 1.18);
         let paymentSummary = '';
 
-        if (selectedPlanForChange.price > 0) {
+        if (chargeSubtotal > 0) {
           const checkoutResult = await openRazorpayCheckout({
             amountInr: totalDueInr,
             currency: selectedPlanForChange.currency || 'INR',
             tenantId: currentTenant.tenantId,
             purpose: 'SUBSCRIPTION_UPGRADE',
-            description: `${selectedPlanForChange.name} (${selectedPlanForChange.billingInterval}) + 18% GST`,
+            description: isPayg
+              ? `Pay As You Go Wallet Opening Balance (₹${chargeSubtotal}) + 18% GST`
+              : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'}) + 18% GST`,
             customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
             customerEmail: user?.email || undefined,
             preferUpi: true,
             notes: {
               planId: selectedPlanForChange.planId,
-              billingInterval: selectedPlanForChange.billingInterval,
+              billingPeriod,
             },
           });
 
           const now = new Date();
           const periodEnd = new Date(now);
-          periodEnd.setMonth(now.getMonth() + (selectedPlanForChange.billingInterval === 'ANNUAL' ? 12 : 1));
+          periodEnd.setMonth(now.getMonth() + (billingPeriod === 'annual' && !isPayg ? 12 : 1));
 
           const invoice = InvoiceService.createInvoice({
             tenantId: currentTenant.tenantId,
             subscriptionId: subscription.subscriptionId,
             provider: 'RAZORPAY',
             planId: selectedPlanForChange.planId,
-            planName: selectedPlanForChange.name,
-            amount: selectedPlanForChange.price,
+            planName: isPayg
+              ? `${selectedPlanForChange.name} (Wallet Recharge)`
+              : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'})`,
+            amount: chargeSubtotal,
             currency: selectedPlanForChange.currency || 'INR',
             billingPeriodStart: now.toISOString(),
             billingPeriodEnd: periodEnd.toISOString(),
           });
-          InvoiceService.markInvoicePaid(currentTenant.tenantId, invoice.invoiceId, now.toISOString());
+          InvoiceService.markInvoicePaid(
+            currentTenant.tenantId,
+            invoice.invoiceId,
+            now.toISOString()
+          );
 
-          paymentSummary = ` (Payment ID: ${checkoutResult.paymentId}${checkoutResult.method ? ` via ${checkoutResult.method.toUpperCase()}` : ''})`;
+          paymentSummary = ` (Payment ID: ${checkoutResult.paymentId}${
+            checkoutResult.method ? ` via ${checkoutResult.method.toUpperCase()}` : ''
+          })`;
         } else {
           const provider = PaymentProviderFactory.getProvider(subscription.provider);
           await provider.createSubscription({
             tenantId: currentTenant.tenantId,
             planId: selectedPlanForChange.planId,
             planVersion: selectedPlanForChange.version,
-            billingInterval: selectedPlanForChange.billingInterval,
+            billingInterval: billingPeriod === 'annual' ? 'ANNUAL' : 'MONTHLY',
             currency: selectedPlanForChange.currency,
             price: selectedPlanForChange.price,
           });
@@ -169,22 +231,88 @@ export const PublisherBillingPage: React.FC = () => {
           user?.displayName || 'Publisher Admin'
         );
 
-        setActionSuccess(`Successfully upgraded to ${selectedPlanForChange.name}!${paymentSummary}`);
+        setActionSuccess(
+          isPayg
+            ? `Pay As You Go activated with ₹${chargeSubtotal} prepaid wallet credit.${paymentSummary}`
+            : `Workspace upgraded to ${selectedPlanForChange.name}.${paymentSummary}`
+        );
       } else {
-        // Downgrade
-        SubscriptionUpgradeService.downgradePlan(currentTenant.tenantId, selectedPlanForChange.planId, {
-          immediate: false,
-          actorId: user?.uid,
-          actorName: user?.displayName || 'Admin',
-        });
+        SubscriptionUpgradeService.downgradePlan(
+          currentTenant.tenantId,
+          selectedPlanForChange.planId,
+          {
+            immediate: false,
+            actorId: user?.uid,
+            actorName: user?.displayName || 'Admin',
+          }
+        );
 
-        setActionSuccess(`Scheduled downgrade to ${selectedPlanForChange.name} at the end of your billing cycle.`);
+        setActionSuccess(
+          `Scheduled transition to ${selectedPlanForChange.name} at the end of the current billing cycle.`
+        );
       }
 
       setShowPlanModal(false);
       loadBillingData();
     } catch (err: any) {
       setActionError(err.message || 'Failed to process plan change.');
+    } finally {
+      setProcessingPayment(false);
+    }
+  };
+
+  const handleConfirmAddOnPurchase = async () => {
+    if (!selectedAddOnPack || !currentTenant || !subscription) return;
+    setProcessingPayment(true);
+    setActionError(null);
+
+    try {
+      const subtotal = selectedAddOnPack.priceInr;
+      const totalDueInr = Math.round(subtotal * 1.18);
+
+      const checkoutResult = await openRazorpayCheckout({
+        amountInr: totalDueInr,
+        currency: 'INR',
+        tenantId: currentTenant.tenantId,
+        purpose: 'SUBSCRIPTION_UPGRADE',
+        description: `${selectedAddOnPack.name} (${selectedAddOnPack.allowanceSummary}) + 18% GST`,
+        customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
+        customerEmail: user?.email || undefined,
+        preferUpi: true,
+        notes: {
+          addOnPackId: selectedAddOnPack.packId,
+        },
+      });
+
+      const now = new Date();
+      const periodEnd = new Date(now.getTime() + 30 * 86400 * 1000);
+
+      const invoice = InvoiceService.createInvoice({
+        tenantId: currentTenant.tenantId,
+        subscriptionId: subscription.subscriptionId,
+        provider: 'RAZORPAY',
+        planId: subscription.planId,
+        planName: `Add-On: ${selectedAddOnPack.name}`,
+        amount: subtotal,
+        currency: 'INR',
+        billingPeriodStart: now.toISOString(),
+        billingPeriodEnd: periodEnd.toISOString(),
+      });
+      InvoiceService.markInvoicePaid(currentTenant.tenantId, invoice.invoiceId, now.toISOString());
+
+      SubscriptionEntitlementService.applyAddOnPack(
+        currentTenant.tenantId,
+        selectedAddOnPack.packId,
+        user?.uid || 'publisher_admin'
+      );
+
+      setActionSuccess(
+        `Credited ${selectedAddOnPack.allowanceSummary} (${selectedAddOnPack.name}) to your active cycle. Payment ID: ${checkoutResult.paymentId}`
+      );
+      setShowAddOnModal(false);
+      loadBillingData();
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to purchase add-on pack.');
     } finally {
       setProcessingPayment(false);
     }
@@ -208,18 +336,90 @@ export const PublisherBillingPage: React.FC = () => {
   const getStatusBadge = (status: PublisherSubscription['status']) => {
     switch (status) {
       case 'ACTIVE':
-        return <Badge variant="emerald" className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">ACTIVE</Badge>;
+        return (
+          <Badge variant="emerald" className="bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800">
+            ACTIVE
+          </Badge>
+        );
       case 'TRIALING':
-        return <Badge variant="blue" className="bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800">14-DAY TRIAL</Badge>;
+        return (
+          <Badge variant="blue" className="bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800">
+            FREE TRIAL (2 EDITIONS · 2 VIDEOS)
+          </Badge>
+        );
       case 'PAST_DUE':
-        return <Badge variant="amber" className="bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800">PAST DUE</Badge>;
+        return (
+          <Badge variant="amber" className="bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800">
+            PAST DUE
+          </Badge>
+        );
       case 'GRACE_PERIOD':
-        return <Badge variant="rose" className="bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800">GRACE PERIOD</Badge>;
+        return (
+          <Badge variant="rose" className="bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800">
+            GRACE PERIOD
+          </Badge>
+        );
       case 'CANCELLED':
-        return <Badge variant="default" className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">CANCELLED</Badge>;
+        return (
+          <Badge variant="default" className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
+            CANCELLED
+          </Badge>
+        );
       default:
         return <Badge variant="default">{status}</Badge>;
     }
+  };
+
+  const renderMeterCard = (params: {
+    label: string;
+    icon: React.ReactNode;
+    meter: UsageMeterSummary;
+    unitNoun: string;
+    meteredRateLabel?: string;
+  }) => {
+    const { label, icon, meter, unitNoun, meteredRateLabel } = params;
+    const isMetered = meter.limit === -1;
+    const pct =
+      !isMetered && meter.limit > 0
+        ? Math.min(100, Math.round((meter.used / meter.limit) * 100))
+        : 0;
+    const barColor =
+      pct >= 100
+        ? 'bg-red-600'
+        : pct >= 80
+        ? 'bg-amber-500'
+        : 'bg-[#1a73e8]';
+
+    return (
+      <div className="p-4 bg-[#f8fafd] dark:bg-slate-900/60 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+            {icon}
+            <span>{label}</span>
+          </span>
+          <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
+            {isMetered ? `${meter.used} used` : `${meter.used} / ${meter.limit}`}
+          </span>
+        </div>
+
+        <div className="w-full bg-slate-200 dark:bg-slate-800 rounded-full h-1.5 overflow-hidden">
+          <div
+            className={`${barColor} h-full transition-all`}
+            style={{ width: isMetered ? '18%' : `${pct}%` }}
+          />
+        </div>
+
+        <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+          {isMetered
+            ? meteredRateLabel || 'Metered via prepaid wallet'
+            : meter.remaining === 0
+            ? meter.isLifetimeCap
+              ? `Trial cap reached · Upgrade or recharge wallet`
+              : `Cycle cap reached · Add top-up pack`
+            : `${meter.remaining} ${unitNoun} remaining${meter.isLifetimeCap ? ' (one-time trial)' : ''}`}
+        </p>
+      </div>
+    );
   };
 
   return (
@@ -227,23 +427,30 @@ export const PublisherBillingPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-slate-900 dark:text-white font-sans">Publisher Subscription & Billing</h1>
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
+            Publisher Subscription &amp; Billing
+          </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Manage newsroom publishing plans, billing cycles, editorial quotas, and invoices.
+            Monitor edition, broadcast video, and editorial desk quotas, switch plans, or add modular capacity packs.
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           {gatewayConfig && (
-            <Badge
-              variant={gatewayConfig.mode === 'live' ? 'emerald' : gatewayConfig.mode === 'test' ? 'blue' : 'default'}
-              className="px-3 py-1 text-xs"
-            >
-              Razorpay {gatewayConfig.upiEnabled ? 'UPI & Cards' : 'Cards'}:{' '}
-              {gatewayConfig.mode === 'live' ? 'Live' : gatewayConfig.mode === 'test' ? 'Test Mode' : 'Sandbox'}
-            </Badge>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              Razorpay {gatewayConfig.upiEnabled ? 'UPI & Cards' : 'Cards'} ·{' '}
+              {gatewayConfig.mode === 'live'
+                ? 'Live'
+                : gatewayConfig.mode === 'test'
+                ? 'Test Mode'
+                : 'Sandbox'}
+            </span>
           )}
-          <Button variant="outline" onClick={loadBillingData} className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300">
+          <Button
+            variant="outline"
+            onClick={loadBillingData}
+            className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+          >
             <RefreshCw className="w-4 h-4 mr-2" /> Refresh
           </Button>
         </div>
@@ -256,57 +463,74 @@ export const PublisherBillingPage: React.FC = () => {
         </div>
       )}
 
-      {/* Active Subscription Banner */}
+      {/* Active Subscription Banner + 4 Balanced Usage Meters */}
       {subscription && (
-        <Card className="p-6 space-y-6">
+        <Card className="p-6 space-y-6 border border-slate-200 dark:border-slate-800">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6 border-b border-slate-200 dark:border-slate-800 pb-6">
-            <div className="space-y-1">
-              <div className="flex items-center gap-3">
-                <span className="text-xs uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">Current Plan</span>
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-xs uppercase tracking-wider font-semibold text-slate-500 dark:text-slate-400">
+                  Active Workspace Plan
+                </span>
                 {getStatusBadge(subscription.status)}
                 {subscription.remediationRequired && (
-                  <Badge variant="amber" className="bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800">
+                  <Badge variant="amber">
                     <AlertTriangle className="w-3 h-3 mr-1" /> Remediation Required
                   </Badge>
                 )}
               </div>
-              <h2 className="text-2xl font-bold text-slate-900 dark:text-white font-sans">
-                {subscription.planId} Publishing Plan
+              <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
+                {currentPlanRecord?.name || subscription.planId}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Billing Period: {new Date(subscription.currentPeriodStart).toLocaleDateString()} —{' '}
-                {new Date(subscription.currentPeriodEnd).toLocaleDateString()}
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {isFreeTrialActive
+                  ? `Evaluation Window: ${new Date(subscription.currentPeriodStart).toLocaleDateString()} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString()} · Strict lifetime cap of 2 editions & 2 YouTube bulletins`
+                  : `Billing Cycle: ${new Date(subscription.currentPeriodStart).toLocaleDateString()} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`}
               </p>
             </div>
 
             <div className="flex items-center gap-6 text-right">
               <div>
-                <span className="text-xs text-slate-500 dark:text-slate-400 block">Subscription Fee</span>
-                <span className="text-2xl font-bold text-slate-900 dark:text-white font-mono">
-                  ₹{subscription.price.toLocaleString()} <span className="text-xs text-slate-500 dark:text-slate-400 font-sans">/ mo</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                  {subscription.planId === 'PAY_AS_YOU_GO'
+                    ? 'Prepaid Wallet Model'
+                    : 'Monthly Subscription'}
+                </span>
+                <span className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
+                  ₹{subscription.price.toLocaleString('en-IN')}{' '}
+                  <span className="text-xs text-slate-500 dark:text-slate-400 font-sans">
+                    {subscription.price > 0 ? '/ mo + GST' : ''}
+                  </span>
                 </span>
               </div>
 
-              {subscription.cancelAtPeriodEnd ? (
-                <div className="text-left bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 p-3 rounded-xl text-xs text-amber-800 dark:text-amber-300">
-                  Subscription will end on {new Date(subscription.currentPeriodEnd).toLocaleDateString()}
-                </div>
-              ) : (
-                <Button variant="outline" onClick={handleCancelSubscription} className="border-rose-300 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950">
-                  Cancel Plan
-                </Button>
-              )}
+              {subscription.planId !== 'BASIC' &&
+                (subscription.cancelAtPeriodEnd ? (
+                  <div className="text-left bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 p-3 rounded-xl text-xs text-amber-800 dark:text-amber-300">
+                    Cancels on {new Date(subscription.currentPeriodEnd).toLocaleDateString()}
+                  </div>
+                ) : (
+                  <Button
+                    variant="outline"
+                    onClick={handleCancelSubscription}
+                    className="border-rose-300 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950"
+                  >
+                    Cancel Plan
+                  </Button>
+                ))}
             </div>
           </div>
 
-          {/* Grace Period or Remediation Alerts */}
           {subscription.status === 'GRACE_PERIOD' && (
-            <div className="p-4 bg-rose-950/60 border border-rose-800 text-rose-200 text-xs rounded-xl flex items-center justify-between gap-4">
+            <div className="p-4 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 text-xs rounded-xl flex items-center justify-between gap-4">
               <div className="flex items-center gap-2">
-                <AlertTriangle className="w-5 h-5 text-rose-400 shrink-0" />
+                <AlertTriangle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />
                 <span>
                   Your last payment failed. Your account is in a 7-day grace period ending on{' '}
-                  {subscription.gracePeriodEnd ? new Date(subscription.gracePeriodEnd).toLocaleDateString() : 'soon'}. Please update your payment method to avoid service interruption.
+                  {subscription.gracePeriodEnd
+                    ? new Date(subscription.gracePeriodEnd).toLocaleDateString()
+                    : 'soon'}
+                  . Please update your payment method to avoid service interruption.
                 </span>
               </div>
               <Button size="sm" className="bg-rose-600 hover:bg-rose-500 text-white shrink-0">
@@ -315,87 +539,57 @@ export const PublisherBillingPage: React.FC = () => {
             </div>
           )}
 
-          {/* Visual Usage Meters Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-2">
-            {/* Meter 1: Editorial Operations */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" /> Editorial Desk Operations
-                </span>
-                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                  {aiUsage.used} / {aiUsage.limit === 0 ? '0' : aiUsage.limit}
-                </span>
-              </div>
-              <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
-                <div
-                  className="bg-blue-600 h-full transition-all"
-                  style={{ width: `${aiUsage.limit > 0 ? Math.min(100, Math.round((aiUsage.used / aiUsage.limit) * 100)) : 0}%` }}
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {aiUsage.limit === 0 ? 'Standard tools only on Basic' : `${aiUsage.remaining} operations remaining this cycle`}
-              </p>
-            </div>
-
-            {/* Meter 2: Editions Created */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> Newspaper Editions
-                </span>
-                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                  {editionUsage.used} / {editionUsage.limit}
-                </span>
-              </div>
-              <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
-                <div
-                  className="bg-emerald-600 h-full transition-all"
-                  style={{ width: `${editionUsage.limit > 0 ? Math.min(100, Math.round((editionUsage.used / editionUsage.limit) * 100)) : 0}%` }}
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {editionUsage.remaining} edition creations remaining
-              </p>
-            </div>
-
-            {/* Meter 3: News Dispatches Processed */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                  <Layers className="w-4 h-4 text-blue-600 dark:text-blue-400" /> News Processing
-                </span>
-                <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
-                  {newsUsage.used} / {newsUsage.limit}
-                </span>
-              </div>
-              <div className="w-full bg-slate-200 dark:bg-slate-700 rounded-full h-2 overflow-hidden">
-                <div
-                  className="bg-blue-600 h-full transition-all"
-                  style={{ width: `${newsUsage.limit > 0 ? Math.min(100, Math.round((newsUsage.used / newsUsage.limit) * 100)) : 0}%` }}
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {newsUsage.remaining} article dispatches available
-              </p>
-            </div>
+          {/* 4 Balanced Usage Meters */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {renderMeterCard({
+              label: 'Newspaper Editions',
+              icon: <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
+              meter: editionUsage,
+              unitNoun: 'editions',
+              meteredRateLabel: '₹79 per compiled print edition',
+            })}
+            {renderMeterCard({
+              label: 'YouTube Bulletins',
+              icon: <Youtube className="w-4 h-4 text-red-600 dark:text-red-400" />,
+              meter: videoUsage,
+              unitNoun: 'videos',
+              meteredRateLabel: '₹39 per 1080p broadcast video',
+            })}
+            {renderMeterCard({
+              label: 'Editorial Desk Ops',
+              icon: <Sparkles className="w-4 h-4 text-[#1a73e8] dark:text-blue-400" />,
+              meter: deskOpUsage,
+              unitNoun: 'operations',
+              meteredRateLabel: '₹3 per editorial desk operation',
+            })}
+            {renderMeterCard({
+              label: 'News Dispatches',
+              icon: <Layers className="w-4 h-4 text-slate-600 dark:text-slate-400" />,
+              meter: newsUsage,
+              unitNoun: 'dispatches',
+              meteredRateLabel: 'Included with active wallet',
+            })}
           </div>
         </Card>
       )}
 
-      {/* Active Promotional / Entitlement Grants Banner */}
+      {/* Active Entitlement Grants & Purchased Add-Ons */}
       {grants.length > 0 && (
-        <Card className="bg-blue-50 dark:bg-blue-950/30 border-blue-200 dark:border-blue-800 p-4 rounded-xl space-y-2">
-          <div className="flex items-center gap-2 text-blue-700 dark:text-blue-300 font-semibold text-sm">
-            <Award className="w-4 h-4 text-blue-600 dark:text-blue-400" /> Active Administrative Promotional Grants
+        <Card className="bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 p-4 rounded-xl space-y-2">
+          <div className="flex items-center gap-2 text-blue-800 dark:text-blue-300 font-semibold text-sm">
+            <Award className="w-4 h-4 text-[#1a73e8] dark:text-blue-400" /> Active Add-On Top-Ups &amp; Grants
           </div>
           <div className="space-y-1">
             {grants.map((g) => (
-              <div key={g.grantId} className="text-xs text-blue-900 dark:text-blue-200 flex items-center justify-between">
+              <div
+                key={g.grantId}
+                className="text-xs text-blue-900 dark:text-blue-200 flex items-center justify-between gap-2"
+              >
                 <span>
-                  <strong>{g.source} Grant:</strong> {g.reason}
+                  <strong>{g.reason.startsWith('ADDON_PACK:') ? 'Add-On Pack' : `${g.source} Grant`}:</strong>{' '}
+                  {g.reason.replace(/^ADDON_PACK:/, '')}
                 </span>
-                <span className="text-blue-700 dark:text-blue-400 font-mono">
+                <span className="text-blue-700 dark:text-blue-400 font-mono tabular-nums shrink-0">
                   Valid until {new Date(g.endsAt).toLocaleDateString()}
                 </span>
               </div>
@@ -404,100 +598,216 @@ export const PublisherBillingPage: React.FC = () => {
         </Card>
       )}
 
-      {/* Publishing Plans Comparison Grid */}
+      {/* Available Commercial Publishing Plans */}
       <div className="space-y-4">
-        <h2 className="text-xl font-bold text-slate-900 dark:text-white font-sans">Available Publishing Plans</h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+              Publishing Plans
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              All rates exclude 18% GST. Switch up instantly via Razorpay UPI or Cards.
+            </p>
+          </div>
+
+          <div className="inline-flex self-start sm:self-auto items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+            <button
+              type="button"
+              onClick={() => setBillingPeriod('monthly')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                billingPeriod === 'monthly'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Monthly
+            </button>
+            <button
+              type="button"
+              onClick={() => setBillingPeriod('annual')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                billingPeriod === 'annual'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400'
+              }`}
+            >
+              Annual (Save ~15%)
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch">
           {plans.map((plan) => {
             const isCurrent = subscription?.planId === plan.planId;
             const isPayg = plan.planId === 'PAY_AS_YOU_GO';
+            const isTrial = plan.planId === 'BASIC';
+            const isBroadcast = plan.planId === 'BROADCAST_PRO';
+            const theme = getPlanGoogleTheme(plan.planId);
+            const displayMonthlyRate =
+              billingPeriod === 'annual' && typeof plan.annualMonthlyPrice === 'number'
+                ? plan.annualMonthlyPrice
+                : plan.price;
+
             return (
               <Card
                 key={plan.planId}
-                className={`flex flex-col justify-between border transition-all ${
-                  isCurrent
-                    ? 'border-blue-600 ring-2 ring-blue-500/30'
-                    : isPayg
-                    ? 'border-emerald-500/60 hover:border-emerald-500 ring-1 ring-emerald-500/20'
-                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                className={`overflow-hidden flex flex-col justify-between border transition-colors p-0 ${theme.cardSurfaceClass} ${
+                  isCurrent ? theme.activeRingClass : theme.cardBorderClass
                 }`}
               >
-                <div className="p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                      {plan.planId === 'PREMIUM' || plan.planId === 'ENTERPRISE' ? (
-                        <Crown className="w-4 h-4 text-amber-500" />
-                      ) : plan.planId === 'STANDARD' ? (
-                        <Zap className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                      ) : isPayg ? (
-                        <Sparkles className="w-4 h-4 text-emerald-500" />
-                      ) : (
-                        <Shield className="w-4 h-4 text-slate-400" />
+                <div className={`h-1.5 w-full ${theme.topBarClass}`} />
+                <div className="p-4 flex flex-col flex-1 justify-between">
+                  <div className="space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-[11px] font-bold tracking-tight flex items-center gap-1.5 min-w-0 ${theme.accentTextClass}`}>
+                        {plan.planId === 'PREMIUM' ? (
+                          <Crown className="w-4 h-4 shrink-0" />
+                        ) : isBroadcast ? (
+                          <Youtube className="w-4 h-4 shrink-0" />
+                        ) : plan.planId === 'STANDARD' ? (
+                          <Zap className="w-4 h-4 shrink-0" />
+                        ) : isPayg ? (
+                          <Wallet className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Shield className="w-4 h-4 shrink-0" />
+                        )}
+                        <span className="truncate">{plan.audienceLabel || plan.planId}</span>
+                      </span>
+                      {isCurrent && (
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${theme.currentBadgeClass}`}>
+                          Active
+                        </span>
                       )}
-                      {plan.planId.replace(/_/g, ' ')}
-                    </span>
-                    {isCurrent ? (
-                      <Badge variant="blue">Active</Badge>
-                    ) : isPayg ? (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 text-[10px] font-bold border border-emerald-300">
-                        Prepaid Wallet
-                      </span>
-                    ) : null}
+                    </div>
+
+                    <div>
+                      <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                        {plan.name}
+                      </h3>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                        {plan.description}
+                      </p>
+                    </div>
+
+                    <div className="pt-1">
+                      <div className="text-3xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
+                        ₹{displayMonthlyRate.toLocaleString('en-IN')}
+                      </div>
+                      <div className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">
+                        {isTrial
+                          ? 'One-time 14-day evaluation'
+                          : isPayg
+                          ? '/ month · ₹499 min prepaid wallet'
+                          : billingPeriod === 'annual'
+                          ? `/ mo · billed ₹${(displayMonthlyRate * 12).toLocaleString('en-IN')}/yr + GST`
+                          : '/ month + 18% GST'}
+                      </div>
+                    </div>
+
+                    <div className={`border-t ${theme.dividerClass} pt-3.5 space-y-2 text-xs text-slate-700 dark:text-slate-200`}>
+                      {isPayg ? (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              ₹{plan.meteredRates?.editionInr || 79} per Newspaper Print Edition
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              ₹{plan.meteredRates?.videoInr || 39} per 1080p YouTube Bulletin
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              ₹{plan.meteredRates?.editorialOpInr || 3} per Editorial Desk Operation
+                            </span>
+                          </div>
+                        </>
+                      ) : isBroadcast ? (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              <strong>{plan.limits.youtubeVideoLimit}</strong> YouTube Bulletins / month
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              <strong>{plan.limits.editionLimit}</strong> Weekly Newspaper Editions / month
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              <strong>{plan.limits.monthlyAIUsageLimit}</strong> Editorial Desk Ops / month
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              <strong>{plan.limits.editionLimit}</strong> Newspaper Editions{' '}
+                              {plan.limits.isLifetimeCap ? '(lifetime cap)' : '/ month'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              <strong>{plan.limits.youtubeVideoLimit}</strong> YouTube Bulletins{' '}
+                              {plan.limits.isLifetimeCap ? '(lifetime cap)' : '/ month'}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                            <span className="tabular-nums">
+                              <strong>{plan.limits.monthlyAIUsageLimit}</strong> Editorial Desk Ops{' '}
+                              {plan.limits.isLifetimeCap ? '(trial total)' : '/ month'}
+                            </span>
+                          </div>
+                        </>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                        <span className="tabular-nums">
+                          {plan.limits.staffMemberLimit} Staff · {plan.limits.reporterLimit} Reporters
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Check className={`w-3.5 h-3.5 shrink-0 ${theme.accentTextClass}`} />
+                        <span className="tabular-nums">
+                          {plan.limits.storageLimitMb >= 1000
+                            ? `${Math.round(plan.limits.storageLimitMb / 1000)} GB`
+                            : `${plan.limits.storageLimitMb} MB`}{' '}
+                          Storage
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
-                  <div>
-                    <h3 className="text-xl font-bold text-slate-900 dark:text-white font-sans">{plan.name}</h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2">{plan.description}</p>
+                  <div className="pt-4 mt-auto">
+                    <Button
+                      onClick={() => handleOpenPlanModal(plan)}
+                      disabled={isCurrent}
+                      variant={isCurrent ? 'outline' : 'primary'}
+                      className={`w-full whitespace-nowrap ${
+                        isCurrent ? `${theme.buttonOutlineClass} opacity-100 cursor-default` : theme.buttonSolidClass
+                      }`}
+                    >
+                      {isCurrent
+                        ? 'Current Plan'
+                        : isPayg
+                        ? 'Activate ₹499 Wallet'
+                        : isTrial
+                        ? 'Switch to Free Trial'
+                        : `Switch to ${plan.name}`}
+                    </Button>
                   </div>
-
-                  <div className="text-3xl font-bold text-slate-900 dark:text-white font-mono pt-2">
-                    {isPayg ? '₹0' : `₹${plan.price.toLocaleString()}`}{' '}
-                    <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400">
-                      {isPayg ? '/ month (Pay per use)' : '/ month'}
-                    </span>
-                  </div>
-
-                  <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2 text-xs text-slate-700 dark:text-slate-300">
-                    <div className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>
-                        {isPayg
-                          ? 'Metered: ₹1.50 per Editorial Operation'
-                          : `${plan.limits.monthlyAIUsageLimit} Monthly Operations`}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>
-                        {isPayg
-                          ? 'Metered: ₹49 per 300 DPI Vector Plate'
-                          : `${plan.limits.editionLimit} Newspaper Editions / mo`}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>Up to {plan.limits.staffMemberLimit} Staff & {plan.limits.reporterLimit} Reporters</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>{Math.round(plan.limits.storageLimitMb / 1000)} GB Production Storage</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                      <span>Support: {plan.features.supportLevel}</span>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="p-6 pt-0">
-                  <Button
-                    onClick={() => handleOpenPlanModal(plan)}
-                    disabled={isCurrent}
-                    variant={isCurrent ? 'outline' : isPayg ? 'primary' : 'primary'}
-                    className={`w-full ${isPayg ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : ''}`}
-                  >
-                    {isCurrent ? 'Current Plan' : `Switch to ${plan.planId.replace(/_/g, ' ')}`}
-                  </Button>
                 </div>
               </Card>
             );
@@ -505,27 +815,82 @@ export const PublisherBillingPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Modular Add-On Top-Up Packs */}
+      <div className="space-y-4">
+        <div>
+          <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+            Modular Add-On Top-Up Packs
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Need extra print editions, YouTube bulletins, desk operations, or reporter seats this month? Add instant capacity without changing your base tier.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {ADDON_PACK_CATALOG.map((pack) => (
+            <Card
+              key={pack.packId}
+              className="p-5 flex flex-col justify-between gap-4 border border-slate-200 dark:border-slate-800"
+            >
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                    {pack.name}
+                  </h3>
+                  <span className="text-base font-bold font-mono tabular-nums text-[#1a73e8] dark:text-blue-400 shrink-0">
+                    ₹{pack.priceInr.toLocaleString('en-IN')}
+                    {pack.billingType === 'MONTHLY' ? '/mo' : ''}
+                  </span>
+                </div>
+                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
+                  {pack.allowanceSummary}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                  {pack.tagline}
+                </p>
+              </div>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handleOpenAddOnModal(pack)}
+                className="w-full justify-center"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1.5" /> Add Pack (+18% GST)
+              </Button>
+            </Card>
+          ))}
+        </div>
+      </div>
+
       {/* Invoices & Billing History */}
-      <Card className="p-6 space-y-4">
+      <Card className="p-6 space-y-4 border border-slate-200 dark:border-slate-800">
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
           <div>
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white font-sans">Billing History & Invoices</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">Download official tax invoices and review transaction logs.</p>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+              Billing History &amp; Tax Invoices
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Review official GST tax invoices for subscriptions, wallet recharges, and add-on packs.
+            </p>
           </div>
         </div>
 
         {invoices.length === 0 ? (
-          <p className="text-xs text-slate-500 py-4 text-center">No historical invoices generated yet.</p>
+          <p className="text-xs text-slate-500 py-4 text-center">
+            No historical invoices generated yet.
+          </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs text-slate-700 dark:text-slate-300">
-              <thead className="bg-slate-50 dark:bg-slate-850 text-slate-600 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800">
+              <thead className="bg-slate-50 dark:bg-slate-900 text-slate-600 dark:text-slate-400 font-semibold border-b border-slate-200 dark:border-slate-800">
                 <tr>
                   <th className="p-3">Invoice #</th>
                   <th className="p-3">Issued Date</th>
                   <th className="p-3">Period</th>
-                  <th className="p-3">Amount</th>
-                  <th className="p-3">Tax</th>
+                  <th className="p-3">Subtotal</th>
+                  <th className="p-3">GST (18%)</th>
+                  <th className="p-3">Total</th>
                   <th className="p-3">Status</th>
                   <th className="p-3 text-right">Actions</th>
                 </tr>
@@ -533,20 +898,44 @@ export const PublisherBillingPage: React.FC = () => {
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {invoices.map((inv) => (
                   <tr key={inv.invoiceId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="p-3 font-mono font-medium text-slate-900 dark:text-slate-200">{inv.invoiceNumber}</td>
-                    <td className="p-3">{new Date(inv.issuedAt).toLocaleDateString()}</td>
-                    <td className="p-3 text-slate-500 dark:text-slate-400">
-                      {new Date(inv.billingPeriodStart).toLocaleDateString()} - {new Date(inv.billingPeriodEnd).toLocaleDateString()}
+                    <td className="p-3 font-mono font-medium text-slate-900 dark:text-slate-200">
+                      {inv.invoiceNumber}
                     </td>
-                    <td className="p-3 font-mono font-medium text-slate-900 dark:text-slate-100">₹{inv.subtotal.toLocaleString()}</td>
-                    <td className="p-3 font-mono text-slate-500 dark:text-slate-400">₹{inv.tax.toLocaleString()}</td>
+                    <td className="p-3 tabular-nums">
+                      {new Date(inv.issuedAt).toLocaleDateString()}
+                    </td>
+                    <td className="p-3 text-slate-500 dark:text-slate-400 tabular-nums">
+                      {new Date(inv.billingPeriodStart).toLocaleDateString()} –{' '}
+                      {new Date(inv.billingPeriodEnd).toLocaleDateString()}
+                    </td>
+                    <td className="p-3 font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
+                      ₹{inv.subtotal.toLocaleString('en-IN')}
+                    </td>
+                    <td className="p-3 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      ₹{inv.tax.toLocaleString('en-IN')}
+                    </td>
+                    <td className="p-3 font-mono tabular-nums font-bold text-slate-900 dark:text-white">
+                      ₹{inv.total.toLocaleString('en-IN')}
+                    </td>
                     <td className="p-3">
-                      <Badge variant={inv.status === 'PAID' ? 'emerald' : inv.status === 'OPEN' ? 'blue' : 'rose'}>
+                      <Badge
+                        variant={
+                          inv.status === 'PAID'
+                            ? 'emerald'
+                            : inv.status === 'OPEN'
+                            ? 'blue'
+                            : 'rose'
+                        }
+                      >
                         {inv.status}
                       </Badge>
                     </td>
                     <td className="p-3 text-right">
-                      <Button size="sm" variant="outline" className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                      >
                         <Download className="w-3.5 h-3.5 mr-1" /> PDF
                       </Button>
                     </td>
@@ -558,59 +947,143 @@ export const PublisherBillingPage: React.FC = () => {
         )}
       </Card>
 
-      {/* Plan Change Modal */}
-      {showPlanModal && selectedPlanForChange && (
-        <Modal
-          isOpen={showPlanModal}
-          onClose={() => setShowPlanModal(false)}
-          title={`Confirm Plan Change to ${selectedPlanForChange.name}`}
-        >
-          <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
-            <p>
-              You are selecting the <strong>{selectedPlanForChange.name}</strong> ({selectedPlanForChange.planId}) plan priced at{' '}
-              <strong className="text-slate-900 dark:text-white font-mono">₹{selectedPlanForChange.price.toLocaleString()} / month</strong>.
-            </p>
+      {/* Plan Change Confirmation Modal */}
+      {showPlanModal && selectedPlanForChange && (() => {
+        const subtotal = getEffectivePlanAmountInr(selectedPlanForChange);
+        const gst = Math.round(subtotal * 0.18);
+        const totalDue = subtotal + gst;
+        const isPayg = selectedPlanForChange.planId === 'PAY_AS_YOU_GO';
+        return (
+          <Modal
+            isOpen={showPlanModal}
+            onClose={() => setShowPlanModal(false)}
+            title={`Confirm Switch to ${selectedPlanForChange.name}`}
+          >
+            <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
+              <p>
+                {isPayg
+                  ? 'Activating Pay As You Go adds an opening prepaid wallet balance of ₹499 (₹79/edition, ₹39/video, ₹3/editorial desk op).'
+                  : `You are selecting ${selectedPlanForChange.name} (${
+                      billingPeriod === 'annual' ? 'Annual billing' : 'Monthly billing'
+                    }) with ${selectedPlanForChange.limits.editionLimit} editions and ${selectedPlanForChange.limits.youtubeVideoLimit} YouTube bulletins.`}
+              </p>
 
-            <div className="p-3.5 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Monthly Plan Rate:</span>
-                <span className="font-mono text-slate-900 dark:text-white">₹{selectedPlanForChange.price.toLocaleString()}</span>
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {isPayg
+                      ? 'Opening Wallet Balance:'
+                      : billingPeriod === 'annual'
+                      ? 'Annual Plan Subtotal (12 mo):'
+                      : 'Monthly Plan Subtotal:'}
+                  </span>
+                  <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                    ₹{subtotal.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">GST (18%):</span>
+                  <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                    ₹{gst.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="border-t border-slate-200 dark:border-slate-700 pt-2 flex justify-between font-bold text-sm text-slate-900 dark:text-white">
+                  <span>Total Due via Razorpay:</span>
+                  <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                    ₹{totalDue.toLocaleString('en-IN')}
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500 dark:text-slate-400">Estimated GST (18%):</span>
-                <span className="font-mono text-slate-900 dark:text-white">₹{Math.round(selectedPlanForChange.price * 0.18).toLocaleString()}</span>
-              </div>
-              <div className="border-t border-slate-200 dark:border-slate-700 pt-2 flex justify-between font-bold text-sm text-slate-900 dark:text-white">
-                <span>Total Due:</span>
-                <span className="font-mono text-emerald-600 dark:text-emerald-400">₹{Math.round(selectedPlanForChange.price * 1.18).toLocaleString()}</span>
+
+              {actionError && (
+                <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 rounded-xl">
+                  {actionError}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <Button variant="outline" onClick={() => setShowPlanModal(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={handleConfirmPlanChange}
+                  disabled={processingPayment}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
+                >
+                  {processingPayment ? 'Processing...' : 'Confirm & Authorize'}
+                </Button>
               </div>
             </div>
+          </Modal>
+        );
+      })()}
 
-            {actionError && (
-              <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 rounded-xl">
-                {actionError}
+      {/* Add-On Pack Confirmation Modal */}
+      {showAddOnModal && selectedAddOnPack && (() => {
+        const subtotal = selectedAddOnPack.priceInr;
+        const gst = Math.round(subtotal * 0.18);
+        const totalDue = subtotal + gst;
+        return (
+          <Modal
+            isOpen={showAddOnModal}
+            onClose={() => setShowAddOnModal(false)}
+            title={`Purchase ${selectedAddOnPack.name}`}
+          >
+            <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
+              <p>
+                Adds <strong className="text-slate-900 dark:text-white">{selectedAddOnPack.allowanceSummary}</strong> immediately to your active workspace cycle.
+              </p>
+
+              <div className="p-3.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">Add-On Subtotal:</span>
+                  <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                    ₹{subtotal.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-500 dark:text-slate-400">GST (18%):</span>
+                  <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                    ₹{gst.toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div className="border-t border-slate-200 dark:border-slate-700 pt-2 flex justify-between font-bold text-sm text-slate-900 dark:text-white">
+                  <span>Total Due via Razorpay:</span>
+                  <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                    ₹{totalDue.toLocaleString('en-IN')}
+                  </span>
+                </div>
               </div>
-            )}
 
-            <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
-              <Button variant="outline" onClick={() => setShowPlanModal(false)} className="border-slate-700 text-slate-300">
-                Cancel
-              </Button>
+              {actionError && (
+                <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 rounded-xl">
+                  {actionError}
+                </div>
+              )}
 
-              <Button onClick={handleConfirmPlanChange} disabled={processingPayment} className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium">
-                {processingPayment ? 'Processing...' : 'Confirm & Authorize'}
-              </Button>
+              <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <Button variant="outline" onClick={() => setShowAddOnModal(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  onClick={handleConfirmAddOnPurchase}
+                  disabled={processingPayment}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
+                >
+                  {processingPayment ? 'Processing...' : 'Pay & Credit Pack'}
+                </Button>
+              </div>
             </div>
-          </div>
-        </Modal>
-      )}
+          </Modal>
+        );
+      })()}
 
       <ConfirmDialog
         isOpen={showCancelConfirm}
         onClose={() => setShowCancelConfirm(false)}
         onConfirm={confirmCancelSubscription}
         title="Cancel Subscription"
-        message="Are you sure you want to cancel your subscription at the end of the billing period?"
+        message="Are you sure you want to cancel your subscription at the end of the current billing period?"
         variant="danger"
         confirmLabel="Cancel Subscription"
       />

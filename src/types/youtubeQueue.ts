@@ -47,6 +47,7 @@ export const PRIORITY_CONFIG: Record<
 
 export type YouTubeJobStatus =
   | 'QUEUED'
+  | 'SCHEDULED_QUOTA_WAIT'
   | 'PROCESSING'
   | 'PUBLISHED'
   | 'FAILED'
@@ -54,6 +55,7 @@ export type YouTubeJobStatus =
 
 export type YouTubeJobStage =
   | 'queued'
+  | 'quota_wait'
   | 'editorial_review'
   | 'script_writing'
   | 'voice_recording'
@@ -108,6 +110,7 @@ export interface YouTubeVideoJob {
   progress: number; // 0 to 100
   queuePosition?: number; // 1-based index in queue
   estimatedWaitSec?: number;
+  quotaWaitUntil?: string;
   retryCount: number;
   maxRetries: number;
   needsFootageReattach?: boolean;
@@ -125,6 +128,7 @@ export interface YouTubeVideoJob {
 export interface QueueSystemStats {
   totalJobs: number;
   queuedCount: number;
+  scheduledCount: number;
   processingCount: number;
   publishedCount: number;
   failedCount: number;

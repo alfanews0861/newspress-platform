@@ -11,8 +11,6 @@ import {
   LayoutDashboard,
   Building2,
   ChevronDown,
-  Sun,
-  Moon,
   Menu as MenuIcon,
   X,
   Plus,
@@ -26,7 +24,6 @@ import {
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import { TenantSwitcherModal } from '../../layouts/TenantSwitcherModal';
-import { QuickStoryModal } from '../editorial/QuickStoryModal';
 import { navigateTo as navigateToUtil } from '../../utils/navigation';
 import { getInitialsAvatarDataUrl } from '../../utils/avatarFallback';
 import { BrandLogo } from '../common/BrandLogo';
@@ -48,23 +45,9 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
   const { user, logout } = useAuth();
 
   const [isTenantModalOpen, setIsTenantModalOpen] = useState(false);
-  const [isQuickStoryOpen, setIsQuickStoryOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
-
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('newspress_theme');
-      return saved === 'dark' ? 'dark' : 'light';
-    }
-    return 'light';
-  });
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('newspress_theme', theme);
-  }, [theme]);
 
   useEffect(() => {
     if (!isProfileMenuOpen) return;
@@ -76,10 +59,6 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
   }, [isProfileMenuOpen]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
-  };
 
   const navigateTo = (path: string) => {
     setIsMobileMenuOpen(false);
@@ -122,7 +101,7 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
     return (
       <header className="sticky top-0 z-40 w-full bg-white/95 dark:bg-[#1a1c1e]/95 backdrop-blur-md border-b border-[#e0e3e7] dark:border-[#3c4043] transition-colors select-none">
         <div className="h-[2px] w-full google-spectrum-bar" />
-        <div className="max-w-7xl mx-auto h-14 sm:h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-6">
+        <div className="max-w-[1440px] mx-auto h-16 sm:h-20 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-6">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
@@ -165,19 +144,12 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
             </button>
           </nav>
 
-          {/* Zone 3: Primary Action + Mobile Menu */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigateTo('/dashboard')}
-              className="min-h-[40px] px-4 sm:px-5 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Open App
-            </button>
+          {/* Zone 3: Mobile Menu */}
+          <div className="flex items-center gap-2 shrink-0 md:hidden">
             <button
               type="button"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              className="md:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer"
+              className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer"
               aria-label="Toggle menu"
             >
               {isMobileMenuOpen ? <X className="w-5 h-5" /> : <MenuIcon className="w-5 h-5" />}
@@ -224,14 +196,6 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
               >
                 Sign In
               </button>
-              <button
-                type="button"
-                onClick={toggleTheme}
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
-                aria-label="Toggle theme"
-              >
-                {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-[#fbbc04]" />}
-              </button>
             </div>
           </div>
         )}
@@ -244,7 +208,7 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
     <>
       <header className="sticky top-0 z-40 w-full bg-white dark:bg-[#1a1c1e] border-b border-[#e0e3e7] dark:border-[#3c4043] transition-colors select-none">
         <div className="h-[2px] w-full google-spectrum-bar" />
-        <div className="h-[54px] sm:h-[58px] px-3 sm:px-5 flex items-center justify-between gap-2">
+        <div className="h-16 sm:h-[68px] px-3 sm:px-5 flex items-center justify-between gap-2">
           {/* Left: Mobile Menu + Brand + Organization */}
           <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
             {onToggleSidebarMobile && (
@@ -311,12 +275,12 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => (onQuickNewStory ? onQuickNewStory() : setIsQuickStoryOpen(true))}
-              className="min-h-[38px] px-3 sm:px-4 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={() => (onQuickNewStory ? onQuickNewStory() : navigateTo('/newsroom/compose'))}
+              className="hidden lg:inline-flex min-h-[38px] px-4 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               title="Write a new story"
             >
               <Plus className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">Write</span>
+              <span>Write</span>
             </button>
 
             <button
@@ -327,16 +291,6 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
               aria-label="Open Help Desk"
             >
               <HelpCircle className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
-              title={theme === 'light' ? 'Dark Mode' : 'Light Mode'}
-              aria-label="Toggle theme"
-            >
-              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-[#fbbc04]" />}
             </button>
 
             {/* Streamlined Account Menu */}
@@ -451,14 +405,6 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
       <TenantSwitcherModal
         isOpen={isTenantModalOpen}
         onClose={() => setIsTenantModalOpen(false)}
-      />
-
-      <QuickStoryModal
-        isOpen={isQuickStoryOpen}
-        onClose={() => setIsQuickStoryOpen(false)}
-        onStoryCreated={() => {
-          window.dispatchEvent(new CustomEvent('story_created'));
-        }}
       />
     </>
   );

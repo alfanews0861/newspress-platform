@@ -3,8 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1f1f1f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ffffff" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -26,8 +25,8 @@
     <script>
       (function() {
         try {
-          var t = localStorage.getItem('newspress_theme') || 'light';
-          document.documentElement.setAttribute('data-theme', t);
+          localStorage.removeItem('newspress_theme');
+          document.documentElement.setAttribute('data-theme', 'light');
         } catch(e) {}
       })();
     </script>
@@ -102,7 +101,7 @@
       }
     </style>
   </head>
-  <body class="bg-[#f8fafd] text-[#202124] font-sans antialiased selection:bg-[#e8f0fe] selection:text-[#1a73e8] min-h-screen">
+  <body class="bg-[#f8fafd] text-black font-sans antialiased selection:bg-[#e8f0fe] selection:text-[#1a73e8] min-h-screen">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

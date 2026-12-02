@@ -11,15 +11,15 @@ import { SubmissionsPage } from '../pages/newsroom/SubmissionsPage';
 import { ReportersPage } from '../pages/newsroom/ReportersPage';
 import { EditorialQueuePage } from '../pages/newsroom/EditorialQueuePage';
 import { YouTubeNewsStudioPage } from '../pages/newsroom/YouTubeNewsStudioPage';
+import { QuickStoryComposerPage } from '../pages/newsroom/QuickStoryComposerPage';
 import { EditionsPage } from '../pages/newspaper/EditionsPage';
 import { EditionCalendarPage } from '../pages/newspaper/EditionCalendarPage';
 import { EditionPlanningPage } from '../pages/newspaper/EditionPlanningPage';
 import { FrontPagePlannerPage } from '../pages/newspaper/FrontPagePlannerPage';
 import { EditionReadinessPage } from '../pages/newspaper/EditionReadinessPage';
 import { EditionReviewPage } from '../pages/newspaper/EditionReviewPage';
-import { PageDesignerPage } from '../pages/newspaper/PageDesignerPage';
+import { PrintEditionPage } from '../pages/newspaper/PrintEditionPage';
 import { TemplatesPage } from '../pages/newspaper/TemplatesPage';
-import { BrandsPage } from '../pages/newspaper/BrandsPage';
 import { MarketplacePage } from '../pages/marketplace/MarketplacePage';
 import { MarketplaceHomePage } from '../pages/marketplace/MarketplaceHomePage';
 import { MarketplaceSearchPage } from '../pages/marketplace/MarketplaceSearchPage';
@@ -217,6 +217,9 @@ export const AppContent: React.FC = () => {
         return <DashboardPage onNavigate={navigateTo} />;
       case '/newsroom/news':
         return <NewsPage />;
+      case '/newsroom/compose':
+      case '/newsroom/write':
+        return <QuickStoryComposerPage onNavigate={navigateTo} />;
       case '/newsroom/youtube-studio':
         return <YouTubeNewsStudioPage />;
       case '/newsroom/submissions':
@@ -253,15 +256,18 @@ export const AppContent: React.FC = () => {
         return <EditionReviewPage onNavigate={navigateTo} />;
       case '/newspaper/editions':
         return <EditionsPage />;
+      case '/newspaper/print-edition':
       case '/newspaper/page-designer':
-        return <PageDesignerPage />;
+        return <PrintEditionPage />;
       case '/newspaper/templates':
         return <TemplatesPage />;
       case '/newspaper/brands':
-        return <BrandsPage />;
+        return <SettingsPage initialTab="paper" />;
       case '/marketplace':
       case '/marketplace/wire':
         return <MarketplaceHomePage />;
+      case '/marketplace/reporters':
+        return <MarketplaceHomePage initialView="reporters" />;
       case '/marketplace/search':
         return <MarketplaceSearchPage />;
       case '/marketplace/licensed':
@@ -271,6 +277,7 @@ export const AppContent: React.FC = () => {
       case '/marketplace/licenses':
         return <MarketplacePurchaseHistoryPage />;
       case '/marketplace/listings':
+      case '/marketplace/my-listings':
         return <MyListingsPage />;
       case '/marketplace/admin':
         return <MarketplaceAdminPage />;
@@ -366,6 +373,10 @@ export const AppContent: React.FC = () => {
         }
         if (basePath.startsWith('/marketplace/story/')) {
           return <MarketplaceStoryDetailPage />;
+        }
+        if (basePath.startsWith('/marketplace/reporter/')) {
+          const targetId = decodeURIComponent(basePath.replace('/marketplace/reporter/', '').split('/')[0] || '');
+          return <ReporterProfilePage reporterId={targetId || undefined} />;
         }
         if (basePath.startsWith('/marketplace/purchase-confirmation/')) {
           return <PurchaseConfirmationPage />;

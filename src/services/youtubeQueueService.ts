@@ -314,6 +314,9 @@ export class YouTubeQueueService {
       if (a.status === 'QUEUED') return -1;
       if (b.status === 'QUEUED') return 1;
 
+      if (a.status === 'SCHEDULED_QUOTA_WAIT' && b.status !== 'SCHEDULED_QUOTA_WAIT') return -1;
+      if (b.status === 'SCHEDULED_QUOTA_WAIT' && a.status !== 'SCHEDULED_QUOTA_WAIT') return 1;
+
       const timeA = new Date(a.completedAt || a.createdAt).getTime();
       const timeB = new Date(b.completedAt || b.createdAt).getTime();
       return timeB - timeA;
@@ -327,6 +330,7 @@ export class YouTubeQueueService {
   static getQueueStats(tenantId?: string): QueueSystemStats {
     const all = this.getAllJobs(tenantId);
     const queuedCount = all.filter((j) => j.status === 'QUEUED').length;
+    const scheduledCount = all.filter((j) => j.status === 'SCHEDULED_QUOTA_WAIT').length;
     const processingCount = all.filter((j) => j.status === 'PROCESSING').length;
     const publishedCount = all.filter((j) => j.status === 'PUBLISHED').length;
     const failedCount = all.filter((j) => j.status === 'FAILED' || j.status === 'CANCELLED').length;
@@ -334,6 +338,7 @@ export class YouTubeQueueService {
     return {
       totalJobs: all.length,
       queuedCount,
+      scheduledCount,
       processingCount,
       publishedCount,
       failedCount,
@@ -385,6 +390,29 @@ export class YouTubeQueueService {
 
   private static async processNextInQueue(): Promise<void> {
     if (_workerPaused) return;
+
+    // Automatically promote scheduled quota-wait jobs once their broadcast slot window opens
+    const nowMs = Date.now();
+    let promotedAny = false;
+    for (const scheduledJob of _jobs.values()) {
+      if (scheduledJob.status === 'SCHEDULED_QUOTA_WAIT') {
+        const wakeAt = scheduledJob.quotaWaitUntil ? Date.parse(scheduledJob.quotaWaitUntil) : 0;
+        if (!wakeAt || nowMs >= wakeAt) {
+          scheduledJob.status = 'QUEUED';
+          scheduledJob.stage = 'queued';
+          scheduledJob.quotaWaitUntil = undefined;
+          scheduledJob.stageMessage = 'Broadcast slot open — resuming automatic publication...';
+          scheduledJob.error = undefined;
+          promotedAny = true;
+          this.persistJob(scheduledJob).catch(() => {});
+        }
+      }
+    }
+    if (promotedAny) {
+      this.recalculateQueuePositions();
+      this.notifyListeners();
+    }
+
     const activeJobs = Array.from(_jobs.values()).filter((j) => j.status === 'PROCESSING');
     if (activeJobs.length >= _maxConcurrentJobs) return;
 
@@ -647,6 +675,17 @@ export class YouTubeQueueService {
         job.error = 'Local video files need to be re-attached before mastering can resume.';
         job.stageMessage = 'Footage re-attach required.';
         job.completedAt = new Date().toISOString();
+      } else if (
+        err?.code === 'YOUTUBE_QUOTA_EXCEEDED' ||
+        /YOUTUBE_QUOTA_EXCEEDED|quotaExceeded|uploadLimitExceeded/i.test(String(err?.message || ''))
+      ) {
+        const fallbackWait = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+        job.status = 'SCHEDULED_QUOTA_WAIT';
+        job.stage = 'quota_wait';
+        job.quotaWaitUntil = typeof err?.resetAt === 'string' && err.resetAt ? err.resetAt : fallbackWait;
+        job.progress = 85;
+        job.error = undefined;
+        job.stageMessage = 'Scheduled for next available broadcast slot — will publish automatically.';
       } else {
         console.error(`[YouTubeQueueService] Job ${job.jobId} failed:`, err);
         job.retryCount += 1;

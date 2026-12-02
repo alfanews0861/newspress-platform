@@ -6,4 +6,4 @@ Allow: /marketplace/
 Allow: /production/
 Allow: /legal/
 
-Sitemap: https://alfa-news-service-test-project.web.app/sitemap.xml
+Sitemap: https://youpress.in/sitemap.xml

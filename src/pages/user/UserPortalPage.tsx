@@ -595,11 +595,11 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
               </p>
             </div>
             <button
-              onClick={() => onNavigate ? onNavigate('/newspaper/page-designer') : window.location.assign('/newspaper/page-designer')}
+              onClick={() => onNavigate ? onNavigate('/newspaper/print-edition') : window.location.assign('/newspaper/print-edition')}
               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 self-start sm:self-auto"
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>Open Page Designer</span>
+              <span>Open Print Edition</span>
             </button>
           </div>
 
@@ -641,7 +641,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                       if (p.editionId && typeof window !== 'undefined') {
                         window.localStorage.setItem('newspress_active_edition_id_v1', p.editionId);
                       }
-                      if (onNavigate) onNavigate('/newspaper/page-designer');
+                      if (onNavigate) onNavigate('/newspaper/print-edition');
                     }}
                     className="flex-1 py-2 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold hover:bg-blue-100 cursor-pointer text-center"
                   >
@@ -654,7 +654,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                         window.localStorage.setItem('newspress_autopdf_on_open_v1', '1');
                       }
                       if (onNavigate) {
-                        onNavigate('/newspaper/page-designer');
+                        onNavigate('/newspaper/print-edition');
                       } else {
                         showNotification(`Opening ${p.editionDate} PDF export...`);
                       }

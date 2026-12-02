@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   Menu,
   Building2,
@@ -12,8 +12,6 @@ import {
   ShieldCheck,
   LogOut,
   Smartphone,
-  Sun,
-  Moon,
   Globe,
   BookOpen,
   Newspaper,
@@ -42,29 +40,12 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleMobileMenu }) => {
   const [isTenantModalOpen, setIsTenantModalOpen] = useState(false);
   const [isPersonaModalOpen, setIsPersonaModalOpen] = useState(false);
 
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('newspress_theme');
-      return saved === 'dark' || saved === 'light' ? saved : 'light';
-    }
-    return 'light';
-  });
-
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('newspress_theme', theme);
-  }, [theme]);
-
-  const toggleTheme = () => {
-    setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
-  };
-
   const roleLabel =
     currentMembership?.organizationRole || (isPlatformAdmin ? 'Super Admin' : 'Member');
 
   return (
     <>
-      <header className="h-16 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20 px-3 sm:px-6 flex items-center justify-between gap-3 font-sans transition-colors">
+      <header className="h-[68px] bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20 px-3 sm:px-6 flex items-center justify-between gap-3 font-sans transition-colors">
         {/* Left: Mobile Toggle, Brand Link & Tenant Workspace Switcher */}
         <div className="flex items-center gap-2 sm:gap-3">
           <button
@@ -175,20 +156,6 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleMobileMenu }) => {
           >
             <Globe className="w-3.5 h-3.5" />
             <span>Public Site</span>
-          </button>
-
-          {/* Theme Toggle Button (Light mode default) */}
-          <button
-            onClick={toggleTheme}
-            className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 transition-all text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer border border-slate-200 dark:border-slate-700"
-            title={theme === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode'}
-            aria-label="Toggle theme"
-          >
-            {theme === 'light' ? (
-              <Moon className="w-4 h-4 text-slate-700" />
-            ) : (
-              <Sun className="w-4 h-4 text-amber-400" />
-            )}
           </button>
 
           {/* Mobile App Launch button */}

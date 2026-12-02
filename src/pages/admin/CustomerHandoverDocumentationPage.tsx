@@ -128,18 +128,41 @@ export const CustomerHandoverDocumentationPage: React.FC = () => {
                 <h2 className="text-lg font-bold text-slate-100 mb-2">
                   3. Commercial Plans, Entitlements & Metering
                 </h2>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 my-4">
-                  <div className="p-3 bg-slate-950 rounded border border-slate-800">
-                    <div className="font-bold text-slate-200">BASIC (Free)</div>
-                    <div className="text-[11px] text-slate-400 mt-1">2 Editions/mo · 3 Staff · Core Tools</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 my-4">
+                  <div className="overflow-hidden rounded-lg bg-[#131E33] border border-[#4285F4]/50">
+                    <div className="h-1 w-full bg-[#4285F4]" />
+                    <div className="p-3">
+                      <div className="font-bold text-[#8AB4F8]">Free Trial (₹0)</div>
+                      <div className="text-[11px] text-slate-300 mt-1">2 Editions + 2 Videos (Lifetime) · 20 Desk Ops</div>
+                    </div>
                   </div>
-                  <div className="p-3 bg-slate-950 rounded border border-slate-800">
-                    <div className="font-bold text-slate-200">STANDARD (₹4,999)</div>
-                    <div className="text-[11px] text-slate-400 mt-1">20 Editions/mo · 10 Staff · Standard Editorial Tools</div>
+                  <div className="overflow-hidden rounded-lg bg-[#29220E] border border-[#FBBC05]/50">
+                    <div className="h-1 w-full bg-[#FBBC05]" />
+                    <div className="p-3">
+                      <div className="font-bold text-[#FDD663]">Pay As You Go (₹499 Wallet)</div>
+                      <div className="text-[11px] text-slate-300 mt-1">₹79/Ed · ₹39/Video · ₹3/Desk Op</div>
+                    </div>
                   </div>
-                  <div className="p-3 bg-slate-950 rounded border border-slate-800">
-                    <div className="font-bold text-slate-200">PREMIUM (₹14,999)</div>
-                    <div className="text-[11px] text-slate-400 mt-1">100 Editions/mo · 50 Staff · Advanced Editorial Suite</div>
+                  <div className="overflow-hidden rounded-lg bg-[#102619] border border-[#34A853]/50">
+                    <div className="h-1 w-full bg-[#34A853]" />
+                    <div className="p-3">
+                      <div className="font-bold text-[#81C995]">Newsroom Pro (₹2,999)</div>
+                      <div className="text-[11px] text-slate-300 mt-1">30 Editions/mo · 20 Videos/mo · 200 Desk Ops</div>
+                    </div>
+                  </div>
+                  <div className="overflow-hidden rounded-lg bg-[#2B1413] border border-[#EA4335]/50">
+                    <div className="h-1 w-full bg-[#EA4335]" />
+                    <div className="p-3">
+                      <div className="font-bold text-[#F28B82]">Broadcast Pro (₹3,499)</div>
+                      <div className="text-[11px] text-slate-300 mt-1">120 Videos/mo · 4 Weekly Editions · 300 Desk Ops</div>
+                    </div>
+                  </div>
+                  <div className="overflow-hidden rounded-lg bg-[#221533] border border-[#9334E6]/50">
+                    <div className="h-1 w-full bg-[#9334E6]" />
+                    <div className="p-3">
+                      <div className="font-bold text-[#D7AEFB]">Media House Max (₹9,999)</div>
+                      <div className="text-[11px] text-slate-300 mt-1">90 Editions/mo · 60 Videos/mo · 600 Desk Ops</div>
+                    </div>
                   </div>
                 </div>
                 <p className="text-slate-400">

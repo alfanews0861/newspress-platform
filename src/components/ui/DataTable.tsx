@@ -62,8 +62,8 @@ export function DataTable<T>({
     <div
       className={`overflow-x-auto min-w-0 max-w-full bg-white dark:bg-[#242629] ${className}`}
     >
-      <table className="w-full text-left text-sm text-[#202124] dark:text-[#f8f9fa] divide-y divide-[#e0e3e7] dark:divide-[#3c4043]">
-        <thead className="bg-[#f8fafd] dark:bg-[#1f2124] text-xs font-semibold text-[#5f6368] dark:text-[#9aa0a6] font-sans border-b border-[#e0e3e7] dark:border-[#3c4043]">
+      <table className="w-full text-left text-sm text-black divide-y divide-[#e0e3e7]">
+        <thead className="bg-[#f8fafd] text-xs font-bold text-[#1f1f1f] font-sans border-b border-[#e0e3e7]">
           <tr>
             {columns.map((col) => (
               <th
@@ -82,19 +82,19 @@ export function DataTable<T>({
             ))}
           </tr>
         </thead>
-        <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043]">
+        <tbody className="divide-y divide-[#e0e3e7]">
           {data.map((row, idx) => (
             <tr
               key={keyExtractor(row, idx)}
               onClick={() => onRowClick?.(row)}
-              className={`hover:bg-[#f8fafd] dark:hover:bg-[#2e3135] transition-colors ${
+              className={`hover:bg-[#f8fafd] transition-colors ${
                 onRowClick ? 'cursor-pointer' : ''
               }`}
             >
               {columns.map((col) => (
                 <td
                   key={col.key}
-                  className={`px-4 py-3 text-xs text-[#202124] dark:text-[#e8eaed] tabular-nums ${
+                  className={`px-4 py-3 text-sm text-black tabular-nums ${
                     col.align === 'right'
                       ? 'text-right'
                       : col.align === 'center'

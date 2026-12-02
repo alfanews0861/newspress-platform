@@ -39,17 +39,37 @@ export class CommercialBillingAuditService {
 
     const auditedPlans = plans.map((p) => {
       let entitlementsMatchLimits = true;
-      if (p.planId === 'BASIC' && p.features.generativeAiAllowed) {
-        entitlementsMatchLimits = false;
-        findings.push('BASIC plan incorrectly allows generative AI assistance.');
-      }
-      if (p.planId === 'BASIC' && p.limits.monthlyAIUsageLimit > 0) {
-        entitlementsMatchLimits = false;
-        findings.push('BASIC plan has non-zero AI usage limit.');
+      if (p.planId === 'BASIC') {
+        if (!p.limits.isLifetimeCap || p.limits.editionLimit > 2 || p.limits.youtubeVideoLimit > 2) {
+          entitlementsMatchLimits = false;
+          findings.push('BASIC Free Trial must strictly enforce a lifetime cap of 2 editions and 2 YouTube videos.');
+        }
+        if (p.limits.monthlyAIUsageLimit > 20) {
+          entitlementsMatchLimits = false;
+          findings.push('BASIC Free Trial exceeds maximum allowed 20 editorial desk operations.');
+        }
       }
       if (p.planId === 'PREMIUM' && p.features.aiTier !== 'ADVANCED') {
         entitlementsMatchLimits = false;
-        findings.push('PREMIUM plan does not offer ADVANCED AI tier.');
+        findings.push('PREMIUM plan does not offer ADVANCED editorial tier.');
+      }
+      if (p.planId === 'BROADCAST_PRO' && p.status === 'ACTIVE') {
+        const econ = PlanCatalogService.estimatePlanUnitEconomics(p);
+        if (p.limits.youtubeVideoLimit !== 120 || p.limits.editionLimit !== 4) {
+          entitlementsMatchLimits = false;
+          findings.push('BROADCAST_PRO must configure 120 YouTube bulletins and 4 weekly newspaper editions per month.');
+        }
+        if (econ.netContributionInr <= 0) {
+          entitlementsMatchLimits = false;
+          findings.push(`BROADCAST_PRO net contribution (₹${econ.netContributionInr}) must remain positive at 100% usage.`);
+        }
+      }
+      if ((p.planId === 'STANDARD' || p.planId === 'PREMIUM') && p.status === 'ACTIVE') {
+        const econ = PlanCatalogService.estimatePlanUnitEconomics(p);
+        if (econ.markupOnCostPercent < 100) {
+          entitlementsMatchLimits = false;
+          findings.push(`${p.planId} plan markup (${econ.markupOnCostPercent}%) fell below 100% commercial floor.`);
+        }
       }
 
       return {

@@ -114,7 +114,7 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
 
   const displayedJobs = jobs.filter((job) => {
     if (filterTab === 'all') return true;
-    if (filterTab === 'queued') return job.status === 'QUEUED';
+    if (filterTab === 'queued') return job.status === 'QUEUED' || job.status === 'SCHEDULED_QUOTA_WAIT';
     if (filterTab === 'processing') return job.status === 'PROCESSING';
     if (filterTab === 'published') return job.status === 'PUBLISHED';
     if (filterTab === 'failed') return job.status === 'FAILED' || job.status === 'CANCELLED';
@@ -199,7 +199,7 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
             </span>
             <div className="flex items-center gap-1.5 mt-1 font-bold text-sm text-amber-600 dark:text-amber-400 tabular-nums">
               <Clock className="w-3.5 h-3.5" />
-              <span>{stats.queuedCount} Jobs</span>
+              <span>{stats.queuedCount + (stats.scheduledCount || 0)} Jobs</span>
             </div>
           </div>
 
@@ -234,7 +234,7 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
             {[
               { id: 'all', label: 'All Jobs', count: stats.totalJobs },
               { id: 'processing', label: 'Mastering', count: stats.processingCount },
-              { id: 'queued', label: 'Waiting', count: stats.queuedCount },
+              { id: 'queued', label: 'Waiting', count: stats.queuedCount + (stats.scheduledCount || 0) },
               { id: 'published', label: 'Published', count: stats.publishedCount },
               { id: 'failed', label: 'Attention', count: stats.failedCount },
             ].map((tab) => (
@@ -292,6 +292,7 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
                 PRIORITY_CONFIG[job.priority] || PRIORITY_CONFIG.P3_ROUTINE_FIELD_REPORT;
               const isProcessing = job.status === 'PROCESSING';
               const isQueued = job.status === 'QUEUED';
+              const isScheduledSlot = job.status === 'SCHEDULED_QUOTA_WAIT';
               const isPublished = job.status === 'PUBLISHED';
               const isFailed = job.status === 'FAILED' || job.status === 'CANCELLED';
 
@@ -301,6 +302,8 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
                   className={`rounded-xl border p-4 transition-colors space-y-3 ${
                     isProcessing
                       ? 'bg-blue-50/40 dark:bg-blue-950/20 border-blue-400/60'
+                      : isScheduledSlot
+                      ? 'bg-amber-50/40 dark:bg-amber-950/20 border-amber-300/70 dark:border-amber-800/70'
                       : isPublished
                       ? 'bg-white dark:bg-[#1c1d21] border-emerald-500/30'
                       : isFailed
@@ -327,6 +330,13 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
                       {isQueued && (
                         <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 tabular-nums">
                           #{job.queuePosition || 1} in line &bull; ETA ~{job.estimatedWaitSec || 45}s
+                        </span>
+                      )}
+
+                      {isScheduledSlot && (
+                        <span className="px-2 py-0.5 rounded-md text-xs font-semibold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-800 inline-flex items-center gap-1">
+                          <Clock className="w-3 h-3" />
+                          <span>Scheduled Slot</span>
                         </span>
                       )}
 
@@ -373,7 +383,7 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
                         </Button>
                       )}
 
-                      {isQueued && (
+                      {(isQueued || isScheduledSlot) && (
                         <button
                           type="button"
                           onClick={() => handleCancel(job.jobId)}
@@ -423,17 +433,25 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
                   </div>
 
                   {/* Live Progress Bar */}
-                  {(isProcessing || isQueued) && (
+                  {(isProcessing || isQueued || isScheduledSlot) && (
                     <div className="space-y-1.5 pt-1">
                       <div className="flex justify-between items-center text-[11px]">
                         <span className="text-neutral-600 dark:text-neutral-300 font-medium truncate max-w-[82%] flex items-center gap-1.5">
                           {isProcessing && (
                             <RotateCw className="w-3 h-3 animate-spin text-blue-500 shrink-0" />
                           )}
+                          {isScheduledSlot && (
+                            <Clock className="w-3 h-3 text-amber-500 shrink-0" />
+                          )}
                           <span>{job.stageMessage}</span>
                         </span>
                         <span className="font-mono font-bold text-neutral-800 dark:text-neutral-200 tabular-nums">
-                          {job.progress}%
+                          {isScheduledSlot && job.quotaWaitUntil
+                            ? `Auto at ${new Date(job.quotaWaitUntil).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}`
+                            : `${job.progress}%`}
                         </span>
                       </div>
 

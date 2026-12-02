@@ -90,7 +90,11 @@ const SUPPORTED_LANGUAGES = [
   { code: 'as', label: 'Assamese (অসমীয়া)' },
 ];
 
-export const BrandsPage: React.FC = () => {
+export interface BrandsPageProps {
+  embedded?: boolean;
+}
+
+export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
   const { currentTenant } = useTenant();
   const { can } = usePermission();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -444,16 +448,18 @@ export const BrandsPage: React.FC = () => {
 
   return (
     <div className="space-y-6 font-sans">
-      {/* Page Header */}
-      <PageHeader
-        title="Newspaper Brands & Paper Settings"
-        subtitle={`Configure print mastheads, 5 readymade templates, custom logo artwork, publication frequency, issue numbering, and Indian PRB Act statutory imprints.`}
-        breadcrumbs={[
-          { label: 'Newspaper', href: '#' },
-          { label: 'Paper Settings & Brands' },
-        ]}
-        actions={
-          <div className="flex items-center gap-2">
+      {/* Page Header (omitted when embedded inside Settings Hub) */}
+      {embedded ? (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#e0e3e7]">
+          <div>
+            <h2 className="text-base sm:text-lg font-bold text-black">
+              Newspaper Brands &amp; Paper Setup
+            </h2>
+            <p className="text-xs sm:text-sm text-[#1f1f1f] mt-0.5">
+              Configure print mastheads, templates, custom logo artwork, page dimensions, and statutory imprints.
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
             <Button
               variant="outline"
               size="sm"
@@ -472,8 +478,38 @@ export const BrandsPage: React.FC = () => {
               + Create New Paper Brand
             </Button>
           </div>
-        }
-      />
+        </div>
+      ) : (
+        <PageHeader
+          title="Newspaper Brands & Paper Settings"
+          subtitle={`Configure print mastheads, 5 readymade templates, custom logo artwork, publication frequency, issue numbering, and Indian PRB Act statutory imprints.`}
+          breadcrumbs={[
+            { label: 'Newspaper', href: '#' },
+            { label: 'Paper Settings & Brands' },
+          ]}
+          actions={
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                leftIcon={<RefreshCw className="w-4 h-4" />}
+                onClick={handleResetDefaults}
+                title="Reset to factory presets"
+              >
+                Reset Presets
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<Plus className="w-4 h-4" />}
+                onClick={handleOpenCreate}
+              >
+                + Create New Paper Brand
+              </Button>
+            </div>
+          }
+        />
+      )}
 
       {/* Error Notification */}
       {errorMsg && (

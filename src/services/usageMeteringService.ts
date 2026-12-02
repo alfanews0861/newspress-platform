@@ -97,6 +97,20 @@ export class UsageMeteringService {
   }
 
   /**
+   * Calculate cumulative lifetime usage for a metric (used for non-resetting Free Trial caps)
+   */
+  public static getLifetimeUsage(
+    tenantId: string,
+    metric: UsageMetric | UsageMetric[]
+  ): number {
+    const records = this.usageStore.get(tenantId) || [];
+    const metricsToInclude = Array.isArray(metric) ? metric : [metric];
+    return records
+      .filter((r) => metricsToInclude.includes(r.metric))
+      .reduce((sum, r) => sum + r.quantity, 0);
+  }
+
+  /**
    * Get all usage records for a tenant
    */
   public static getTenantUsageRecords(tenantId: string): UsageRecord[] {

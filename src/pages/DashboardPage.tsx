@@ -19,7 +19,6 @@ import {
   Sliders,
 } from 'lucide-react';
 import { StatusBadge } from '../components/ui/StatusBadge';
-import { QuickStoryModal } from '../components/editorial/QuickStoryModal';
 import { useTenant } from '../hooks/useTenant';
 import { useAuth } from '../hooks/useAuth';
 import { formatTimeLeft } from '../utils/formatters';
@@ -46,7 +45,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [marketplaceListingsCount, setMarketplaceListingsCount] = useState(0);
   const [purchasedCount, setPurchasedCount] = useState(0);
 
-  const [isQuickStoryOpen, setIsQuickStoryOpen] = useState(false);
   const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'queue' | 'dispatches'>('queue');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -165,7 +163,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               <span className="mx-1.5" aria-hidden="true">·</span>
               <span>{activeBrand.name}</span>
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#202124] dark:text-[#f8f9fa]">
+            <h1 className="text-2xl sm:text-[1.75rem] font-extrabold tracking-tight text-black leading-tight">
               Welcome, {user?.displayName?.split(' ')[0] || 'Editor'}
             </h1>
           </div>
@@ -173,7 +171,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="grid grid-cols-3 sm:flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => setIsQuickStoryOpen(true)}
+              onClick={() => onNavigate('/newsroom/compose')}
               className="min-h-[42px] px-3 sm:px-4 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-4 h-4 shrink-0" />
@@ -183,7 +181,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             <button
               type="button"
               onClick={() => onNavigate('/newsroom/youtube-studio')}
-              className="min-h-[42px] px-3 sm:px-4 rounded-full bg-[#fce8e6] hover:bg-[#fad2cf] text-[#c5221f] dark:bg-[#3c1816] dark:text-[#f28b82] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              className="min-h-[42px] px-3 sm:px-4 rounded-full bg-[#fce8e6] hover:bg-[#fad2cf] text-[#c5221f] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <Youtube className="w-4 h-4 shrink-0" />
               <span>Studio</span>
@@ -191,8 +189,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
             <button
               type="button"
-              onClick={() => onNavigate('/newspaper/page-designer')}
-              className="min-h-[42px] px-3 sm:px-4 rounded-full bg-[#e6f4ea] hover:bg-[#ceead6] text-[#137333] dark:bg-[#13311e] dark:text-[#81c995] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+              onClick={() => onNavigate('/newspaper/print-edition')}
+              className="min-h-[42px] px-3 sm:px-4 rounded-full bg-[#e6f4ea] hover:bg-[#ceead6] text-[#137333] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
               <BookOpen className="w-4 h-4 shrink-0" />
               <span>Paper</span>
@@ -211,17 +209,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="h-1 w-full bg-[#ea4335]" />
           <div className="p-3.5 sm:p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#c5221f] dark:text-[#f28b82] truncate">
+              <span className="text-xs font-bold text-[#c5221f] truncate">
                 Broadcast
               </span>
-              <Youtube className="w-4 h-4 text-[#ea4335] dark:text-[#f28b82] shrink-0" />
+              <Youtube className="w-4 h-4 text-[#ea4335] shrink-0" />
             </div>
-            <div className="text-sm sm:text-base font-bold text-[#202124] dark:text-[#f8f9fa] truncate">
+            <div className="text-base sm:text-lg font-extrabold text-black truncate tracking-tight">
               {ytAccount.isConnected ? ytAccount.channelTitle || 'Connected' : 'Setup Channel'}
             </div>
-            <div className="text-[11px] text-[#5f6368] dark:text-[#bdc1c6] flex items-center justify-between">
+            <div className="text-xs font-medium text-[#1f1f1f] flex items-center justify-between">
               <span>{ytAccount.isConnected ? 'Ready' : 'Not linked'}</span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#c5221f] dark:text-[#f28b82]" />
+              <ArrowRight className="w-3.5 h-3.5 text-[#c5221f]" />
             </div>
           </div>
         </button>
@@ -234,17 +232,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="h-1 w-full bg-[#34a853]" />
           <div className="p-3.5 sm:p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#137333] dark:text-[#81c995] truncate">
+              <span className="text-xs font-bold text-[#137333] truncate">
                 Editions
               </span>
-              <BookOpen className="w-4 h-4 text-[#1e8e3e] dark:text-[#81c995] shrink-0" />
+              <BookOpen className="w-4 h-4 text-[#1e8e3e] shrink-0" />
             </div>
-            <div className="text-sm sm:text-base font-bold tabular-nums text-[#202124] dark:text-[#f8f9fa]">
+            <div className="text-base sm:text-lg font-extrabold tabular-nums text-black tracking-tight">
               {totalReadyForPaper} / {targetStoryCount} Ready
             </div>
-            <div className="text-[11px] text-[#5f6368] dark:text-[#bdc1c6] flex items-center justify-between">
+            <div className="text-xs font-medium text-[#1f1f1f] flex items-center justify-between">
               <span className="tabular-nums">{activeBrand.pageCount || 4} pages</span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#137333] dark:text-[#81c995]" />
+              <ArrowRight className="w-3.5 h-3.5 text-[#137333]" />
             </div>
           </div>
         </button>
@@ -257,17 +255,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="h-1 w-full bg-[#4285f4]" />
           <div className="p-3.5 sm:p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#1a73e8] dark:text-[#8ab4f8] truncate">
+              <span className="text-xs font-bold text-[#1a73e8] truncate">
                 Stories
               </span>
-              <Newspaper className="w-4 h-4 text-[#1a73e8] dark:text-[#8ab4f8] shrink-0" />
+              <Newspaper className="w-4 h-4 text-[#1a73e8] shrink-0" />
             </div>
-            <div className="text-sm sm:text-base font-bold tabular-nums text-[#202124] dark:text-[#f8f9fa]">
+            <div className="text-base sm:text-lg font-extrabold tabular-nums text-black tracking-tight">
               {articles.length} Total
             </div>
-            <div className="text-[11px] text-[#5f6368] dark:text-[#bdc1c6] flex items-center justify-between">
+            <div className="text-xs font-medium text-[#1f1f1f] flex items-center justify-between">
               <span className="tabular-nums">{queueItems.length} pending</span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
+              <ArrowRight className="w-3.5 h-3.5 text-[#1a73e8]" />
             </div>
           </div>
         </button>
@@ -280,17 +278,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="h-1 w-full bg-[#fbbc04]" />
           <div className="p-3.5 sm:p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#b06000] dark:text-[#fdd663] truncate">
+              <span className="text-xs font-bold text-[#b06000] truncate">
                 Marketplace
               </span>
-              <ShoppingBag className="w-4 h-4 text-[#e37400] dark:text-[#fdd663] shrink-0" />
+              <ShoppingBag className="w-4 h-4 text-[#e37400] shrink-0" />
             </div>
-            <div className="text-sm sm:text-base font-bold tabular-nums text-[#202124] dark:text-[#f8f9fa]">
+            <div className="text-base sm:text-lg font-extrabold tabular-nums text-black tracking-tight">
               {marketplaceListingsCount} Wire Stories
             </div>
-            <div className="text-[11px] text-[#5f6368] dark:text-[#bdc1c6] flex items-center justify-between">
+            <div className="text-xs font-medium text-[#1f1f1f] flex items-center justify-between">
               <span className="tabular-nums">{purchasedCount} licensed</span>
-              <ArrowRight className="w-3.5 h-3.5 text-[#b06000] dark:text-[#fdd663]" />
+              <ArrowRight className="w-3.5 h-3.5 text-[#b06000]" />
             </div>
           </div>
         </button>
@@ -502,11 +500,11 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <div className="space-y-2">
             <button
               type="button"
-              onClick={() => onNavigate('/newspaper/page-designer')}
+              onClick={() => onNavigate('/newspaper/print-edition')}
               className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer"
             >
               <BookOpen className="w-4 h-4" />
-              <span>Open Page Designer</span>
+              <span>Open Print Edition</span>
             </button>
 
             <div className="grid grid-cols-2 gap-2">
@@ -520,8 +518,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
 
               <button
                 type="button"
-                onClick={() => onNavigate('/newspaper/brands')}
-                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 rounded-full border border-[#dadce0] dark:border-[#3c4043] hover:bg-[#f8fafd] dark:hover:bg-[#2e3135] text-[#5f6368] dark:text-[#bdc1c6] text-xs font-medium transition-colors cursor-pointer"
+                onClick={() => onNavigate('/settings?tab=paper')}
+                className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 rounded-full border border-[#dadce0] hover:bg-[#f8fafd] text-black text-xs font-semibold transition-colors cursor-pointer"
               >
                 <Sliders className="w-3.5 h-3.5" />
                 <span>Paper Setup</span>
@@ -530,15 +528,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           </div>
         </div>
       </div>
-
-      <QuickStoryModal
-        isOpen={isQuickStoryOpen}
-        onClose={() => setIsQuickStoryOpen(false)}
-        onStoryCreated={() => {
-          reloadData();
-          showToast('Story saved.');
-        }}
-      />
     </div>
   );
 };

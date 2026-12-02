@@ -1206,7 +1206,7 @@
         "newsLocation": { "type": "string", "description": "Dateline location" },
         "language": { "type": "string", "description": "Broadcast language code" },
         "priority": { "type": "string", "enum": ["P1_FLASH_BREAKING", "P2_PRIMETIME_BULLETIN", "P3_ROUTINE_FIELD_REPORT"], "description": "Dispatch priority level" },
-        "status": { "type": "string", "enum": ["QUEUED", "PROCESSING", "PUBLISHED", "FAILED", "CANCELLED"], "description": "Job execution status" },
+        "status": { "type": "string", "enum": ["QUEUED", "SCHEDULED_QUOTA_WAIT", "PROCESSING", "PUBLISHED", "FAILED", "CANCELLED"], "description": "Job execution status" },
         "stage": { "type": "string", "description": "Current mastering pipeline stage" },
         "stageMessage": { "type": "string", "description": "Human-readable progress description" },
         "progress": { "type": "number", "description": "Completion percentage (0-100)" },
@@ -1299,6 +1299,165 @@
         "publishedAt": { "type": "string", "format": "date-time", "description": "Publication timestamp" }
       },
       "required": ["urlHash", "canonicalUrl", "sourceId", "newsId", "listingId", "publishedAt"]
+    },
+    "ReporterAffiliation": {
+      "title": "ReporterAffiliation",
+      "description": "Hybrid reporter accreditation linking a reporter to a Newspaper, YouTube Channel, or Hybrid Media House.",
+      "type": "object",
+      "properties": {
+        "affiliationId": { "type": "string", "maxLength": 128 },
+        "reporterId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "organizationType": { "type": "string", "enum": ["NEWSPAPER", "YOUTUBE_CHANNEL", "HYBRID"] },
+        "employmentType": { "type": "string", "enum": ["STAFF", "FREELANCE", "STRINGER", "ACCREDITED_CORRESPONDENT"] },
+        "arrangementType": { "type": "string", "enum": ["ACCREDITATION_ID_ONLY", "RETAINER_OFFLINE", "FREELANCE_OPEN"] },
+        "mediaScope": { "type": "string", "enum": ["PRINT", "YOUTUBE", "BOTH"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "RELEASED"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["affiliationId", "reporterId", "tenantId", "organizationName", "employmentType", "arrangementType", "mediaScope", "status", "joinedAt", "updatedAt"]
+    },
+    "ReporterOrgInvite": {
+      "title": "ReporterOrgInvite",
+      "description": "Shareable or direct reporter onboarding invitation issued by a media organization.",
+      "type": "object",
+      "properties": {
+        "inviteId": { "type": "string", "maxLength": 128 },
+        "token": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "employmentType": { "type": "string", "enum": ["STAFF", "FREELANCE", "STRINGER", "ACCREDITED_CORRESPONDENT"] },
+        "arrangementType": { "type": "string", "enum": ["ACCREDITATION_ID_ONLY", "RETAINER_OFFLINE", "FREELANCE_OPEN"] },
+        "mediaScope": { "type": "string", "enum": ["PRINT", "YOUTUBE", "BOTH"] },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "DECLINED", "REVOKED", "EXPIRED"] },
+        "invitedByUserId": { "type": "string", "maxLength": 128 },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteId", "token", "tenantId", "organizationName", "employmentType", "arrangementType", "mediaScope", "status", "invitedByUserId", "expiresAt", "createdAt"]
+    },
+    "ReporterApplication": {
+      "title": "ReporterApplication",
+      "description": "Self-initiated reporter application to join a Newspaper, YouTube Channel, or Hybrid Media House.",
+      "type": "object",
+      "properties": {
+        "applicationId": { "type": "string", "maxLength": 128 },
+        "reporterId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "organizationName": { "type": "string", "maxLength": 160 },
+        "requestedEmploymentType": { "type": "string", "enum": ["STAFF", "FREELANCE", "STRINGER", "ACCREDITED_CORRESPONDENT"] },
+        "mediaScope": { "type": "string", "enum": ["PRINT", "YOUTUBE", "BOTH"] },
+        "coverNote": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "DECLINED", "WITHDRAWN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["applicationId", "reporterId", "tenantId", "organizationName", "requestedEmploymentType", "mediaScope", "status", "createdAt", "updatedAt"]
+    },
+    "ReporterRating": {
+      "title": "ReporterRating",
+      "description": "Verified publisher rating submitted strictly after a completed Marketplace purchase or active newsroom affiliation.",
+      "type": "object",
+      "properties": {
+        "ratingId": { "type": "string", "maxLength": 128 },
+        "reporterId": { "type": "string", "maxLength": 128 },
+        "reviewerTenantId": { "type": "string", "maxLength": 128 },
+        "reviewerOrgName": { "type": "string", "maxLength": 160 },
+        "reviewerUserId": { "type": "string", "maxLength": 128 },
+        "verificationBasis": { "type": "string", "enum": ["MARKETPLACE_PURCHASE", "NEWSROOM_APPROVAL"] },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "stars": { "type": "number", "minimum": 1, "maximum": 5 },
+        "accuracyScore": { "type": "number", "minimum": 1, "maximum": 5 },
+        "timelinessScore": { "type": "number", "minimum": 1, "maximum": 5 },
+        "comment": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ratingId", "reporterId", "reviewerTenantId", "reviewerUserId", "verificationBasis", "referenceId", "stars", "createdAt"]
+    },
+    "ReporterSettlementKYC": {
+      "title": "ReporterSettlementKYC",
+      "description": "Private owner-only Marketplace Settlement KYC record (PAN, masked Bank/UPI, Razorpay Route Linked Account, Section 194-O TDS ledger).",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "legalName": { "type": "string", "maxLength": 120 },
+        "panMasked": { "type": "string", "maxLength": 20 },
+        "panVerified": { "type": "boolean" },
+        "settlementMethod": { "type": "string", "enum": ["BANK", "UPI"] },
+        "razorpayLinkedAccountId": { "type": "string", "maxLength": 128 },
+        "routeStatus": { "type": "string", "enum": ["NOT_STARTED", "PENDING", "VERIFIED", "RESTRICTED"] },
+        "annualMarketplaceGrossInr": { "type": "number", "minimum": 0 },
+        "tdsSec194OApplicable": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "userId", "legalName", "panMasked", "settlementMethod", "routeStatus", "annualMarketplaceGrossInr", "updatedAt"]
+    },
+    "EditionPdfQuota": {
+      "title": "EditionPdfQuota",
+      "description": "Per-user daily Print Edition server PDF generation quota (3 per day for regular users, unlimited for Platform and Super Admins).",
+      "type": "object",
+      "properties": {
+        "quotaId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "dateKey": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "generationCount": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "dailyLimit": { "type": "integer", "minimum": 3, "maximum": 3 },
+        "lastEditionId": { "type": "string", "maxLength": 160 },
+        "lastBrandName": { "type": "string", "maxLength": 160 },
+        "lastGeneratedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["quotaId", "userId", "dateKey", "generationCount", "dailyLimit", "updatedAt"]
+    },
+    "YouTubeOAuthPoolNode": {
+      "title": "YouTubeOAuthPoolNode",
+      "description": "Server-only platform OAuth capacity node used for automatic YouTube broadcast quota scaling.",
+      "type": "object",
+      "properties": {
+        "nodeId": { "type": "string", "maxLength": 80 },
+        "label": { "type": "string", "maxLength": 100 },
+        "clientId": { "type": "string", "maxLength": 200 },
+        "clientSecret": { "type": "string", "maxLength": 256 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "dailyUnitLimit": { "type": "integer", "minimum": 10000, "maximum": 100000000 },
+        "priority": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "enabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nodeId", "label", "clientId", "dailyUnitLimit", "enabled", "updatedAt"]
+    },
+    "YouTubeQuotaUsageDaily": {
+      "title": "YouTubeQuotaUsageDaily",
+      "description": "Server-only daily Pacific-time YouTube API quota consumption and cooldown tracker per pool node.",
+      "type": "object",
+      "properties": {
+        "nodeId": { "type": "string", "maxLength": 80 },
+        "dateKeyPt": { "type": "string", "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "unitsUsed": { "type": "integer", "minimum": 0 },
+        "uploadsCompleted": { "type": "integer", "minimum": 0 },
+        "cooldownUntil": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["nodeId", "dateKeyPt", "unitsUsed", "updatedAt"]
+    },
+    "YouTubeServerToken": {
+      "title": "YouTubeServerToken",
+      "description": "Server-only YouTube refresh token vault keyed by channelId for unattended broadcast publishing.",
+      "type": "object",
+      "properties": {
+        "channelId": { "type": "string", "maxLength": 128 },
+        "channelTitle": { "type": "string", "maxLength": 160 },
+        "refreshToken": { "type": "string", "maxLength": 512 },
+        "clientId": { "type": "string", "maxLength": 200 },
+        "poolNodeId": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channelId", "refreshToken", "clientId", "updatedAt"]
     }
   },
   "firestore": {
@@ -1657,6 +1816,42 @@
     "/wireDedupeIndex/{urlHash}": {
       "schema": "WireDedupeEntry",
       "description": "SHA-256 canonical URL deduplication index preventing duplicate story rewrites."
+    },
+    "/reporterAffiliations/{affiliationId}": {
+      "schema": "ReporterAffiliation",
+      "description": "Hybrid reporter affiliations across Print Newspapers, YouTube Channels, and Hybrid Media Houses."
+    },
+    "/reporterOrgInvites/{inviteId}": {
+      "schema": "ReporterOrgInvite",
+      "description": "Shareable invite links and direct Marketplace invitations sent by media organizations."
+    },
+    "/reporterApplications/{applicationId}": {
+      "schema": "ReporterApplication",
+      "description": "Reporter applications submitted to media organizations via the Open Media House Directory."
+    },
+    "/reporterRatings/{ratingId}": {
+      "schema": "ReporterRating",
+      "description": "Verified publisher ratings linked to completed Marketplace purchases or active newsroom affiliations."
+    },
+    "/reporterSettlementKyc/{reporterId}": {
+      "schema": "ReporterSettlementKYC",
+      "description": "Owner-only Marketplace Settlement KYC records isolated from public reporter profile documents."
+    },
+    "/editionPdfQuotas/{quotaId}": {
+      "schema": "EditionPdfQuota",
+      "description": "Per-user daily Print Edition PDF generation usage records enforcing the 3-per-day cap for standard users."
+    },
+    "/youtube_oauth_pool/{nodeId}": {
+      "schema": "YouTubeOAuthPoolNode",
+      "description": "Server-only platform YouTube OAuth capacity pool nodes for automatic quota scaling."
+    },
+    "/youtube_quota_usage/{usageId}": {
+      "schema": "YouTubeQuotaUsageDaily",
+      "description": "Server-only daily Pacific-time quota usage counters and cooldown state per pool node."
+    },
+    "/youtube_server_tokens/{channelId}": {
+      "schema": "YouTubeServerToken",
+      "description": "Server-only refresh token vault for unattended broadcast publishing."
     }
   }
 }

@@ -550,7 +550,7 @@ export const LicensedContentWorkspacePage: React.FC = () => {
                     onClick={() => {
                       setAddToEditionItem(null);
                       setAdditionSuccess(null);
-                      navigateTo('/newspaper/page-designer');
+                      navigateTo('/newspaper/print-edition');
                     }}
                   >
                     <Layers className="w-4 h-4 mr-1.5" /> Open Newspaper

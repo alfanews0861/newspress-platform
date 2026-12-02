@@ -340,38 +340,56 @@ function runPhase17Tests() {
   console.log('\n--- 4. Commercial Plan Catalog & Billing Readiness ---');
 
   // Test 25
-  const allPlans = PlanCatalogService.getAllPlans();
-  assert(allPlans.length === 3, 25, 'PlanCatalogService initializes exactly 3 standard tiers: BASIC, STANDARD, PREMIUM');
+  const activePlans = PlanCatalogService.getActivePlans();
+  assert(
+    activePlans.length === 5,
+    25,
+    'PlanCatalogService initializes 5 active commercial tiers: BASIC, PAY_AS_YOU_GO, STANDARD, BROADCAST_PRO, PREMIUM'
+  );
 
   // Test 26
   const basicPlan = PlanCatalogService.getPlan('BASIC')!;
   assert(
-    basicPlan.price === 0 && basicPlan.features.generativeAiAllowed === false && basicPlan.limits.monthlyAIUsageLimit === 0,
+    basicPlan.price === 0 && basicPlan.limits.isLifetimeCap === true && basicPlan.limits.monthlyAIUsageLimit === 20,
     26,
-    'BASIC plan enforces price 0, 0 generative AI allowed, and 0 monthly AI usage limit'
+    'BASIC Free Trial enforces price 0, lifetime cap, and 20 editorial desk operations'
   );
 
   // Test 27
   assert(
-    basicPlan.limits.editionLimit === 2 && basicPlan.limits.staffMemberLimit === 3,
+    basicPlan.limits.editionLimit === 2 && basicPlan.limits.youtubeVideoLimit === 2 && basicPlan.limits.staffMemberLimit === 2,
     27,
-    'BASIC plan enforces deterministic limits: 2 editions, 3 staff seats'
+    'BASIC Free Trial enforces strict lifetime limits: 2 editions, 2 YouTube videos, 2 staff seats'
   );
 
   // Test 28
   const standardPlan = PlanCatalogService.getPlan('STANDARD')!;
+  const paygPlan = PlanCatalogService.getPlan('PAY_AS_YOU_GO')!;
+  const broadcastPack = PlanCatalogService.getAddOnPack('EXTRA_BROADCAST_15')!;
   assert(
-    standardPlan.price === 4999 && standardPlan.features.generativeAiAllowed === true && standardPlan.features.aiTier === 'LIGHT',
+    standardPlan.price === 2999 &&
+      standardPlan.limits.youtubeVideoLimit === 20 &&
+      paygPlan.meteredRates?.videoInr === 39 &&
+      broadcastPack.priceInr === 499 &&
+      standardPlan.features.generativeAiAllowed === true &&
+      standardPlan.features.aiTier === 'LIGHT',
     28,
-    'STANDARD plan configures price ₹4,999, trialDays 14, and LIGHT AI tier'
+    'STANDARD (Newsroom Pro) configures ₹2,999, 30 editions, 20 videos; PAYG ₹39/video; Broadcast Pack ₹499'
   );
 
   // Test 29
+  const broadcastProPlan = PlanCatalogService.getPlan('BROADCAST_PRO')!;
   const premiumPlan = PlanCatalogService.getPlan('PREMIUM')!;
   assert(
-    premiumPlan.price === 14999 && premiumPlan.features.aiTier === 'ADVANCED' && premiumPlan.limits.editionLimit === 100,
+    broadcastProPlan.price === 3499 &&
+      broadcastProPlan.limits.youtubeVideoLimit === 120 &&
+      broadcastProPlan.limits.editionLimit === 4 &&
+      premiumPlan.price === 9999 &&
+      premiumPlan.features.aiTier === 'ADVANCED' &&
+      premiumPlan.limits.editionLimit === 90 &&
+      premiumPlan.limits.youtubeVideoLimit === 60,
     29,
-    'PREMIUM plan configures price ₹14,999, ADVANCED AI tier, and 100 edition limit'
+    'BROADCAST_PRO configures ₹3,499 (120 videos + 4 weekly editions) and PREMIUM configures ₹9,999 (90 editions + 60 videos)'
   );
 
   // Test 30

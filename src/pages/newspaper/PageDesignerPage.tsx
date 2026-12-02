@@ -1948,14 +1948,44 @@ export const PageDesignerPage: React.FC = () => {
   const [correctionReason, setCorrectionReason] = useState<string>('');
   const [isFinalizing, setIsFinalizing] = useState<boolean>(false);
 
-  // Available candidate news stories (Own approved newsroom + acquired marketplace stories)
+  // Available candidate news stories (Tier 1: Approved/published owner stories, Tier 2: Purchased marketplace, Tier 3: Free wire fill)
   const [availableStories, setAvailableStories] = useState<NewsArticle[]>(() => {
-    const own = newsSubmissionService.getArticles();
-    return own.length > 0 ? own : MOCK_NEWS_ARTICLES;
+    const ownLive = newsSubmissionService
+      .getArticles()
+      .filter(
+        (a) =>
+          !EditionContentEligibilityService.isArchiveSeedArticle(a) &&
+          EditionContentEligibilityService.isApprovedOrPublishedArticle(a) &&
+          a.authorType !== 'syndicated' &&
+          !a.isMarketplaceSyndicated
+      )
+      .map((a) => ({
+        ...a,
+        publicationTier: 1 as const,
+        storyOrigin: 'USER_OWNER' as const,
+      }));
+    if (ownLive.length >= 12) return ownLive;
+    const archiveFallback = MOCK_NEWS_ARTICLES.map((a) => ({
+      ...a,
+      publicationTier: 3 as const,
+      storyOrigin: 'FREE_APP_NEWS' as const,
+    }));
+    return [...ownLive, ...archiveFallback];
   });
   const [licenses, setLicenses] = useState<NewsLicense[]>(() => marketplaceService.getLicenses());
   const [adsSyncTick, setAdsSyncTick] = useState<number>(0);
   const hydratedWireIdsRef = useRef<Set<string>>(new Set());
+
+  const buildMandatoryOverflowNotice = useCallback(
+    (summary: ReturnType<typeof PagePlanningEngine.planEditionLayout>['summary'] | undefined, pageCount: number): string | null => {
+      const unplacedMandatory = summary?.unplacedMandatoryCount || 0;
+      if (unplacedMandatory <= 0) return null;
+      return `${unplacedMandatory} approved user or purchased marketplace ${
+        unplacedMandatory === 1 ? 'story' : 'stories'
+      } could not fit inside ${pageCount} pages. Increase page count or condense copy to publish all mandatory stories.`;
+    },
+    []
+  );
 
   // Purge stale browser localStorage caches so old layouts/stories/ads never interfere with live Firestore data
   useEffect(() => {
@@ -1996,7 +2026,7 @@ export const PageDesignerPage: React.FC = () => {
       const freq = brand.frequency || 'daily';
       const refDate = EditionContentEligibilityService.resolveEditionReferenceDate(targetEdition);
       const targetPagesCount = Math.max(1, targetEdition.pageCount || brand.pageCount || 4);
-      const minTargetCount = targetPagesCount * 9;
+      const minTargetCount = targetPagesCount * 10;
 
       const brandLang = (brand.language || 'en').toLowerCase().slice(0, 2);
       const isMixed = brandLang === 'mixed';
@@ -2013,16 +2043,73 @@ export const PageDesignerPage: React.FC = () => {
               return !/[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F]/.test(txt);
             });
 
-      const langPool = filterByLang(pool);
-      const activePool = langPool.length > 0 ? langPool : pool;
-      const freshWithWindow = EditionContentEligibilityService.selectEditionStoriesWithFreshnessFallback(
-        activePool,
+      // Partition into strict 3 tiers:
+      // Tier 1 (USER_OWNER) and Tier 2 (MARKETPLACE_PURCHASED) are NEVER dropped by freshness window or language filter.
+      // Tier 3 (FREE_APP_NEWS) fills all remaining space strictly ranked by score.
+      const tier1Stories: NewsArticle[] = [];
+      const tier2Stories: NewsArticle[] = [];
+      const tier3Raw: NewsArticle[] = [];
+
+      for (const s of pool) {
+        const { publicationTier, storyOrigin } = EditionContentEligibilityService.classifyStoryTier(
+          s,
+          targetEdition.tenantId
+        );
+        const tagged: NewsArticle =
+          s.publicationTier === publicationTier && s.storyOrigin === storyOrigin
+            ? s
+            : { ...s, publicationTier, storyOrigin };
+        if (publicationTier === 1) {
+          tier1Stories.push(tagged);
+        } else if (publicationTier === 2) {
+          tier2Stories.push(tagged);
+        } else {
+          tier3Raw.push(tagged);
+        }
+      }
+
+      const sortMandatory = (list: NewsArticle[]) =>
+        [...list].sort((a, b) => {
+          const scoreDiff =
+            EditionContentEligibilityService.computeFreeNewsScore(b) -
+            EditionContentEligibilityService.computeFreeNewsScore(a);
+          const timeDiff =
+            EditionContentEligibilityService.getArticleTimestampMs(b) -
+            EditionContentEligibilityService.getArticleTimestampMs(a);
+          if (Boolean(b.isBreaking) !== Boolean(a.isBreaking)) return b.isBreaking ? 1 : -1;
+          if (scoreDiff !== 0) return scoreDiff;
+          return timeDiff;
+        });
+
+      const langTier3 = filterByLang(tier3Raw);
+      const activeTier3Pool = langTier3.length > 0 ? langTier3 : tier3Raw;
+      const freshTier3 = EditionContentEligibilityService.selectEditionStoriesWithFreshnessFallback(
+        activeTier3Pool,
         freq,
         refDate,
         minTargetCount
       );
-      if (freshWithWindow.length > 0) return freshWithWindow;
-      return activePool;
+      const tier3Pool = freshTier3.length > 0 ? freshTier3 : activeTier3Pool;
+      const sortedTier3 = [...tier3Pool].sort((a, b) => {
+        const diff =
+          EditionContentEligibilityService.computeFreeNewsScore(b) -
+          EditionContentEligibilityService.computeFreeNewsScore(a);
+        if (diff !== 0) return diff;
+        return (
+          EditionContentEligibilityService.getArticleTimestampMs(b) -
+          EditionContentEligibilityService.getArticleTimestampMs(a)
+        );
+      });
+
+      const seenIds = new Set<string>();
+      const combined: NewsArticle[] = [];
+      for (const s of [...sortMandatory(tier1Stories), ...sortMandatory(tier2Stories), ...sortedTier3]) {
+        if (!seenIds.has(s.articleId)) {
+          seenIds.add(s.articleId);
+          combined.push(s);
+        }
+      }
+      return combined;
     },
     []
   );
@@ -2205,23 +2292,47 @@ export const PageDesignerPage: React.FC = () => {
     };
 
     const syncStoriesForDesigner = () => {
-      const own = newsSubmissionService.getArticles(tenantId);
+      // Tier 1: Approved and published user/paper-owner newsroom stories (never archive stubs or drafts/rejected)
+      const tier1UserStories: NewsArticle[] = newsSubmissionService
+        .getArticles(tenantId)
+        .filter(
+          (a) =>
+            !EditionContentEligibilityService.isArchiveSeedArticle(a) &&
+            EditionContentEligibilityService.isApprovedOrPublishedArticle(a) &&
+            a.authorType !== 'syndicated' &&
+            !a.isMarketplaceSyndicated
+        )
+        .map((a) => ({
+          ...a,
+          publicationTier: 1 as const,
+          storyOrigin: 'USER_OWNER' as const,
+        }));
+
+      // Tier 2: Active print-eligible purchased marketplace stories for this tenant
       const tenantLicenses = marketplaceService.getLicenses(tenantId);
       setLicenses(tenantLicenses);
-      const syndicated: NewsArticle[] = [];
+      const tier2PurchasedStories: NewsArticle[] = [];
+      const seenTier2Ids = new Set<string>();
       for (const lic of tenantLicenses) {
-        if (lic.buyerTenantId === tenantId && lic.status === 'ACTIVE') {
+        const isNotExpired = !lic.expiresAt || Date.parse(lic.expiresAt) >= Date.now();
+        if (
+          lic.buyerTenantId === tenantId &&
+          lic.status === 'ACTIVE' &&
+          lic.type !== 'DIGITAL_ONLY' &&
+          isNotExpired
+        ) {
           const adapted = marketplaceContentWorkspaceService.adaptToNewsroomStory({
             licenseId: lic.licenseId,
             tenantId,
             userId: user?.uid || 'user-editor',
           });
-          if (adapted.articleId && adapted.headline) {
+          if (adapted.articleId && adapted.headline && !seenTier2Ids.has(adapted.articleId)) {
+            seenTier2Ids.add(adapted.articleId);
             const cleanLead = cleanText(adapted.leadParagraph);
             const cleanBody = cleanText(adapted.bodyContent) || cleanLead;
             const imgUrl = adapted.coverImageUrl || adapted.heroImageUrl || adapted.imageUrl;
 
-            syndicated.push({
+            tier2PurchasedStories.push({
               articleId: adapted.articleId,
               tenantId,
               headline: adapted.headline,
@@ -2232,6 +2343,8 @@ export const PageDesignerPage: React.FC = () => {
               authorId: lic.sellerReporterId || 'wire',
               byline: cleanWireByline(adapted.byline),
               authorType: 'syndicated',
+              publicationTier: 2,
+              storyOrigin: 'MARKETPLACE_PURCHASED',
               category: adapted.category || 'General',
               district: adapted.district || 'Regional',
               coverImageUrl: imgUrl,
@@ -2246,214 +2359,228 @@ export const PageDesignerPage: React.FC = () => {
               tags: [adapted.category || 'Syndicated'],
               isMarketplaceListed: false,
               isMarketplaceEligible: false,
-              createdAt: adapted.createdAt || new Date().toISOString(),
+              publishedAt: lic.grantedAt,
+              createdAt: adapted.createdAt || lic.grantedAt || new Date().toISOString(),
               updatedAt: new Date().toISOString(),
             });
           }
         }
       }
 
-      const userStories = [...own, ...syndicated];
-      const refDate = EditionContentEligibilityService.resolveEditionReferenceDate(edition);
-      const userFreshInWindow = EditionContentEligibilityService.filterStoriesByEditionFrequency(
-        userStories,
-        selectedBrand.frequency || 'daily',
-        refDate
+      // Tier 3: Free app/wire news — ALWAYS kept available to fill remaining empty space strictly by score
+      const mandatoryStories = [...tier1UserStories, ...tier2PurchasedStories];
+      const existingHeadlines = new Set(
+        mandatoryStories.map((s) => (s.headline || '').trim().toLowerCase())
+      );
+      const existingRawNewsIds = new Set(
+        mandatoryStories.map((s) => s.articleId.replace(/^syndicated_/, ''))
       );
 
-      // If the user has fewer than 16 stories for this edition (including 0),
-      // keep all user stories and top up the rest of the paper with free Marketplace stories.
-      if (userFreshInWindow.length < 16) {
-        const freeWireListings = marketplaceService
-          .getListings({ status: 'ACTIVE' })
-          .filter(
-            (l) =>
-              l.sourceType === 'WIRE_FEED' ||
-              l.price === 0 ||
-              Boolean(l.includedInSubscription)
-          )
-          .sort((a, b) => Date.parse(b.publishedAt || '') - Date.parse(a.publishedAt || ''));
+      const freeWireListings = marketplaceService
+        .getListings({ status: 'ACTIVE' })
+        .filter(
+          (l) =>
+            l.sourceType === 'WIRE_FEED' ||
+            l.price === 0 ||
+            Boolean(l.includedInSubscription)
+        )
+        .sort((a, b) => {
+          const scoreA = (a.newsScore ?? 50) * 10 + (a.publicInterestScore ?? 50) * 4;
+          const scoreB = (b.newsScore ?? 50) * 10 + (b.publicInterestScore ?? 50) * 4;
+          if (scoreB !== scoreA) return scoreB - scoreA;
+          return Date.parse(b.publishedAt || '') - Date.parse(a.publishedAt || '');
+        });
 
-        const existingHeadlines = new Set(
-          userStories.map((s) => (s.headline || '').trim().toLowerCase())
-        );
+      const targetBrandLang = (selectedBrand.language || 'en').toLowerCase().slice(0, 2);
+      const allowMixedLang = targetBrandLang === 'mixed';
+      const isTeluguBrand =
+        targetBrandLang === 'te' ||
+        Boolean(selectedBrand.name?.includes('తెలుగు')) ||
+        Boolean(selectedBrand.name?.includes('ఆంధ్ర'));
 
-        const targetBrandLang = (selectedBrand.language || 'en').toLowerCase().slice(0, 2);
-        const allowMixedLang = targetBrandLang === 'mixed';
-        const isTeluguBrand =
-          targetBrandLang === 'te' ||
-          Boolean(selectedBrand.name?.includes('తెలుగు')) ||
-          Boolean(selectedBrand.name?.includes('ఆంధ్ర'));
+      const freeWireArticles: NewsArticle[] = freeWireListings
+        .filter(
+          (l) =>
+            !existingRawNewsIds.has(l.newsId) &&
+            !existingHeadlines.has((l.title || '').trim().toLowerCase())
+        )
+        .map((l) => {
+          const cached = marketplaceService.getWireArticle(l.newsId);
+          const lead = cleanText(cached?.leadParagraph || (l as any).leadParagraph || l.shortDescription || l.title);
+          const body = cleanText(cached?.bodyContent || (l as any).bodyContent || cached?.leadParagraph || (l as any).leadParagraph || l.shortDescription || l.title);
+          const imgUrl = cached?.coverImageUrl || cached?.heroImageUrl || cached?.imageUrl || l.featuredImageUrl;
 
-        const freeWireArticles: NewsArticle[] = freeWireListings
-          .filter((l) => !existingHeadlines.has((l.title || '').trim().toLowerCase()))
-          .map((l) => {
-            const cached = marketplaceService.getWireArticle(l.newsId);
-        const lead = cleanText(cached?.leadParagraph || (l as any).leadParagraph || l.shortDescription || l.title);
-            const body = cleanText(cached?.bodyContent || (l as any).bodyContent || cached?.leadParagraph || (l as any).leadParagraph || l.shortDescription || l.title);
-            const imgUrl = cached?.coverImageUrl || cached?.heroImageUrl || cached?.imageUrl || l.featuredImageUrl;
+          return {
+            articleId: `free_wire_${l.newsId}`,
+            tenantId,
+            headline: cached?.headline || l.title,
+            slug: `free_wire_${l.newsId}`,
+            summary: lead,
+            leadParagraph: lead,
+            bodyContent: body,
+            authorId: l.reporterId || 'wire',
+            byline: cleanWireByline(cached?.byline || l.reporterByline || l.reporterName),
+            authorType: 'syndicated',
+            publicationTier: 3,
+            storyOrigin: 'FREE_APP_NEWS',
+            sourceType: 'WIRE_FEED',
+            category: cached?.category || l.category || 'General',
+            district: cached?.district || l.district || 'Regional',
+            coverImageUrl: imgUrl,
+            heroImageUrl: imgUrl,
+            imageUrl: imgUrl,
+            imageCaption: cached?.imageCaption || l.imageCaption,
+            hasPhotography: Boolean(imgUrl),
+            editorialStatus: 'approved',
+            originalityVerdict: 'verified_original',
+            originalityStatus: 'VERIFIED_ORIGINAL',
+            wordCount: body.split(/\s+/).filter(Boolean).length || l.wordCount || 300,
+            tags: [l.category || 'Wire', ...((cached?.editorialTags || l.editorialTags || []) as string[])],
+            newsScore: cached?.newsScore ?? l.newsScore,
+            publicInterestScore: cached?.publicInterestScore ?? l.publicInterestScore,
+            editorialStance: cached?.editorialStance ?? l.editorialStance,
+            politicalParty: cached?.politicalParty ?? l.politicalParty,
+            targetPageHint: cached?.targetPageHint ?? l.targetPageHint,
+            editorialTags: cached?.editorialTags ?? l.editorialTags,
+            isBreaking: cached?.isBreaking ?? (typeof (cached?.newsScore ?? l.newsScore) === 'number' ? (cached?.newsScore ?? l.newsScore)! >= 85 : false),
+            isMarketplaceListed: false,
+            isMarketplaceEligible: false,
+            publishedAt: l.publishedAt || new Date().toISOString(),
+            createdAt: l.publishedAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+        });
 
-            return {
-              articleId: `free_wire_${l.newsId}`,
-              tenantId,
-              headline: cached?.headline || l.title,
-              slug: `free_wire_${l.newsId}`,
-              summary: lead,
-              leadParagraph: lead,
-              bodyContent: body,
-              authorId: l.reporterId || 'wire',
-              byline: cleanWireByline(cached?.byline || l.reporterByline || l.reporterName),
-              authorType: 'syndicated',
-              category: cached?.category || l.category || 'General',
-              district: cached?.district || l.district || 'Regional',
-              coverImageUrl: imgUrl,
-              heroImageUrl: imgUrl,
-              imageUrl: imgUrl,
-              imageCaption: cached?.imageCaption || l.imageCaption,
-              hasPhotography: Boolean(imgUrl),
-              editorialStatus: 'approved',
-              originalityVerdict: 'verified_original',
-              originalityStatus: 'VERIFIED_ORIGINAL',
-              wordCount: body.split(/\s+/).filter(Boolean).length || l.wordCount || 300,
-              tags: [l.category || 'Wire', ...((cached?.editorialTags || l.editorialTags || []) as string[])],
-              newsScore: cached?.newsScore ?? l.newsScore,
-              publicInterestScore: cached?.publicInterestScore ?? l.publicInterestScore,
-              editorialStance: cached?.editorialStance ?? l.editorialStance,
-              politicalParty: cached?.politicalParty ?? l.politicalParty,
-              targetPageHint: cached?.targetPageHint ?? l.targetPageHint,
-              editorialTags: cached?.editorialTags ?? l.editorialTags,
-              isBreaking: cached?.isBreaking ?? (typeof (cached?.newsScore ?? l.newsScore) === 'number' ? (cached?.newsScore ?? l.newsScore)! >= 85 : false),
-              isMarketplaceListed: false,
-              isMarketplaceEligible: false,
-              publishedAt: l.publishedAt || new Date().toISOString(),
-              createdAt: l.publishedAt || new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            };
+      const langMatchedWire = allowMixedLang
+        ? freeWireArticles
+        : freeWireArticles.filter((art) => {
+            const txt = `${art.headline || ''} ${art.bodyContent || ''} ${art.leadParagraph || ''}`;
+            const hasIndic = /[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F]/.test(txt);
+            if (isTeluguBrand) return /[\u0C00-\u0C7F]/.test(txt);
+            if (targetBrandLang === 'hi') return /[\u0900-\u097F]/.test(txt);
+            return !hasIndic;
           });
 
-        const langMatchedWire = allowMixedLang
-          ? freeWireArticles
-          : freeWireArticles.filter((art) => {
-              const txt = `${art.headline || ''} ${art.bodyContent || ''} ${art.leadParagraph || ''}`;
-              const hasIndic = /[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F]/.test(txt);
-              if (isTeluguBrand) return /[\u0C00-\u0C7F]/.test(txt);
-              if (targetBrandLang === 'hi') return /[\u0900-\u097F]/.test(txt);
-              return !hasIndic;
+      const finalWirePool = (langMatchedWire.length > 0 ? langMatchedWire : freeWireArticles).sort(
+        (a, b) =>
+          EditionContentEligibilityService.computeFreeNewsScore(b) -
+          EditionContentEligibilityService.computeFreeNewsScore(a)
+      );
+
+      const enrichedPool: NewsArticle[] = [...mandatoryStories, ...finalWirePool];
+
+      // Only append static archive filler as Tier 3 when total story supply is small (< 24)
+      if (enrichedPool.length < 24 && targetBrandLang !== 'hi') {
+        const usedTitles = new Set(enrichedPool.map((s) => (s.headline || '').trim().toLowerCase()));
+        const archiveSource = isTeluguBrand ? TELUGU_NEWS_ARTICLES_100 : MOCK_NEWS_ARTICLES;
+        for (const mockArt of archiveSource) {
+          if (!usedTitles.has((mockArt.headline || '').trim().toLowerCase())) {
+            enrichedPool.push({
+              ...mockArt,
+              publicationTier: 3,
+              storyOrigin: 'FREE_APP_NEWS',
             });
-
-        const finalWirePool = langMatchedWire.length > 0 ? langMatchedWire : freeWireArticles;
-        const combinedInitialPool = [...userStories, ...finalWirePool];
-        const enrichedPool = [...combinedInitialPool];
-
-        // Only fall back to archive stories when live/user story supply is genuinely empty/tiny (< 12 stories)
-        if (enrichedPool.length < 12 && targetBrandLang !== 'hi') {
-          const usedTitles = new Set(enrichedPool.map((s) => (s.headline || '').trim().toLowerCase()));
-          const archiveSource = isTeluguBrand ? TELUGU_NEWS_ARTICLES_100 : MOCK_NEWS_ARTICLES;
-          for (const mockArt of archiveSource) {
-            if (!usedTitles.has((mockArt.headline || '').trim().toLowerCase())) {
-              enrichedPool.push(mockArt);
-            }
           }
         }
+      }
 
-        if (enrichedPool.length > 0) {
-          // One-time backfill of pixel layoutMetrics for today's stories & all incoming stories (persisted to Firestore)
-          const metricsGrid = GridCalculationService.calculatePageGrid(selectedTemplate);
-          for (const st of enrichedPool) {
-            if (!st.layoutMetrics) {
-              st.layoutMetrics = PagePlanningEngine.computeStoryLayoutMetrics(st, metricsGrid);
-              if (
-                db &&
-                st.articleId &&
-                !st.articleId.startsWith('mock-') &&
-                !st.articleId.startsWith('telugu-')
-              ) {
-                try {
-                  const fsId = st.articleId.replace(/^free_wire_/, '');
-                  const cleanMetrics = JSON.parse(JSON.stringify(st.layoutMetrics));
-                  setDoc(doc(db, 'news', fsId), { layoutMetrics: cleanMetrics }, { merge: true }).catch(() => {});
-                } catch {
-                  // Ignore non-fatal Firestore metric backfill errors
-                }
+      if (enrichedPool.length > 0) {
+        const metricsGrid = GridCalculationService.calculatePageGrid(selectedTemplate);
+        for (const st of enrichedPool) {
+          if (!st.layoutMetrics) {
+            st.layoutMetrics = PagePlanningEngine.computeStoryLayoutMetrics(st, metricsGrid);
+            if (
+              db &&
+              st.articleId &&
+              !EditionContentEligibilityService.isArchiveSeedArticle(st)
+            ) {
+              try {
+                const fsId = st.articleId.replace(/^(free_wire_|syndicated_)/, '');
+                const cleanMetrics = JSON.parse(JSON.stringify(st.layoutMetrics));
+                setDoc(doc(db, 'news', fsId), { layoutMetrics: cleanMetrics }, { merge: true }).catch(() => {});
+              } catch {
+                // Ignore non-fatal Firestore metric backfill errors
               }
             }
           }
         }
-
-        // Hydrate full rewritten article body from Firestore /news/{newsId} — prioritize language-matched stories that don't already include full bodyContent on the listing doc!
-        const prioritizedNewsIds = new Set(
-          finalWirePool.map((art) => art.articleId.replace(/^free_wire_/, ''))
-        );
-        const needsBodyHydration = (l: any) =>
-          Boolean(l.newsId) &&
-          !marketplaceService.getWireArticle(l.newsId) &&
-          (!l.bodyContent || String(l.bodyContent).trim().length < 260);
-        const uncachedWire = [
-          ...freeWireListings.filter(
-            (l) => prioritizedNewsIds.has(l.newsId) && needsBodyHydration(l)
-          ),
-          ...freeWireListings.filter(
-            (l) => !prioritizedNewsIds.has(l.newsId) && needsBodyHydration(l)
-          ),
-        ];
-
-        const needsPrioritizedHydration =
-          Boolean(user?.uid) &&
-          uncachedWire.some((l) => l.newsId && prioritizedNewsIds.has(l.newsId));
-
-        if (user?.uid && uncachedWire.length > 0 && !hydratedWireIdsRef.current.has('__batch_running')) {
-          const toFetch = uncachedWire.filter((l) => !hydratedWireIdsRef.current.has(l.newsId)).slice(0, 400);
-          if (toFetch.length > 0) {
-            hydratedWireIdsRef.current.add('__batch_running');
-            Promise.all(
-              toFetch.map(async (l) => {
-                try {
-                  const full = await wireFeedService.fetchArticleFromFirestore(l.newsId);
-                  if (full && (full.bodyContent || full.leadParagraph)) {
-                    hydratedWireIdsRef.current.add(l.newsId);
-                    marketplaceService.cacheWireArticle(full);
-                    return true;
-                  }
-                } catch {
-                  // Offline fallback uses listing shortDescription safely
-                }
-                return false;
-              })
-            )
-              .then((results) => {
-                hydratedWireIdsRef.current.delete('__batch_running');
-                if (results.some(Boolean)) {
-                  syncStoriesForDesigner();
-                } else if (enrichedPool.length > 0) {
-                  setAvailableStories(enrichedPool);
-                }
-              })
-              .catch(() => {
-                hydratedWireIdsRef.current.delete('__batch_running');
-                if (enrichedPool.length > 0) {
-                  setAvailableStories(enrichedPool);
-                }
-              });
-
-            // Wait for the initial prioritized hydration batch before replacing the layout with shortDescription stubs
-            if (needsPrioritizedHydration) {
-              return;
-            }
-          }
-        }
-
-        if (enrichedPool.length > 0) {
-          setAvailableStories(enrichedPool);
-        }
-        return;
       }
 
-      if (userStories.length > 0) {
-        setAvailableStories(userStories);
+      // Hydrate full rewritten article body from Firestore /news/{newsId}
+      const prioritizedNewsIds = new Set(
+        finalWirePool.map((art) => art.articleId.replace(/^free_wire_/, ''))
+      );
+      const needsBodyHydration = (l: any) =>
+        Boolean(l.newsId) &&
+        !marketplaceService.getWireArticle(l.newsId) &&
+        (!l.bodyContent || String(l.bodyContent).trim().length < 260);
+      const uncachedWire = [
+        ...freeWireListings.filter(
+          (l) => prioritizedNewsIds.has(l.newsId) && needsBodyHydration(l)
+        ),
+        ...freeWireListings.filter(
+          (l) => !prioritizedNewsIds.has(l.newsId) && needsBodyHydration(l)
+        ),
+      ];
+
+      const needsPrioritizedHydration =
+        Boolean(user?.uid) &&
+        uncachedWire.some((l) => l.newsId && prioritizedNewsIds.has(l.newsId));
+
+      if (user?.uid && uncachedWire.length > 0 && !hydratedWireIdsRef.current.has('__batch_running')) {
+        const toFetch = uncachedWire.filter((l) => !hydratedWireIdsRef.current.has(l.newsId)).slice(0, 400);
+        if (toFetch.length > 0) {
+          hydratedWireIdsRef.current.add('__batch_running');
+          Promise.all(
+            toFetch.map(async (l) => {
+              try {
+                const full = await wireFeedService.fetchArticleFromFirestore(l.newsId);
+                if (full && (full.bodyContent || full.leadParagraph)) {
+                  hydratedWireIdsRef.current.add(l.newsId);
+                  marketplaceService.cacheWireArticle(full);
+                  return true;
+                }
+              } catch {
+                // Offline fallback uses listing shortDescription safely
+              }
+              return false;
+            })
+          )
+            .then((results) => {
+              hydratedWireIdsRef.current.delete('__batch_running');
+              if (results.some(Boolean)) {
+                syncStoriesForDesigner();
+              } else if (enrichedPool.length > 0) {
+                setAvailableStories(enrichedPool);
+              }
+            })
+            .catch(() => {
+              hydratedWireIdsRef.current.delete('__batch_running');
+              if (enrichedPool.length > 0) {
+                setAvailableStories(enrichedPool);
+              }
+            });
+
+          if (needsPrioritizedHydration && mandatoryStories.length === 0) {
+            return;
+          }
+        }
+      }
+
+      if (enrichedPool.length > 0) {
+        setAvailableStories(enrichedPool);
       }
     };
 
     syncStoriesForDesigner();
+
+    if (user?.uid) {
+      void newsSubmissionService.syncTenantArticlesFromFirestore(tenantId).then((loadedCount) => {
+        if (loadedCount > 0) {
+          syncStoriesForDesigner();
+        }
+      });
+    }
 
     const unsubscribe = wireFeedService.subscribeLiveWireListings((liveListings) => {
       if (liveListings.length > 0) {
@@ -2465,15 +2592,22 @@ export const PageDesignerPage: React.FC = () => {
     return () => unsubscribe();
   }, [currentTenant?.tenantId, user?.uid, selectedBrand.brandId, selectedBrand.language, selectedBrand.frequency, selectedBrand.pageCount, edition.editionDate, edition.publicationDate]);
 
-  // Automatically re-plan today's layout whenever new fresh/marketplace stories arrive
-  // and are not yet placed on the current pages (unless the user has unsaved manual edits).
+  // Automatically re-plan today's layout whenever mandatory Tier 1/2 stories arrive,
+  // tier ordering is stale, or open capacity exists for score-ranked Tier 3 free news.
   useEffect(() => {
     if (isDirty || frequencyFilteredStories.length === 0) return;
 
-    const placedIds = new Set(
-      pages.flatMap((p) => (p.blocks || []).map((b) => b.newsId)).filter(Boolean)
+    const placedBlocks = pages.flatMap((p) => p.blocks || []);
+    const placedIds = new Set(placedBlocks.map((b) => b.newsId).filter(Boolean));
+    const hasUnplacedMandatoryStories = frequencyFilteredStories.some(
+      (s) => (s.publicationTier === 1 || s.publicationTier === 2) && !placedIds.has(s.articleId)
     );
-    const hasUnplacedFreshStories = frequencyFilteredStories.some((s) => !placedIds.has(s.articleId));
+    const hasPlacedTier3 = placedBlocks.some((b) => (b.priority?.publicationTier ?? 3) === 3);
+    const hasTierOrderViolation = hasUnplacedMandatoryStories && hasPlacedTier3;
+    const hasMissingTierMetadata = placedBlocks.some((b) => !b.priority?.publicationTier);
+    const hasEmptySpaceForFreeFill =
+      pages.some((p) => (p.occupiedArea ?? 100) < 72) &&
+      frequencyFilteredStories.some((s) => !placedIds.has(s.articleId));
     const hasStaleWireArtifacts = pages.some((p) =>
       (p.blocks || []).some((b) => {
         const txt = `${b.leadParagraph || ''} ${b.bodyContent || ''} ${b.byline || ''}`;
@@ -2498,7 +2632,16 @@ export const PageDesignerPage: React.FC = () => {
       (pages[0]?.blocks?.length || 0) === 0 ||
       (frequencyFilteredStories.length >= pages.length && pages.some((p) => (p.blocks?.length || 0) === 0));
 
-    if (!hasUnplacedFreshStories && !hasStaleWireArtifacts && !hasHydratedLongerBody && !hasEmptyPagesDespiteStories && pages.some((p) => (p.blocks?.length || 0) > 0)) {
+    if (
+      !hasUnplacedMandatoryStories &&
+      !hasTierOrderViolation &&
+      !hasMissingTierMetadata &&
+      !hasEmptySpaceForFreeFill &&
+      !hasStaleWireArtifacts &&
+      !hasHydratedLongerBody &&
+      !hasEmptyPagesDespiteStories &&
+      pages.some((p) => (p.blocks?.length || 0) > 0)
+    ) {
       return;
     }
 
@@ -2516,13 +2659,13 @@ export const PageDesignerPage: React.FC = () => {
     if (updatedPlan.pages[0]?.blocks?.[0]) {
       setSelectedBlockId(updatedPlan.pages[0].blocks[0].placementId);
     }
-    setDesignerNotice(null);
+    setDesignerNotice(buildMandatoryOverflowNotice(updatedPlan.summary, updatedPlan.pages.length));
     writeLocalString('newspress_active_edition_id_v1', edition.editionId);
     EditionPersistenceService.saveEdition(
       edition,
       updatedPlan.pages,
       user?.uid || 'system',
-      `Synced ${frequencyFilteredStories.length} fresh stories for ${editionIsoDateValue}`
+      `Synced ${frequencyFilteredStories.length} prioritized stories for ${editionIsoDateValue}`
     );
     UserPortalService.recordGeneratedPaper({
       editionId: edition.editionId,
@@ -2595,6 +2738,7 @@ export const PageDesignerPage: React.FC = () => {
           setEdition(dynamicEdition);
           setPages(adaptedPlan.pages);
           pushHistoryState(adaptedPlan.pages);
+          setDesignerNotice(buildMandatoryOverflowNotice(adaptedPlan.summary, adaptedPlan.pages.length));
         }
       }
     };
@@ -2736,6 +2880,10 @@ export const PageDesignerPage: React.FC = () => {
     if (initialPlan.pages[0]?.blocks?.[0]) {
       setSelectedBlockId(initialPlan.pages[0].blocks[0].placementId);
     }
+    const initialOverflowMsg = buildMandatoryOverflowNotice(initialPlan.summary, initialPlan.pages.length);
+    if (initialOverflowMsg) {
+      setDesignerNotice(initialOverflowMsg);
+    }
     writeLocalString('newspress_active_edition_id_v1', edition.editionId);
     EditionPersistenceService.saveEdition(
       edition,
@@ -2799,6 +2947,7 @@ export const PageDesignerPage: React.FC = () => {
 
       let plannedPages: NewspaperPage[] | null = null;
       let focusMap: Record<string, string> = {};
+      let planSummary: ReturnType<typeof PagePlanningEngine.planEditionLayout>['summary'] | undefined;
 
       try {
         setLayoutPrepState({
@@ -2827,6 +2976,7 @@ export const PageDesignerPage: React.FC = () => {
           const data = await resp.json();
           if (Array.isArray(data?.pages) && data.pages.length > 0) {
             plannedPages = data.pages;
+            planSummary = data.summary;
             if (data.smartCropFocusMap && typeof data.smartCropFocusMap === 'object') {
               focusMap = data.smartCropFocusMap;
             }
@@ -2853,6 +3003,7 @@ export const PageDesignerPage: React.FC = () => {
           preserveLocks: params.preserveLocks,
         });
         plannedPages = output.pages;
+        planSummary = output.summary;
       }
 
       setLayoutPrepState({
@@ -2868,6 +3019,10 @@ export const PageDesignerPage: React.FC = () => {
       setPages(plannedPages);
       pushHistoryState(plannedPages);
       setIsDirty(true);
+      const overflowMsg = buildMandatoryOverflowNotice(planSummary, plannedPages.length);
+      if (overflowMsg) {
+        setDesignerNotice(overflowMsg);
+      }
 
       setLayoutPrepState({
         active: true,
@@ -2878,7 +3033,7 @@ export const PageDesignerPage: React.FC = () => {
         setLayoutPrepState({ active: false, progress: 100, stage: '' });
       }, 160);
     },
-    []
+    [buildMandatoryOverflowNotice, pushHistoryState]
   );
 
   // Deterministic AUTO LAYOUT Action (Server-First with Progress Bar)
@@ -3468,6 +3623,34 @@ export const PageDesignerPage: React.FC = () => {
       return matchesSearch && matchesCat;
     });
   }, [frequencyFilteredStories, storySearchQuery, storyCategoryFilter]);
+
+  // Tier placement coverage readout for the active edition
+  const tierCoverageSummary = useMemo(() => {
+    const placedIds = new Set(
+      pages.flatMap((p) => (p.blocks || []).map((b) => b.newsId)).filter(Boolean)
+    );
+    let ownerTotal = 0;
+    let ownerPlaced = 0;
+    let purchasedTotal = 0;
+    let purchasedPlaced = 0;
+    let freePlaced = 0;
+
+    for (const st of frequencyFilteredStories) {
+      const tier = st.publicationTier ?? 3;
+      const isPlaced = placedIds.has(st.articleId);
+      if (tier === 1) {
+        ownerTotal++;
+        if (isPlaced) ownerPlaced++;
+      } else if (tier === 2) {
+        purchasedTotal++;
+        if (isPlaced) purchasedPlaced++;
+      } else if (isPlaced) {
+        freePlaced++;
+      }
+    }
+
+    return { ownerTotal, ownerPlaced, purchasedTotal, purchasedPlaced, freePlaced };
+  }, [pages, frequencyFilteredStories]);
 
   // Selected block reference
   const selectedBlock = useMemo(() => {
@@ -5128,7 +5311,11 @@ export const PageDesignerPage: React.FC = () => {
                 setSelectedTemplate(nextTemplate);
 
                 const brandFreq = nextBrand.frequency || 'daily';
+                const hasLiveOrMandatoryStories = availableStories.some(
+                  (s) => (s.publicationTier ?? 3) <= 2 || !EditionContentEligibilityService.isArchiveSeedArticle(s)
+                );
                 const isBuiltInTeluguSample =
+                  !hasLiveOrMandatoryStories &&
                   nextBrand.paperSize === 'broadsheet' &&
                   brandFreq === 'daily' &&
                   (nextBrand.brandId === TELUGU_NEWSPAPER_BRAND.brandId || nextBrand.brandId === 'brand-andhra-prabha');
@@ -5156,6 +5343,13 @@ export const PageDesignerPage: React.FC = () => {
                     totalPages: nextBrand.pageCount || 4,
                   };
                   const relevantStories = selectFreshStoriesForEdition(combinedPool, nextBrand, targetEd);
+                  const dynamicPlan = PagePlanningEngine.planEditionLayout({
+                    edition: targetEd,
+                    template: nextTemplate,
+                    stories: relevantStories,
+                    advertisements: collectEditionAdvertisements(targetEd, nextTemplate, pages),
+                    targetPageCount: nextBrand.pageCount || 4,
+                  });
                   if (relevantStories.length === 0) {
                     const winLabel = EditionContentEligibilityService.getFrequencyDateWindow(
                       brandFreq,
@@ -5165,15 +5359,8 @@ export const PageDesignerPage: React.FC = () => {
                       `No fresh stories found for this ${winLabel} edition (${todayIso}). Approve or submit stories for this period in the Editorial Queue.`
                     );
                   } else {
-                    setDesignerNotice(null);
+                    setDesignerNotice(buildMandatoryOverflowNotice(dynamicPlan.summary, dynamicPlan.pages.length));
                   }
-                  const dynamicPlan = PagePlanningEngine.planEditionLayout({
-                    edition: targetEd,
-                    template: nextTemplate,
-                    stories: relevantStories,
-                    advertisements: collectEditionAdvertisements(targetEd, nextTemplate, pages),
-                    targetPageCount: nextBrand.pageCount || 4,
-                  });
                   writeLocalString('newspress_active_edition_id_v1', targetEd.editionId);
                   setEdition(targetEd);
                   setPages(dynamicPlan.pages);
@@ -5193,7 +5380,7 @@ export const PageDesignerPage: React.FC = () => {
 
           <div className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-slate-700" />
 
-          {/* Frequency Badge & Edition Date */}
+          {/* Frequency Badge, Edition Date & Tier Coverage */}
           <div className="hidden md:flex items-center space-x-2">
             <span className="inline-flex items-center px-2 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 whitespace-nowrap">
               {editionFrequencyLabel}
@@ -5215,13 +5402,6 @@ export const PageDesignerPage: React.FC = () => {
                   setEdition(updatedEdition);
                   const combinedPool = availableStories.length > 0 ? availableStories : MOCK_NEWS_ARTICLES;
                   const relevantStories = selectFreshStoriesForEdition(combinedPool, selectedBrand, updatedEdition);
-                  if (relevantStories.length === 0) {
-                    setDesignerNotice(
-                      `No fresh stories found for this ${editionFrequencyLabel} edition (${nextDate}). Approve or submit stories for this period in the Editorial Queue.`
-                    );
-                  } else {
-                    setDesignerNotice(null);
-                  }
                   const updatedPlan = PagePlanningEngine.planEditionLayout({
                     edition: updatedEdition,
                     template: selectedTemplate,
@@ -5229,12 +5409,32 @@ export const PageDesignerPage: React.FC = () => {
                     advertisements: collectEditionAdvertisements(updatedEdition, selectedTemplate, pages),
                     targetPageCount: pages.length || selectedBrand.pageCount || 4,
                   });
+                  if (relevantStories.length === 0) {
+                    setDesignerNotice(
+                      `No fresh stories found for this ${editionFrequencyLabel} edition (${nextDate}). Approve or submit stories for this period in the Editorial Queue.`
+                    );
+                  } else {
+                    setDesignerNotice(buildMandatoryOverflowNotice(updatedPlan.summary, updatedPlan.pages.length));
+                  }
                   setPages(updatedPlan.pages);
                   pushHistoryState(updatedPlan.pages);
                 }}
                 className="bg-transparent text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
               />
             </label>
+            <div className="hidden xl:flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap pl-1">
+              <span>
+                Owner <strong className="text-slate-900 dark:text-white">{tierCoverageSummary.ownerPlaced}/{tierCoverageSummary.ownerTotal}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Purchased <strong className="text-blue-700 dark:text-blue-300">{tierCoverageSummary.purchasedPlaced}/{tierCoverageSummary.purchasedTotal}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                Free Fill <strong className="text-slate-900 dark:text-white">{tierCoverageSummary.freePlaced}</strong>
+              </span>
+            </div>
           </div>
         </div>
 

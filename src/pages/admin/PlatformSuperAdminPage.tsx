@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  * 
@@ -56,12 +56,14 @@ import {
   Lock,
   ArrowRight,
   TrendingUp,
+  Radio,
 } from 'lucide-react';
+import { YouTubeQuotaPoolPanel } from '../../components/admin/YouTubeQuotaPoolPanel';
 
 export const PlatformSuperAdminPage: React.FC = () => {
   const { user, isPlatformAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'publishers' | 'configuration' | 'billing' | 'gates' | 'support' | 'readiness'
+    'overview' | 'publishers' | 'broadcast_capacity' | 'configuration' | 'billing' | 'gates' | 'support' | 'readiness'
   >('overview');
 
   // State
@@ -249,6 +251,7 @@ export const PlatformSuperAdminPage: React.FC = () => {
         {[
           { id: 'overview', label: 'Platform Pulse', icon: TrendingUp },
           { id: 'publishers', label: 'Publishers & Onboarding', icon: Building2, count: onboardings.length },
+          { id: 'broadcast_capacity', label: 'Broadcast Capacity', icon: Radio },
           { id: 'configuration', label: 'Platform Config', icon: Sliders, count: `v${config.version}` },
           { id: 'billing', label: 'Commercial Plans', icon: DollarSign },
           { id: 'gates', label: 'Financial & Mkt Gates', icon: ShieldCheck },
@@ -503,6 +506,9 @@ export const PlatformSuperAdminPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* TAB 2B: BROADCAST CAPACITY & AUTO-SCALING QUOTA POOL */}
+      {activeTab === 'broadcast_capacity' && <YouTubeQuotaPoolPanel />}
 
       {/* TAB 3: PLATFORM CONFIGURATION */}
       {activeTab === 'configuration' && (
@@ -959,9 +965,11 @@ export const PlatformSuperAdminPage: React.FC = () => {
                 value={newPlan}
                 onChange={(e) => setNewPlan(e.target.value as any)}
                 options={[
-                  { value: 'BASIC', label: 'BASIC (Free)' },
-                  { value: 'STANDARD', label: 'STANDARD (₹4,999/mo)' },
-                  { value: 'PREMIUM', label: 'PREMIUM (₹14,999/mo)' },
+                  { value: 'BASIC', label: 'Free Trial (₹0 · 2 Editions + 2 Videos)' },
+                  { value: 'PAY_AS_YOU_GO', label: 'Pay As You Go (₹499 Wallet)' },
+                  { value: 'STANDARD', label: 'Newsroom Pro (₹2,999/mo)' },
+                  { value: 'BROADCAST_PRO', label: 'Broadcast Pro (₹3,499/mo · 120 Videos + 4 Weekly Papers)' },
+                  { value: 'PREMIUM', label: 'Media House Max (₹9,999/mo)' },
                 ]}
               />
             </div>

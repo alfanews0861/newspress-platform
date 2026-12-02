@@ -16,18 +16,23 @@ import { PageHeader } from '../../components/ui/PageHeader';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { StatusBadge } from '../../components/ui/StatusBadge';
-import { Modal } from '../../components/ui/Modal';
 import { usePermission } from '../../hooks/usePermission';
 import { useTenant } from '../../hooks/useTenant';
-import { useAuth } from '../../hooks/useAuth';
 import { NewsArticle } from '../../types/news';
 import { newsSubmissionService } from '../../services/newsSubmissionService';
 import { AdvertisementUploadManager } from '../../components/advertising/AdvertisementUploadManager';
+import { NEWS_CATEGORIES, NEWS_LANGUAGES } from '../../data/indiaLocations';
+import { navigateTo } from '../../utils/navigation';
+
+function resolveLanguageLabel(code?: string): string | null {
+  if (!code) return null;
+  const match = NEWS_LANGUAGES.find((l) => l.code === code);
+  return match ? match.label : code.toUpperCase();
+}
 
 export const NewsPage: React.FC = () => {
   const { can } = usePermission();
   const { currentTenant } = useTenant();
-  const { user } = useAuth();
 
   const [activeMainTab, setActiveMainTab] = useState<'news_articles' | 'advertisements'>('news_articles');
   const [articles, setArticles] = useState<NewsArticle[]>([]);
@@ -35,15 +40,6 @@ export const NewsPage: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedEditorialStatus, setSelectedEditorialStatus] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'words_desc'>('newest');
-  const [isNewArticleModalOpen, setIsNewArticleModalOpen] = useState(false);
-
-  // New story modal state
-  const [headline, setHeadline] = useState('');
-  const [leadParagraph, setLeadParagraph] = useState('');
-  const [category, setCategory] = useState('Metro & Transit');
-  const [bodyContent, setBodyContent] = useState('');
-  const [location, setLocation] = useState('Central District');
-  const [modalError, setModalError] = useState<string | null>(null);
 
   const reload = () => {
     setArticles(newsSubmissionService.getArticles(currentTenant.tenantId));
@@ -51,6 +47,9 @@ export const NewsPage: React.FC = () => {
 
   useEffect(() => {
     reload();
+    const handleStoryCreated = () => reload();
+    window.addEventListener('story_created', handleStoryCreated);
+    return () => window.removeEventListener('story_created', handleStoryCreated);
   }, [currentTenant.tenantId]);
 
   const filteredArticles = articles
@@ -61,19 +60,19 @@ export const NewsPage: React.FC = () => {
         a.headline.toLowerCase().includes(q) ||
         a.byline.toLowerCase().includes(q) ||
         a.category.toLowerCase().includes(q) ||
+        (a.mandal && a.mandal.toLowerCase().includes(q)) ||
         (a.district && a.district.toLowerCase().includes(q)) ||
+        (a.state && a.state.toLowerCase().includes(q)) ||
         (a.location && a.location.toLowerCase().includes(q));
 
+      const catLower = a.category.toLowerCase();
+      const selLower = selectedCategory.toLowerCase();
       const matchesCategory =
         selectedCategory === 'all' ||
-        (selectedCategory === 'national' && (a.category.toLowerCase().includes('national') || a.category.includes('జాతీయం'))) ||
-        (selectedCategory === 'state' && (a.category.toLowerCase().includes('state') || a.category.includes('రాష్ట్రీయం'))) ||
-        (selectedCategory === 'district' && (a.category.toLowerCase().includes('district') || a.category.includes('జిల్లా'))) ||
-        (selectedCategory === 'metro_transit' && a.category.toLowerCase().includes('metro')) ||
-        (selectedCategory === 'city_hall' && a.category.toLowerCase().includes('city')) ||
-        (selectedCategory === 'commerce' && (a.category.toLowerCase().includes('commerce') || a.category.toLowerCase().includes('shipping'))) ||
-        (selectedCategory === 'investigative' && a.category.toLowerCase().includes('investigat')) ||
-        a.category.toLowerCase() === selectedCategory.toLowerCase();
+        catLower === selLower ||
+        catLower.includes(selLower) ||
+        (selectedCategory === 'Civic & Metro' && (catLower.includes('metro') || catLower.includes('city'))) ||
+        (selectedCategory === 'Business & Economy' && (catLower.includes('business') || catLower.includes('commerce') || catLower.includes('shipping')));
 
       const matchesStatus =
         selectedEditorialStatus === 'all' || a.editorialStatus === selectedEditorialStatus;
@@ -105,50 +104,8 @@ export const NewsPage: React.FC = () => {
 
   const categories = [
     { id: 'all', label: 'All' },
-    { id: 'national', label: 'National' },
-    { id: 'state', label: 'State' },
-    { id: 'district', label: 'District' },
-    { id: 'metro_transit', label: 'Metro' },
-    { id: 'city_hall', label: 'City' },
-    { id: 'commerce', label: 'Business' },
-    { id: 'investigative', label: 'Investigative' },
+    ...NEWS_CATEGORIES.map((c) => ({ id: c.value, label: c.label })),
   ];
-
-  const handleCreateArticle = async () => {
-    if (!headline.trim() || !leadParagraph.trim()) {
-      setModalError('Headline and lead paragraph are required.');
-      return;
-    }
-    setModalError(null);
-
-    try {
-      await newsSubmissionService.submitNews({
-        articleId: (await newsSubmissionService.createDraft({
-          tenantId: currentTenant.tenantId,
-          authorId: user?.uid || 'user-sofia-chen',
-          byline: user?.displayName || 'Sofia Chen',
-          headline,
-          summary: leadParagraph,
-          leadParagraph,
-          bodyContent: bodyContent || leadParagraph,
-          category,
-          location,
-          reporterDeclaration: 'original_field_report',
-        })).articleId,
-        reporterId: user?.uid || 'user-sofia-chen',
-        declaration: 'original_field_report',
-        clientCapturedAt: new Date().toISOString(),
-      });
-
-      reload();
-      setIsNewArticleModalOpen(false);
-      setHeadline('');
-      setLeadParagraph('');
-      setBodyContent('');
-    } catch (err: any) {
-      setModalError(err?.message || 'Could not submit story.');
-    }
-  };
 
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -161,7 +118,7 @@ export const NewsPage: React.FC = () => {
               variant="primary"
               size="sm"
               leftIcon={<Plus className="w-4 h-4" />}
-              onClick={() => setIsNewArticleModalOpen(true)}
+              onClick={() => navigateTo('/newsroom/compose')}
             >
               New Story
             </Button>
@@ -170,28 +127,28 @@ export const NewsPage: React.FC = () => {
       />
 
       {/* Clean Desk Switcher */}
-      <div className="flex items-center gap-1 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+      <div className="flex items-center gap-1 border-b border-[#e0e3e7]">
         <button
           type="button"
           onClick={() => setActiveMainTab('news_articles')}
-          className={`min-h-[44px] px-4 text-sm font-medium inline-flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+          className={`min-h-[44px] px-4 text-sm font-semibold inline-flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
             activeMainTab === 'news_articles'
-              ? 'border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8]'
-              : 'border-transparent text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white'
+              ? 'border-[#1a73e8] text-[#1a73e8]'
+              : 'border-transparent text-[#1f1f1f] hover:text-black'
           }`}
         >
           <FileText className="w-4 h-4" />
           <span>Stories</span>
-          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">({articles.length})</span>
+          <span className="text-xs text-[#262626] tabular-nums">({articles.length})</span>
         </button>
 
         <button
           type="button"
           onClick={() => setActiveMainTab('advertisements')}
-          className={`min-h-[44px] px-4 text-sm font-medium inline-flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+          className={`min-h-[44px] px-4 text-sm font-semibold inline-flex items-center gap-2 border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
             activeMainTab === 'advertisements'
-              ? 'border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8]'
-              : 'border-transparent text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white'
+              ? 'border-[#1a73e8] text-[#1a73e8]'
+              : 'border-transparent text-[#1f1f1f] hover:text-black'
           }`}
         >
           <Megaphone className="w-4 h-4" />
@@ -204,11 +161,11 @@ export const NewsPage: React.FC = () => {
       ) : (
         <>
           {/* Compact Filter Bar */}
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] space-y-3">
+          <div className="p-3.5 sm:p-4 rounded-2xl bg-white border border-[#e0e3e7] space-y-3">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
               <div className="flex-1">
                 <Input
-                  placeholder="Search headline, reporter, or district..."
+                  placeholder="Search headline, reporter, state, district, or mandal..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   leftIcon={<Search className="w-4 h-4" />}
@@ -220,11 +177,11 @@ export const NewsPage: React.FC = () => {
                   aria-label="Filter by status"
                   value={selectedEditorialStatus}
                   onChange={(e) => setSelectedEditorialStatus(e.target.value)}
-                  className="min-h-[44px] sm:min-h-[40px] px-3 rounded-xl border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1b1c1f] text-xs font-medium text-[#202124] dark:text-[#e8eaed] focus:outline-none focus:border-[#1a73e8] cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[40px] px-3 rounded-xl border border-[#dadce0] bg-white text-xs font-semibold text-black focus:outline-none focus:border-[#1a73e8] cursor-pointer"
                 >
                   <option value="all">All Statuses</option>
                   <option value="approved">Approved</option>
-                  <option value="submitted">Submitted</option>
+                  <option value="submitted">Pending Review</option>
                   <option value="in_review">In Review</option>
                   <option value="draft">Draft</option>
                   <option value="published">Published</option>
@@ -234,7 +191,7 @@ export const NewsPage: React.FC = () => {
                   aria-label="Sort stories"
                   value={sortBy}
                   onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-                  className="min-h-[44px] sm:min-h-[40px] px-3 rounded-xl border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1b1c1f] text-xs font-medium text-[#202124] dark:text-[#e8eaed] focus:outline-none focus:border-[#1a73e8] cursor-pointer"
+                  className="min-h-[44px] sm:min-h-[40px] px-3 rounded-xl border border-[#dadce0] bg-white text-xs font-semibold text-black focus:outline-none focus:border-[#1a73e8] cursor-pointer"
                 >
                   <option value="newest">Newest</option>
                   <option value="oldest">Oldest</option>
@@ -243,7 +200,7 @@ export const NewsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Horizontally Scrollable Desk Rail */}
+            {/* Horizontally Scrollable Category Rail */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
               {categories.map((cat) => (
                 <button
@@ -252,8 +209,8 @@ export const NewsPage: React.FC = () => {
                   onClick={() => setSelectedCategory(cat.id)}
                   className={`min-h-[36px] px-3 rounded-xl text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     selectedCategory === cat.id
-                      ? 'bg-[#1a73e8] text-white font-semibold'
-                      : 'bg-[#f1f3f4] dark:bg-[#1b1c1f] text-[#3c4043] dark:text-[#bdc1c6] hover:bg-[#e8eaed] dark:hover:bg-[#2f3136] font-medium'
+                      ? 'bg-[#1a73e8] text-white font-bold'
+                      : 'bg-[#f1f3f4] text-black hover:bg-[#e8eaed] font-semibold'
                   }`}
                 >
                   {cat.label}
@@ -262,15 +219,15 @@ export const NewsPage: React.FC = () => {
             </div>
 
             {/* Subtle Results Count */}
-            <div className="pt-2 border-t border-[#eceff1] dark:border-[#3c4043] flex items-center justify-between text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+            <div className="pt-2 border-t border-[#eceff1] flex items-center justify-between text-xs text-[#1f1f1f] tabular-nums">
               <span>
-                <strong className="text-[#202124] dark:text-white font-semibold">{filteredArticles.length}</strong> of {articles.length} stories
+                <strong className="text-black font-bold">{filteredArticles.length}</strong> of {articles.length} stories
               </span>
               {hasActiveFilters && (
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="inline-flex items-center gap-1 text-[#1a73e8] dark:text-[#8ab4f8] font-medium hover:underline cursor-pointer"
+                  className="inline-flex items-center gap-1 text-[#1a73e8] font-semibold hover:underline cursor-pointer"
                 >
                   <RotateCcw className="w-3 h-3" />
                   Reset
@@ -281,10 +238,10 @@ export const NewsPage: React.FC = () => {
 
           {/* Stories Feed */}
           {filteredArticles.length === 0 ? (
-            <div className="text-center py-12 px-5 rounded-2xl border border-dashed border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#242629]">
-              <Newspaper className="w-9 h-9 mx-auto text-[#9aa0a6] mb-2.5 stroke-1.5" />
-              <h4 className="text-sm font-semibold text-[#202124] dark:text-white">No stories found</h4>
-              <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-1">
+            <div className="text-center py-12 px-5 rounded-2xl border border-dashed border-[#dadce0] bg-white">
+              <Newspaper className="w-9 h-9 mx-auto text-[#262626] mb-2.5 stroke-1.5" />
+              <h4 className="text-base font-bold text-black">No stories found</h4>
+              <p className="text-xs sm:text-sm text-[#1f1f1f] mt-1">
                 Adjust your search or clear active filters.
               </p>
               {hasActiveFilters && (
@@ -297,146 +254,73 @@ export const NewsPage: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-3">
-              {filteredArticles.map((article) => (
-                <article
-                  key={article.articleId}
-                  className="p-3.5 sm:p-4 rounded-2xl border border-[#e0e3e7] dark:border-[#3c4043] bg-white dark:bg-[#242629] hover:border-[#bdc1c6] dark:hover:border-[#5f6368] transition-colors flex flex-col sm:flex-row gap-3.5 items-start"
-                >
-                  {article.imageUrl && (
-                    <div className="w-full sm:w-32 h-36 sm:h-24 rounded-xl overflow-hidden shrink-0 bg-[#f1f3f4] dark:bg-[#1b1c1f]">
-                      <img
-                        src={article.imageUrl}
-                        alt={article.headline}
-                        className="w-full h-full object-cover"
-                        loading="lazy"
-                      />
-                    </div>
-                  )}
+              {filteredArticles.map((article) => {
+                const thumbUrl = article.coverImageUrl || article.heroImageUrl || article.imageUrl;
+                const displayLocation =
+                  [article.mandal, article.district, article.state].filter(Boolean).join(', ') ||
+                  article.district ||
+                  article.location;
+                const langLabel = resolveLanguageLabel(article.language);
 
-                  <div className="flex-1 min-w-0 space-y-1.5 w-full">
-                    <div className="flex items-center justify-between gap-2 text-xs text-[#5f6368] dark:text-[#9aa0a6]">
-                      <div className="flex items-center gap-1.5 flex-wrap min-w-0">
-                        <span className="font-semibold text-[#1a73e8] dark:text-[#8ab4f8]">{article.category}</span>
-                        {article.district && (
-                          <>
-                            <span aria-hidden="true">·</span>
-                            <span className="truncate">{article.district}</span>
-                          </>
-                        )}
+                return (
+                  <article
+                    key={article.articleId}
+                    className="p-3.5 sm:p-4 rounded-2xl border border-[#e0e3e7] bg-white hover:border-[#bdc1c6] transition-colors flex flex-col sm:flex-row gap-3.5 items-start"
+                  >
+                    {thumbUrl && (
+                      <div className="w-full sm:w-36 h-40 sm:h-24 rounded-xl overflow-hidden shrink-0 bg-[#f1f3f4] border border-[#e0e3e7]">
+                        <img
+                          src={thumbUrl}
+                          alt={article.coverImageCaption || article.headline}
+                          className="w-full h-full object-cover"
+                          loading="lazy"
+                        />
                       </div>
-                      <StatusBadge status={article.editorialStatus} />
+                    )}
+
+                    <div className="flex-1 min-w-0 space-y-1.5 w-full">
+                      <div className="flex items-center justify-between gap-2 text-xs text-[#1f1f1f]">
+                        <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                          <span className="font-bold text-[#1a73e8]">{article.category}</span>
+                          {langLabel && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-semibold text-black">{langLabel}</span>
+                            </>
+                          )}
+                          {displayLocation && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="truncate font-medium text-[#1f1f1f]">{displayLocation}</span>
+                            </>
+                          )}
+                        </div>
+                        <StatusBadge status={article.editorialStatus} />
+                      </div>
+
+                      <h3 className="text-base sm:text-lg font-bold text-black leading-snug line-clamp-2">
+                        {article.headline}
+                      </h3>
+
+                      {(article.leadParagraph || article.bodyContent) && (
+                        <p className="text-xs sm:text-sm text-[#1f1f1f] leading-relaxed line-clamp-2">
+                          {article.leadParagraph || article.bodyContent}
+                        </p>
+                      )}
+
+                      <div className="pt-1 flex items-center gap-2 text-xs text-[#262626] flex-wrap tabular-nums">
+                        <span className="font-bold text-black">{article.byline}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{article.wordCount} words</span>
+                      </div>
                     </div>
-
-                    <h3 className="text-[15px] sm:text-base font-semibold text-[#202124] dark:text-[#f8f9fa] leading-snug line-clamp-2">
-                      {article.headline}
-                    </h3>
-
-                    <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] leading-relaxed line-clamp-2">
-                      {article.leadParagraph}
-                    </p>
-
-                    <div className="pt-1 flex items-center gap-2 text-xs text-[#5f6368] dark:text-[#9aa0a6] flex-wrap tabular-nums">
-                      <span className="font-medium text-[#3c4043] dark:text-[#e8eaed]">{article.byline}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{article.wordCount} words</span>
-                    </div>
-                  </div>
-                </article>
-              ))}
+                  </article>
+                );
+              })}
             </div>
           )}
         </>
       )}
-
-      {/* New Story Modal */}
-      <Modal
-        isOpen={isNewArticleModalOpen}
-        onClose={() => setIsNewArticleModalOpen(false)}
-        title="New Story"
-        subtitle={currentTenant.organizationName}
-        maxWidth="lg"
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setIsNewArticleModalOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button variant="primary" size="sm" onClick={handleCreateArticle}>
-              Submit Story
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          {modalError && (
-            <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 font-medium">
-              {modalError}
-            </div>
-          )}
-
-          <Input
-            label="Headline"
-            placeholder="Enter story headline..."
-            value={headline}
-            onChange={(e) => setHeadline(e.target.value)}
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-[#3c4043] dark:text-[#e8eaed]">
-                Desk
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full min-h-[44px] sm:min-h-[40px] bg-white dark:bg-[#1b1c1f] border border-[#dadce0] dark:border-[#3c4043] rounded-xl px-3.5 text-sm text-[#202124] dark:text-[#f8f9fa] focus:outline-none focus:border-[#1a73e8]"
-              >
-                <option value="Metro & Transit">Metro &amp; Transit</option>
-                <option value="City Hall">City Hall</option>
-                <option value="Commerce & Shipping">Business</option>
-                <option value="Investigative">Investigative</option>
-                <option value="National">National</option>
-              </select>
-            </div>
-
-            <Input
-              label="Location"
-              placeholder="City or district"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#3c4043] dark:text-[#e8eaed]">
-              Lead Paragraph
-            </label>
-            <textarea
-              rows={3}
-              placeholder="Core summary of the story..."
-              value={leadParagraph}
-              onChange={(e) => setLeadParagraph(e.target.value)}
-              className="w-full bg-white dark:bg-[#1b1c1f] border border-[#dadce0] dark:border-[#3c4043] rounded-xl px-3.5 py-2.5 text-sm text-[#202124] dark:text-[#f8f9fa] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] focus:outline-none focus:border-[#1a73e8]"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#3c4043] dark:text-[#e8eaed]">
-              Body
-            </label>
-            <textarea
-              rows={5}
-              placeholder="Full story text and quotes..."
-              value={bodyContent}
-              onChange={(e) => setBodyContent(e.target.value)}
-              className="w-full bg-white dark:bg-[#1b1c1f] border border-[#dadce0] dark:border-[#3c4043] rounded-xl px-3.5 py-2.5 text-sm text-[#202124] dark:text-[#f8f9fa] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] focus:outline-none focus:border-[#1a73e8]"
-            />
-          </div>
-        </div>
-      </Modal>
     </div>
   );
 };

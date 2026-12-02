@@ -212,6 +212,12 @@ export class MarketplacePurchaseFlowService {
     const paymentProvider = PaymentProviderFactory.getProvider(providerType);
 
     if (providerType === 'RAZORPAY' && typeof window !== 'undefined') {
+      const { reporterEcosystemService } = await import('./reporterEcosystemService');
+      const splitInfo = reporterEcosystemService.calculateMarketplaceSplit({
+        grossInr: listing.price,
+        reporterId: listing.reporterId,
+      });
+
       await openRazorpayCheckout({
         amountInr: listing.price,
         currency: listing.currency || 'INR',
@@ -224,7 +230,20 @@ export class MarketplacePurchaseFlowService {
           listingId: req.listingId,
           checkoutId: req.checkoutId,
           licenseType: req.selectedLicense,
+          reporterId: listing.reporterId,
         },
+        routeTransfer:
+          splitInfo.linkedAccountId && splitInfo.reporterNetInr >= 1
+            ? {
+                linkedAccountId: splitInfo.linkedAccountId,
+                transferAmountPaise: Math.round(splitInfo.reporterNetInr * 100),
+                holdWindowHours: splitInfo.holdWindowHours,
+                notes: {
+                  listingId: req.listingId,
+                  reporterId: listing.reporterId,
+                },
+              }
+            : undefined,
       });
     } else {
       // Create checkout session / customer (Node tests or non-Razorpay providers)

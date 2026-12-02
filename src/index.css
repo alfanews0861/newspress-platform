@@ -8,6 +8,22 @@
   --font-display: "Plus Jakarta Sans", "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
+  /* Premium Editorial Typography Scale */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.25rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.425rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.55rem;
+  --text-lg: 1.1875rem;
+  --text-lg--line-height: 1.68rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.85rem;
+  --text-2xl: 1.625rem;
+  --text-2xl--line-height: 2.05rem;
+  --text-3xl: 2rem;
+  --text-3xl--line-height: 2.35rem;
+
   --color-canvas: var(--app-canvas);
   --color-canvas-subtle: var(--app-canvas-subtle);
   --color-surface: var(--app-surface);
@@ -44,13 +60,13 @@
   --app-border-subtle: #e0e3e7;
   --app-border-strong: #bdc1c6;
 
-  /* Google Clean Typographic Hierarchy */
-  --app-text-heading: #202124;
-  --app-text-heading-muted: #3c4043;
-  --app-text-body: #3c4043;
-  --app-text-secondary: #444746;
-  --app-text-muted: #5f6368;
-  --app-text-subtle: #70757a;
+  /* Pure Black & Crisp High-Contrast Editorial Hierarchy */
+  --app-text-heading: #000000;
+  --app-text-heading-muted: #000000;
+  --app-text-body: #000000;
+  --app-text-secondary: #141414;
+  --app-text-muted: #262626;
+  --app-text-subtle: #383838;
 
   /* Signature Google 4-Color Vibrant Palette & Tonal Surfaces */
   --app-primary: #1a73e8;
@@ -124,20 +140,32 @@
 
   body {
     background-color: var(--color-canvas-subtle);
-    color: var(--color-text-body);
+    color: #000000;
     font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     min-height: 100%;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.012em;
     overflow-x: clip;
     width: 100%;
     touch-action: manipulation;
   }
 
   h1, h2, h3, h4, h5, h6 {
-    color: var(--color-text-heading);
+    color: #000000;
     font-family: var(--font-display);
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
     text-wrap: balance;
+  }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    color: #000000;
   }
 
   /* Prevent automatic zoom on mobile iOS Safari when focusing text inputs */
@@ -187,6 +215,53 @@
   }
   ::-webkit-scrollbar-thumb:hover {
     background: var(--scrollbar-thumb-hover);
+  }
+}
+
+/* ==========================================================================
+   PURE BLACK & PREMIUM HIGH-CONTRAST EDITORIAL TYPOGRAPHY
+   Elevates all washed-out gray text utilities to pure black (#000000) and
+   deep crisp ink while keeping hover states, colored accents, white-on-dark
+   text, and inline newspaper sheet colors completely intact.
+   ========================================================================== */
+@layer utilities {
+  /* Pure Black Main Text & Crisp Editorial Ink Hierarchy
+     Eliminates dull washed-out grays across all screens while preserving
+     hover accents, inline styles, and white text on dark media surfaces. */
+  .text-\[\#202124\],
+  .text-\[\#3c4043\],
+  .text-\[\#1f1f1f\],
+  .text-slate-900,
+  .text-slate-800,
+  .text-slate-700,
+  .text-gray-900,
+  .text-gray-800,
+  .text-gray-700,
+  .text-zinc-900,
+  .text-zinc-800,
+  .text-zinc-700,
+  .text-neutral-900,
+  .text-neutral-800,
+  .text-neutral-700 {
+    color: #000000;
+  }
+
+  .text-\[\#444746\],
+  .text-\[\#5f6368\],
+  .text-slate-600,
+  .text-gray-600,
+  .text-zinc-600,
+  .text-neutral-600 {
+    color: #1f1f1f;
+  }
+
+  .text-\[\#70757a\],
+  .text-\[\#80868b\],
+  .text-slate-500,
+  .text-gray-500,
+  .text-zinc-500,
+  .text-neutral-500 {
+    color: #363636;
   }
 }
 

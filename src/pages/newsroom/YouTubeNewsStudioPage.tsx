@@ -58,6 +58,9 @@ import {
   PolicyComplianceResult,
 } from '../../services/aiVideoEditorialService';
 import { ThumbnailGeneratorService } from '../../services/thumbnailGeneratorService';
+import { isWithinFullHd1080p, getDefaultPlatformYouTubeClientId } from '../../config/videoServiceConfig';
+import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
+import { isUnlimitedPdfAdmin } from '../../services/editionPdfQuotaService';
 import { VideoCompositorService } from '../../services/videoCompositorService';
 import { YouTubeQueueService } from '../../services/youtubeQueueService';
 import { newsSubmissionService } from '../../services/newsSubmissionService';
@@ -328,7 +331,6 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   const [prepareProgress, setPrepareProgress] = useState<number>(0);
   const [preparedPackage, setPreparedPackage] = useState<PreparedBroadcastPackage | null>(null);
   const preparedAudioUrlRef = useRef<string | null>(null);
-  const [isRerecordingVoice, setIsRerecordingVoice] = useState<boolean>(false);
 
   // Step 2 Publish / Queue State
   const [selectedQueuePriority, setSelectedQueuePriority] =
@@ -489,7 +491,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   useEffect(() => {
     const unsubscribe = YouTubeQueueService.subscribe(() => {
       const stats = YouTubeQueueService.getQueueStats(currentTenant?.tenantId);
-      setQueuePendingCount(stats.queuedCount + stats.processingCount);
+      setQueuePendingCount(stats.queuedCount + (stats.scheduledCount || 0) + stats.processingCount);
       if (stats.publishedCount > 0) {
         setHistoryRefreshSignal((n) => n + 1);
       }
@@ -722,7 +724,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     ]
   );
 
-  // Upload footage into Slot 0, 1, or 2
+  // Upload footage into Slot 0, 1, or 2 (strictly capped at Full HD 1080p)
   const handleClipUpload = async (
     slotIndex: number,
     e: React.ChangeEvent<HTMLInputElement>
@@ -735,6 +737,14 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     setQueuedJobNotice(null);
     const previewUrl = URL.createObjectURL(file);
     const meta = await measureVideoMetadata(previewUrl);
+
+    if (!isWithinFullHd1080p(meta.width, meta.height)) {
+      URL.revokeObjectURL(previewUrl);
+      setErrorMessage(
+        `Clip "${file.name}" (${meta.width}×${meta.height}) exceeds the maximum supported Full HD 1080p resolution (1920×1080 landscape or 1080×1920 vertical). Please record or export footage at 1080p or 720p before uploading.`
+      );
+      return;
+    }
 
     setClips((prev) => {
       const next = [...prev];
@@ -891,6 +901,18 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       return;
     }
 
+    const activeTenantId = currentTenant?.tenantId || 'tenant-default';
+    if (!isUnlimitedPdfAdmin(user)) {
+      const videoCheck = SubscriptionEntitlementService.canGenerateVideo(activeTenantId);
+      if (!videoCheck.allowed) {
+        setErrorMessage(
+          videoCheck.reason ||
+            'Free Trial limit reached (2 of 2 YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro in Billing.'
+        );
+        return;
+      }
+    }
+
     setErrorMessage(null);
     setQueueSuccessNotice(null);
     setQueuedJobNotice(null);
@@ -1003,58 +1025,6 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     }
   };
 
-  // Re-record only the anchor audio in Step 2 after editing script/voice/rate
-  const handleRerecordVoice = async () => {
-    if (!preparedPackage || !preparedPackage.voiceOverScript.trim()) return;
-    setErrorMessage(null);
-    setIsRerecordingVoice(true);
-    try {
-      const voiceOver = await AIVideoEditorialService.synthesizeVoiceOver({
-        scriptText: preparedPackage.voiceOverScript.trim(),
-        language: selectedLanguage,
-        rate: speechRate,
-        gender: activeVoiceActor.gender,
-        voiceActorId: activeVoiceActor.id,
-        emotionalStyle,
-      });
-
-      if (preparedAudioUrlRef.current) {
-        URL.revokeObjectURL(preparedAudioUrlRef.current);
-      }
-      const nextUrl = URL.createObjectURL(voiceOver.audioBlob);
-      preparedAudioUrlRef.current = nextUrl;
-
-      setPreparedPackage((prev) =>
-        prev
-          ? {
-              ...prev,
-              audioBlob: voiceOver.audioBlob,
-              audioUrl: nextUrl,
-              audioDurationSec: voiceOver.durationEstimateSec,
-            }
-          : null
-      );
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Could not re-record anchor voice narration.');
-    } finally {
-      setIsRerecordingVoice(false);
-    }
-  };
-
-  // Regenerate cover inside Step 2 Review Desk
-  const handleRegenerateReviewCover = async () => {
-    const rendered = await renderBroadcastCover({
-      clipFile: activeClips[0]?.file || null,
-    });
-    if (rendered && preparedPackage) {
-      setPreparedPackage({
-        ...preparedPackage,
-        thumbnailBlob: rendered.blob,
-        thumbnailDataUrl: rendered.dataUrl,
-      });
-    }
-  };
-
   const parseTagsArray = (tagsText: string): string[] =>
     tagsText
       .split(',')
@@ -1074,12 +1044,48 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       return;
     }
 
+    const activeTenantId = currentTenant?.tenantId || 'tenant-default';
+    const isAdminUser = isUnlimitedPdfAdmin(user);
+    const activePlanId = SubscriptionEntitlementService.getOrCreateSubscription(activeTenantId).subscription.planId;
+
+    if (!isAdminUser) {
+      const videoCheck = SubscriptionEntitlementService.canGenerateVideo(activeTenantId);
+      if (!videoCheck.allowed) {
+        setErrorMessage(
+          videoCheck.reason ||
+            'Free Trial limit reached (2 of 2 YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro in Billing.'
+        );
+        return;
+      }
+    }
+
     setErrorMessage(null);
     setIsEnqueueing(true);
     try {
+      if (!isAdminUser && activePlanId === 'BASIC') {
+        const trialResp = await fetch('/api/trial-quota/consume-video', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: user?.uid || 'studio_editor',
+            userEmail: user?.email || '',
+            platformRole: user?.platformRole || 'none',
+            planId: activePlanId,
+          }),
+        });
+        if (trialResp.status === 429) {
+          const tData = await trialResp.json().catch(() => ({}));
+          setErrorMessage(
+            tData?.error ||
+              'Free Trial limit reached (2 of 2 YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro.'
+          );
+          return;
+        }
+      }
+
       const tags = parseTagsArray(preparedPackage.youtubeTagsText);
       const job = await YouTubeQueueService.enqueueJob({
-        tenantId: currentTenant?.tenantId || 'tenant_default',
+        tenantId: activeTenantId,
         userId: user?.uid || 'studio_editor',
         userName: user?.displayName || account.channelTitle || 'Broadcast Desk',
         title: preparedPackage.youtubeTitle.trim() || 'Breaking News Broadcast',
@@ -1111,6 +1117,8 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         voiceOverBlob: preparedPackage.audioBlob,
       });
 
+      SubscriptionEntitlementService.recordVideoGeneration(activeTenantId, job.jobId);
+
       setQueueSuccessNotice(
         `"${job.title}" added to the Broadcast Queue (${PRIORITY_CONFIG[selectedQueuePriority].labelEnglish}).`
       );
@@ -1134,6 +1142,39 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     if (!account.isConnected) {
       setErrorMessage('Please connect your YouTube Channel in Channel Settings before publishing.');
       return;
+    }
+
+    const activeTenantId = currentTenant?.tenantId || 'tenant-default';
+    const isAdminUser = isUnlimitedPdfAdmin(user);
+    const activePlanId = SubscriptionEntitlementService.getOrCreateSubscription(activeTenantId).subscription.planId;
+
+    if (!isAdminUser) {
+      const videoCheck = SubscriptionEntitlementService.canGenerateVideo(activeTenantId);
+      if (!videoCheck.allowed) {
+        setErrorMessage(
+          videoCheck.reason ||
+            'Free Trial limit reached (2 of 2 YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro in Billing.'
+        );
+        return;
+      }
+      if (activePlanId === 'BASIC') {
+        try {
+          const checkResp = await fetch(
+            `/api/trial-quota?userId=${encodeURIComponent(user?.uid || 'studio_user')}&platformRole=${encodeURIComponent(user?.platformRole || 'none')}&email=${encodeURIComponent(user?.email || '')}`
+          );
+          if (checkResp.ok) {
+            const tInfo = await checkResp.json();
+            if (tInfo && tInfo.canGenerateTrialVideo === false) {
+              setErrorMessage(
+                'Free Trial limit reached (2 of 2 YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro (₹2,999/mo).'
+              );
+              return;
+            }
+          }
+        } catch {
+          // non-fatal; client entitlement check still applies
+        }
+      }
     }
 
     setErrorMessage(null);
@@ -1251,7 +1292,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         ...(animatedLogoBlob ? { logoVideoBlob: animatedLogoBlob } : {}),
       };
 
-      const clientId = (import.meta as any).env?.VITE_YOUTUBE_CLIENT_ID || '';
+      const clientId = getDefaultPlatformYouTubeClientId();
       const resolvedTicker = tickerText.trim() || displayTickerText;
       const top10Headlines =
         marketplaceTop10.length > 0
@@ -1304,6 +1345,21 @@ export const YouTubeNewsStudioPage: React.FC = () => {
           if (msg) setPublishStage(msg);
         },
       });
+
+      // Record broadcast video usage and consume Free Trial slot strictly after successful queue acceptance
+      SubscriptionEntitlementService.recordVideoGeneration(activeTenantId, queuedJob?.jobId);
+      if (!isAdminUser && activePlanId === 'BASIC') {
+        fetch('/api/trial-quota/consume-video', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: user?.uid || 'studio_user',
+            userEmail: user?.email || '',
+            platformRole: user?.platformRole || 'none',
+            planId: activePlanId,
+          }),
+        }).catch(() => {});
+      }
 
       // Immediately clear the studio form so the user can upload another video right away!
       clipsRef.current.forEach((c) => {
@@ -1409,8 +1465,16 @@ export const YouTubeNewsStudioPage: React.FC = () => {
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-neutral-900 dark:text-white">
                 YouTube News Video Studio
               </h1>
-              <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                Direct Public Broadcast
+              <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400 tabular-nums">
+                {(() => {
+                  if (isUnlimitedPdfAdmin(user)) return 'Unlimited · Admin';
+                  const tid = currentTenant?.tenantId || 'tenant-default';
+                  const stats = SubscriptionEntitlementService.getRemainingUsage(tid, 'YOUTUBE_VIDEO_GENERATED');
+                  if (stats.limit === -1) return 'Pay As You Go · ₹39 / bulletin';
+                  return stats.isLifetimeCap
+                    ? `Free Trial · ${stats.remaining} of ${stats.limit} bulletins left`
+                    : `Plan Allowance · ${stats.remaining} of ${stats.limit} bulletins left`;
+                })()}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 mt-0.5">
@@ -1725,7 +1789,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                         Broadcast Monitor &amp; Footage Sequence
                       </h2>
                       <p className="text-[11px] text-neutral-500">
-                        Up to 3 sequential clips stitched in 1080p with your Channel Settings watermark &amp; logo.
+                        Up to 3 sequential clips · Max Full HD 1080p (1920×1080 or 1080×1920) · 2K/4K clips are not accepted.
                       </p>
                     </div>
                   </div>
@@ -1755,7 +1819,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                           Upload Primary Field Footage (Slot 1)
                         </span>
                         <span className="text-xs text-neutral-400">
-                          MP4, MOV, or WebM &bull; Landscape 16:9 recommended
+                          MP4, MOV, or WebM &bull; Max Full HD 1080p (1920×1080 or 1080×1920)
                         </span>
                         <input
                           type="file"
@@ -1901,6 +1965,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                               <div className="flex items-center justify-between gap-1">
                                 <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
                                   {clip.durationSec}s
+                                  {clip.width && clip.height ? ` · ${clip.width}×${clip.height}` : ''}
                                 </span>
                                 <div className="flex items-center gap-1">
                                   {slot.index > 0 && (

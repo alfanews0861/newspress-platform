@@ -1,12 +1,14 @@
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
- * 
- * NewsPress Reporter Marketplace Listings & Seller Page
- * Phase 3 — News Marketplace, Licensing & Reporter Revenue Engine
- * 
- * Enables both accredited newsroom reporters and independent journalists to write,
- * verify, and list original stories directly on the global Marketplace for all publishers.
+ *
+ * NewsPress Reporter Marketplace Listings & Seller Workspace
+ * Enables both affiliated newsroom reporters (selling separate exclusives) and
+ * independent journalists to list original stories on the News Marketplace with:
+ *  - Reputation-Unlocked Dynamic Price Caps (Bronze / Silver / Gold / Platinum)
+ *  - Cross-Track Duplicate Story Lock (blocks reselling stories filed to affiliated newsrooms)
+ *  - Mandatory Originality & Legal Liability Declaration
+ *  - Razorpay Route Auto-Split Preview & Marketplace-Only KYC Readiness
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
@@ -20,12 +22,13 @@ import {
   Edit2,
   FileCheck,
   PenTool,
-  ExternalLink
+  ExternalLink,
+  Award,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Button } from '../../components/ui/Button';
-import { Card } from '../../components/ui/Card';
-import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
 import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
@@ -33,37 +36,76 @@ import { useAuth } from '../../hooks/useAuth';
 import { marketplaceService } from '../../services/marketplaceService';
 import { marketplaceEligibilityService } from '../../services/marketplaceEligibilityService';
 import { newsSubmissionService } from '../../services/newsSubmissionService';
+import { reporterEcosystemService } from '../../services/reporterEcosystemService';
 import { generateContentFingerprint } from '../../services/contentFingerprintService';
 import { MarketplaceListing, ListingType, LicenseType } from '../../types/marketplace';
 import { NewsArticle } from '../../types/news';
 import { formatINR } from '../../utils/formatters';
 import { navigateTo } from '../../utils/navigation';
 
+const INDIAN_STATES = [
+  'Andhra Pradesh',
+  'Assam',
+  'Bihar',
+  'Chhattisgarh',
+  'Delhi NCR',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Odisha',
+  'Punjab',
+  'Rajasthan',
+  'Tamil Nadu',
+  'Telangana',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal',
+  'Pan-India',
+];
+
 export const MyListingsPage: React.FC = () => {
   const { user } = useAuth();
 
-  // Resolve or dynamically create a verified ReporterProfile for the current user
+  // Resolve verified ReporterProfile via reporterEcosystemService
   const reporterProfile = useMemo(() => {
-    if (!user) {
-      return newsSubmissionService.getOrCreateReporterProfile({
-        uid: 'user-david-okafor',
-        displayName: 'Independent Reporter',
-      });
-    }
-    return newsSubmissionService.getOrCreateReporterProfile({
-      uid: user.uid,
-      displayName: user.displayName || 'Independent Reporter',
-      email: user.email,
+    const uid = user?.uid || 'user-david-okafor';
+    const name = user?.displayName || 'Independent Reporter';
+    newsSubmissionService.getOrCreateReporterProfile({
+      uid,
+      displayName: name,
+      email: user?.email,
+      tenantId: 'freelance_open',
+    });
+    return reporterEcosystemService.getOrCreateProfileForUser({
+      userId: uid,
+      displayName: name,
+      email: user?.email,
       tenantId: 'freelance_open',
     });
   }, [user]);
+
+  const repSummary = useMemo(
+    () => reporterEcosystemService.computeReputationSummary(reporterProfile),
+    [reporterProfile]
+  );
+
+  const kycRecord = useMemo(
+    () => reporterEcosystemService.getSettlementKyc(reporterProfile.reporterId),
+    [reporterProfile.reporterId]
+  );
 
   const [listings, setListings] = useState<MarketplaceListing[]>([]);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createMode, setCreateMode] = useState<'write_new' | 'from_existing'>('write_new');
   const [isEditPriceModalOpen, setIsEditPriceModalOpen] = useState(false);
   const [selectedListingForEdit, setSelectedListingForEdit] = useState<MarketplaceListing | null>(null);
-  const [newPrice, setNewPrice] = useState<number>(10);
+  const [newPrice, setNewPrice] = useState<number>(25);
   const [priceError, setPriceError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -74,15 +116,31 @@ export const MyListingsPage: React.FC = () => {
   const [newHeadline, setNewHeadline] = useState('');
   const [newSummary, setNewSummary] = useState('');
   const [newBody, setNewBody] = useState('');
-  const [newCategory, setNewCategory] = useState('State');
-  const [newDistrict, setNewDistrict] = useState('Central District / Regional');
+  const [newCategory, setNewCategory] = useState('Civic Affairs');
+  const [newState, setNewState] = useState(reporterProfile.state || 'Maharashtra');
+  const [newDistrict, setNewDistrict] = useState((reporterProfile.districts || [])[0] || 'Regional');
 
-  // Shared pricing & license state
+  // Shared pricing, license & liability state
   const [listingType, setListingType] = useState<ListingType>('STANDARD');
-  const [price, setPrice] = useState<number>(10);
+  const [price, setPrice] = useState<number>(25);
   const [selectedLicenses, setSelectedLicenses] = useState<LicenseType[]>(['DIGITAL_AND_PRINT', 'SINGLE_EDITION']);
+  const [liabilityConfirmed, setLiabilityConfirmed] = useState(false);
   const [listingError, setListingError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const currentPriceCap = useMemo(
+    () => reporterEcosystemService.getPriceCapForReporter(reporterProfile, listingType),
+    [reporterProfile, listingType]
+  );
+
+  const liveSplit = useMemo(
+    () =>
+      reporterEcosystemService.calculateMarketplaceSplit({
+        grossInr: price,
+        reporterId: reporterProfile.reporterId,
+      }),
+    [price, reporterProfile.reporterId]
+  );
 
   const refreshListings = () => {
     if (reporterProfile) {
@@ -99,7 +157,7 @@ export const MyListingsPage: React.FC = () => {
   const totalGrossRevenue = listings.reduce((acc, l) => acc + (l.grossRevenue || 0), 0);
   const totalNetRevenue = listings.reduce((acc, l) => acc + (l.netRevenue || 0), 0);
 
-  // Candidate articles from live newsSubmissionService (not hardcoded mock constant)
+  // Candidate articles from live newsSubmissionService (only freelance/open or user's own approved stories)
   const candidateArticles = useMemo(() => {
     return newsSubmissionService
       .getArticles()
@@ -124,17 +182,40 @@ export const MyListingsPage: React.FC = () => {
         })
       : null;
 
+  const handleListingTypeChange = (nextType: ListingType) => {
+    setListingType(nextType);
+    const cap = reporterEcosystemService.getPriceCapForReporter(reporterProfile, nextType);
+    // Clamp price cleanly into allowed range
+    setPrice((prev) => {
+      if (prev < cap.min) return cap.min;
+      if (prev > cap.max) return cap.max;
+      return prev;
+    });
+  };
+
   const handleCreateListing = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reporterProfile || !user) return;
     setListingError(null);
 
-    if (price <= 0) {
-      setListingError('Price must be greater than ₹0.');
+    // 1. Validate Reputation-Unlocked Price Cap
+    const capCheck = reporterEcosystemService.validateMarketplacePriceCap(
+      reporterProfile,
+      listingType,
+      price
+    );
+    if (!capCheck.valid) {
+      setListingError(capCheck.error || 'Price exceeds your current Reputation Tier limit.');
       return;
     }
+
     if (selectedLicenses.length === 0) {
       setListingError('Please choose at least one license option.');
+      return;
+    }
+
+    if (!liabilityConfirmed) {
+      setListingError('Please confirm the Originality & Legal Responsibility Declaration before publishing.');
       return;
     }
 
@@ -143,12 +224,38 @@ export const MyListingsPage: React.FC = () => {
     try {
       let targetArticle: NewsArticle | undefined = selectedArticle;
 
+      // 2. Run Cross-Track Duplicate Story Lock (blocks reselling stories filed to affiliated newsrooms)
+      const headlineToCheck =
+        createMode === 'write_new' ? newHeadline.trim() : targetArticle?.headline || '';
+      const bodyToCheck =
+        createMode === 'write_new'
+          ? newBody.trim()
+          : targetArticle?.bodyContent || targetArticle?.summary || '';
+
+      if (!headlineToCheck || !bodyToCheck) {
+        setListingError('Please enter both a story headline and full dispatch text.');
+        setIsSubmitting(false);
+        return;
+      }
+
+      const duplicateLock = reporterEcosystemService.checkCrossTrackDuplicateLock({
+        headline: headlineToCheck,
+        bodyContent: bodyToCheck,
+        targetChannel: 'MARKETPLACE_LISTING',
+        reporterId: reporterProfile.reporterId,
+        excludeArticleId: createMode === 'from_existing' ? targetArticle?.articleId : undefined,
+      });
+
+      if (!duplicateLock.allowed) {
+        setListingError(
+          duplicateLock.reason ||
+            'Duplicate Story Lock: This story matches an existing newsroom dispatch or Marketplace listing.'
+        );
+        setIsSubmitting(false);
+        return;
+      }
+
       if (createMode === 'write_new') {
-        if (!newHeadline.trim() || !newBody.trim()) {
-          setListingError('Please enter both a story headline and full dispatch text.');
-          setIsSubmitting(false);
-          return;
-        }
         const now = new Date().toISOString();
         const articleId = `art_indep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
         const bodyClean = newBody.trim();
@@ -158,11 +265,12 @@ export const MyListingsPage: React.FC = () => {
           articleId,
           tenantId: 'freelance_open',
           headline: newHeadline.trim(),
-          slug: newHeadline
-            .trim()
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, '-')
-            .replace(/(^-|-$)/g, '') || articleId,
+          slug:
+            newHeadline
+              .trim()
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/(^-|-$)/g, '') || articleId,
           summary: summaryClean,
           leadParagraph: summaryClean,
           bodyContent: bodyClean,
@@ -171,7 +279,7 @@ export const MyListingsPage: React.FC = () => {
           authorType: 'freelance',
           category: newCategory.trim() || 'General',
           district: newDistrict.trim() || 'Regional',
-          state: 'Telangana & AP',
+          state: newState || 'Pan-India',
           location: newDistrict.trim() || 'Regional',
           editorialStatus: 'approved',
           originalityVerdict: 'verified_original',
@@ -211,7 +319,10 @@ export const MyListingsPage: React.FC = () => {
       setNewHeadline('');
       setNewSummary('');
       setNewBody('');
-      setStatusMessage(`"${targetArticle.headline}" is now live on the Marketplace and available for all publishers to buy.`);
+      setLiabilityConfirmed(false);
+      setStatusMessage(
+        `"${targetArticle.headline}" is now live on the News Marketplace (${formatINR(price)} · Direct Route Settlement).`
+      );
       refreshListings();
     } catch (err: any) {
       setListingError(err.message || 'Failed to create listing.');
@@ -223,6 +334,17 @@ export const MyListingsPage: React.FC = () => {
   const handleUpdatePrice = async () => {
     if (!selectedListingForEdit || !user) return;
     setPriceError(null);
+
+    const capCheck = reporterEcosystemService.validateMarketplacePriceCap(
+      reporterProfile,
+      selectedListingForEdit.listingType,
+      newPrice
+    );
+    if (!capCheck.valid) {
+      setPriceError(capCheck.error || 'Price exceeds your current Reputation Tier limit.');
+      return;
+    }
+
     try {
       await marketplaceService.updateListingPrice(
         selectedListingForEdit.listingId,
@@ -238,38 +360,117 @@ export const MyListingsPage: React.FC = () => {
     }
   };
 
+  const editCap = selectedListingForEdit
+    ? reporterEcosystemService.getPriceCapForReporter(
+        reporterProfile,
+        selectedListingForEdit.listingType
+      )
+    : null;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <PageHeader
         title="My Marketplace Listings"
-        subtitle={`Independent wire portfolio for ${reporterProfile.byline}. Publish original news stories once — all publishers can buy & place them in their editions.`}
+        subtitle={`Independent seller desk for ${reporterProfile.byline}. Even affiliated staff & accredited reporters may list separate original exclusives here.`}
         breadcrumbs={[
           { label: 'Marketplace', href: '/marketplace' },
           { label: 'My Listings' },
         ]}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigateTo('/newsroom/reporter-profile?tab=settlement')}
+            >
+              Settlement KYC
+            </Button>
             <Button
               variant="secondary"
               size="sm"
               onClick={() => navigateTo('/marketplace')}
             >
-              <ExternalLink className="w-4 h-4 mr-1.5" /> View Public Wire
+              <ExternalLink className="w-3.5 h-3.5 mr-1.5" /> Public Wire
             </Button>
             <Button
               variant="primary"
+              size="sm"
               onClick={() => {
                 setCreateMode('write_new');
                 setListingError(null);
+                setLiabilityConfirmed(false);
+                const cap = reporterEcosystemService.getPriceCapForReporter(reporterProfile, listingType);
+                setPrice(Math.min(Math.max(price, cap.min), cap.max));
                 setIsCreateModalOpen(true);
               }}
             >
-              <Plus className="w-4 h-4 mr-2" />
-              Publish Story to Marketplace
+              <Plus className="w-4 h-4 mr-1.5" />
+              Sell Story on Marketplace
             </Button>
           </div>
         }
       />
+
+      {/* Reputation Tier Cap & Settlement KYC Readiness Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#1a73e8] dark:text-[#8ab4f8]">
+              <Award className="w-4 h-4" />
+              <span>
+                {repSummary.policy.label} · Score {repSummary.score}/100
+              </span>
+            </div>
+            <div className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+              Allowed Price Caps: Standard ₹{repSummary.policy.caps.STANDARD.min}–₹{repSummary.policy.caps.STANDARD.max} ·
+              Premium ₹{repSummary.policy.caps.PREMIUM.min}–₹{repSummary.policy.caps.PREMIUM.max} ·
+              Exclusive ₹{repSummary.policy.caps.EXCLUSIVE.min}–₹{repSummary.policy.caps.EXCLUSIVE.max}
+            </div>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => navigateTo(`/marketplace/reporter/${reporterProfile.reporterId}`)}
+            className="shrink-0"
+          >
+            Rank Ladder
+          </Button>
+        </div>
+
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] flex items-start justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#202124] dark:text-white">
+              <ShieldCheck
+                className={`w-4 h-4 ${
+                  kycRecord?.routeStatus === 'VERIFIED'
+                    ? 'text-[#137333] dark:text-[#81c995]'
+                    : 'text-[#b06000] dark:text-[#fdd663]'
+                }`}
+              />
+              <span>
+                {kycRecord?.routeStatus === 'VERIFIED'
+                  ? `Razorpay Route KYC Verified (${100 - liveSplit.platformFeePercent}% Direct Settlement)`
+                  : 'Complete Marketplace PAN & UPI/Bank KYC for Direct Payouts'}
+              </span>
+            </div>
+            <div className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
+              {kycRecord?.routeStatus === 'VERIFIED'
+                ? `Auto-splits directly to ${kycRecord.settlementMethod === 'UPI' ? kycRecord.upiId : kycRecord.bankAccountMasked} after 24h verification window.`
+                : 'Required only for paid Marketplace sales (daily newsroom dispatches need zero KYC).'}
+            </div>
+          </div>
+          {kycRecord?.routeStatus !== 'VERIFIED' && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => navigateTo('/newsroom/reporter-profile?tab=settlement')}
+              className="shrink-0"
+            >
+              Setup KYC
+            </Button>
+          )}
+        </div>
+      </div>
 
       {statusMessage && (
         <div className="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs flex items-center justify-between gap-3">
@@ -284,56 +485,75 @@ export const MyListingsPage: React.FC = () => {
       )}
 
       {/* Seller Metrics Overview */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card variant="bordered" className="p-4 space-y-1">
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-sans uppercase tracking-wider block font-medium">ACTIVE LISTINGS</span>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 tabular-nums">
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] space-y-1">
+          <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider block font-medium">
+            Active Listings
+          </span>
           <div className="flex items-center justify-between">
-            <span className="text-2xl font-bold font-sans text-slate-900 dark:text-white">{listings.length}</span>
-            <FileCheck className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <span className="text-2xl font-bold text-[#202124] dark:text-white">{listings.length}</span>
+            <FileCheck className="w-5 h-5 text-[#1a73e8] dark:text-[#8ab4f8]" />
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400 block font-sans">Available to all publishers</span>
-        </Card>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] block">Available to publishers</span>
+        </div>
 
-        <Card variant="bordered" className="p-4 space-y-1">
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-sans uppercase tracking-wider block font-medium">STORY PURCHASES</span>
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] space-y-1">
+          <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider block font-medium">
+            Story Purchases
+          </span>
           <div className="flex items-center justify-between">
-            <span className="text-2xl font-bold font-sans text-emerald-600 dark:text-emerald-400">{totalPurchases}</span>
-            <ShoppingBag className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            <span className="text-2xl font-bold text-[#137333] dark:text-[#81c995]">{totalPurchases}</span>
+            <ShoppingBag className="w-5 h-5 text-[#137333] dark:text-[#81c995]" />
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400 block font-sans">Licenses granted</span>
-        </Card>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] block">Licenses granted</span>
+        </div>
 
-        <Card variant="bordered" className="p-4 space-y-1">
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-sans uppercase tracking-wider block font-medium">GROSS WIRE SALES</span>
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] space-y-1">
+          <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider block font-medium">
+            Gross Wire Sales
+          </span>
           <div className="flex items-center justify-between">
-            <span className="text-2xl font-bold font-sans text-blue-600 dark:text-blue-400">{formatINR(totalGrossRevenue)}</span>
-            <TrendingUp className="w-5 h-5 text-blue-600 dark:text-blue-400" />
+            <span className="text-2xl font-bold text-[#1a73e8] dark:text-[#8ab4f8]">
+              {formatINR(totalGrossRevenue)}
+            </span>
+            <TrendingUp className="w-5 h-5 text-[#1a73e8] dark:text-[#8ab4f8]" />
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400 block font-sans">Before platform split</span>
-        </Card>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] block">Before Route split</span>
+        </div>
 
-        <Card variant="bordered" className="p-4 space-y-1">
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-sans uppercase tracking-wider block font-medium">NET REPORTER ROYALTIES</span>
+        <div className="p-4 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] space-y-1">
+          <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider block font-medium">
+            Net Reporter Payouts
+          </span>
           <div className="flex items-center justify-between">
-            <span className="text-2xl font-bold font-sans text-emerald-600 dark:text-emerald-400">{formatINR(totalNetRevenue)}</span>
-            <DollarSign className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            <span className="text-2xl font-bold text-[#137333] dark:text-[#81c995]">
+              {formatINR(totalNetRevenue)}
+            </span>
+            <DollarSign className="w-5 h-5 text-[#137333] dark:text-[#81c995]" />
           </div>
-          <span className="text-xs text-slate-500 dark:text-slate-400 block font-sans">Credited to wallet</span>
-        </Card>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] block">
+            {100 - liveSplit.platformFeePercent}% direct settlement
+          </span>
+        </div>
       </div>
 
       {/* Listings Table */}
-      <Card variant="editorial" className="overflow-hidden">
-        <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white font-sans">My Published Marketplace Stories</h3>
-          <span className="text-xs text-slate-500 dark:text-slate-400 font-sans">
+      <div className="rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] overflow-hidden">
+        <div className="p-4 border-b border-[#eceff1] dark:border-[#3c4043] flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-[#202124] dark:text-white">
+            My Published Marketplace Stories
+          </h3>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
             {listings.length} stories syndicated
           </span>
         </div>
 
         {listings.length === 0 ? (
-          <div className="p-8 text-center text-slate-500 dark:text-slate-400 text-xs font-sans space-y-3">
-            <p>You have not listed any stories yet. Click "Publish Story to Marketplace" to submit an independent dispatch for publishers to buy.</p>
+          <div className="p-8 text-center text-[#5f6368] dark:text-[#9aa0a6] text-xs space-y-3">
+            <p>
+              You have not listed any stories yet. File an original story here to earn directly via Razorpay Route
+              whenever publishers license it.
+            </p>
             <Button
               size="sm"
               variant="primary"
@@ -342,54 +562,51 @@ export const MyListingsPage: React.FC = () => {
                 setIsCreateModalOpen(true);
               }}
             >
-              <PenTool className="w-3.5 h-3.5 mr-1.5" /> Write & List First Story
+              <PenTool className="w-3.5 h-3.5 mr-1.5" /> Write &amp; List First Story
             </Button>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-400 font-sans font-semibold uppercase text-[11px] border-b border-slate-200 dark:border-slate-700">
+            <table className="w-full text-left text-xs tabular-nums">
+              <thead className="bg-[#f8f9fa] dark:bg-[#1b1c1f] text-[#5f6368] dark:text-[#9aa0a6] font-semibold uppercase text-[11px] border-b border-[#eceff1] dark:border-[#3c4043]">
                 <tr>
-                  <th className="p-3.5">Headline & Category</th>
-                  <th className="p-3.5">Type</th>
+                  <th className="p-3.5">Headline &amp; Beat</th>
+                  <th className="p-3.5">Tier</th>
                   <th className="p-3.5">Status</th>
                   <th className="p-3.5">Price</th>
                   <th className="p-3.5">Purchases</th>
                   <th className="p-3.5">Gross Sales</th>
-                  <th className="p-3.5">Net Royalties</th>
+                  <th className="p-3.5">Net Payout</th>
                   <th className="p-3.5 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-slate-700 dark:text-slate-300">
+              <tbody className="divide-y divide-[#eceff1] dark:divide-[#3c4043] text-[#3c4043] dark:text-[#bdc1c6]">
                 {listings.map((item) => (
-                  <tr key={item.listingId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                  <tr key={item.listingId} className="hover:bg-[#f8f9fa] dark:hover:bg-[#1b1c1f]/60 transition-colors">
                     <td className="p-3.5 max-w-xs">
-                      <span className="font-medium text-slate-900 dark:text-white block truncate font-sans">
+                      <span className="font-medium text-[#202124] dark:text-white block truncate">
                         {item.title}
                       </span>
-                      <span className="text-xs text-slate-500 dark:text-slate-400 font-sans">
-                        {item.category} • {item.district}
+                      <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
+                        {item.category} · {item.district || 'Regional'}
                       </span>
                     </td>
-                    <td className="p-3.5">
-                      <Badge
-                        variant={item.listingType === 'EXCLUSIVE' ? 'rose' : item.listingType === 'PREMIUM' ? 'amber' : 'blue'}
-                        size="sm"
-                      >
-                        {item.listingType}
-                      </Badge>
+                    <td className="p-3.5 font-semibold text-[#1a73e8] dark:text-[#8ab4f8]">
+                      {item.listingType}
                     </td>
-                    <td className="p-3.5">
-                      <span className="font-sans text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 dark:text-emerald-300 dark:bg-emerald-900/40 dark:border-emerald-800 px-2 py-0.5 rounded font-medium">
-                        {item.status}
-                      </span>
+                    <td className="p-3.5 font-medium text-[#137333] dark:text-[#81c995]">
+                      {item.status}
                     </td>
-                    <td className="p-3.5 font-sans font-bold text-blue-600 dark:text-blue-400">
+                    <td className="p-3.5 font-bold text-[#202124] dark:text-white">
                       {formatINR(item.price)}
                     </td>
-                    <td className="p-3.5 font-sans font-semibold text-emerald-600 dark:text-emerald-400">{item.purchasesCount || 0}</td>
-                    <td className="p-3.5 font-sans text-slate-700 dark:text-slate-200">{formatINR(item.grossRevenue || 0)}</td>
-                    <td className="p-3.5 font-sans font-semibold text-emerald-600 dark:text-emerald-400">{formatINR(item.netRevenue || 0)}</td>
+                    <td className="p-3.5 font-semibold text-[#137333] dark:text-[#81c995]">
+                      {item.purchasesCount || 0}
+                    </td>
+                    <td className="p-3.5">{formatINR(item.grossRevenue || 0)}</td>
+                    <td className="p-3.5 font-semibold text-[#137333] dark:text-[#81c995]">
+                      {formatINR(item.netRevenue || 0)}
+                    </td>
                     <td className="p-3.5 text-right">
                       <Button
                         variant="secondary"
@@ -411,47 +628,53 @@ export const MyListingsPage: React.FC = () => {
             </table>
           </div>
         )}
-      </Card>
+      </div>
 
       {/* Create Listing Modal */}
       {isCreateModalOpen && (
         <Modal
           isOpen={isCreateModalOpen}
           onClose={() => setIsCreateModalOpen(false)}
-          title="Publish Story to News Marketplace"
-          subtitle="Make an original dispatch available for all newspaper publishers to license."
+          title="Sell Original Story on News Marketplace"
+          subtitle="Protected by Cross-Track Duplicate Story Lock, Reputation Price Caps & Razorpay Route Auto-Split."
           maxWidth="lg"
         >
           <form onSubmit={handleCreateListing} className="space-y-4">
             {/* Mode Switcher */}
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-lg bg-slate-100 dark:bg-slate-800">
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#f1f3f4] dark:bg-[#1b1c1f]">
               <button
                 type="button"
-                onClick={() => { setCreateMode('write_new'); setListingError(null); }}
-                className={`py-2 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                onClick={() => {
+                  setCreateMode('write_new');
+                  setListingError(null);
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   createMode === 'write_new'
-                    ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'bg-white dark:bg-[#242629] text-[#1a73e8] dark:text-[#8ab4f8]'
+                    : 'text-[#5f6368] dark:text-[#9aa0a6]'
                 }`}
               >
                 Write Independent Story
               </button>
               <button
                 type="button"
-                onClick={() => { setCreateMode('from_existing'); setListingError(null); }}
-                className={`py-2 px-3 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                onClick={() => {
+                  setCreateMode('from_existing');
+                  setListingError(null);
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   createMode === 'from_existing'
-                    ? 'bg-white dark:bg-slate-900 text-blue-600 dark:text-blue-400 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400'
+                    ? 'bg-white dark:bg-[#242629] text-[#1a73e8] dark:text-[#8ab4f8]'
+                    : 'text-[#5f6368] dark:text-[#9aa0a6]'
                 }`}
               >
-                Select Approved Story ({candidateArticles.length})
+                Select Approved Draft ({candidateArticles.length})
               </button>
             </div>
 
             {listingError && (
-              <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2 font-sans">
-                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{listingError}</span>
               </div>
             )}
@@ -459,48 +682,74 @@ export const MyListingsPage: React.FC = () => {
             {createMode === 'write_new' ? (
               <div className="space-y-3">
                 <div>
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">Headline *</label>
+                  <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
+                    Headline *
+                  </label>
                   <Input
                     value={newHeadline}
                     onChange={(e) => setNewHeadline(e.target.value)}
-                    placeholder="Enter breaking or regional story headline..."
+                    placeholder="Enter breaking, regional, or exclusive story headline..."
                     required
                   />
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">Category / Beat</label>
+                    <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
+                      Category / Beat
+                    </label>
                     <Input
                       value={newCategory}
                       onChange={(e) => setNewCategory(e.target.value)}
-                      placeholder="State, Politics, Metro..."
+                      placeholder="Civic Affairs, Health..."
                     />
                   </div>
                   <div>
-                    <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">District / Location</label>
+                    <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
+                      State
+                    </label>
+                    <select
+                      value={newState}
+                      onChange={(e) => setNewState(e.target.value)}
+                      className="w-full min-h-[40px] px-3 rounded-xl border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1b1c1f] text-xs font-medium text-[#202124] dark:text-[#e8eaed]"
+                    >
+                      {INDIAN_STATES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
+                      District / City
+                    </label>
                     <Input
                       value={newDistrict}
                       onChange={(e) => setNewDistrict(e.target.value)}
-                      placeholder="Hyderabad, Vijayawada, Regional..."
+                      placeholder="Pune, Bengaluru, Lucknow..."
                     />
                   </div>
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">Short Summary (Public Preview)</label>
+                  <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
+                    Short Summary (Public Preview)
+                  </label>
                   <Input
                     value={newSummary}
                     onChange={(e) => setNewSummary(e.target.value)}
-                    placeholder="1-2 sentence public preview visible before purchase..."
+                    placeholder="1–2 sentence public preview visible before licensing..."
                   />
                 </div>
                 <div>
-                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300 block mb-1">Full Story Content *</label>
+                  <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
+                    Full Story Content *
+                  </label>
                   <textarea
                     rows={4}
                     value={newBody}
                     onChange={(e) => setNewBody(e.target.value)}
-                    placeholder="Write complete verified news report (unlocked by buyers after licensing)..."
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/30"
+                    placeholder="Write complete verified field report (unlocked by buyers after licensing)..."
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1b1c1f] text-[#202124] dark:text-[#e8eaed] focus:outline-none focus:border-[#1a73e8]"
                     required
                   />
                 </div>
@@ -508,8 +757,8 @@ export const MyListingsPage: React.FC = () => {
             ) : (
               <>
                 <div>
-                  <label className="text-xs font-sans text-slate-600 dark:text-slate-400 block mb-1.5 uppercase font-medium">
-                    1. Select Approved Story:
+                  <label className="text-xs text-[#5f6368] dark:text-[#9aa0a6] block mb-1.5 uppercase font-medium">
+                    Select Approved Independent Draft:
                   </label>
                   <Select
                     value={selectedArticleId}
@@ -518,15 +767,15 @@ export const MyListingsPage: React.FC = () => {
                       { value: '', label: '-- Select a story to syndicate --' },
                       ...candidateArticles.map((a) => ({
                         value: a.articleId,
-                        label: `${a.headline} (${a.editorialStatus.toUpperCase()})`
-                      }))
+                        label: `${a.headline} (${a.editorialStatus.toUpperCase()})`,
+                      })),
                     ]}
                   />
                 </div>
 
                 {selectedArticle && eligibility && (
                   <div
-                    className={`p-3.5 rounded-xl border text-xs space-y-1.5 font-sans ${
+                    className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${
                       eligibility.eligible
                         ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/40 text-emerald-800 dark:text-emerald-300'
                         : 'bg-rose-50 dark:bg-rose-950/20 border-rose-200 dark:border-rose-800/40 text-rose-800 dark:text-rose-300'
@@ -536,17 +785,17 @@ export const MyListingsPage: React.FC = () => {
                       {eligibility.eligible ? (
                         <>
                           <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                          <span>MARKETPLACE ELIGIBILITY VERIFIED</span>
+                          <span>Marketplace Eligibility Verified</span>
                         </>
                       ) : (
                         <>
                           <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400" />
-                          <span>MARKETPLACE LISTING BARRED</span>
+                          <span>Marketplace Listing Blocked</span>
                         </>
                       )}
                     </div>
                     {!eligibility.eligible && (
-                      <ul className="list-disc pl-5 space-y-1 text-xs text-rose-700 dark:text-rose-200">
+                      <ul className="list-disc pl-5 space-y-1 text-xs">
                         {eligibility.reasons.map((r, i) => (
                           <li key={i}>{r}</li>
                         ))}
@@ -557,45 +806,66 @@ export const MyListingsPage: React.FC = () => {
               </>
             )}
 
-            {/* Pricing & Type */}
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1.5 uppercase">
-                  Listing Type
-                </label>
-                <Select
-                  value={listingType}
-                  onChange={(e) => {
-                    const t = e.target.value as ListingType;
-                    setListingType(t);
-                    if (t === 'STANDARD') setPrice(10);
-                    if (t === 'PREMIUM') setPrice(50);
-                    if (t === 'EXCLUSIVE') setPrice(250);
-                  }}
-                  options={[
-                    { value: 'STANDARD', label: 'STANDARD (₹10 wire rate)' },
-                    { value: 'PREMIUM', label: 'PREMIUM (₹50 feature)' },
-                    { value: 'EXCLUSIVE', label: 'EXCLUSIVE (₹250 sole rights)' },
-                  ]}
-                />
+            {/* Reputation-Unlocked Pricing & Type */}
+            <div className="p-3.5 rounded-xl bg-[#f8f9fa] dark:bg-[#1b1c1f] border border-[#e0e3e7] dark:border-[#3c4043] space-y-3">
+              <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                <span className="font-semibold text-[#1a73e8] dark:text-[#8ab4f8] inline-flex items-center gap-1.5">
+                  <Award className="w-3.5 h-3.5" />
+                  {currentPriceCap.tierLabel} Cap: ₹{currentPriceCap.min} – ₹{currentPriceCap.max}
+                </span>
+                {currentPriceCap.nextTier && currentPriceCap.nextTierMax && (
+                  <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
+                    {currentPriceCap.nextTier} unlocks up to ₹{currentPriceCap.nextTierMax}
+                  </span>
+                )}
               </div>
 
-              <div>
-                <label className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1.5 uppercase">
-                  Price in INR (₹)
-                </label>
-                <Input
-                  type="number"
-                  value={price}
-                  min={1}
-                  onChange={(e) => setPrice(Number(e.target.value))}
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
+                    Listing Tier
+                  </label>
+                  <Select
+                    value={listingType}
+                    onChange={(e) => handleListingTypeChange(e.target.value as ListingType)}
+                    options={[
+                      { value: 'STANDARD', label: 'Standard Wire Dispatch' },
+                      { value: 'PREMIUM', label: 'Feature / Premium Report' },
+                      { value: 'EXCLUSIVE', label: 'Exclusive / Investigative Rights' },
+                    ]}
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
+                    Your Price in INR (₹{currentPriceCap.min} – ₹{currentPriceCap.max})
+                  </label>
+                  <Input
+                    type="number"
+                    value={price}
+                    min={currentPriceCap.min}
+                    max={currentPriceCap.max}
+                    onChange={(e) => setPrice(Number(e.target.value))}
+                  />
+                </div>
+              </div>
+
+              {/* Live Razorpay Route Auto-Split Preview */}
+              <div className="pt-2 border-t border-[#e0e3e7] dark:border-[#3c4043] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+                <span>
+                  Direct Reporter Payout ({100 - liveSplit.platformFeePercent}% after 24h hold):{' '}
+                  <strong className="text-[#137333] dark:text-[#81c995]">{formatINR(liveSplit.reporterNetInr)}</strong>
+                </span>
+                <span>
+                  Platform Fee ({liveSplit.platformFeePercent}%, 18% GST on fee only):{' '}
+                  <strong>{formatINR(liveSplit.platformFeeInr)}</strong>
+                </span>
               </div>
             </div>
 
             {/* License Rights */}
             <div>
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1.5 uppercase">
+              <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1.5">
                 Included License Rights
               </label>
               <div className="grid grid-cols-2 gap-2 text-xs">
@@ -604,10 +874,10 @@ export const MyListingsPage: React.FC = () => {
                   return (
                     <label
                       key={lic}
-                      className={`flex items-center gap-2 p-2 rounded-lg border cursor-pointer transition-colors ${
+                      className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition-colors ${
                         isChecked
-                          ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-400 text-blue-700 dark:text-blue-200'
-                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                          ? 'bg-[#e8f0fe] dark:bg-[#173054] border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8]'
+                          : 'bg-white dark:bg-[#1b1c1f] border-[#dadce0] dark:border-[#3c4043] text-[#3c4043] dark:text-[#bdc1c6]'
                       }`}
                     >
                       <input
@@ -620,17 +890,34 @@ export const MyListingsPage: React.FC = () => {
                             setSelectedLicenses([...selectedLicenses, lic as LicenseType]);
                           }
                         }}
-                        className="rounded border-slate-300 text-blue-600 focus:ring-0"
+                        className="rounded border-[#dadce0] text-[#1a73e8] focus:ring-0"
                       />
-                      <span>{lic.replace(/_/g, ' ')}</span>
+                      <span className="font-medium">{lic.replace(/_/g, ' ')}</span>
                     </label>
                   );
                 })}
               </div>
             </div>
 
+            {/* Mandatory Originality & Legal Liability Declaration */}
+            <label className="p-3 rounded-xl bg-[#f8f9fa] dark:bg-[#1b1c1f] border border-[#e0e3e7] dark:border-[#3c4043] flex items-start gap-2.5 text-xs text-[#3c4043] dark:text-[#bdc1c6] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={liabilityConfirmed}
+                onChange={(e) => setLiabilityConfirmed(e.target.checked)}
+                className="mt-0.5 rounded border-[#dadce0] text-[#1a73e8]"
+              />
+              <span className="leading-relaxed">
+                <strong className="text-[#202124] dark:text-white inline-flex items-center gap-1">
+                  <Lock className="w-3 h-3" /> Originality &amp; Legal Declaration:
+                </strong>{' '}
+                I confirm this story is my own verified original reporting, has NOT been submitted to an affiliated
+                newspaper/channel, and I accept full legal responsibility for factual accuracy under Indian law.
+              </span>
+            </label>
+
             {/* Modal Actions */}
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-3">
+            <div className="pt-3 border-t border-[#eceff1] dark:border-[#3c4043] flex justify-end gap-3">
               <Button type="button" variant="secondary" onClick={() => setIsCreateModalOpen(false)}>
                 Cancel
               </Button>
@@ -639,6 +926,7 @@ export const MyListingsPage: React.FC = () => {
                 variant="primary"
                 disabled={
                   isSubmitting ||
+                  !liabilityConfirmed ||
                   (createMode === 'from_existing' && (!eligibility?.eligible || !selectedArticle)) ||
                   (createMode === 'write_new' && (!newHeadline.trim() || !newBody.trim()))
                 }
@@ -656,31 +944,40 @@ export const MyListingsPage: React.FC = () => {
           isOpen={isEditPriceModalOpen}
           onClose={() => setIsEditPriceModalOpen(false)}
           title={`Edit Listing Price: ${selectedListingForEdit.title}`}
-          subtitle="Update the purchase rate for subsequent buyers."
+          subtitle="Price must stay within your Reputation Tier cap for this listing type."
           maxWidth="md"
         >
           <div className="space-y-4">
             {priceError && (
-              <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs">
+              <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs">
                 {priceError}
               </div>
             )}
+            {editCap && (
+              <div className="p-3 rounded-xl bg-[#f8f9fa] dark:bg-[#1b1c1f] border border-[#e0e3e7] dark:border-[#3c4043] text-xs text-[#3c4043] dark:text-[#bdc1c6] tabular-nums">
+                Allowed range for <strong>{selectedListingForEdit.listingType}</strong> ({editCap.tierLabel}):{' '}
+                <strong>
+                  ₹{editCap.min} – ₹{editCap.max}
+                </strong>
+              </div>
+            )}
             <div>
-              <label className="text-xs font-medium text-slate-600 dark:text-slate-400 block mb-1">
+              <label className="text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] block mb-1">
                 New Price in INR (₹)
               </label>
               <Input
                 type="number"
-                min={1}
+                min={editCap?.min || 10}
+                max={editCap?.max || 2500}
                 value={newPrice}
                 onChange={(e) => setNewPrice(Number(e.target.value))}
               />
-              <span className="text-[11px] text-slate-500 block mt-1">
+              <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] block mt-1 tabular-nums">
                 Current price: {formatINR(selectedListingForEdit.price)}
               </span>
             </div>
 
-            <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex justify-end gap-3">
+            <div className="pt-3 border-t border-[#eceff1] dark:border-[#3c4043] flex justify-end gap-3">
               <Button variant="secondary" onClick={() => setIsEditPriceModalOpen(false)}>
                 Cancel
               </Button>

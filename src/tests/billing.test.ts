@@ -40,35 +40,39 @@ async function runBillingTests() {
   const otherTenant = 'tenant-pacific-wire';
 
   // --- PLAN TESTS (1-5) ---
-  console.log('Running Test 1: BASIC plan loads...');
+  console.log('Running Test 1: BASIC Free Trial plan loads...');
   const basicPlan = PlanCatalogService.getPlan('BASIC');
   assert(Boolean(basicPlan), 'BASIC plan must exist.');
   assert(basicPlan!.price === 0, 'BASIC plan must be free.');
-  console.log('✓ Test 1 Passed: BASIC plan loads.');
+  assert(basicPlan!.limits.editionLimit === 2, 'Free Trial must strictly cap editions at 2.');
+  assert(basicPlan!.limits.youtubeVideoLimit === 2, 'Free Trial must strictly cap YouTube videos at 2.');
+  assert(basicPlan!.limits.isLifetimeCap === true, 'Free Trial cap must be lifetime (non-resetting).');
+  console.log('✓ Test 1 Passed: BASIC Free Trial plan loads.');
 
-  console.log('Running Test 2: STANDARD plan loads...');
+  console.log('Running Test 2: STANDARD (Newsroom Pro) plan loads...');
   const stdPlan = PlanCatalogService.getPlan('STANDARD');
   assert(Boolean(stdPlan), 'STANDARD plan must exist.');
-  assert(stdPlan!.price === 4999, 'STANDARD plan price must be 4999.');
+  assert(stdPlan!.price === 2999, 'STANDARD plan price must be 2999.');
   console.log('✓ Test 2 Passed: STANDARD plan loads.');
 
-  console.log('Running Test 3: PREMIUM plan loads...');
+  console.log('Running Test 3: PREMIUM (Media House Max) plan loads...');
   const premPlan = PlanCatalogService.getPlan('PREMIUM');
   assert(Boolean(premPlan), 'PREMIUM plan must exist.');
-  assert(premPlan!.price === 14999, 'PREMIUM plan price must be 14999.');
+  assert(premPlan!.price === 9999, 'PREMIUM plan price must be 9999.');
   console.log('✓ Test 3 Passed: PREMIUM plan loads.');
 
   console.log('Running Test 4: Plan versioning works...');
-  const { plan: updatedStd, version: newVer } = PlanCatalogService.updatePlanConfig(
+  const initialStdVersion = stdPlan!.version;
+  const { plan: updatedStd } = PlanCatalogService.updatePlanConfig(
     'STANDARD',
-    { price: 5499 },
+    { price: 3299 },
     'admin-1',
     'Admin'
   );
-  assert(updatedStd.version === 2, 'Version must increment to 2.');
-  assert(updatedStd.price === 5499, 'Price must update to 5499.');
-  const v1 = PlanCatalogService.getPlanVersion('STANDARD', 1);
-  assert(v1?.snapshot.price === 4999, 'Version 1 snapshot price must remain 4999.');
+  assert(updatedStd.version === initialStdVersion + 1, 'Version must increment by 1.');
+  assert(updatedStd.price === 3299, 'Price must update to 3299.');
+  const prevVer = PlanCatalogService.getPlanVersion('STANDARD', initialStdVersion);
+  assert(prevVer?.snapshot.price === 2999, 'Previous version snapshot price must remain 2999.');
   console.log('✓ Test 4 Passed: Plan versioning works.');
 
   console.log('Running Test 5: Inactive plan cannot be newly subscribed...');
@@ -169,37 +173,50 @@ async function runBillingTests() {
   console.log('✓ Test 15 Passed: Expiration.');
 
   // --- ENTITLEMENT TESTS (16-22) ---
-  console.log('Running Test 16: BASIC blocks generative AI...');
+  console.log('Running Test 16: BASIC Free Trial enforces strict 2-edition & 2-video lifetime cap...');
   const basicSubRecord = SubscriptionEntitlementService.getOrCreateSubscription(tenantBasic, 'BASIC').subscription;
   basicSubRecord.planId = 'BASIC';
   basicSubRecord.status = 'ACTIVE';
   SubscriptionEntitlementService.setSubscription(tenantBasic, basicSubRecord);
-  const basicAiCheck = SubscriptionEntitlementService.canUseAI(tenantBasic, 'HEADLINE_SUGGESTION');
-  assert(!basicAiCheck.allowed, 'BASIC plan must block generative AI.');
-  console.log('✓ Test 16 Passed: BASIC blocks generative AI.');
+  for (let i = 0; i < 2; i++) {
+    UsageMeteringService.recordUsage({
+      tenantId: tenantBasic,
+      subscriptionId: basicSubRecord.subscriptionId,
+      planId: 'BASIC',
+      metric: 'EDITION_CREATED',
+      quantity: 1,
+      unit: 'EDITIONS',
+    });
+    SubscriptionEntitlementService.recordVideoGeneration(tenantBasic, `vid-trial-${i}`);
+  }
+  const basicEditionCheck = SubscriptionEntitlementService.canCreateEdition(tenantBasic);
+  const basicVideoCheck = SubscriptionEntitlementService.canGenerateVideo(tenantBasic);
+  assert(!basicEditionCheck.allowed, 'Free Trial must block 3rd newspaper edition.');
+  assert(!basicVideoCheck.allowed, 'Free Trial must block 3rd YouTube video.');
+  console.log('✓ Test 16 Passed: BASIC Free Trial enforces 2-edition & 2-video cap.');
 
-  console.log('Running Test 17: STANDARD permits LIGHT AI...');
+  console.log('Running Test 17: STANDARD permits LIGHT editorial desk ops...');
   const stdSubRecord = SubscriptionEntitlementService.getOrCreateSubscription(tenantStandard, 'STANDARD').subscription;
   stdSubRecord.planId = 'STANDARD';
   stdSubRecord.status = 'ACTIVE';
   SubscriptionEntitlementService.setSubscription(tenantStandard, stdSubRecord);
   const stdAiCheck = SubscriptionEntitlementService.canUseAI(tenantStandard, 'HEADLINE_SUGGESTION', 'LIGHT');
-  assert(stdAiCheck.allowed, 'STANDARD plan must allow LIGHT AI.');
-  console.log('✓ Test 17 Passed: STANDARD permits LIGHT AI.');
+  assert(stdAiCheck.allowed, 'STANDARD plan must allow LIGHT desk ops.');
+  console.log('✓ Test 17 Passed: STANDARD permits LIGHT desk ops.');
 
-  console.log('Running Test 18: PREMIUM permits ADVANCED AI...');
+  console.log('Running Test 18: PREMIUM permits ADVANCED editorial desk ops...');
   const premSubRecord = SubscriptionEntitlementService.getOrCreateSubscription(tenantPremium, 'PREMIUM').subscription;
   premSubRecord.planId = 'PREMIUM';
   premSubRecord.status = 'ACTIVE';
   SubscriptionEntitlementService.setSubscription(tenantPremium, premSubRecord);
   const premAiCheck = SubscriptionEntitlementService.canUseAI(tenantPremium, 'RESTRUCTURED_COPY', 'ADVANCED');
-  assert(premAiCheck.allowed, 'PREMIUM plan must allow ADVANCED AI.');
-  console.log('✓ Test 18 Passed: PREMIUM permits ADVANCED AI.');
+  assert(premAiCheck.allowed, 'PREMIUM plan must allow ADVANCED desk ops.');
+  console.log('✓ Test 18 Passed: PREMIUM permits ADVANCED desk ops.');
 
   console.log('Running Test 19: Usage limit blocks operation...');
   const subPrem = SubscriptionEntitlementService.getSubscription(tenantPremium)!;
-  // Artificially record 2500 operations
-  for (let i = 0; i < 2500; i++) {
+  // Record 600 operations matching Media House Max monthly quota
+  for (let i = 0; i < 600; i++) {
     UsageMeteringService.recordUsage({
       tenantId: tenantPremium,
       subscriptionId: subPrem.subscriptionId,
@@ -210,18 +227,17 @@ async function runBillingTests() {
     });
   }
   const maxedCheck = SubscriptionEntitlementService.canUseAI(tenantPremium, 'HEADLINE_SUGGESTION');
-  assert(!maxedCheck.allowed, 'Maxed AI quota must block operation.');
+  assert(!maxedCheck.allowed, 'Maxed editorial ops quota must block operation.');
   assert(maxedCheck.reason?.includes('limit of') === true, 'Reason must state limit.');
   console.log('✓ Test 19 Passed: Usage limit blocks operation.');
 
   console.log('Running Test 20: Remaining usage calculated correctly...');
   const remainingStats = SubscriptionEntitlementService.getRemainingUsage(tenantPremium, 'AI_HEADLINE');
-  assert(remainingStats.used === 2500, 'Used count must be 2500.');
+  assert(remainingStats.used === 600, 'Used count must be 600.');
   assert(remainingStats.remaining === 0, 'Remaining count must be 0.');
   console.log('✓ Test 20 Passed: Remaining usage calculated correctly.');
 
   console.log('Running Test 21: Billing period usage resets logically without deleting history...');
-  // Move subscription to new period
   const newPeriodSub = { ...subPrem };
   const futureStart = new Date(Date.now() + 30 * 86400 * 1000).toISOString();
   const futureEnd = new Date(Date.now() + 60 * 86400 * 1000).toISOString();
@@ -231,7 +247,7 @@ async function runBillingTests() {
 
   const resetUsageStats = SubscriptionEntitlementService.getRemainingUsage(tenantPremium, 'AI_HEADLINE');
   assert(resetUsageStats.used === 0, 'New billing period must start with 0 used.');
-  assert(UsageMeteringService.getTenantUsageRecords(tenantPremium).length === 2500, 'Historical records must remain permanent.');
+  assert(UsageMeteringService.getTenantUsageRecords(tenantPremium).length === 600, 'Historical records must remain permanent.');
   console.log('✓ Test 21 Passed: Billing period usage resets logically without deleting history.');
 
   console.log('Running Test 22: Cross-tenant entitlement access blocked...');

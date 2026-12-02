@@ -24,7 +24,8 @@
       {
         "source": "/api/composeVideo",
         "function": {
-          "functionId": "composeVideo"
+          "functionId": "composeVideo",
+          "region": "asia-south1"
         }
       },
       {

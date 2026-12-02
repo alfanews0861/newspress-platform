@@ -22,7 +22,6 @@ import {
   ExternalLink,
   ShieldCheck,
   AlertCircle,
-  Key,
   Mic,
   Volume2,
   VolumeX,
@@ -34,11 +33,13 @@ import {
   Type,
   Loader2,
   RotateCw,
+  Plus,
 } from 'lucide-react';
 import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { Badge } from '../../components/ui/Badge';
+import { YouTubeChannelPickerModal } from '../../components/editorial/YouTubeChannelPickerModal';
 import { YouTubeService, YOUTUBE_ACCOUNT_UPDATED_EVENT } from '../../services/youtubeService';
 import { AIVideoEditorialService } from '../../services/aiVideoEditorialService';
 import { VideoCompositorService } from '../../services/videoCompositorService';
@@ -47,6 +48,7 @@ import { getInitialsAvatarDataUrl } from '../../utils/avatarFallback';
 import {
   YouTubeChannelBrandingSettings,
   YouTubeConnectedAccount,
+  YouTubeConnectDiscoveryResult,
   SUPPORTED_INDIAN_LANGUAGES,
   SupportedIndianLanguage,
   WatermarkPlacement,
@@ -61,6 +63,10 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
   const [accountsList, setAccountsList] = useState<YouTubeConnectedAccount[]>(() => YouTubeService.getConnectedAccountsList());
   const [isConnecting, setIsConnecting] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [connectNotice, setConnectNotice] = useState<string | null>(null);
+  const [pendingDiscovery, setPendingDiscovery] = useState<YouTubeConnectDiscoveryResult | null>(null);
+  const [isPickerOpen, setIsPickerOpen] = useState(false);
+  const [confirmDisconnectAll, setConfirmDisconnectAll] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
@@ -212,15 +218,37 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
   const handleConnectChannel = async () => {
     setIsConnecting(true);
     setAuthError(null);
+    setConnectNotice(null);
+    setConfirmDisconnectAll(false);
     try {
-      const conn = await YouTubeService.connectGoogleYouTubeChannel();
-      setAccount(conn);
-      setAccountsList(YouTubeService.getConnectedAccountsList());
+      const discovery = await YouTubeService.discoverGoogleYouTubeChannels();
+      setPendingDiscovery(discovery);
+      setIsPickerOpen(true);
     } catch (err: any) {
       console.error('Failed to connect YouTube channel:', err);
-      setAuthError(err?.message || 'Authentication failed. Please verify your Google account permissions.');
+      setAuthError(err?.message || 'Could not sign in to YouTube. Please try again.');
     } finally {
       setIsConnecting(false);
+    }
+  };
+
+  const handleConfirmSelectedChannels = (selectedChannelIds: string[]) => {
+    if (!pendingDiscovery) return;
+    try {
+      const active = YouTubeService.connectSelectedChannels(pendingDiscovery, selectedChannelIds);
+      const updatedList = YouTubeService.getConnectedAccountsList();
+      setAccount(active);
+      setAccountsList(updatedList);
+      setIsPickerOpen(false);
+      setPendingDiscovery(null);
+      setAuthError(null);
+      setConnectNotice(
+        selectedChannelIds.length === 1
+          ? `Connected "${active.channelTitle || 'YouTube Channel'}" and ready for publishing.`
+          : `Connected ${selectedChannelIds.length} YouTube channels. Active broadcast channel: "${active.channelTitle || 'YouTube Channel'}".`
+      );
+    } catch (err: any) {
+      setAuthError(err?.message || 'Please select at least one channel to connect.');
     }
   };
 
@@ -228,7 +256,9 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
     YouTubeService.disconnectYouTubeChannel(channelId);
     setAccount(YouTubeService.getConnectedAccount());
     setAccountsList(YouTubeService.getConnectedAccountsList());
+    setConfirmDisconnectAll(false);
     setAuthError(null);
+    setConnectNotice(null);
   };
 
   const handleSwitchChannel = (channelId: string) => {
@@ -423,26 +453,22 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
 
   return (
     <div className="space-y-8">
-      {/* 1. YouTube Channel Google Connection Card */}
+      {/* 1. YouTube Channel Connection Card (Simple 1-Click Sign-In + Multi-Channel Picker) */}
       <Card className="p-6 border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900">
         <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
           <div className="flex items-start gap-4">
             <div className="p-3 bg-red-600 text-white rounded-2xl shadow-lg shadow-red-600/20 shrink-0">
-              <Youtube className="w-8 h-8" />
+              <Youtube className="w-7 h-7" />
             </div>
             <div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <h3 className="text-xl font-bold text-neutral-900 dark:text-white">
                   YouTube Channel Connection
                 </h3>
                 {account.isConnected ? (
                   account.needsReconnect ? (
-                    <Badge variant="default" className="bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300 border-red-300 flex items-center gap-1 font-semibold">
-                      <AlertCircle className="w-3.5 h-3.5" /> Reconnect Required
-                    </Badge>
-                  ) : !account.refreshToken && !account.hasRefreshToken ? (
                     <Badge variant="default" className="bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border-amber-300 flex items-center gap-1 font-semibold">
-                      <AlertCircle className="w-3.5 h-3.5" /> 1-Hour Session
+                      <AlertCircle className="w-3.5 h-3.5" /> Reconnect Needed
                     </Badge>
                   ) : (
                     <Badge variant="emerald" className="flex items-center gap-1 font-semibold">
@@ -450,171 +476,206 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                     </Badge>
                   )
                 ) : (
-                  <Badge variant="default" className="text-neutral-500 font-semibold">
+                  <span className="text-xs font-medium text-neutral-500 dark:text-neutral-400">
                     Not Connected
-                  </Badge>
+                  </span>
                 )}
               </div>
               <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1 max-w-xl">
-                Link your official YouTube channel using Google Sign-In. Processed news packages, voice-overs, and
-                high-definition broadcast thumbnails are published directly to this channel as Public broadcasts.
+                Sign in with your Google account and select the YouTube channels you want to publish news videos to.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {account.isConnected ? (
-              <div className="flex flex-wrap items-center gap-2">
-                {(account.needsReconnect || (!account.refreshToken && !account.hasRefreshToken)) ? (
-                  <Button
-                    size="sm"
-                    onClick={handleConnectChannel}
-                    disabled={isConnecting}
-                    className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer"
-                  >
-                    <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isConnecting ? 'animate-spin' : ''}`} />
-                    {isConnecting ? 'Reconnecting...' : 'Reconnect YouTube Channel'}
-                  </Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {!account.isConnected ? (
+              <Button
+                type="button"
+                onClick={handleConnectChannel}
+                disabled={isConnecting}
+                className="bg-red-600 hover:bg-red-700 text-white shadow-sm font-bold text-sm px-5 py-2.5 rounded-xl cursor-pointer whitespace-nowrap"
+              >
+                {isConnecting ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Signing in...
+                  </>
                 ) : (
+                  <>
+                    <Youtube className="w-4 h-4 mr-2" />
+                    Connect YouTube Channel
+                  </>
+                )}
+              </Button>
+            ) : (
+              <>
+                {account.needsReconnect && (
                   <Button
+                    type="button"
                     size="sm"
                     onClick={handleConnectChannel}
                     disabled={isConnecting}
-                    variant="outline"
-                    className="text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer"
+                    className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold cursor-pointer whitespace-nowrap"
                   >
                     <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isConnecting ? 'animate-spin' : ''}`} />
-                    {isConnecting ? 'Connecting...' : 'Reconnect / Add Channel'}
+                    {isConnecting ? 'Reconnecting...' : 'Reconnect'}
                   </Button>
                 )}
                 <Button
-                  variant="outline"
+                  type="button"
                   size="sm"
-                  onClick={() => handleDisconnectChannel()}
-                  className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold cursor-pointer"
+                  variant="outline"
+                  onClick={handleConnectChannel}
+                  disabled={isConnecting}
+                  className="text-xs font-semibold cursor-pointer whitespace-nowrap"
                 >
-                  <Trash2 className="w-4 h-4 mr-1" /> Disconnect All
+                  {isConnecting ? (
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  ) : (
+                    <Plus className="w-3.5 h-3.5 mr-1.5" />
+                  )}
+                  Add Channel
                 </Button>
-              </div>
-            ) : (
-              <Button
-                onClick={handleConnectChannel}
-                disabled={isConnecting}
-                className="bg-red-600 hover:bg-red-700 text-white shadow-md shadow-red-600/20 font-bold px-6 py-3 rounded-xl cursor-pointer text-sm flex items-center gap-2"
-              >
-                <Youtube className="w-5 h-5" />
-                {isConnecting ? 'Connecting...' : 'Connect YouTube Channel (1-Click Google OAuth)'}
-              </Button>
+                {confirmDisconnectAll ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => handleDisconnectChannel()}
+                      className="bg-red-600 hover:bg-red-700 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      Confirm Disconnect
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setConfirmDisconnectAll(false)}
+                      className="text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConfirmDisconnectAll(true)}
+                    className="text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 mr-1" /> Disconnect All
+                  </Button>
+                )}
+              </>
             )}
           </div>
         </div>
 
-        {/* Session Reconnect / Token Health Notice */}
-        {account.isConnected && (account.needsReconnect || (!account.refreshToken && !account.hasRefreshToken)) && (
-          <div className="mt-4 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-200">
+        {/* Reconnect Prompt (Only shown if Google authorization actually expired/revoked) */}
+        {account.isConnected && account.needsReconnect && (
+          <div className="mt-4 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-950 dark:text-amber-200">
             <div className="flex items-start gap-2.5">
               <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
               <div className="space-y-0.5">
-                <p className="font-bold">
-                  {account.needsReconnect
-                    ? 'YouTube Channel Re-Authorization Needed'
-                    : 'Auto-Refresh Token Unavailable'}
-                </p>
+                <p className="font-bold">YouTube Sign-In Refresh Needed</p>
                 <p className="leading-relaxed">
                   {account.reconnectReason ||
-                    'Your Google OAuth session expired or was revoked. Click "Reconnect YouTube Channel" to restore automatic background refresh.'}
+                    'Your YouTube sign-in expired. Click Reconnect to continue publishing videos.'}
                 </p>
               </div>
             </div>
             <Button
+              type="button"
               size="sm"
               onClick={handleConnectChannel}
               disabled={isConnecting}
-              className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold shrink-0 cursor-pointer"
+              className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold shrink-0 cursor-pointer whitespace-nowrap"
             >
               <RotateCw className={`w-3.5 h-3.5 mr-1.5 ${isConnecting ? 'animate-spin' : ''}`} />
-              {isConnecting ? 'Reconnecting...' : 'Reconnect YouTube Channel'}
+              {isConnecting ? 'Reconnecting...' : 'Reconnect'}
             </Button>
           </div>
         )}
 
-        {/* 1-Click Zero-Tech Guarantee Banner */}
-        {!account.isConnected && (
-          <div className="mt-4 p-3.5 rounded-xl bg-blue-50/80 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/60 flex items-center gap-3 text-xs text-blue-950 dark:text-blue-200">
-            <span className="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 font-bold text-[11px] shadow-2xs">
-              ✓
-            </span>
-            <span>
-              <strong>100% Zero-Friction Setup:</strong> No technical setup or API keys required. Simply click the red button above and sign in with your Google Account to authorize broadcast publishing.
-            </span>
+        {/* Success Notice */}
+        {connectNotice && (
+          <div className="mt-4 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 flex items-center gap-2.5 text-xs text-emerald-900 dark:text-emerald-200">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{connectNotice}</span>
           </div>
         )}
 
-        {/* Connection Notice / Error Message */}
+        {/* Friendly Error Notice */}
         {authError && (
-          <div className="mt-4 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-xs text-red-900 dark:text-red-200 space-y-1.5">
-            <div className="flex items-center gap-2 font-bold text-sm text-red-700 dark:text-red-300">
-              <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-              <span>Connection Notice</span>
-            </div>
+          <div className="mt-4 p-4 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
             <p className="leading-relaxed">{authError}</p>
           </div>
         )}
 
-        {/* Connected Channel Card Details */}
+        {/* Active Broadcast Channel Summary */}
         {account.isConnected && (
-          <div className="mt-6 pt-6 border-t border-neutral-200 dark:border-neutral-800 grid grid-cols-1 md:grid-cols-4 gap-4 bg-white/70 dark:bg-neutral-800/50 p-4 rounded-xl">
-            <div className="flex items-center gap-3 md:col-span-2">
+          <div className="mt-6 pt-5 border-t border-neutral-200 dark:border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
               <img
                 src={account.channelAvatar || getInitialsAvatarDataUrl(account.channelTitle || 'YT')}
                 alt={account.channelTitle}
-                className="w-12 h-12 rounded-full border-2 border-red-500 object-cover"
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  e.currentTarget.src = getInitialsAvatarDataUrl(account.channelTitle || 'YT');
+                }}
+                className="w-12 h-12 rounded-full border-2 border-red-500 object-cover shrink-0"
               />
-              <div>
-                <h4 className="font-bold text-neutral-900 dark:text-white flex items-center gap-1.5">
-                  {account.channelTitle}
-                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <div className="min-w-0">
+                <h4 className="font-bold text-neutral-900 dark:text-white flex items-center gap-1.5 truncate">
+                  <span className="truncate">{account.channelTitle}</span>
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
                 </h4>
-                <p className="text-xs text-neutral-500 font-mono">{account.channelId || account.channelCustomUrl}</p>
-                {account.googleEmail && <p className="text-xs text-neutral-500">{account.googleEmail}</p>}
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/60 px-2.5 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
-                    <CheckCircle2 className="w-3 h-3 text-emerald-500" /> Active Broadcast Channel
+                <div className="text-xs text-neutral-500 dark:text-neutral-400 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 tabular-nums">
+                  {account.channelCustomUrl && (
+                    <span>
+                      {account.channelCustomUrl.startsWith('@')
+                        ? account.channelCustomUrl
+                        : `@${account.channelCustomUrl}`}
+                    </span>
+                  )}
+                  {account.channelCustomUrl && <span aria-hidden="true">·</span>}
+                  <span>{(account.subscriberCount || 0).toLocaleString()} subscribers</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                    Direct Public Broadcast
                   </span>
                 </div>
+                {account.googleEmail && (
+                  <p className="text-[11px] text-neutral-400 dark:text-neutral-500 mt-0.5">
+                    {account.googleEmail}
+                  </p>
+                )}
               </div>
             </div>
 
-            <div className="p-2.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-center">
-              <span className="text-xs text-neutral-500 uppercase font-semibold">Subscribers</span>
-              <p className="text-lg font-bold text-neutral-900 dark:text-white">
-                {(account.subscriberCount || 0).toLocaleString()}
-              </p>
-            </div>
-
-            <div className="p-2.5 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-center">
-              <span className="text-xs text-neutral-500 uppercase font-semibold">Upload Mode</span>
-              <p className="text-sm font-bold text-emerald-600 uppercase">Direct Public</p>
+            <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5 shrink-0">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Active Broadcast Channel</span>
             </div>
           </div>
         )}
 
-        {/* Multi-Channel Switcher Card for Users with Multiple Channels */}
+        {/* Multi-Channel Switcher Grid */}
         {accountsList.length > 1 && (
           <div className="mt-5 pt-5 border-t border-neutral-200 dark:border-neutral-800 space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <h5 className="text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
-                  <Youtube className="w-4 h-4 text-red-600" />
-                  Connected Channels ({accountsList.length})
-                </h5>
-                <p className="text-[11px] text-neutral-500 mt-0.5">
-                  Channels across connected Google accounts. Click to switch active broadcast channel.
-                </p>
-              </div>
+            <div>
+              <h5 className="text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5 tabular-nums">
+                <Youtube className="w-4 h-4 text-red-600" />
+                Connected Channels ({accountsList.length})
+              </h5>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                Select which channel receives your next broadcast upload.
+              </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {accountsList.map((ch) => {
                 const isActive = ch.channelId === account.channelId;
                 return (
@@ -622,21 +683,25 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                     key={ch.channelId || ch.channelTitle}
                     className={`p-3 rounded-xl border flex items-center justify-between gap-3 transition ${
                       isActive
-                        ? 'bg-red-50/90 dark:bg-red-950/40 border-red-300 dark:border-red-800 ring-1 ring-red-500/30'
-                        : 'bg-white dark:bg-neutral-800/80 border-neutral-200 dark:border-neutral-700 hover:border-neutral-300'
+                        ? 'bg-red-50/70 dark:bg-red-950/30 border-red-300 dark:border-red-800'
+                        : 'bg-white dark:bg-neutral-900 border-neutral-200 dark:border-neutral-800 hover:border-neutral-300'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <img
                         src={ch.channelAvatar || getInitialsAvatarDataUrl(ch.channelTitle || 'YT')}
                         alt={ch.channelTitle}
-                        className="w-9 h-9 rounded-full border border-neutral-300 object-cover shrink-0"
+                        referrerPolicy="no-referrer"
+                        onError={(e) => {
+                          e.currentTarget.src = getInitialsAvatarDataUrl(ch.channelTitle || 'YT');
+                        }}
+                        className="w-9 h-9 rounded-full border border-neutral-200 dark:border-neutral-700 object-cover shrink-0"
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-neutral-900 dark:text-white truncate">
                           {ch.channelTitle}
                         </p>
-                        <p className="text-[10px] text-neutral-500 truncate">
+                        <p className="text-[11px] text-neutral-500 truncate tabular-nums">
                           {(ch.subscriberCount || 0).toLocaleString()} subscribers
                         </p>
                       </div>
@@ -644,16 +709,16 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
 
                     <div className="flex items-center gap-1.5 shrink-0">
                       {isActive ? (
-                        <span className="text-[10px] font-bold text-red-600 dark:text-red-400 bg-red-100 dark:bg-red-900/60 px-2 py-0.5 rounded-full border border-red-200 dark:border-red-800">
+                        <span className="text-[11px] font-bold text-red-600 dark:text-red-400">
                           Active
                         </span>
                       ) : (
                         <button
                           type="button"
                           onClick={() => handleSwitchChannel(ch.channelId || '')}
-                          className="text-[10px] font-semibold text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-700 hover:bg-neutral-200 dark:hover:bg-neutral-600 px-2.5 py-1 rounded-lg transition cursor-pointer"
+                          className="text-[11px] font-semibold text-neutral-700 dark:text-neutral-200 bg-neutral-100 dark:bg-neutral-800 hover:bg-neutral-200 dark:hover:bg-neutral-700 px-2.5 py-1 rounded-lg transition cursor-pointer whitespace-nowrap"
                         >
-                          Switch to This
+                          Use Channel
                         </button>
                       )}
                       <button
@@ -672,6 +737,24 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
           </div>
         )}
       </Card>
+
+      {/* Multi-Channel Checklist Modal */}
+      <YouTubeChannelPickerModal
+        isOpen={isPickerOpen}
+        onClose={() => {
+          setIsPickerOpen(false);
+          setPendingDiscovery(null);
+        }}
+        channels={pendingDiscovery?.channels || []}
+        googleEmail={pendingDiscovery?.googleEmail}
+        alreadyConnectedIds={accountsList.map((a) => a.channelId || '').filter(Boolean)}
+        onConfirmSelection={handleConfirmSelectedChannels}
+        onTryAnotherAccount={() => {
+          setIsPickerOpen(false);
+          setPendingDiscovery(null);
+          handleConnectChannel();
+        }}
+      />
 
       {/* 2. Indian Language & Voice-Over Anchor Configuration */}
       <Card className="p-6 space-y-6">

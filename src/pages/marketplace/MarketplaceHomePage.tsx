@@ -14,12 +14,14 @@ import {
   RotateCcw,
   Newspaper,
   CheckCircle2,
+  Users,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { MarketplaceStoryCard } from '../../components/marketplace/MarketplaceStoryCard';
 import { MarketplacePurchaseModal } from '../../components/marketplace/MarketplacePurchaseModal';
+import { MarketplaceReporterDirectory } from '../../components/marketplace/MarketplaceReporterDirectory';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import { marketplaceService } from '../../services/marketplaceService';
@@ -81,10 +83,13 @@ const PRESET_CATEGORIES = [
   { id: 'Technology & Science', label: 'Tech' },
 ];
 
-export const MarketplaceHomePage: React.FC = () => {
+export const MarketplaceHomePage: React.FC<{ initialView?: 'stories' | 'reporters' }> = ({
+  initialView = 'stories',
+}) => {
   const { currentTenant } = useTenant();
   const { user, isPlatformAdmin } = useAuth();
 
+  const [activeView, setActiveView] = useState<'stories' | 'reporters'>(initialView);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeCategory, setActiveCategory] = useState<string>('all');
   const [selectedLanguage, setSelectedLanguage] = useState<string>('all');
@@ -256,7 +261,7 @@ export const MarketplaceHomePage: React.FC = () => {
     <div className="space-y-4 sm:space-y-5">
       <PageHeader
         title="Marketplace"
-        subtitle="Browse verified reporter dispatches and subscriber-included wire stories by language and category."
+        subtitle="Browse verified reporter dispatches, syndicated wire stories, and accredited Pan-India field journalists."
         actions={
           <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
             {isPlatformAdmin && (
@@ -289,6 +294,38 @@ export const MarketplaceHomePage: React.FC = () => {
         }
       />
 
+      {/* Segmented View Switcher: Stories Wire | Reporters & Talent */}
+      <div className="inline-flex items-center p-1 rounded-2xl bg-[#f1f3f4] dark:bg-[#1b1c1f] border border-[#e0e3e7] dark:border-[#3c4043]">
+        <button
+          type="button"
+          onClick={() => setActiveView('stories')}
+          className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+            activeView === 'stories'
+              ? 'bg-white dark:bg-[#242629] text-[#1a73e8] dark:text-[#8ab4f8] border border-[#dadce0] dark:border-[#3c4043]'
+              : 'text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white'
+          }`}
+        >
+          <Newspaper className="w-3.5 h-3.5" />
+          <span>Stories Wire</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveView('reporters')}
+          className={`min-h-[38px] px-4 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer ${
+            activeView === 'reporters'
+              ? 'bg-white dark:bg-[#242629] text-[#1a73e8] dark:text-[#8ab4f8] border border-[#dadce0] dark:border-[#3c4043]'
+              : 'text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white'
+          }`}
+        >
+          <Users className="w-3.5 h-3.5" />
+          <span>Reporters &amp; Talent</span>
+        </button>
+      </div>
+
+      {activeView === 'reporters' ? (
+        <MarketplaceReporterDirectory />
+      ) : (
+        <>
       {/* Compact Search, Language & Category Filter Bar */}
       <div className="p-3.5 sm:p-4 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] space-y-3">
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -457,10 +494,10 @@ export const MarketplaceHomePage: React.FC = () => {
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => navigateTo('/newspaper/page-designer')}
+            onClick={() => navigateTo('/newspaper/print-edition')}
             className="shrink-0"
           >
-            Open Page Designer
+            Open Print Edition
           </Button>
         </div>
       )}
@@ -493,6 +530,8 @@ export const MarketplaceHomePage: React.FC = () => {
             />
           ))}
         </div>
+      )}
+        </>
       )}
 
       {/* Purchase Modal */}

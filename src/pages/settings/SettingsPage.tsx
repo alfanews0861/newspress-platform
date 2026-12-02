@@ -3,13 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Building2,
   CreditCard,
   CheckCircle2,
   Save,
   Youtube,
+  BookOpen,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { getInitialsAvatarDataUrl } from '../../utils/avatarFallback';
@@ -26,28 +27,64 @@ import { formatCurrency } from '../../utils/formatters';
 
 import { PublishingPlanSection } from './PublishingPlanSection';
 import { YouTubeChannelSettingsSection } from './YouTubeChannelSettingsSection';
+import { BrandsPage } from '../newspaper/BrandsPage';
 
-export const SettingsPage: React.FC = () => {
+export type SettingsTabId = 'general' | 'paper' | 'youtube' | 'team_plan';
+
+export interface SettingsPageProps {
+  initialTab?: SettingsTabId;
+}
+
+function resolveTabFromUrl(fallback: SettingsTabId = 'general'): SettingsTabId {
+  if (typeof window === 'undefined') return fallback;
+  const searchParams = new URLSearchParams(window.location.search);
+  const tabParam = searchParams.get('tab');
+  if (tabParam === 'paper' || tabParam === 'brands' || tabParam === 'newspaper') return 'paper';
+  if (tabParam === 'youtube' || tabParam === 'broadcast') return 'youtube';
+  if (tabParam === 'billing' || tabParam === 'rbac' || tabParam === 'team' || tabParam === 'team_plan' || tabParam === 'plan') {
+    return 'team_plan';
+  }
+  if (tabParam === 'general' || tabParam === 'organization') return 'general';
+  return fallback;
+}
+
+export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'general' }) => {
   const { currentTenant, updateCurrentTenant } = useTenant();
   const { can } = usePermission();
 
-  const getInitialTab = (): string => {
-    if (typeof window !== 'undefined') {
-      const searchParams = new URLSearchParams(window.location.search);
-      const tabParam = searchParams.get('tab');
-      if (tabParam === 'youtube') return 'youtube';
-      if (tabParam === 'billing' || tabParam === 'rbac' || tabParam === 'team') return 'team_plan';
-    }
-    return 'general';
-  };
-
-  const [activeTab, setActiveTab] = useState<string>(getInitialTab);
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() => resolveTabFromUrl(initialTab));
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
 
+  const syncTabFromUrl = useCallback(() => {
+    setActiveTab(resolveTabFromUrl(initialTab));
+  }, [initialTab]);
+
   useEffect(() => {
-    setActiveTab(getInitialTab());
-  }, []);
+    syncTabFromUrl();
+  }, [syncTabFromUrl]);
+
+  useEffect(() => {
+    window.addEventListener('navigate', syncTabFromUrl);
+    window.addEventListener('popstate', syncTabFromUrl);
+    return () => {
+      window.removeEventListener('navigate', syncTabFromUrl);
+      window.removeEventListener('popstate', syncTabFromUrl);
+    };
+  }, [syncTabFromUrl]);
+
+  const handleTabChange = (nextTabId: string) => {
+    const resolved = nextTabId as SettingsTabId;
+    setActiveTab(resolved);
+    try {
+      if (typeof window !== 'undefined') {
+        const nextUrl = resolved === 'general' ? '/settings' : `/settings?tab=${resolved}`;
+        window.history.replaceState({ path: nextUrl }, '', nextUrl);
+      }
+    } catch {
+      // Ignore sandboxed history errors
+    }
+  };
 
   const [orgName, setOrgName] = useState(currentTenant.organizationName);
   const [legalName, setLegalName] = useState(currentTenant.legalName);
@@ -79,35 +116,36 @@ export const SettingsPage: React.FC = () => {
   };
 
   const tabs = [
-    { id: 'general', label: 'General', icon: <Building2 className="w-4 h-4" /> },
-    { id: 'youtube', label: 'Broadcast Channel', icon: <Youtube className="w-4 h-4 text-[#ea4335]" /> },
-    { id: 'team_plan', label: 'Team & Plan', icon: <CreditCard className="w-4 h-4" /> },
+    { id: 'general', label: 'Organization', icon: <Building2 className="w-4 h-4" /> },
+    { id: 'paper', label: 'Paper & Brand', icon: <BookOpen className="w-4 h-4 text-[#1e8e3e]" /> },
+    { id: 'youtube', label: 'YouTube & Broadcast', icon: <Youtube className="w-4 h-4 text-[#ea4335]" /> },
+    { id: 'team_plan', label: 'Team & Plan', icon: <CreditCard className="w-4 h-4 text-[#1a73e8]" /> },
   ];
 
   const members = MOCK_TENANT_MEMBERS.filter((m) => m.tenantId === currentTenant.tenantId);
 
   return (
-    <div className="space-y-5 max-w-5xl mx-auto">
+    <div className="space-y-5 max-w-6xl mx-auto">
       <PageHeader
         title="Settings"
-        subtitle={currentTenant.organizationName}
+        subtitle={`${currentTenant.organizationName} · Organization, Paper & Brand, Broadcast Channel, and Team & Plan`}
       />
 
-      <Tabs tabs={tabs} activeTab={activeTab} onChange={setActiveTab} />
+      <Tabs tabs={tabs} activeTab={activeTab} onChange={handleTabChange} />
 
-      {/* Tab 1: General Profile */}
+      {/* Tab 1: Organization */}
       {activeTab === 'general' && (
         <Card
           title="Organization Details"
           footer={
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               {saveSuccess ? (
-                <span className="text-[#1e8e3e] dark:text-[#81c995] flex items-center gap-1.5 text-xs font-semibold">
+                <span className="text-[#1e8e3e] flex items-center gap-1.5 text-xs font-semibold">
                   <CheckCircle2 className="w-4 h-4" /> Saved
                 </span>
               ) : (
-                <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
-                  Edition: <span className="capitalize font-medium text-[#202124] dark:text-[#f8f9fa]">{currentTenant.publicationFrequency}</span>
+                <span className="text-xs text-[#1f1f1f]">
+                  Edition: <span className="capitalize font-semibold text-black">{currentTenant.publicationFrequency}</span>
                 </span>
               )}
               {can('tenant.update') && (
@@ -172,22 +210,25 @@ export const SettingsPage: React.FC = () => {
         </Card>
       )}
 
-      {/* Tab 2: Broadcast Channel Settings */}
+      {/* Tab 2: Paper & Brand */}
+      {activeTab === 'paper' && <BrandsPage embedded />}
+
+      {/* Tab 3: YouTube & Broadcast */}
       {activeTab === 'youtube' && <YouTubeChannelSettingsSection />}
 
-      {/* Tab 3: Team & Plan */}
+      {/* Tab 4: Team & Plan */}
       {activeTab === 'team_plan' && (
         <div className="space-y-5">
           <Card title="Current Plan">
             <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-[#202124] dark:text-[#f8f9fa]">
+                  <h3 className="text-base font-bold text-black">
                     {MOCK_SUBSCRIPTION.planName}
                   </h3>
                   <StatusBadge status={MOCK_SUBSCRIPTION.status} />
                 </div>
-                <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+                <p className="text-xs text-[#1f1f1f] tabular-nums">
                   {formatCurrency(MOCK_SUBSCRIPTION.monthlyPriceCents || 0)} / month · {MOCK_SUBSCRIPTION.seatsUsed}/{MOCK_SUBSCRIPTION.seatsAllocated} seats · {MOCK_SUBSCRIPTION.editionsUsedThisCycle}/{MOCK_SUBSCRIPTION.editionsPerMonthLimit} editions
                 </p>
               </div>
@@ -205,19 +246,19 @@ export const SettingsPage: React.FC = () => {
                   key: 'member',
                   header: 'Member',
                   render: (row) => {
-                    const user = MOCK_USERS.find((u) => u.uid === row.userId);
+                    const memberUser = MOCK_USERS.find((u) => u.uid === row.userId);
                     return (
                       <div className="flex items-center gap-3 min-w-[180px]">
                         <img
-                          src={user?.avatarUrl || getInitialsAvatarDataUrl(user?.displayName || 'User')}
-                          alt={user?.displayName || 'User'}
-                          className="w-8 h-8 rounded-full object-cover border border-[#e0e3e7] dark:border-[#3c4043] shrink-0"
+                          src={memberUser?.avatarUrl || getInitialsAvatarDataUrl(memberUser?.displayName || 'User')}
+                          alt={memberUser?.displayName || 'User'}
+                          className="w-8 h-8 rounded-full object-cover border border-[#e0e3e7] shrink-0"
                         />
                         <div className="min-w-0">
-                          <div className="font-semibold text-[#202124] dark:text-[#f8f9fa] text-xs sm:text-sm truncate">
-                            {user?.displayName}
+                          <div className="font-semibold text-black text-xs sm:text-sm truncate">
+                            {memberUser?.displayName}
                           </div>
-                          <div className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] truncate">
+                          <div className="text-xs text-[#262626] truncate">
                             {row.title || 'Team Member'}
                           </div>
                         </div>
@@ -229,7 +270,7 @@ export const SettingsPage: React.FC = () => {
                   key: 'orgRole',
                   header: 'Role',
                   render: (row) => (
-                    <span className="capitalize text-xs font-medium text-[#202124] dark:text-[#e8eaed] whitespace-nowrap">
+                    <span className="capitalize text-xs font-semibold text-black whitespace-nowrap">
                       {row.organizationRole.replace(/_/g, ' ')}
                     </span>
                   ),

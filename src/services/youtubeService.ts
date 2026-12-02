@@ -7,24 +7,51 @@
  * and YouTube Data API v3 direct video & thumbnail publishing.
  */
 
-import { GoogleAuthProvider, signInWithPopup } from 'firebase/auth';
+import { initializeApp, getApps } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut as fbSignOut,
+  setPersistence,
+  inMemoryPersistence,
+} from 'firebase/auth';
 import { doc, setDoc, getDocs, collection, query, orderBy, limit } from 'firebase/firestore';
 import { auth, db } from './firebase';
-import { isFirebaseConfigured } from '../config/firebase';
+import { firebaseConfig, isFirebaseConfigured } from '../config/firebase';
 import { sanitizeFirestore } from '../utils/sanitizeFirestore';
 import {
   YouTubeConnectedAccount,
   YouTubeChannelBrandingSettings,
   YouTubePublishResult,
   YouTubeBroadcastRecord,
-  SupportedIndianLanguage,
+  YouTubeDiscoveredChannel,
+  YouTubeConnectDiscoveryResult,
+  YouTubeQuotaPoolOverview,
 } from '../types/youtube';
 import { loadMediaBlob } from '../utils/mediaBlobStore';
+import {
+  getComposeVideoBaseUrl,
+  getDefaultPlatformYouTubeClientId,
+  getProductionOrigin,
+  isPreviewOrLocalOrigin,
+} from '../config/videoServiceConfig';
 
 const SETTINGS_STORAGE_KEY = 'newspress_youtube_branding_settings_v1';
 const ACCOUNT_STORAGE_KEY = 'newspress_youtube_connected_account_v1';
 const ACCOUNTS_LIST_STORAGE_KEY = 'newspress_youtube_connected_accounts_list_v1';
 const BROADCAST_HISTORY_STORAGE_KEY = 'newspress_youtube_broadcast_history_v1';
+const GOOGLE_OAUTH_CLIENT_ID_PATTERN = /^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/;
+
+function computeNextYouTubeQuotaResetIso(): string {
+  // YouTube Data API daily quota resets at midnight Pacific Time (approx 08:00 UTC / 13:30 IST)
+  const now = new Date();
+  const next = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 8, 5, 0));
+  if (next.getTime() <= now.getTime()) {
+    next.setUTCDate(next.getUTCDate() + 1);
+  }
+  return next.toISOString();
+}
 
 export const DEFAULT_BRANDING_SETTINGS: YouTubeChannelBrandingSettings = {
   watermark: {
@@ -75,18 +102,385 @@ export class YouTubeService {
   private static async waitForGisOAuth2(timeoutMs = 3500): Promise<any | null> {
     if (typeof window === 'undefined') return null;
     const existing = (window as any).google?.accounts?.oauth2;
-    if (existing && typeof existing.initCodeClient === 'function') {
+    if (existing && (typeof existing.initCodeClient === 'function' || typeof existing.initTokenClient === 'function')) {
       return existing;
     }
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 150));
       const loaded = (window as any).google?.accounts?.oauth2;
-      if (loaded && typeof loaded.initCodeClient === 'function') {
+      if (loaded && (typeof loaded.initCodeClient === 'function' || typeof loaded.initTokenClient === 'function')) {
         return loaded;
       }
     }
     return null;
+  }
+
+  /**
+   * Parses a Google OAuth 2.0 Client JSON file (used exclusively by Platform Super Admin
+   * when adding broadcast capacity nodes to the auto-scaling pool).
+   */
+  static parseGoogleOAuthClientJson(rawJsonText: string): {
+    clientId: string;
+    clientSecret?: string;
+    projectId?: string;
+  } {
+    let parsed: any;
+    try {
+      parsed = JSON.parse(rawJsonText);
+    } catch {
+      throw new Error('The selected file is not valid JSON.');
+    }
+
+    const section = parsed?.web || parsed?.installed || parsed;
+    const clientId = typeof section?.client_id === 'string' ? section.client_id.trim() : '';
+    const clientSecret = typeof section?.client_secret === 'string' ? section.client_secret.trim() : undefined;
+    const projectId = typeof section?.project_id === 'string' ? section.project_id.trim() : undefined;
+
+    if (!GOOGLE_OAUTH_CLIENT_ID_PATTERN.test(clientId)) {
+      throw new Error('Could not find a valid Google OAuth Client ID in this JSON file.');
+    }
+
+    return { clientId, clientSecret, projectId };
+  }
+
+  /**
+   * Fetches the healthiest active platform OAuth client from the server-managed auto-scaling pool.
+   * Falls back cleanly to the platform's default production OAuth client if the endpoint is unreachable.
+   */
+  static async getPlatformConnectConfig(): Promise<{
+    clientId: string;
+    poolNodeId: string;
+    hasServerSecret: boolean;
+    fromServerPool: boolean;
+    capacityStatus: 'healthy' | 'high_load' | 'cooldown';
+    nextResetAtUtc?: string;
+  }> {
+    const fallbackClientId = getDefaultPlatformYouTubeClientId();
+    try {
+      const resp = await fetch(`${getComposeVideoBaseUrl()}?action=get_connect_config`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(4500)
+          : undefined,
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && typeof data.clientId === 'string' && GOOGLE_OAUTH_CLIENT_ID_PATTERN.test(data.clientId.trim())) {
+          return {
+            clientId: data.clientId.trim(),
+            poolNodeId: typeof data.poolNodeId === 'string' ? data.poolNodeId : 'primary_default',
+            hasServerSecret: Boolean(data.hasServerSecret),
+            fromServerPool: true,
+            capacityStatus:
+              data.capacityStatus === 'high_load' || data.capacityStatus === 'cooldown'
+                ? data.capacityStatus
+                : 'healthy',
+            nextResetAtUtc: typeof data.nextResetAtUtc === 'string' ? data.nextResetAtUtc : undefined,
+          };
+        }
+      }
+    } catch {
+      // Fall back smoothly to configured production platform client
+    }
+
+    return {
+      clientId: fallbackClientId,
+      poolNodeId: 'primary_default',
+      hasServerSecret: false,
+      fromServerPool: false,
+      capacityStatus: 'healthy',
+      nextResetAtUtc: computeNextYouTubeQuotaResetIso(),
+    };
+  }
+
+  /**
+   * Origin-safe YouTube OAuth via an isolated secondary Firebase App instance.
+   * Routes Google OAuth through Firebase's registered authDomain handler so
+   * Google never rejects dynamic/unregistered JavaScript origins with Error 400: origin_mismatch,
+   * while leaving the user's primary NewsPress sign-in session untouched.
+   */
+  private static async signInYouTubeViaFirebasePopup(
+    clientId: string,
+    poolNodeId: string
+  ): Promise<YouTubeConnectDiscoveryResult> {
+    const helperAppName = 'youtube-oauth-helper';
+    const helperApp =
+      getApps().find((a) => a.name === helperAppName) ||
+      initializeApp(firebaseConfig, helperAppName);
+    const helperAuth = getAuth(helperApp);
+
+    try {
+      await setPersistence(helperAuth, inMemoryPersistence);
+    } catch {
+      // Best-effort in-memory isolation
+    }
+
+    const provider = new GoogleAuthProvider();
+    provider.addScope('https://www.googleapis.com/auth/youtube.upload');
+    provider.addScope('https://www.googleapis.com/auth/youtube.readonly');
+    provider.setCustomParameters({
+      prompt: 'select_account consent',
+    });
+
+    try {
+      const result = await signInWithPopup(helperAuth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      const accessToken = credential?.accessToken || '';
+      const googleEmail = result.user?.email || undefined;
+
+      // Immediately clear the isolated helper session without affecting primary auth
+      fbSignOut(helperAuth).catch(() => {});
+
+      if (!accessToken) {
+        throw new Error(
+          'Google sign-in succeeded, but YouTube access permission was not granted. Please try again and allow YouTube access.'
+        );
+      }
+
+      const channels = await this.fetchAllYouTubeChannelsWithAccessToken(accessToken);
+
+      return {
+        channels,
+        accessToken,
+        hasRefreshToken: false,
+        tokenExpiresAt: Date.now() + 3500 * 1000,
+        googleEmail,
+        clientId,
+        poolNodeId,
+      };
+    } catch (err: any) {
+      const code = String(err?.code || '');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new Error('Google Sign-In was closed before selecting a channel.');
+      }
+      if (code === 'auth/popup-blocked') {
+        throw new Error(
+          'Google Sign-In popup was blocked by your browser. Please allow popups for this site and try again.'
+        );
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Fetches ALL YouTube channels owned/managed by the authenticated Google account.
+   */
+  private static async fetchAllYouTubeChannelsWithAccessToken(
+    accessToken: string
+  ): Promise<YouTubeDiscoveredChannel[]> {
+    const discovered: YouTubeDiscoveredChannel[] = [];
+    const seenIds = new Set<string>();
+    let pageToken = '';
+
+    for (let page = 0; page < 3; page++) {
+      const url = new URL('https://www.googleapis.com/youtube/v3/channels');
+      url.searchParams.set('part', 'snippet,statistics');
+      url.searchParams.set('mine', 'true');
+      url.searchParams.set('maxResults', '50');
+      if (pageToken) url.searchParams.set('pageToken', pageToken);
+
+      const resp = await fetch(url.toString(), {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!resp.ok) break;
+      const data = await resp.json().catch(() => ({}));
+      const items = Array.isArray(data.items) ? data.items : [];
+      for (const item of items) {
+        const id = typeof item?.id === 'string' ? item.id.trim() : '';
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        discovered.push({
+          channelId: id,
+          channelTitle: item.snippet?.title || 'YouTube Channel',
+          channelCustomUrl: item.snippet?.customUrl || undefined,
+          channelAvatar:
+            item.snippet?.thumbnails?.medium?.url ||
+            item.snippet?.thumbnails?.default?.url ||
+            '',
+          subscriberCount: parseInt(item.statistics?.subscriberCount || '0', 10) || 0,
+          videoCount: parseInt(item.statistics?.videoCount || '0', 10) || 0,
+        });
+      }
+      if (!data.nextPageToken) break;
+      pageToken = data.nextPageToken;
+    }
+
+    return discovered;
+  }
+
+  /**
+   * Reports a daily upload limit response to the server so the platform quota pool
+   * automatically rotates new connections and uploads onto another healthy capacity node.
+   */
+  static async reportQuotaExhausted(
+    clientId?: string,
+    poolNodeId?: string,
+    reason?: string
+  ): Promise<void> {
+    try {
+      await fetch(`${getComposeVideoBaseUrl()}?action=report_quota_exhausted`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          clientId: clientId || '',
+          poolNodeId: poolNodeId || '',
+          reason: reason || 'quotaExceeded',
+        }),
+      });
+    } catch {
+      // Best-effort server notification
+    }
+  }
+
+  /**
+   * Super Admin: Fetches live auto-scaling YouTube broadcast capacity pool overview.
+   */
+  static async getQuotaPoolOverview(): Promise<YouTubeQuotaPoolOverview> {
+    const productionOrigin = getProductionOrigin();
+    const backendEndpoint = getComposeVideoBaseUrl();
+
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    try {
+      const idToken = await auth?.currentUser?.getIdToken?.();
+      if (idToken) headers.Authorization = `Bearer ${idToken}`;
+    } catch {
+      // Proceed without token if unavailable
+    }
+
+    try {
+      const resp = await fetch(`${backendEndpoint}?action=quota_pool_admin`, {
+        method: 'GET',
+        headers,
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (data && data.ok) {
+          return {
+            dateKeyPt: data.dateKeyPt || new Date().toISOString().slice(0, 10),
+            nextResetAtUtc: data.nextResetAtUtc || computeNextYouTubeQuotaResetIso(),
+            totalDailyUnits: Number(data.totalDailyUnits) || 10000,
+            totalUnitsUsed: Number(data.totalUnitsUsed) || 0,
+            totalUploadsCompletedToday: Number(data.totalUploadsCompletedToday) || 0,
+            totalRemainingUnits: Number(data.totalRemainingUnits) || 0,
+            estimatedUploadsRemaining: Number(data.estimatedUploadsRemaining) || 0,
+            aggregateUtilizationPercent: Number(data.aggregateUtilizationPercent) || 0,
+            activeNodeCount: Number(data.activeNodeCount) || 0,
+            totalNodeCount: Number(data.totalNodeCount) || 0,
+            scaleUpAdvisory: Boolean(data.scaleUpAdvisory),
+            scaleUpMessage: typeof data.scaleUpMessage === 'string' ? data.scaleUpMessage : null,
+            productionOrigin,
+            backendEndpoint,
+            nodes: Array.isArray(data.nodes) ? data.nodes : [],
+          };
+        }
+      }
+    } catch {
+      // Fall back to baseline production overview until Cloud Functions are redeployed
+    }
+
+    const defaultClientId = getDefaultPlatformYouTubeClientId();
+    const maskedDefault =
+      defaultClientId.length > 26
+        ? `${defaultClientId.slice(0, 12)}…${defaultClientId.slice(-14)}`
+        : defaultClientId;
+
+    return {
+      dateKeyPt: new Date().toISOString().slice(0, 10),
+      nextResetAtUtc: computeNextYouTubeQuotaResetIso(),
+      totalDailyUnits: 10000,
+      totalUnitsUsed: 0,
+      totalUploadsCompletedToday: 0,
+      totalRemainingUnits: 10000,
+      estimatedUploadsRemaining: 6,
+      aggregateUtilizationPercent: 0,
+      activeNodeCount: defaultClientId ? 1 : 0,
+      totalNodeCount: defaultClientId ? 1 : 0,
+      scaleUpAdvisory: false,
+      scaleUpMessage: null,
+      productionOrigin,
+      backendEndpoint,
+      nodes: defaultClientId
+        ? [
+            {
+              nodeId: 'primary_default',
+              label: 'Primary Platform Broadcast Pool',
+              clientId: defaultClientId,
+              clientIdMasked: maskedDefault,
+              projectId: 'alfa-news-service-test-project',
+              dailyUnitLimit: 10000,
+              unitsUsedToday: 0,
+              uploadsCompletedToday: 0,
+              remainingUnitsToday: 10000,
+              estimatedUploadsRemaining: 6,
+              utilizationPercent: 0,
+              enabled: true,
+              priority: 1,
+              hasServerSecret: true,
+              isPrimaryDefault: true,
+              status: 'active',
+              cooldownUntil: null,
+            },
+          ]
+        : [],
+    };
+  }
+
+  /**
+   * Super Admin: Adds or updates a YouTube OAuth capacity node in the auto-scaling pool.
+   */
+  static async upsertQuotaPoolNode(payload: {
+    nodeId?: string;
+    label: string;
+    clientId?: string;
+    clientSecret?: string;
+    projectId?: string;
+    dailyUnitLimit?: number;
+    priority?: number;
+    enabled?: boolean;
+  }): Promise<void> {
+    const idToken = await auth?.currentUser?.getIdToken?.();
+    if (!idToken) {
+      throw new Error('Platform Super Admin sign-in is required to update broadcast capacity.');
+    }
+
+    const resp = await fetch(`${getComposeVideoBaseUrl()}?action=quota_pool_admin`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) {
+      throw new Error(data?.details || data?.error || 'Could not save broadcast capacity node.');
+    }
+  }
+
+  /**
+   * Super Admin: Removes a YouTube OAuth capacity node from the auto-scaling pool.
+   */
+  static async deleteQuotaPoolNode(nodeId: string): Promise<void> {
+    const idToken = await auth?.currentUser?.getIdToken?.();
+    if (!idToken) {
+      throw new Error('Platform Super Admin sign-in is required to remove a capacity node.');
+    }
+
+    const resp = await fetch(
+      `${getComposeVideoBaseUrl()}?action=quota_pool_admin&nodeId=${encodeURIComponent(nodeId)}`,
+      {
+        method: 'DELETE',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+        },
+      }
+    );
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data.ok) {
+      throw new Error(data?.details || data?.error || 'Could not remove broadcast capacity node.');
+    }
   }
   /**
    * Retrieves stored branding and production settings.
@@ -220,22 +614,61 @@ export class YouTubeService {
   }
 
   /**
-   * Connect YouTube channel via Google OAuth with YouTube scopes.
-   * Commercial 1-Click Connection:
-   * 1. Attempts Google Identity Services (GIS) initCodeClient to obtain permanent Refresh Token.
-   * 2. Falls back to Firebase signInWithPopup if GIS is unavailable.
-   * Never requires manual technical token configuration from end users!
+   * 1-Click Google Sign-In + Multi-Channel Discovery:
+   * Uses the platform's managed auto-scaling OAuth pool so publishers never touch technical
+   * setup. Returns ALL YouTube channels on the signed-in Google account so the publisher can
+   * pick one or more channels in the checklist modal.
    */
-  static async connectGoogleYouTubeChannel(): Promise<YouTubeConnectedAccount> {
-    const clientId = (import.meta as any).env?.VITE_YOUTUBE_CLIENT_ID || '';
-    const cloudRunExchangeUrl = 'https://composevideo-vz346mffwa-uc.a.run.app?action=exchange_code';
+  static async discoverGoogleYouTubeChannels(override?: {
+    clientId?: string;
+    poolNodeId?: string;
+    hasServerSecret?: boolean;
+  }): Promise<YouTubeConnectDiscoveryResult> {
+    const platformConfig = override?.clientId
+      ? {
+          clientId: override.clientId.trim(),
+          poolNodeId: override.poolNodeId || 'primary_default',
+          hasServerSecret: override.hasServerSecret ?? true,
+          fromServerPool: Boolean(override.hasServerSecret),
+        }
+      : await this.getPlatformConnectConfig();
 
-    // 1. Try Google Identity Services (GIS) Code Flow to obtain a Refresh Token
-    const gis = clientId ? await this.waitForGisOAuth2(3500) : null;
+    const clientId = platformConfig.clientId;
+    const poolNodeId = platformConfig.poolNodeId;
+    const hasServerSecret = platformConfig.hasServerSecret;
+    const fromServerPool = platformConfig.fromServerPool;
+    const currentOrigin = typeof window !== 'undefined' ? window.location?.origin || '' : '';
+    const isPreviewOrigin = Boolean(currentOrigin) && isPreviewOrLocalOrigin(currentOrigin);
 
-    if (clientId && gis) {
+    // Mode 0 (Origin-Safe Firebase Auth Popup):
+    // Prevents Google's "Error 400: origin_mismatch" whenever running on preview/local origins
+    // or whenever server-side OAuth code exchange is not yet active on the backend.
+    if (isFirebaseConfigured && (isPreviewOrigin || !fromServerPool || !hasServerSecret)) {
+      return this.signInYouTubeViaFirebasePopup(clientId, poolNodeId);
+    }
+
+    if (!clientId || !GOOGLE_OAUTH_CLIENT_ID_PATTERN.test(clientId)) {
+      throw new Error(
+        'YouTube channel connection is temporarily unavailable. Please try again in a moment.'
+      );
+    }
+
+    const cloudRunExchangeUrl = `${getComposeVideoBaseUrl()}?action=exchange_code`;
+    const gis = await this.waitForGisOAuth2(4000);
+
+    if (!gis) {
+      if (isFirebaseConfigured) {
+        return this.signInYouTubeViaFirebasePopup(clientId, poolNodeId);
+      }
+      throw new Error(
+        'Google Sign-In is still loading. Please wait a second and click Connect YouTube Channel again.'
+      );
+    }
+
+    // Mode A: Managed platform code exchange (permanent background refresh + multi-channel discovery)
+    if (fromServerPool && hasServerSecret && !isPreviewOrigin && typeof gis.initCodeClient === 'function') {
       const gisOutcome = await new Promise<{
-        account?: YouTubeConnectedAccount;
+        result?: YouTubeConnectDiscoveryResult;
         userCancelled?: boolean;
         fatalError?: string;
       }>((resolve) => {
@@ -256,7 +689,7 @@ export class YouTubeService {
                 if (response.error === 'access_denied') {
                   return resolve({
                     fatalError:
-                      'Google OAuth access was denied. Please grant YouTube upload permission or verify your account is authorized under Test Users in Google Cloud Console.',
+                      'YouTube permission was declined. Please sign in and allow YouTube access to connect your channels.',
                   });
                 }
                 return resolve({ userCancelled: true });
@@ -267,43 +700,76 @@ export class YouTubeService {
               }
 
               try {
-                console.log('[YouTube Auth] Exchanging authorization code via backend...');
                 const exResp = await fetch(cloudRunExchangeUrl, {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
                   body: JSON.stringify({
                     code: response.code,
                     clientId,
+                    poolNodeId,
                     redirectUri: 'postmessage',
                   }),
                 });
 
                 if (exResp.ok) {
-                  const accountData: YouTubeConnectedAccount = await exResp.json();
-                  if (accountData.isConnected) {
-                    accountData.clientId = clientId;
-                    accountData.needsReconnect = false;
-                    accountData.reconnectReason = undefined;
-                    accountData.lastRefreshedAt = new Date().toISOString();
-                    accountData.hasRefreshToken = Boolean(
-                      accountData.refreshToken || accountData.hasRefreshToken
-                    );
-                    this.saveConnectedAccount(accountData);
-                    return resolve({ account: this.getConnectedAccount() });
+                  const data = await exResp.json();
+                  const accessToken = data.accessToken || '';
+                  let channels: YouTubeDiscoveredChannel[] = Array.isArray(data.channels)
+                    ? data.channels
+                        .filter((c: any) => c && c.channelId)
+                        .map((c: any) => ({
+                          channelId: String(c.channelId),
+                          channelTitle: String(c.channelTitle || 'YouTube Channel'),
+                          channelCustomUrl: c.channelCustomUrl || undefined,
+                          channelAvatar: c.channelAvatar || '',
+                          subscriberCount: Number(c.subscriberCount) || 0,
+                          videoCount: Number(c.videoCount) || 0,
+                        }))
+                    : [];
+
+                  // If backend is still on older single-channel response, discover full channel list directly
+                  if (channels.length === 0 && accessToken) {
+                    channels = await this.fetchAllYouTubeChannelsWithAccessToken(accessToken);
                   }
+                  if (channels.length === 0 && data.channelId) {
+                    channels = [
+                      {
+                        channelId: String(data.channelId),
+                        channelTitle: String(data.channelTitle || 'YouTube Channel'),
+                        channelAvatar: data.channelAvatar || '',
+                        subscriberCount: Number(data.subscriberCount) || 0,
+                      },
+                    ];
+                  }
+
+                  return resolve({
+                    result: {
+                      channels,
+                      accessToken,
+                      refreshToken: data.refreshToken || undefined,
+                      hasRefreshToken: Boolean(data.refreshToken || data.hasRefreshToken),
+                      tokenExpiresAt:
+                        typeof data.tokenExpiresAt === 'number'
+                          ? data.tokenExpiresAt
+                          : Date.now() + 3500 * 1000,
+                      googleEmail: data.googleEmail || undefined,
+                      clientId,
+                      poolNodeId: data.poolNodeId || poolNodeId,
+                    },
+                  });
                 }
+
                 const errData = await exResp.json().catch(() => ({}));
                 console.warn('[YouTube Auth] Server code exchange failed:', errData);
                 resolve({
                   fatalError:
-                    errData?.error_description ||
-                    errData?.error ||
-                    'Could not complete Google YouTube authorization exchange.',
+                    'Could not finish connecting your Google account right now. Please try again in a moment.',
                 });
               } catch (exErr: any) {
                 console.warn('[YouTube Auth] Server exchange exception:', exErr);
                 resolve({
-                  fatalError: exErr?.message || 'Network error during Google authorization exchange.',
+                  fatalError:
+                    'Temporary connection issue while signing in to YouTube. Please check your internet and try again.',
                 });
               }
             },
@@ -316,7 +782,7 @@ export class YouTubeService {
                 } else {
                   resolve({
                     fatalError:
-                      'Google Sign-In popup was blocked or closed. Please allow popups for this site and try again.',
+                      'Google Sign-In popup was blocked by your browser. Please allow popups for this site and try again.',
                   });
                 }
               }
@@ -326,119 +792,197 @@ export class YouTubeService {
           client.requestCode();
         } catch (gisInitErr: any) {
           console.warn('[YouTube Auth] GIS init exception:', gisInitErr);
-          resolve({ fatalError: gisInitErr?.message || 'Failed to launch Google Sign-In.' });
+          resolve({ fatalError: 'Could not open Google Sign-In. Please refresh and try again.' });
         }
       });
 
-      if (gisOutcome.account && gisOutcome.account.isConnected) {
-        return gisOutcome.account;
+      if (gisOutcome.result) {
+        return gisOutcome.result;
       }
       if (gisOutcome.userCancelled) {
-        throw new Error('Google Sign-In popup was closed before completing authorization.');
+        throw new Error('Google Sign-In was closed before selecting a channel.');
       }
       if (gisOutcome.fatalError) {
         throw new Error(gisOutcome.fatalError);
       }
     }
 
-    // 2. Fallback: Firebase signInWithPopup (only when GIS is unavailable or clientId is unset)
-    if (!auth || !isFirebaseConfigured) {
-      throw new Error(
-        'Firebase Authentication is not configured. Please verify your environment configuration.'
-      );
+    // Mode B: Direct GIS token flow fallback (discovers all channels cleanly)
+    if (typeof gis.initTokenClient !== 'function') {
+      throw new Error('Google Sign-In is unavailable right now. Please refresh and try again.');
     }
+
+    const tokenOutcome = await new Promise<{
+      accessToken?: string;
+      expiresIn?: number;
+      userCancelled?: boolean;
+      fatalError?: string;
+    }>((resolve) => {
+      let isHandled = false;
+      try {
+        const tokenClient = gis.initTokenClient({
+          client_id: clientId,
+          scope: 'https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly',
+          prompt: 'consent select_account',
+          callback: (resp: any) => {
+            if (isHandled) return;
+            isHandled = true;
+            if (resp?.error) {
+              if (resp.error === 'access_denied') {
+                return resolve({
+                  fatalError:
+                    'YouTube permission was declined. Please sign in and allow YouTube access to connect your channels.',
+                });
+              }
+              return resolve({ userCancelled: true });
+            }
+            if (!resp?.access_token) {
+              return resolve({ userCancelled: true });
+            }
+            resolve({
+              accessToken: resp.access_token,
+              expiresIn: Number(resp.expires_in) || 3500,
+            });
+          },
+          error_callback: (err: any) => {
+            if (isHandled) return;
+            isHandled = true;
+            if (err?.type === 'popup_closed') {
+              resolve({ userCancelled: true });
+            } else {
+              resolve({
+                fatalError:
+                  'Google Sign-In popup was blocked by your browser. Please allow popups for this site and try again.',
+              });
+            }
+          },
+        });
+        tokenClient.requestAccessToken();
+      } catch {
+        resolve({ fatalError: 'Could not start Google Sign-In. Please try again.' });
+      }
+    });
+
+    if (tokenOutcome.userCancelled) {
+      throw new Error('Google Sign-In was closed before selecting a channel.');
+    }
+    if (tokenOutcome.fatalError || !tokenOutcome.accessToken) {
+      throw new Error(tokenOutcome.fatalError || 'Could not sign in to Google. Please try again.');
+    }
+
+    const channels = await this.fetchAllYouTubeChannelsWithAccessToken(tokenOutcome.accessToken);
+
+    return {
+      channels,
+      accessToken: tokenOutcome.accessToken,
+      hasRefreshToken: false,
+      tokenExpiresAt: Date.now() + (tokenOutcome.expiresIn || 3500) * 1000,
+      clientId,
+      poolNodeId,
+    };
+  }
+
+  /**
+   * Saves one or more channels selected by the publisher in the channel checklist modal
+   * and sets the primary active broadcast channel.
+   */
+  static connectSelectedChannels(
+    discovery: YouTubeConnectDiscoveryResult,
+    selectedChannelIds: string[]
+  ): YouTubeConnectedAccount {
+    const idSet = new Set(selectedChannelIds.filter(Boolean));
+    const chosen = discovery.channels.filter((ch) => idSet.has(ch.channelId));
+    if (chosen.length === 0) {
+      throw new Error('Please select at least one YouTube channel to connect.');
+    }
+
+    const existingList = this.getConnectedAccountsList().map((c) => {
+      const copy = { ...c };
+      delete (copy as any).clientSecret;
+      return copy;
+    });
+    const currentActive = this.getConnectedAccount();
+    const nowIso = new Date().toISOString();
+
+    const updatedMap = new Map<string, YouTubeConnectedAccount>();
+    for (const acc of existingList) {
+      if (acc.channelId) {
+        updatedMap.set(acc.channelId, acc);
+      }
+    }
+
+    const newlyConnected: YouTubeConnectedAccount[] = chosen.map((ch) => {
+      const prev = updatedMap.get(ch.channelId);
+      const effectiveRefreshToken = discovery.refreshToken || prev?.refreshToken;
+      const acc: YouTubeConnectedAccount = {
+        isConnected: true,
+        channelId: ch.channelId,
+        channelTitle: ch.channelTitle,
+        channelCustomUrl: ch.channelCustomUrl,
+        channelAvatar: ch.channelAvatar,
+        subscriberCount: ch.subscriberCount,
+        googleEmail: discovery.googleEmail || prev?.googleEmail,
+        accessToken: discovery.accessToken,
+        refreshToken: effectiveRefreshToken,
+        hasRefreshToken: Boolean(effectiveRefreshToken || discovery.hasRefreshToken),
+        tokenExpiresAt: discovery.tokenExpiresAt,
+        lastRefreshedAt: nowIso,
+        needsReconnect: false,
+        reconnectReason: undefined,
+        clientId: discovery.clientId,
+        poolNodeId: discovery.poolNodeId,
+        oauthMode: 'platform_pool',
+        connectedAt: prev?.connectedAt || nowIso,
+      };
+      updatedMap.set(ch.channelId, acc);
+      return acc;
+    });
+
+    const mergedList = Array.from(updatedMap.values());
+    const activeAccount =
+      (currentActive.isConnected &&
+        currentActive.channelId &&
+        newlyConnected.find((c) => c.channelId === currentActive.channelId)) ||
+      newlyConnected[0];
 
     try {
-      const provider = new GoogleAuthProvider();
-      provider.addScope('https://www.googleapis.com/auth/youtube.upload');
-      provider.addScope('https://www.googleapis.com/auth/youtube.readonly');
-      provider.setCustomParameters({
-        prompt: 'consent select_account',
-        access_type: 'offline',
-      });
-
-      const result = await signInWithPopup(auth, provider);
-      const credential = GoogleAuthProvider.credentialFromResult(result);
-      const accessToken = credential?.accessToken;
-
-      let channelTitle = result.user.displayName || 'News Channel';
-      let channelAvatar = result.user.photoURL || '';
-      let channelId = `UC_${result.user.uid}`;
-      let subscribers = 0;
-
-      // Fetch authentic YouTube channel details from YouTube Data API v3
-      if (accessToken) {
-        try {
-          const resp = await fetch(
-            'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true',
-            {
-              headers: { Authorization: `Bearer ${accessToken}` },
-            }
-          );
-          if (resp.ok) {
-            const data = await resp.json();
-            if (data.items && data.items.length > 0) {
-              const item = data.items[0];
-              channelId = item.id;
-              channelTitle = item.snippet?.title || channelTitle;
-              channelAvatar = item.snippet?.thumbnails?.default?.url || channelAvatar;
-              subscribers = parseInt(item.statistics?.subscriberCount || '0', 10);
-            }
-          } else {
-            const errData = await resp.json().catch(() => ({}));
-            console.warn('YouTube channel fetch returned non-200:', errData);
-          }
-        } catch (apiErr) {
-          console.warn('Direct YouTube channel info fetch failed, using Google account details:', apiErr);
-        }
-      }
-
-      // Only preserve an existing refreshToken if it belongs to the exact same channelId
-      const existingForChannel = this.getConnectedAccountsList().find(
-        (c) => c.channelId === channelId
-      );
-
-      const connected: YouTubeConnectedAccount = {
-        isConnected: true,
-        channelId,
-        channelTitle,
-        channelAvatar,
-        subscriberCount: subscribers,
-        accessToken,
-        refreshToken: existingForChannel?.refreshToken,
-        hasRefreshToken: Boolean(existingForChannel?.refreshToken),
-        needsReconnect: false,
-        reconnectReason: existingForChannel?.refreshToken
-          ? undefined
-          : 'Connected via 1-hour session fallback (auto-refresh token unavailable).',
-        tokenExpiresAt: Date.now() + 3500 * 1000,
-        googleEmail: result.user.email || undefined,
-        clientId,
-        connectedAt: new Date().toISOString(),
-      };
-
-      this.saveConnectedAccount(connected);
-      return connected;
-    } catch (err: any) {
-      console.error('Google YouTube OAuth connection failed:', err);
-
-      // Handle Google OAuth access_denied / 403 specifically
-      if (
-        err?.code === 'auth/access-denied' ||
-        err?.message?.includes('access_denied') ||
-        err?.message?.includes('Error 403')
-      ) {
-        throw new Error(
-          'Google OAuth 403 (Access Denied): Please ensure your Google account is listed under "Test Users" in your OAuth consent screen configuration, or use the Permanent Token option.'
-        );
-      }
-
-      if (err?.code === 'auth/popup-closed-by-user') {
-        throw new Error('Google Sign-In popup was closed before completing authorization.');
-      }
-
-      throw new Error(err?.message || 'Failed to authenticate with Google YouTube service.');
+      localStorage.setItem(ACCOUNTS_LIST_STORAGE_KEY, JSON.stringify(mergedList));
+      localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(activeAccount));
+      this.notifyAccountUpdated(activeAccount);
+    } catch (e) {
+      console.error('Failed to persist selected YouTube channels:', e);
     }
+
+    return activeAccount;
+  }
+
+  /**
+   * 1-Click direct connect / quick reconnect (used by Broadcast Studio quick-reconnect button).
+   * Automatically reconnects the active channel (or connects all discovered channels).
+   */
+  static async connectGoogleYouTubeChannel(override?: {
+    clientId?: string;
+    poolNodeId?: string;
+    hasServerSecret?: boolean;
+  }): Promise<YouTubeConnectedAccount> {
+    const discovery = await this.discoverGoogleYouTubeChannels(override);
+    if (discovery.channels.length === 0) {
+      throw new Error(
+        'No YouTube channel was found on this Google account. Please create a YouTube channel first and try again.'
+      );
+    }
+
+    const current = this.getConnectedAccount();
+    const matchingCurrent =
+      current.isConnected && current.channelId
+        ? discovery.channels.find((c) => c.channelId === current.channelId)
+        : undefined;
+
+    const idsToConnect = matchingCurrent
+      ? [matchingCurrent.channelId]
+      : discovery.channels.map((c) => c.channelId);
+
+    return this.connectSelectedChannels(discovery, idsToConnect);
   }
 
   /**
@@ -497,14 +1041,15 @@ export class YouTubeService {
   static async refreshAccessToken(
     refreshToken: string,
     clientId?: string,
-    channelId?: string
+    channelId?: string,
+    poolNodeId?: string
   ): Promise<{ accessToken: string; expiresIn: number; refreshToken?: string }> {
     const effectiveClientId =
       clientId?.trim() ||
-      (import.meta as any).env?.VITE_YOUTUBE_CLIENT_ID ||
+      getDefaultPlatformYouTubeClientId() ||
       '';
 
-    const endpoint = 'https://composevideo-vz346mffwa-uc.a.run.app?action=refresh_token';
+    const endpoint = `${getComposeVideoBaseUrl()}?action=refresh_token`;
     const maxAttempts = 3;
     let lastError: any = null;
 
@@ -517,6 +1062,7 @@ export class YouTubeService {
             refreshToken,
             clientId: effectiveClientId,
             ...(channelId ? { channelId } : {}),
+            ...(poolNodeId ? { poolNodeId } : {}),
           }),
         });
 
@@ -693,7 +1239,8 @@ export class YouTubeService {
           const refreshed = await this.refreshAccessToken(
             account.refreshToken || '',
             account.clientId,
-            account.channelId
+            account.channelId,
+            account.poolNodeId
           );
           if (refreshed.accessToken) {
             const latest = this.getConnectedAccount();
@@ -717,13 +1264,13 @@ export class YouTubeService {
             const target = latest.channelId === account.channelId ? { ...latest } : { ...account };
             target.needsReconnect = true;
             target.reconnectReason =
-              'Your Google authorization expired or was revoked. Click "Reconnect YouTube Channel" to re-authorize.';
+              'Your YouTube sign-in expired. Click Reconnect to continue publishing.';
             if (isHardExpired) {
               target.accessToken = undefined;
             }
             this.saveConnectedAccount(target);
             throw new Error(
-              'Your YouTube channel session could not be refreshed automatically. Please click "Reconnect YouTube Channel" in Channel Settings.'
+              'Your YouTube channel connection expired. Please click Reconnect in Channel Settings.'
             );
           }
 
@@ -732,7 +1279,7 @@ export class YouTubeService {
           }
 
           throw new Error(
-            'Temporary network or server issue while refreshing your YouTube session. Please try again in a moment.'
+            'Temporary connection issue while refreshing your YouTube session. Please try again in a moment.'
           );
         } finally {
           this._inFlightTokenRefresh.delete(lockKey);
@@ -748,12 +1295,12 @@ export class YouTubeService {
         ...account,
         needsReconnect: true,
         reconnectReason:
-          'Google OAuth access tokens expire after 1 hour. Reconnect your channel to enable automatic refresh.',
+          'Your YouTube sign-in needs a quick refresh. Click Reconnect to continue publishing.',
         accessToken: undefined,
       };
       this.saveConnectedAccount(target);
       throw new Error(
-        'Your YouTube channel session has expired (Google OAuth tokens expire after 1 hour). Please click "Reconnect YouTube Channel" in Channel Settings to refresh your session.'
+        'Your YouTube channel connection expired. Please click Reconnect in Channel Settings.'
       );
     }
 
@@ -762,7 +1309,7 @@ export class YouTubeService {
     }
 
     throw new Error(
-      'Your YouTube channel session has expired. Please click "Reconnect YouTube Channel" in Channel Settings.'
+      'Your YouTube channel connection expired. Please click Reconnect in Channel Settings.'
     );
   }
 
@@ -789,7 +1336,7 @@ export class YouTubeService {
       this.saveConnectedAccount({
         ...account,
         needsReconnect: true,
-        reconnectReason: '1-hour authorization session expired. Reconnect your channel to renew.',
+        reconnectReason: 'Your YouTube sign-in needs a quick refresh. Click Reconnect to continue publishing.',
       });
     }
 
@@ -882,21 +1429,40 @@ export class YouTubeService {
 
         if (!initResponse.ok) {
           const errBody = await initResponse.json().catch(() => ({}));
-          const errMsg = errBody?.error?.message || `YouTube API returned HTTP ${initResponse.status}`;
+          const errMsg = errBody?.error?.message || `YouTube returned HTTP ${initResponse.status}`;
+          const reasons: string[] = Array.isArray(errBody?.error?.errors)
+            ? errBody.error.errors.map((e: any) => String(e?.reason || ''))
+            : [];
+          const isQuotaLimit =
+            initResponse.status === 403 &&
+            (reasons.some((r) => /quotaExceeded|uploadLimitExceeded|dailyLimitExceeded/i.test(r)) ||
+              /quotaExceeded|quota|uploadLimitExceeded/i.test(errMsg));
+
+          if (isQuotaLimit) {
+            const currentAcc = this.getConnectedAccount();
+            this.reportQuotaExhausted(currentAcc.clientId, currentAcc.poolNodeId, errMsg).catch(() => {});
+            const quotaErr: any = new Error(
+              'Broadcast capacity is temporarily busy. Your video will automatically publish in the next available broadcast slot.'
+            );
+            quotaErr.code = 'YOUTUBE_QUOTA_EXCEEDED';
+            quotaErr.resetAt = computeNextYouTubeQuotaResetIso();
+            throw quotaErr;
+          }
+
           if (initResponse.status === 401 || errMsg.includes('invalid authentication credentials') || errMsg.includes('Expected OAuth 2')) {
             throw new Error(
-              'Your YouTube channel session has expired (Google OAuth tokens expire after 1 hour). Please click "Reconnect YouTube Channel" below to refresh your token and broadcast.'
+              'Your YouTube channel connection expired. Please click Reconnect to continue publishing.'
             );
           }
-          throw new Error(`YouTube API Initialization Failed: ${errMsg}`);
+          throw new Error(`YouTube upload could not start: ${errMsg}`);
         }
 
         const uploadUrl = initResponse.headers.get('Location');
         if (!uploadUrl) {
-          throw new Error('YouTube API did not provide a valid resumable upload location URL.');
+          throw new Error('YouTube did not return a valid upload link. Please try again.');
         }
 
-        onProgress?.(35, 'Transmitting 1080p broadcast video to YouTube Data API...');
+        onProgress?.(35, 'Transmitting 1080p broadcast video to YouTube...');
         const uploadResp = await fetch(uploadUrl, {
           method: 'PUT',
           headers: {
@@ -908,6 +1474,16 @@ export class YouTubeService {
         if (!uploadResp.ok) {
           const errBody = await uploadResp.json().catch(() => ({}));
           const errMsg = errBody?.error?.message || `Upload failed with HTTP ${uploadResp.status}`;
+          if (uploadResp.status === 403 && /quota|uploadLimitExceeded/i.test(errMsg)) {
+            const currentAcc = this.getConnectedAccount();
+            this.reportQuotaExhausted(currentAcc.clientId, currentAcc.poolNodeId, errMsg).catch(() => {});
+            const quotaErr: any = new Error(
+              'Broadcast capacity is temporarily busy. Your video will automatically publish in the next available broadcast slot.'
+            );
+            quotaErr.code = 'YOUTUBE_QUOTA_EXCEEDED';
+            quotaErr.resetAt = computeNextYouTubeQuotaResetIso();
+            throw quotaErr;
+          }
           throw new Error(`YouTube Video Upload Failed: ${errMsg}`);
         }
 
@@ -946,8 +1522,11 @@ export class YouTubeService {
           thumbnailUploaded: thumbSuccess,
         };
       } catch (err: any) {
-        console.error('YouTube Data API execution error:', err);
-        throw new Error(err?.message || 'Failed to complete video upload to YouTube Data API.');
+        console.error('YouTube upload error:', err);
+        if (err?.code === 'YOUTUBE_QUOTA_EXCEEDED') {
+          throw err;
+        }
+        throw new Error(err?.message || 'Failed to complete video upload to YouTube.');
       }
   }
 

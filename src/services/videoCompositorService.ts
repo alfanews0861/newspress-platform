@@ -13,6 +13,7 @@ import { storage } from './firebase';
 import { ref, uploadBytesResumable, getDownloadURL, getBlob } from 'firebase/storage';
 import { marketplaceService } from './marketplaceService';
 import { newsSubmissionService } from './newsSubmissionService';
+import { getComposeVideoBaseUrl } from '../config/videoServiceConfig';
 
 export interface AdBannerConfig {
   enabled: boolean;
@@ -140,9 +141,7 @@ export class VideoCompositorService {
     }
   ): void {
     try {
-      const DIRECT_CLOUD_RUN_URL = 'https://composevideo-vz346mffwa-uc.a.run.app';
-      const configuredUrl = (import.meta as any).env?.VITE_VIDEO_PROCESSOR_SERVICE_URL;
-      const cloudServiceUrl = configuredUrl || DIRECT_CLOUD_RUN_URL;
+      const cloudServiceUrl = getComposeVideoBaseUrl();
       const errObj = err as any;
       const payload = {
         source: meta?.source || 'youtube_studio',
@@ -323,9 +322,7 @@ export class VideoCompositorService {
     history.push(now);
     attemptHistory.set(fileFingerprint, history);
 
-    const DIRECT_CLOUD_RUN_URL = 'https://composevideo-vz346mffwa-uc.a.run.app';
-    const configuredUrl = (import.meta as any).env?.VITE_VIDEO_PROCESSOR_SERVICE_URL;
-    const cloudServiceUrl = configuredUrl || DIRECT_CLOUD_RUN_URL;
+    const cloudServiceUrl = getComposeVideoBaseUrl();
 
     if (cloudServiceUrl) {
       try {
@@ -674,9 +671,7 @@ export class VideoCompositorService {
       attemptHistory.set(fileFingerprint, history);
     }
 
-    const DIRECT_CLOUD_RUN_URL = 'https://composevideo-vz346mffwa-uc.a.run.app';
-    const configuredUrl = (import.meta as any).env?.VITE_VIDEO_PROCESSOR_SERVICE_URL;
-    const cloudServiceUrl = configuredUrl || DIRECT_CLOUD_RUN_URL;
+    const cloudServiceUrl = getComposeVideoBaseUrl();
 
     onProgress?.(10, 'Preparing broadcast payload for Studio Mastering Server...');
 
@@ -750,14 +745,29 @@ export class VideoCompositorService {
       } else {
         const errText = await resp.text().catch(() => '');
         let detailMsg = errText.slice(0, 300);
+        let parsedErr: any = null;
         try {
-          const errJson = JSON.parse(errText);
-          detailMsg = errJson.details || errJson.error || detailMsg;
+          parsedErr = JSON.parse(errText);
+          detailMsg = parsedErr.details || parsedErr.error || detailMsg;
         } catch {}
+        const isQuotaExceeded =
+          parsedErr?.code === 'YOUTUBE_QUOTA_EXCEEDED' ||
+          (resp.status === 403 && /quotaExceeded|uploadLimitExceeded|dailyLimitExceeded/i.test(detailMsg));
+        if (isQuotaExceeded) {
+          const quotaErr: any = new Error(
+            'Broadcast capacity is temporarily busy. Your video will automatically publish in the next available broadcast slot.'
+          );
+          quotaErr.code = 'YOUTUBE_QUOTA_EXCEEDED';
+          quotaErr.resetAt = parsedErr?.resetAt;
+          throw quotaErr;
+        }
         throw new Error(`Server broadcast failed (HTTP ${resp.status}): ${detailMsg}`);
       }
     } catch (publishErr: any) {
       console.error('Direct server-side YouTube broadcast error:', publishErr);
+      if (publishErr?.code === 'YOUTUBE_QUOTA_EXCEEDED') {
+        throw publishErr;
+      }
       throw new Error(`Broadcast transmission error: ${publishErr?.message || 'Failed to publish to YouTube'}. Please retry.`);
     }
   }
@@ -913,9 +923,7 @@ export class VideoCompositorService {
     if (youtubeChannelId) fields.youtubeChannelId = youtubeChannelId;
 
     onProgress?.(94, 'Dispatching job to background broadcast queue...');
-    const DIRECT_CLOUD_RUN_URL = 'https://composevideo-vz346mffwa-uc.a.run.app';
-    const configuredUrl = (import.meta as any).env?.VITE_VIDEO_PROCESSOR_SERVICE_URL;
-    const cloudServiceUrl = configuredUrl || DIRECT_CLOUD_RUN_URL;
+    const cloudServiceUrl = getComposeVideoBaseUrl();
 
     const resp = await fetch(`${cloudServiceUrl}?action=enqueue_broadcast`, {
       method: 'POST',
@@ -961,9 +969,7 @@ export class VideoCompositorService {
     completedAt?: string | null;
   }>> {
     try {
-      const DIRECT_CLOUD_RUN_URL = 'https://composevideo-vz346mffwa-uc.a.run.app';
-      const configuredUrl = (import.meta as any).env?.VITE_VIDEO_PROCESSOR_SERVICE_URL;
-      const cloudServiceUrl = configuredUrl || DIRECT_CLOUD_RUN_URL;
+      const cloudServiceUrl = getComposeVideoBaseUrl();
       const qs = tenantId ? `&tenantId=${encodeURIComponent(tenantId)}` : '';
       const resp = await fetch(`${cloudServiceUrl}?action=queue_status${qs}`);
       if (resp.ok) {

@@ -11,7 +11,14 @@
  * 4. Fact integrity: Factual entities (names, dates, numbers, quotes, titles) are guarded.
  */
 
-export type PublishingPlanId = 'BASIC' | 'PAY_AS_YOU_GO' | 'CREATOR' | 'STANDARD' | 'PREMIUM' | 'ENTERPRISE';
+export type PublishingPlanId =
+  | 'BASIC'
+  | 'PAY_AS_YOU_GO'
+  | 'CREATOR'
+  | 'STANDARD'
+  | 'BROADCAST_PRO'
+  | 'PREMIUM'
+  | 'ENTERPRISE';
 export type AIModelTier = 'NONE' | 'LIGHT' | 'ADVANCED';
 
 export interface PlanFeatureConfig {
@@ -34,26 +41,26 @@ export interface PlanFeatureConfig {
 
 export const PUBLISHING_PLAN_CONFIGS: Record<PublishingPlanId, PlanFeatureConfig> = {
   BASIC: {
-    generativeAiAllowed: false,
-    allowedModelTier: 'NONE',
-    monthlyOperationsLimit: 0,
-    headlineAssistant: false,
+    generativeAiAllowed: true,
+    allowedModelTier: 'LIGHT',
+    monthlyOperationsLimit: 20, // Strict one-time Free Trial cap (20 editorial desk ops)
+    headlineAssistant: true,
     advancedHeadlineHierarchy: false,
-    summaryGeneration: false,
-    copyFittingSuggestions: false,
+    summaryGeneration: true,
+    copyFittingSuggestions: true,
     copyRestructuring: false,
     conciseNewspaperRewrite: false,
     intelligentPhotoSelection: false,
     imageAnalysis: false,
     imageEnhancement: false,
     captionAssistance: false,
-    sectionClassification: false,
-    prioritySuggestions: false,
+    sectionClassification: true,
+    prioritySuggestions: true,
   },
   PAY_AS_YOU_GO: {
     generativeAiAllowed: true,
     allowedModelTier: 'ADVANCED',
-    monthlyOperationsLimit: -1, // Metered pay-per-use
+    monthlyOperationsLimit: -1, // Metered prepaid wallet (₹3 / editorial op)
     headlineAssistant: true,
     advancedHeadlineHierarchy: true,
     summaryGeneration: true,
@@ -70,7 +77,7 @@ export const PUBLISHING_PLAN_CONFIGS: Record<PublishingPlanId, PlanFeatureConfig
   CREATOR: {
     generativeAiAllowed: true,
     allowedModelTier: 'ADVANCED',
-    monthlyOperationsLimit: 1000,
+    monthlyOperationsLimit: 200,
     headlineAssistant: true,
     advancedHeadlineHierarchy: true,
     summaryGeneration: true,
@@ -87,7 +94,7 @@ export const PUBLISHING_PLAN_CONFIGS: Record<PublishingPlanId, PlanFeatureConfig
   STANDARD: {
     generativeAiAllowed: true,
     allowedModelTier: 'LIGHT',
-    monthlyOperationsLimit: 500,
+    monthlyOperationsLimit: 200, // Newsroom Pro (₹2,999/mo)
     headlineAssistant: true,
     advancedHeadlineHierarchy: false,
     summaryGeneration: true,
@@ -101,10 +108,27 @@ export const PUBLISHING_PLAN_CONFIGS: Record<PublishingPlanId, PlanFeatureConfig
     sectionClassification: true,
     prioritySuggestions: true,
   },
+  BROADCAST_PRO: {
+    generativeAiAllowed: true,
+    allowedModelTier: 'ADVANCED',
+    monthlyOperationsLimit: 300, // Broadcast Pro (₹3,499/mo · 120 YouTube videos + 4 weekly editions)
+    headlineAssistant: true,
+    advancedHeadlineHierarchy: true,
+    summaryGeneration: true,
+    copyFittingSuggestions: true,
+    copyRestructuring: true,
+    conciseNewspaperRewrite: true,
+    intelligentPhotoSelection: true,
+    imageAnalysis: true,
+    imageEnhancement: true,
+    captionAssistance: true,
+    sectionClassification: true,
+    prioritySuggestions: true,
+  },
   PREMIUM: {
     generativeAiAllowed: true,
     allowedModelTier: 'ADVANCED',
-    monthlyOperationsLimit: 2500,
+    monthlyOperationsLimit: 600, // Media House Max (₹9,999/mo)
     headlineAssistant: true,
     advancedHeadlineHierarchy: true,
     summaryGeneration: true,
@@ -121,7 +145,7 @@ export const PUBLISHING_PLAN_CONFIGS: Record<PublishingPlanId, PlanFeatureConfig
   ENTERPRISE: {
     generativeAiAllowed: true,
     allowedModelTier: 'ADVANCED',
-    monthlyOperationsLimit: 10000,
+    monthlyOperationsLimit: 600,
     headlineAssistant: true,
     advancedHeadlineHierarchy: true,
     summaryGeneration: true,

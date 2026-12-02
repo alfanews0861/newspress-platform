@@ -93,16 +93,16 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     id: 'help-page-designer',
     category: 'Newspaper & Layout',
-    title: 'Design an 8-column newspaper edition and run preflight',
-    summary: 'Arrange front-page leads, anchor stories, and advertisements in the 8-Column Page Designer.',
+    title: 'Generate and download a print-ready newspaper PDF edition',
+    summary: 'Compile an 8-column newspaper edition on the server and download the finished PDF in Print Edition.',
     steps: [
-      'Open Editions (/newspaper/editions) or Edition Calendar (/newspaper/calendar) to create or select today’s edition.',
-      'Use Front Page Planner (/newspaper/front-page) and Page Designer (/newspaper/page-designer) to place approved stories onto the 8-column broadsheet grid.',
-      'Run Edition Readiness (/newspaper/readiness) to verify zero text overflow and high-resolution imagery, then finalize in Review & Finalize (/newspaper/review).',
+      'Open Editions (/newspaper/editions) or Edition Calendar (/newspaper/calendar) to review stories queued for today’s edition.',
+      'Open Print Edition (/newspaper/print-edition), pick your publication brand and date, and click Generate New Edition to compile a fresh server-rendered PDF.',
+      'Click Download PDF in the top bar once the progress bar finishes. Standard users get 3 fresh generations per day; Platform and Super Admins have unlimited generations.',
     ],
-    routeLabel: 'Open Page Designer',
-    routePath: '/newspaper/page-designer',
-    keywords: ['page designer', '8-column', 'layout', 'edition', 'front page', 'preflight', 'print', 'pdf', 'readiness'],
+    routeLabel: 'Open Print Edition',
+    routePath: '/newspaper/print-edition',
+    keywords: ['print edition', 'page designer', '8-column', 'layout', 'edition', 'front page', 'preflight', 'print', 'pdf', 'readiness'],
   },
   {
     id: 'help-templates-brands',
@@ -232,10 +232,10 @@ export function buildKnowledgeBasePrompt(): string {
 }
 
 export function getContextualQuickPrompts(currentPath: string): string[] {
-  if (currentPath.startsWith('/newspaper/page-designer') || currentPath.startsWith('/newspaper')) {
+  if (currentPath.startsWith('/newspaper/print-edition') || currentPath.startsWith('/newspaper/page-designer') || currentPath.startsWith('/newspaper')) {
     return [
-      'How do I place stories in the 8-Column Page Designer?',
-      'How do I run Edition Readiness & Preflight?',
+      'How do I generate and download a Print Edition PDF?',
+      'How many Print Edition PDFs can I generate per day?',
       'How do I update my newspaper masthead?',
       'How do I dispatch an edition to print vendors?',
     ];
@@ -317,7 +317,7 @@ export function getLocalHelpFallback(query: string): {
 
   return {
     reply:
-      'I can help you with NewsPress stories, the 8-Column Page Designer, Broadcast Studio, Wire Marketplace, print production, billing/GSTIN, and developer APIs. You can also browse step-by-step guides or submit a support ticket in the Help Center.',
+      'I can help you with NewsPress stories, Print Edition PDF generation, Broadcast Studio, Wire Marketplace, print production, billing/GSTIN, and developer APIs. You can also browse step-by-step guides or submit a support ticket in the Help Center.',
     suggestedLinks: [
       { label: 'Open Help Center', path: '/help' },
       { label: 'Go to Home', path: '/dashboard' },

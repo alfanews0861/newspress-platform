@@ -4,10 +4,10 @@
  */
 
 import React, { useState } from 'react';
+import { HelpCircle } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { UnifiedPlatformHeader } from '../components/navigation/UnifiedPlatformHeader';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
-import { QuickStoryModal } from '../components/editorial/QuickStoryModal';
 import { HelpChatWidget } from '../components/help/HelpChatWidget';
 import { BrandLogo } from '../components/common/BrandLogo';
 
@@ -23,7 +23,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   onNavigate,
 }) => {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-  const [isQuickStoryOpen, setIsQuickStoryOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('newspress_sidebar_collapsed') === 'true';
@@ -31,7 +30,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
     return false;
   });
 
-  const isFullBleed = currentPath === '/newspaper/page-designer';
+  const isFullBleed =
+    currentPath === '/newspaper/print-edition' || currentPath === '/newspaper/page-designer';
 
   const toggleCollapse = () => {
     setIsCollapsed((prev) => {
@@ -47,7 +47,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         currentPath={currentPath}
         onNavigate={onNavigate}
         onToggleSidebarMobile={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-        onQuickNewStory={() => setIsQuickStoryOpen(true)}
+        onQuickNewStory={() => onNavigate('/newsroom/compose')}
       />
 
       <div className="flex flex-1 relative w-full min-w-0 max-w-full overflow-x-clip">
@@ -63,8 +63,8 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         <div
           className={`transition-all duration-200 flex-1 flex flex-col min-w-0 w-full max-w-full ${
             isFullBleed
-              ? 'h-[calc(100dvh-56px-56px)] sm:h-[calc(100dvh-60px-56px)] lg:h-[calc(100vh-60px)] overflow-hidden'
-              : 'min-h-[calc(100dvh-56px)] sm:min-h-[calc(100dvh-60px)] overflow-x-clip'
+              ? 'h-[calc(100dvh-66px-56px)] sm:h-[calc(100dvh-70px-56px)] lg:h-[calc(100vh-70px)] overflow-hidden'
+              : 'min-h-[calc(100dvh-66px)] sm:min-h-[calc(100dvh-70px)] overflow-x-clip'
           } ${isCollapsed ? 'lg:pl-20' : 'lg:pl-60'}`}
         >
           <main
@@ -78,9 +78,21 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           </main>
 
           {!isFullBleed && (
-            <footer className="hidden lg:flex py-3 px-6 border-t border-[#e0e3e7] dark:border-[#3c4043] text-xs text-[#5f6368] dark:text-[#9aa0a6] items-center justify-between bg-white dark:bg-[#1a1c1e]">
-              <BrandLogo size="xs" />
-              <span>Editorial &amp; Publishing Suite</span>
+            <footer className="hidden lg:flex py-3 px-6 border-t border-[#e0e3e7] dark:border-[#3c4043] text-xs text-[#5f6368] dark:text-[#9aa0a6] items-center justify-between gap-4 bg-white dark:bg-[#1a1c1e]">
+              <div className="flex items-center gap-3">
+                <BrandLogo size="xs" />
+                <span aria-hidden="true" className="text-[#dadce0] dark:text-[#5f6368]">·</span>
+                <span>Editorial &amp; Publishing Suite</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('newspress_open_help_chat'))}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                aria-label="Open YouPress Help Desk"
+              >
+                <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>Help Desk</span>
+              </button>
             </footer>
           )}
         </div>
@@ -90,14 +102,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         currentPath={currentPath}
         onNavigate={onNavigate}
         onOpenMenu={() => setIsMobileMenuOpen(true)}
-      />
-
-      <QuickStoryModal
-        isOpen={isQuickStoryOpen}
-        onClose={() => setIsQuickStoryOpen(false)}
-        onStoryCreated={() => {
-          window.dispatchEvent(new CustomEvent('story_created'));
-        }}
+        onQuickNewStory={() => onNavigate('/newsroom/compose')}
       />
 
       <HelpChatWidget currentPath={currentPath} onNavigate={onNavigate} />

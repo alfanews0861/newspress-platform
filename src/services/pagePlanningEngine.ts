@@ -37,6 +37,8 @@ import {
   NEWSPAPER_DESIGN_RULES,
 } from '../config/newspaperDesignStandards';
 
+import { EditionContentEligibilityService } from './editionContentEligibilityService';
+
 export interface PagePlanningInput {
   edition: NewspaperEdition;
   template: NewspaperTemplate;
@@ -59,6 +61,15 @@ export interface PagePlanningOutput {
     unplacedCount: number;
     lockedPreservedCount: number;
     leadStoryId?: string;
+    tierBreakdown?: {
+      userOwnerPlaced: number;
+      userOwnerTotal: number;
+      marketplacePlaced: number;
+      marketplaceTotal: number;
+      freeAppPlaced: number;
+      freeAppTotal: number;
+    };
+    unplacedMandatoryCount?: number;
   };
 }
 
@@ -66,6 +77,8 @@ interface ScoredStoryEntry {
   story: NewsArticle;
   priority: StoryLayoutPriority;
   score: number;
+  tier: 1 | 2 | 3;
+  storyOrigin: 'USER_OWNER' | 'MARKETPLACE_PURCHASED' | 'FREE_APP_NEWS';
 }
 
 interface BatchItem extends ScoredStoryEntry {
@@ -901,11 +914,18 @@ export class PagePlanningEngine {
       }
     }
 
-    // 4. Rank Candidate Stories by Editorial Importance
+    // 4. Classify into Strict 3 Tiers & Rank Candidate Stories
+    // Tier 1: User / Paper Owner (approved & published) -> Mandatory First
+    // Tier 2: Marketplace Purchased -> Mandatory Second
+    // Tier 3: Free App News -> Fill remaining space strictly by score
     const candidates = stories.filter((s) => !lockedStoryIds.has(s.articleId));
     const scoredStories: ScoredStoryEntry[] = candidates.map((story) => {
+      const classification = EditionContentEligibilityService.classifyStoryTier(story, edition.tenantId);
+      const tier = classification.publicationTier;
+      const storyOrigin = classification.storyOrigin;
+
       const pOverride = storyPriorities[story.articleId];
-      const editorialPriority = pOverride?.editorialPriority ?? (story.editorialStatus === 'approved' ? 8 : 6);
+      const editorialPriority = pOverride?.editorialPriority ?? (story.editorialStatus === 'approved' || story.editorialStatus === 'published' ? 8 : 6);
       const isBreaking =
         pOverride?.breakingStatus ??
         (story.isBreaking === true ||
@@ -923,19 +943,26 @@ export class PagePlanningEngine {
           headlineAndLead
         );
 
-      let score = editorialPriority * 15;
-      score += typeof (story as any).newsScore === 'number' ? (story as any).newsScore * 4 : 200;
-      score += typeof (story as any).publicInterestScore === 'number' ? (story as any).publicInterestScore * 2 : 100;
-      if (isBreaking) score += 220;
-      if (isMajorLeaderOrPolicy) score += 180;
-      if (fullBodyLen >= 900) score += 140;
-      else if (fullBodyLen >= 500) score += 80;
-      else if (fullBodyLen < 240) score -= 120;
-      if (story.authorType === 'syndicated') score += 45;
-      if (hasImage) score += 40;
-      if (story.category === 'Front Page (A1)' || story.category === 'ముఖ్యాంశాలు') score += 120;
-      if (pOverride?.publisherPriority) score += pOverride.publisherPriority * 10;
-      if (pOverride?.editorOverridePriority) score += pOverride.editorOverridePriority * 25;
+      let score: number;
+      if (tier === 3) {
+        // Tier 3 (Free App News): strictly ranked by score (newsScore + publicInterestScore + quality signals)
+        score = EditionContentEligibilityService.computeFreeNewsScore(story);
+        if (pOverride?.publisherPriority) score += pOverride.publisherPriority * 10;
+        if (pOverride?.editorOverridePriority) score += pOverride.editorOverridePriority * 25;
+      } else {
+        score = editorialPriority * 15;
+        score += typeof (story as any).newsScore === 'number' ? (story as any).newsScore * 4 : 200;
+        score += typeof (story as any).publicInterestScore === 'number' ? (story as any).publicInterestScore * 2 : 100;
+        if (isBreaking) score += 220;
+        if (isMajorLeaderOrPolicy) score += 180;
+        if (fullBodyLen >= 900) score += 140;
+        else if (fullBodyLen >= 500) score += 80;
+        else if (fullBodyLen < 240) score -= 120;
+        if (hasImage) score += 40;
+        if (story.category === 'Front Page (A1)' || story.category === 'ముఖ్యాంశాలు') score += 120;
+        if (pOverride?.publisherPriority) score += pOverride.publisherPriority * 10;
+        if (pOverride?.editorOverridePriority) score += pOverride.editorOverridePriority * 25;
+      }
 
       const priority: StoryLayoutPriority = {
         editorialPriority,
@@ -948,13 +975,16 @@ export class PagePlanningEngine {
         publisherPriority: pOverride?.publisherPriority ?? 5,
         editorOverridePriority: pOverride?.editorOverridePriority,
         calculatedScore: score,
+        publicationTier: tier,
+        storyOrigin,
       };
 
-      return { story, priority, score };
+      return { story, priority, score, tier, storyOrigin };
     });
 
-    // Deterministic sort: highest score first; break ties by articleId
+    // Strict deterministic sort: Tier 1 first, then Tier 2, then Tier 3; within each tier, highest score first
     scoredStories.sort((a, b) => {
+      if (a.tier !== b.tier) return a.tier - b.tier;
       if (b.score !== a.score) return b.score - a.score;
       return a.story.articleId.localeCompare(b.story.articleId);
     });
@@ -1054,7 +1084,7 @@ export class PagePlanningEngine {
       }
 
       let placed = false;
-      const preferredPageIdx = resolveTargetPageIndexForStory(story, pages.length);
+      const preferredPageIdx = role === 'LEAD' ? 0 : resolveTargetPageIndexForStory(story, pages.length);
       const orderedPages =
         pages.length > 1
           ? [pages[preferredPageIdx], ...pages.filter((_, idx) => idx !== preferredPageIdx)]
@@ -1231,6 +1261,17 @@ export class PagePlanningEngine {
         unplacedCount: unplacedStories.length,
         lockedPreservedCount,
         leadStoryId,
+        tierBreakdown: {
+          userOwnerPlaced: new Set(finalPlacements.filter((p) => p.priority?.publicationTier === 1).map((p) => p.newsId)).size,
+          userOwnerTotal: scoredStories.filter((s) => s.tier === 1).length,
+          marketplacePlaced: new Set(finalPlacements.filter((p) => p.priority?.publicationTier === 2).map((p) => p.newsId)).size,
+          marketplaceTotal: scoredStories.filter((s) => s.tier === 2).length,
+          freeAppPlaced: new Set(finalPlacements.filter((p) => (p.priority?.publicationTier ?? 3) === 3).map((p) => p.newsId)).size,
+          freeAppTotal: scoredStories.filter((s) => s.tier === 3).length,
+        },
+        unplacedMandatoryCount: unplacedStories.filter(
+          (u) => EditionContentEligibilityService.classifyStoryTier(u.story, edition.tenantId).publicationTier <= 2
+        ).length,
       },
     };
   }
@@ -1297,15 +1338,19 @@ export class PagePlanningEngine {
       return colW * m.naturalHeight;
     };
 
-    // Enforce topic diversity so 3+ reports on the exact same player/match/event don't crowd a page;
-    // keep deferred duplicates in reserve only if pages still need extra stories to avoid blanks.
-    const { primary: diversePrimary, deferred: deferredTopicPool } = partitionByTopicDiversity(availablePool);
-    const primaryPool: ScoredStoryEntry[] =
-      diversePrimary.length >= totalPages ? diversePrimary : [...diversePrimary, ...deferredTopicPool];
+    // Never defer Tier 1 (User/Owner) or Tier 2 (Marketplace Purchased) for topic diversity.
+    // Enforce topic diversity ONLY on Tier 3 (Free App News), keeping deferred Tier 3 in reserve.
+    const mandatoryPool = availablePool.filter((e) => e.tier <= 2);
+    const tier3RawPool = availablePool.filter((e) => e.tier === 3);
+    const { primary: diverseTier3, deferred: deferredTopicPool } = partitionByTopicDiversity(tier3RawPool);
+    const primaryPool: ScoredStoryEntry[] = [
+      ...mandatoryPool,
+      ...(diverseTier3.length >= totalPages ? diverseTier3 : [...diverseTier3, ...deferredTopicPool]),
+    ];
     const reserveFromTopics: ScoredStoryEntry[] =
-      diversePrimary.length >= totalPages ? deferredTopicPool : [];
+      diverseTier3.length >= totalPages ? deferredTopicPool : [];
 
-    // Category-to-Page Routing + Area-Budgeted Distribution + Zero-Blank-Page Guarantee
+    // Category-to-Page Routing + Strict Tier Priority + Area-Budgeted Distribution
     const pageStoryBatches: BatchItem[][] = Array.from({ length: totalPages }, () => []);
     const pageBatchEstArea: number[] = Array.from({ length: totalPages }, () => 0);
     const assignedIds = new Set<string>();
@@ -1329,16 +1374,66 @@ export class PagePlanningEngine {
       return Math.max(grid.contentWidth * 400, (grid.contentWidth * (eY - sY) - adArea) * 0.96);
     });
 
-    const assignToPage = (pIdx: number, entry: ScoredStoryEntry) => {
+    const assignToPage = (pIdx: number, entry: ScoredStoryEntry, frontPriority: boolean = false) => {
       if (assignedIds.has(entry.story.articleId)) return false;
       assignedIds.add(entry.story.articleId);
-      pageStoryBatches[pIdx].push({ ...entry });
+      if (frontPriority) {
+        pageStoryBatches[pIdx].unshift({ ...entry });
+      } else {
+        pageStoryBatches[pIdx].push({ ...entry });
+      }
       pageBatchEstArea[pIdx] += estimateStoryAreaPx(entry);
       return true;
     };
 
+    const pickSparsestPageIdx = (preferredIdx: number, allowOverBudget: boolean): number => {
+      let bestPageIdx = -1;
+      let lowestRatio = Infinity;
+      for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+        if (pageStoryBatches[pIdx].length >= maxPerPage) continue;
+        const ratio = pageBatchEstArea[pIdx] / Math.max(1, pageUsableAreaBudget[pIdx]);
+        if (!allowOverBudget && ratio >= 1.15 && pageStoryBatches[pIdx].length >= 4) continue;
+        const sectionDistPenalty = Math.abs(pIdx - preferredIdx) * 0.04;
+        const scoreRatio = ratio + sectionDistPenalty;
+        if (scoreRatio < lowestRatio) {
+          lowestRatio = scoreRatio;
+          bestPageIdx = pIdx;
+        }
+      }
+      return bestPageIdx;
+    };
+
+    // 1. Place all Tier 1 (User/Owner) and Tier 2 (Marketplace Purchased) first so they claim Front Page & Section Leads
     const overflowEntries: ScoredStoryEntry[] = [];
-    for (const entry of primaryPool) {
+    const tier1Entries = primaryPool.filter((e) => e.tier === 1);
+    const tier2Entries = primaryPool.filter((e) => e.tier === 2);
+    const tier3Entries = primaryPool.filter((e) => e.tier === 3);
+
+    // Ensure at least the top Tier 1 user/owner story leads Page 1 (Front Page)
+    if (tier1Entries.length > 0) {
+      const topLeadIdx = tier1Entries.findIndex((e) => resolveTargetPageIndexForStory(e.story, totalPages) === 0);
+      const leadEntry = topLeadIdx !== -1 ? tier1Entries[topLeadIdx] : tier1Entries[0];
+      assignToPage(0, leadEntry, true);
+    }
+
+    for (const entry of [...tier1Entries, ...tier2Entries]) {
+      if (assignedIds.has(entry.story.articleId)) continue;
+      const targetIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
+      const underArea = pageBatchEstArea[targetIdx] < pageUsableAreaBudget[targetIdx];
+      if (pageStoryBatches[targetIdx].length < maxPerPage && (underArea || pageStoryBatches[targetIdx].length < 4)) {
+        assignToPage(targetIdx, entry);
+      } else {
+        const spillIdx = pickSparsestPageIdx(targetIdx, true);
+        if (spillIdx !== -1) {
+          assignToPage(spillIdx, entry);
+        } else {
+          overflowEntries.push(entry);
+        }
+      }
+    }
+
+    // 2. Assign Tier 3 (Free App News, strictly score-sorted) into remaining area budget
+    for (const entry of tier3Entries) {
       const targetIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
       const underArea = pageBatchEstArea[targetIdx] < pageUsableAreaBudget[targetIdx];
       if (pageStoryBatches[targetIdx].length < maxPerPage && (underArea || pageStoryBatches[targetIdx].length < 4)) {
@@ -1355,7 +1450,7 @@ export class PagePlanningEngine {
       }
     }
 
-    // Ensure Page 1 has lead & top stories without stealing dedicated inner-page stories when pool is small
+    // Ensure Page 1 has lead & top stories without stealing Tier 1/2 preference or leaving inner pages empty
     const minFrontPageStories =
       primaryPool.length <= totalPages
         ? 1
@@ -1386,24 +1481,19 @@ export class PagePlanningEngine {
       }
     }
 
-    // Spill category overflow onto pages with lowest estimated area fill ratio (so sparse pages like Page 3 get filled!)
+    // Re-sort every page batch strictly by Tier 1 -> Tier 2 -> Tier 3, then Score descending
+    for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+      pageStoryBatches[pIdx].sort((a, b) => {
+        if (a.tier !== b.tier) return a.tier - b.tier;
+        return b.score - a.score;
+      });
+    }
+
+    // Spill category overflow onto pages with lowest estimated area fill ratio
     const remainingOverflow: ScoredStoryEntry[] = [];
     for (const entry of overflowEntries) {
       const preferredIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
-      let bestPageIdx = -1;
-      let lowestRatio = Infinity;
-      for (let pIdx = 0; pIdx < totalPages; pIdx++) {
-        if (pageStoryBatches[pIdx].length >= maxPerPage) continue;
-        const ratio = pageBatchEstArea[pIdx] / Math.max(1, pageUsableAreaBudget[pIdx]);
-        if (ratio >= 1.15 && pageStoryBatches[pIdx].length >= 4) continue;
-        // Slight preference for same/adjacent section when fill ratios are close
-        const sectionDistPenalty = Math.abs(pIdx - preferredIdx) * 0.04;
-        const scoreRatio = ratio + sectionDistPenalty;
-        if (scoreRatio < lowestRatio) {
-          lowestRatio = scoreRatio;
-          bestPageIdx = pIdx;
-        }
-      }
+      const bestPageIdx = pickSparsestPageIdx(preferredIdx, entry.tier <= 2);
       if (bestPageIdx !== -1) {
         assignToPage(bestPageIdx, entry);
       } else {
@@ -1411,7 +1501,7 @@ export class PagePlanningEngine {
       }
     }
 
-    // Zero-Blank-Page Guarantee across all pages when pool >= totalPages
+    // Zero-Blank-Page Guarantee across all pages when pool >= totalPages (donate lowest-tier items first)
     const minFrontKeep = Math.min(4, Math.max(1, primaryPool.length - Math.max(0, totalPages - 1)));
     const targetFloorStep1 = primaryPool.length >= totalPages ? 1 : 0;
     const targetFloorStep2 = primaryPool.length >= totalPages * 2 ? 2 : targetFloorStep1;
@@ -1432,6 +1522,7 @@ export class PagePlanningEngine {
             }
           }
           if (donorIdx === -1) break;
+          // Pop from the tail (lowest tier / lowest score) so Tier 1 Page 1 lead is preserved
           const moved = pageStoryBatches[donorIdx].pop();
           if (moved) {
             pageBatchEstArea[donorIdx] = Math.max(0, pageBatchEstArea[donorIdx] - estimateStoryAreaPx(moved));
@@ -1442,7 +1533,7 @@ export class PagePlanningEngine {
       }
     }
 
-    // Ensure every page gets >= 2 photo stories when enough photos exist (runs AFTER floor balancing so photos aren't popped away!)
+    // Ensure every page gets >= 2 photo stories when enough photos exist (runs AFTER floor balancing)
     const totalPhotoCount = primaryPool.filter((e) => e.priority.hasImage).length;
     const minPhotosPerPage =
       totalPhotoCount >= totalPages * 2 ? 2 : totalPhotoCount >= totalPages ? 1 : 0;
@@ -1450,7 +1541,6 @@ export class PagePlanningEngine {
       for (let pIdx = 0; pIdx < totalPages; pIdx++) {
         let currentPhotos = pageStoryBatches[pIdx].filter((b) => b.priority.hasImage).length;
         while (currentPhotos < minPhotosPerPage) {
-          // 1. Check remainingOverflow for an unassigned photo story
           const ovIdx = remainingOverflow.findIndex((e) => e.priority.hasImage && !assignedIds.has(e.story.articleId));
           if (ovIdx !== -1) {
             const [picked] = remainingOverflow.splice(ovIdx, 1);
@@ -1458,7 +1548,6 @@ export class PagePlanningEngine {
             currentPhotos++;
             continue;
           }
-          // 2. Borrow a surplus photo story from a page with > minPhotosPerPage (keeping Page 1 >= 3 photos)
           let donorPageIdx = -1;
           let donorPhotosMax = 0;
           for (let dIdx = 0; dIdx < totalPages; dIdx++) {
@@ -1471,16 +1560,25 @@ export class PagePlanningEngine {
             }
           }
           if (donorPageIdx === -1) break;
-          const donorItemIdx = pageStoryBatches[donorPageIdx].findIndex((b, idx) => idx > 0 && b.priority.hasImage);
+          // Prefer donating Tier 3 photo story before Tier 2 or Tier 1
+          let donorItemIdx = -1;
+          for (const targetTier of [3, 2, 1]) {
+            donorItemIdx = pageStoryBatches[donorPageIdx].findIndex(
+              (b, idx) => idx > 0 && b.priority.hasImage && b.tier === targetTier
+            );
+            if (donorItemIdx !== -1) break;
+          }
           if (donorItemIdx === -1) break;
           const [movedPhoto] = pageStoryBatches[donorPageIdx].splice(donorItemIdx, 1);
           pageBatchEstArea[donorPageIdx] = Math.max(0, pageBatchEstArea[donorPageIdx] - estimateStoryAreaPx(movedPhoto));
-          pageStoryBatches[pIdx].unshift(movedPhoto);
+          pageStoryBatches[pIdx].push(movedPhoto);
+          pageStoryBatches[pIdx].sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
           pageBatchEstArea[pIdx] += estimateStoryAreaPx(movedPhoto);
           currentPhotos++;
 
-          // Balance donor back with a non-photo item from pIdx if pIdx already has enough stories
-          const nonPhotoIdx = pageStoryBatches[pIdx].findIndex((b) => !b.priority.hasImage && !b.continuedFromPage);
+          const nonPhotoIdx = pageStoryBatches[pIdx].findIndex(
+            (b) => !b.priority.hasImage && !b.continuedFromPage && b.tier === 3
+          );
           if (nonPhotoIdx !== -1 && pageStoryBatches[pIdx].length > 5) {
             const [swapBack] = pageStoryBatches[pIdx].splice(nonPhotoIdx, 1);
             pageStoryBatches[donorPageIdx].push(swapBack);
@@ -1596,19 +1694,29 @@ export class PagePlanningEngine {
         if (candidatesLeft.length === 0) return null;
 
         let pool = candidatesLeft;
-        if (group.columnSpan >= 3) {
+        const hasHigherTierWaiting = candidatesLeft.some((s) => s.tier <= 2);
+        if (group.columnSpan >= 3 && !hasHigherTierWaiting) {
           const longMatches = pool.filter((s) => storyTextLen(s) >= 420 || s.continuedFromPage);
           if (longMatches.length > 0) pool = longMatches;
         }
 
         const preferShort = trackAvailH < 270 || group.columnSpan === 1;
+        const isLeadDeckSlot =
+          resolvedRole === 'LEAD' || resolvedRole === 'SECONDARY_LEAD' || state.deckIndex === 0;
         const orderedPool = [...pool].sort((a, b) => {
+          // Strict Tier Priority ALWAYS wins first: Tier 1 (Owner) -> Tier 2 (Purchased) -> Tier 3 (Free)
+          if (a.tier !== b.tier) return a.tier - b.tier;
+          // Within Tier 3 (Free App News) or Lead slots, strict score ordering dominates
+          if (a.tier === 3 || isLeadDeckSlot) {
+            if (b.score !== a.score) return b.score - a.score;
+          }
           if (group.preferPhoto && a.priority.hasImage !== b.priority.hasImage) {
             return a.priority.hasImage ? -1 : 1;
           }
           if (!group.preferPhoto && group.columnSpan === 1 && a.priority.hasImage !== b.priority.hasImage) {
             return a.priority.hasImage ? 1 : -1;
           }
+          if (b.score !== a.score) return b.score - a.score;
           return preferShort ? storyTextLen(a) - storyTextLen(b) : storyTextLen(b) - storyTextLen(a);
         });
 
@@ -1620,7 +1728,7 @@ export class PagePlanningEngine {
                 ...orderedPool,
                 ...candidatesLeft
                   .filter((c) => !orderedPool.includes(c))
-                  .sort((a, b) => storyTextLen(a) - storyTextLen(b)),
+                  .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score)),
               ];
 
         let bestFallbackNoPhoto: {
@@ -2145,17 +2253,20 @@ export class PagePlanningEngine {
         for (const tr of tracks) {
           const trackCapH = Math.min(deckTargetH, tr.maxTrackY - state.curY);
           while (tr.items.length < 3 && trackCapH - tr.totalH >= 132) {
-            const subCandidates = candidatePool.filter((s) => !usedOnPage.has(s.story.articleId));
+            const subCandidates = candidatePool
+              .filter((s) => !usedOnPage.has(s.story.articleId))
+              .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
             if (subCandidates.length === 0) break;
 
             const subRole: StoryLayoutRole = tr.group.columnSpan >= 3 ? 'STANDARD' : 'BRIEF';
             const remTrackH = trackCapH - tr.totalH;
             let bestCand: BatchItem | null = null;
             let bestDiff = Infinity;
+            let bestTier = 4;
             let bestMeasured: ReturnType<typeof measureStoryNaturalHeightPx> | null = null;
             let bestImgPlace: ArticlePlacement['imagePlacement'] = 'none';
 
-            for (const cand of subCandidates.slice(0, 18)) {
+            for (const cand of subCandidates.slice(0, 24)) {
               const jumpExtra = cand.continuedOnPage ? 16 : 0;
               const candLen = storyTextLen(cand);
               const primaryImgPlace: ArticlePlacement['imagePlacement'] =
@@ -2182,7 +2293,8 @@ export class PagePlanningEngine {
                 if (m.minRequiredHeight + jumpExtra > remTrackH) continue;
                 const photoBonus = tryImg !== 'none' ? -24 : 0;
                 const diff = Math.abs(m.naturalHeight + jumpExtra - remTrackH) + photoBonus;
-                if (diff < bestDiff) {
+                if (cand.tier < bestTier || (cand.tier === bestTier && diff < bestDiff)) {
+                  bestTier = cand.tier;
                   bestDiff = diff;
                   bestCand = cand;
                   bestMeasured = m;
@@ -2337,11 +2449,114 @@ export class PagePlanningEngine {
       }
     }
 
-    // Pass B: Sparse Page Rescue Backfill — first ensure any photo-starved page gets photo stories, then fill occupancy
+    // Pass B: Mandatory Tier 1 (User/Owner) & Tier 2 (Marketplace Purchased) Rescue BEFORE Free News Fill
     const globalReserveQueue: BatchItem[] = [
       ...unplacedPoolEntries.filter((e) => !globalUsedStoryIds.has(e.story.articleId)),
       ...reserveFromTopics.filter((e) => !globalUsedStoryIds.has(e.story.articleId)).map((e) => ({ ...e })),
-    ];
+    ].sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
+
+    // M1: First place any unplaced Tier 1 or Tier 2 story into remaining open decks across sparsest pages
+    for (let iter = 0; iter < pageStates.length * 4; iter++) {
+      const mandatoryReserve = globalReserveQueue
+        .filter((e) => e.tier <= 2 && !globalUsedStoryIds.has(e.story.articleId))
+        .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
+      if (mandatoryReserve.length === 0) break;
+
+      const openPages = pageStates
+        .map((st, idx) => ({
+          idx,
+          state: st,
+          ratio: (st.curY - st.startY) / Math.max(1, st.endY - st.startY),
+        }))
+        .filter((p) => p.state.curY < p.state.endY - 120)
+        .sort((a, b) => a.ratio - b.ratio || a.idx - b.idx);
+
+      if (openPages.length === 0) break;
+
+      let placedMandatory = false;
+      for (const { state } of openPages) {
+        const prevLen = state.pageDrafts.length;
+        runDecksForPage(state, mandatoryReserve, 0.99, 1);
+        if (state.pageDrafts.length > prevLen) {
+          placedMandatory = true;
+          break;
+        }
+      }
+      if (!placedMandatory) break;
+    }
+
+    // M2: Guarantee Displacement — If ANY Tier 1 or Tier 2 story is STILL unplaced while a Tier 3 Free story occupies space,
+    // displace the lowest-scored Tier 3 draft and place the mandatory story in its slot!
+    const stillUnplacedMandatory = availablePool
+      .filter((e) => e.tier <= 2 && !globalUsedStoryIds.has(e.story.articleId))
+      .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
+
+    for (const mand of stillUnplacedMandatory) {
+      if (globalUsedStoryIds.has(mand.story.articleId)) continue;
+
+      const tier3Candidates: {
+        state: PageComposerState;
+        draft: DynamicPlacedDraft;
+        draftIdx: number;
+      }[] = [];
+
+      for (const st of pageStates) {
+        st.pageDrafts.forEach((d, idx) => {
+          if (d.entry.tier === 3 && !d.continuedFromPage) {
+            tier3Candidates.push({ state: st, draft: d, draftIdx: idx });
+          }
+        });
+      }
+
+      // Prefer replacing lowest-score Tier 3 drafts with sufficient height/width
+      tier3Candidates.sort((a, b) => a.draft.entry.score - b.draft.entry.score);
+
+      let swapped = false;
+      for (const target of tier3Candidates) {
+        const { state, draft } = target;
+        const tryPlacements: ArticlePlacement['imagePlacement'][] =
+          mand.priority.hasImage
+            ? [draft.columnSpan >= 3 ? 'left' : 'top', 'top', 'none']
+            : ['none'];
+
+        for (const imgPlace of tryPlacements) {
+          const m = measureStoryNaturalHeightPx({
+            story: mand.story,
+            columnSpan: draft.columnSpan,
+            widthPx: draft.width,
+            role: draft.role,
+            imgPlacement: imgPlace,
+            showBullets: false,
+            pageNumber: state.page.pageNumber,
+          });
+          if (m.minRequiredHeight <= draft.height + 6) {
+            const replacedTier3 = draft.entry;
+            globalUsedStoryIds.delete(replacedTier3.story.articleId);
+            state.usedOnPage.delete(replacedTier3.story.articleId);
+
+            draft.entry = { ...mand };
+            draft.placementIdOverride = undefined;
+            draft.naturalBaseH = m.naturalHeight;
+            draft.minRequiredHeight = m.minRequiredHeight;
+            draft.headlineSizePt = m.headlineSizePt;
+            draft.imgPlacement = imgPlace;
+            draft.imageHeightHint = m.recommendedPhotoH;
+            draft.showBullets = false;
+            draft.continuedOnPage = undefined;
+            draft.continuedFromPage = undefined;
+
+            globalUsedStoryIds.add(mand.story.articleId);
+            state.usedOnPage.add(mand.story.articleId);
+            if (!globalReserveQueue.some((g) => g.story.articleId === replacedTier3.story.articleId)) {
+              globalReserveQueue.push({ ...replacedTier3 });
+            }
+            swapped = true;
+            break;
+          }
+        }
+        if (swapped) break;
+      }
+    }
 
     // B1: Ensure no page stays a text-only grey wall if photo stories remain in reserve
     for (let pIdx = 0; pIdx < pageStates.length; pIdx++) {
@@ -2350,19 +2565,22 @@ export class PagePlanningEngine {
       if (currentPhotos === 0 && state.curY < state.endY - 135) {
         const photoReserve = globalReserveQueue
           .filter((e) => !globalUsedStoryIds.has(e.story.articleId) && e.priority.hasImage)
-          .sort(
-            (a, b) =>
+          .sort((a, b) => {
+            if (a.tier !== b.tier) return a.tier - b.tier;
+            if (b.score !== a.score) return b.score - a.score;
+            return (
               Math.abs(resolveTargetPageIndexForStory(a.story, totalPages) - pIdx) -
               Math.abs(resolveTargetPageIndexForStory(b.story, totalPages) - pIdx)
-          );
+            );
+          });
         if (photoReserve.length > 0) {
           runDecksForPage(state, photoReserve.slice(0, 2), 0.96);
         }
       }
     }
 
-    // B2: True one-deck-at-a-time water-filling rescue sorted by lowest occupancy first so empty/sparse pages
-    // (like Page 4 on an odd-count edition) fill evenly alongside earlier pages and are NEVER starved!
+    // B2: True one-deck-at-a-time water-filling rescue sorted by lowest occupancy first,
+    // filling remaining space strictly by Tier 1 -> Tier 2 -> Tier 3 score descending.
     const maxWaterFillIterations = pageStates.length * 6;
     for (let iter = 0; iter < maxWaterFillIterations; iter++) {
       const availableReserve = globalReserveQueue.filter((e) => !globalUsedStoryIds.has(e.story.articleId));
@@ -2385,17 +2603,18 @@ export class PagePlanningEngine {
         if (freshReserve.length === 0) break;
         const currentPhotos = state.pageDrafts.filter((d) => d.imgPlacement !== 'none').length;
         const sortedForPage = [...freshReserve].sort((a, b) => {
-          const needPhotoBoostA = currentPhotos < 2 && a.priority.hasImage ? 350 : 0;
-          const needPhotoBoostB = currentPhotos < 2 && b.priority.hasImage ? 350 : 0;
-          const distA = Math.abs(resolveTargetPageIndexForStory(a.story, totalPages) - pIdx) * 90;
-          const distB = Math.abs(resolveTargetPageIndexForStory(b.story, totalPages) - pIdx) * 90;
+          if (a.tier !== b.tier) return a.tier - b.tier;
+          const needPhotoBoostA = currentPhotos < 2 && a.priority.hasImage ? 120 : 0;
+          const needPhotoBoostB = currentPhotos < 2 && b.priority.hasImage ? 120 : 0;
+          const distA = Math.abs(resolveTargetPageIndexForStory(a.story, totalPages) - pIdx) * 30;
+          const distB = Math.abs(resolveTargetPageIndexForStory(b.story, totalPages) - pIdx) * 30;
           return (b.score + needPhotoBoostB - distB) - (a.score + needPhotoBoostA - distA);
         });
         const prevCount = state.pageDrafts.length;
         runDecksForPage(state, sortedForPage, 0.96, 1);
         if (state.pageDrafts.length > prevCount) {
           placedAnyThisIter = true;
-          break; // Re-evaluate globally sparsest page after every single deck!
+          break;
         }
       }
       if (!placedAnyThisIter) break;
@@ -2664,7 +2883,11 @@ export class PagePlanningEngine {
                   !globalReserveQueue.some((g) => g.story.articleId === e.story.articleId)
               )
               .map((e) => ({ ...e })),
-          ].sort((a, b) => storyTextLen(a) - storyTextLen(b));
+          ].sort((a, b) => {
+            if (a.tier !== b.tier) return a.tier - b.tier;
+            if (b.score !== a.score) return b.score - a.score;
+            return storyTextLen(a) - storyTextLen(b);
+          });
 
           // Split wide leftover pockets (e.g. 5-8 cols) into balanced 2-3 col sub-slots so multiple short briefs sit side-by-side
           const pocketSubSlots: { colStart: number; colSpan: number }[] = [];
@@ -3057,6 +3280,17 @@ export class PagePlanningEngine {
         unplacedCount: unplacedStories.length,
         lockedPreservedCount,
         leadStoryId: leadStoryId || finalPlacements[0]?.newsId,
+        tierBreakdown: {
+          userOwnerPlaced: new Set(finalPlacements.filter((p) => p.priority?.publicationTier === 1).map((p) => p.newsId)).size,
+          userOwnerTotal: scoredStories.filter((s) => s.tier === 1).length,
+          marketplacePlaced: new Set(finalPlacements.filter((p) => p.priority?.publicationTier === 2).map((p) => p.newsId)).size,
+          marketplaceTotal: scoredStories.filter((s) => s.tier === 2).length,
+          freeAppPlaced: new Set(finalPlacements.filter((p) => (p.priority?.publicationTier ?? 3) === 3).map((p) => p.newsId)).size,
+          freeAppTotal: scoredStories.filter((s) => s.tier === 3).length,
+        },
+        unplacedMandatoryCount: unplacedStories.filter(
+          (u) => EditionContentEligibilityService.classifyStoryTier(u.story, edition.tenantId).publicationTier <= 2
+        ).length,
       },
     };
   }

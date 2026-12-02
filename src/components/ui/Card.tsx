@@ -36,18 +36,18 @@ export const Card: React.FC<CardProps> = ({
 
   return (
     <div
-      className={`overflow-hidden text-[#3c4043] dark:text-[#dadce0] w-full min-w-0 ${bgStyle} ${variantStyles[variant]} ${className}`}
+      className={`overflow-hidden text-black w-full min-w-0 ${bgStyle} ${variantStyles[variant]} ${className}`}
     >
       {(title || subtitle || action) && (
-        <div className="px-4 sm:px-5 py-3.5 border-b border-[#e0e3e7] dark:border-[#3c4043] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-[#e0e3e7] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0">
           <div className="min-w-0 flex-1">
             {title && (
-              <h3 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa] font-sans tracking-tight break-words">
+              <h3 className="text-base font-bold text-black font-sans tracking-tight break-words">
                 {title}
               </h3>
             )}
             {subtitle && (
-              <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-0.5 font-sans leading-relaxed">
+              <p className="text-xs text-[#262626] mt-0.5 font-sans leading-relaxed">
                 {subtitle}
               </p>
             )}
@@ -57,7 +57,7 @@ export const Card: React.FC<CardProps> = ({
       )}
       {children}
       {footer && (
-        <div className="px-4 sm:px-5 py-3 bg-[#f8fafd] dark:bg-[#1f2124] border-t border-[#e0e3e7] dark:border-[#3c4043] text-xs text-[#5f6368] dark:text-[#9aa0a6] font-sans">
+        <div className="px-4 sm:px-5 py-3 bg-[#f8fafd] border-t border-[#e0e3e7] text-xs text-[#262626] font-sans">
           {footer}
         </div>
       )}

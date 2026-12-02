@@ -33,6 +33,9 @@ import { PagePlanningEngine } from '../../services/pagePlanningEngine';
 import { newsSubmissionService } from '../../services/newsSubmissionService';
 import { marketplaceService } from '../../services/marketplaceService';
 import { marketplaceContentWorkspaceService } from '../../services/marketplaceContentWorkspaceService';
+import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
+import { MOCK_NEWS_ARTICLES } from '../../services/mockDataService';
+import { TELUGU_NEWS_ARTICLES_100 } from '../../data/teluguSampleNews';
 import { formatINR, formatTimeLeft } from '../../utils/formatters';
 import { navigateTo } from '../../utils/navigation';
 import { writeLocalString } from '../../utils/localStore';
@@ -52,22 +55,40 @@ export const EditionsPage: React.FC = () => {
     [currentTenant?.tenantId, refreshTick]
   );
 
-  const { ownApprovedStories, licensedStories, combinedStories, targetStoryCount } = useMemo(() => {
+  const { ownApprovedStories, licensedStories, freeAppStories, combinedStories, targetStoryCount } = useMemo(() => {
     const tenantId = currentTenant?.tenantId || 'tenant-metro-chronicle';
-    const isTelugu = activeBrand.language === 'te' || activeBrand.name?.includes('తెలుగు');
+    const brandLang = (activeBrand.language || 'en').toLowerCase().slice(0, 2);
+    const isTelugu = brandLang === 'te' || Boolean(activeBrand.name?.includes('తెలుగు')) || Boolean(activeBrand.name?.includes('ఆంధ్ర'));
+    const isHindi = brandLang === 'hi';
+    const isMixed = brandLang === 'mixed';
 
+    // Tier 1: Approved and published user/owner newsroom stories (never archive stubs)
     const own = newsSubmissionService
       .getArticles(tenantId)
-      .filter((a) => ['approved', 'published', 'marketplace_listed'].includes(a.editorialStatus))
-      .filter((a) => {
-        if (isTelugu) return true;
-        return a.category !== 'జాతీయం' && a.category !== 'రాష్ట్రీయం' && a.category !== 'జిల్లా వార్తలు';
-      });
+      .filter(
+        (a) =>
+          !EditionContentEligibilityService.isArchiveSeedArticle(a) &&
+          EditionContentEligibilityService.isApprovedOrPublishedArticle(a) &&
+          a.authorType !== 'syndicated' &&
+          !a.isMarketplaceSyndicated
+      )
+      .map((a) => ({
+        ...a,
+        publicationTier: 1 as const,
+        storyOrigin: 'USER_OWNER' as const,
+      }))
+      .sort(
+        (a, b) =>
+          EditionContentEligibilityService.computeFreeNewsScore(b) -
+          EditionContentEligibilityService.computeFreeNewsScore(a)
+      );
 
+    // Tier 2: Purchased marketplace stories (active print-eligible licenses)
     const purchasedRaw = marketplaceService.getPurchasedNewsForTenant(tenantId);
     const licensed: NewsArticle[] = [];
     for (const item of purchasedRaw) {
-      if (item.license.status !== 'ACTIVE') continue;
+      const isExpired = Boolean(item.license.expiresAt && Date.parse(item.license.expiresAt) < Date.now());
+      if (item.license.status !== 'ACTIVE' || item.license.type === 'DIGITAL_ONLY' || isExpired) continue;
       const adapted = marketplaceContentWorkspaceService.adaptToNewsroomStory({
         licenseId: item.license.licenseId,
         tenantId,
@@ -83,10 +104,17 @@ export const EditionsPage: React.FC = () => {
           leadParagraph: adapted.leadParagraph || adapted.headline,
           bodyContent: adapted.bodyContent || adapted.leadParagraph || adapted.headline,
           authorId: item.license.sellerReporterId || 'wire',
-          byline: adapted.byline || 'Syndicated Wire',
+          byline: adapted.byline || 'News Bureau',
           authorType: 'syndicated',
+          publicationTier: 2,
+          storyOrigin: 'MARKETPLACE_PURCHASED',
           category: adapted.category || 'General',
           district: adapted.district || 'Regional',
+          coverImageUrl: adapted.coverImageUrl,
+          heroImageUrl: adapted.heroImageUrl,
+          imageUrl: adapted.imageUrl,
+          imageCaption: adapted.imageCaption,
+          hasPhotography: Boolean(adapted.coverImageUrl || adapted.heroImageUrl || adapted.imageUrl),
           editorialStatus: 'approved',
           originalityVerdict: 'verified_original',
           originalityStatus: 'VERIFIED_ORIGINAL',
@@ -94,15 +122,101 @@ export const EditionsPage: React.FC = () => {
           tags: [adapted.category || 'Syndicated'],
           isMarketplaceListed: false,
           isMarketplaceEligible: false,
-          createdAt: adapted.createdAt || new Date().toISOString(),
+          publishedAt: item.license.grantedAt,
+          createdAt: adapted.createdAt || item.license.grantedAt || new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         });
       }
     }
 
+    // Tier 3: Free app/wire news sorted strictly by score to fill any remaining space
+    const mandatoryIds = new Set([...own, ...licensed].map((s) => s.articleId.replace(/^syndicated_/, '')));
+    const mandatoryHeadlines = new Set([...own, ...licensed].map((s) => (s.headline || '').trim().toLowerCase()));
+
+    const freeListings = marketplaceService
+      .getListings({ status: 'ACTIVE' })
+      .filter((l) => l.sourceType === 'WIRE_FEED' || l.price === 0 || Boolean(l.includedInSubscription))
+      .filter(
+        (l) =>
+          !mandatoryIds.has(l.newsId) &&
+          !mandatoryHeadlines.has((l.title || '').trim().toLowerCase())
+      );
+
+    const freeRaw: NewsArticle[] = freeListings.map((l) => {
+      const cached = marketplaceService.getWireArticle(l.newsId);
+      const lead = cached?.leadParagraph || (l as any).leadParagraph || l.shortDescription || l.title;
+      const body = cached?.bodyContent || (l as any).bodyContent || lead;
+      const imgUrl = cached?.coverImageUrl || cached?.heroImageUrl || cached?.imageUrl || l.featuredImageUrl;
+      return {
+        articleId: `free_wire_${l.newsId}`,
+        tenantId,
+        headline: cached?.headline || l.title,
+        slug: `free_wire_${l.newsId}`,
+        summary: lead,
+        leadParagraph: lead,
+        bodyContent: body,
+        authorId: l.reporterId || 'wire',
+        byline: cached?.byline || l.reporterByline || l.reporterName || 'News Bureau',
+        authorType: 'syndicated',
+        publicationTier: 3,
+        storyOrigin: 'FREE_APP_NEWS',
+        sourceType: 'WIRE_FEED',
+        category: cached?.category || l.category || 'General',
+        district: cached?.district || l.district || 'Regional',
+        coverImageUrl: imgUrl,
+        heroImageUrl: imgUrl,
+        imageUrl: imgUrl,
+        imageCaption: cached?.imageCaption || l.imageCaption,
+        hasPhotography: Boolean(imgUrl),
+        editorialStatus: 'approved',
+        originalityVerdict: 'verified_original',
+        originalityStatus: 'VERIFIED_ORIGINAL',
+        wordCount: body.split(/\s+/).filter(Boolean).length || l.wordCount || 300,
+        tags: [l.category || 'Wire'],
+        newsScore: cached?.newsScore ?? l.newsScore,
+        publicInterestScore: cached?.publicInterestScore ?? l.publicInterestScore,
+        isBreaking: cached?.isBreaking ?? ((cached?.newsScore ?? l.newsScore ?? 0) >= 85),
+        isMarketplaceListed: false,
+        isMarketplaceEligible: false,
+        publishedAt: l.publishedAt || new Date().toISOString(),
+        createdAt: l.publishedAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+    });
+
+    const langFree = isMixed
+      ? freeRaw
+      : freeRaw.filter((art) => {
+          const txt = `${art.headline || ''} ${art.bodyContent || ''} ${art.leadParagraph || ''}`;
+          const hasIndic = /[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F]/.test(txt);
+          if (isTelugu) return /[\u0C00-\u0C7F]/.test(txt);
+          if (isHindi) return /[\u0900-\u097F]/.test(txt);
+          return !hasIndic;
+        });
+
+    const freeSorted = (langFree.length > 0 ? langFree : freeRaw).sort(
+      (a, b) =>
+        EditionContentEligibilityService.computeFreeNewsScore(b) -
+        EditionContentEligibilityService.computeFreeNewsScore(a)
+    );
+
+    if (own.length + licensed.length + freeSorted.length < 24 && !isHindi) {
+      const usedTitles = new Set([...mandatoryHeadlines, ...freeSorted.map((s) => (s.headline || '').trim().toLowerCase())]);
+      const archivePool = isTelugu ? TELUGU_NEWS_ARTICLES_100 : MOCK_NEWS_ARTICLES;
+      for (const arch of archivePool) {
+        if (!usedTitles.has((arch.headline || '').trim().toLowerCase())) {
+          freeSorted.push({
+            ...arch,
+            publicationTier: 3,
+            storyOrigin: 'FREE_APP_NEWS',
+          });
+        }
+      }
+    }
+
     const seen = new Set<string>();
     const combined: NewsArticle[] = [];
-    for (const s of [...own, ...licensed]) {
+    for (const s of [...own, ...licensed, ...freeSorted]) {
       if (!seen.has(s.articleId)) {
         seen.add(s.articleId);
         combined.push(s);
@@ -113,11 +227,13 @@ export const EditionsPage: React.FC = () => {
     return {
       ownApprovedStories: own,
       licensedStories: licensed,
+      freeAppStories: freeSorted,
       combinedStories: combined,
       targetStoryCount: target,
     };
   }, [currentTenant?.tenantId, activeBrand, user?.uid, refreshTick]);
 
+  const mandatoryCount = ownApprovedStories.length + licensedStories.length;
   const shortfallCount = Math.max(0, targetStoryCount - combinedStories.length);
 
   const marketplaceFillCandidates: MarketplaceListing[] = useMemo(() => {
@@ -178,10 +294,13 @@ export const EditionsPage: React.FC = () => {
       const editionId = `ed-${activeBrand.brandId}-${todayIso}`;
 
       const orderedStories = [...combinedStories].sort((a, b) => {
-        const aBoost = a.authorType === 'syndicated' || !a.articleId.startsWith('art-te-') ? 1 : 0;
-        const bBoost = b.authorType === 'syndicated' || !b.articleId.startsWith('art-te-') ? 1 : 0;
-        if (bBoost !== aBoost) return bBoost - aBoost;
-        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+        const tierA = a.publicationTier ?? 3;
+        const tierB = b.publicationTier ?? 3;
+        if (tierA !== tierB) return tierA - tierB;
+        return (
+          EditionContentEligibilityService.computeFreeNewsScore(b) -
+          EditionContentEligibilityService.computeFreeNewsScore(a)
+        );
       });
 
       const newEdition: NewspaperEdition = {
@@ -224,7 +343,7 @@ export const EditionsPage: React.FC = () => {
       );
       writeLocalString('newspress_active_edition_id_v1', newEdition.editionId);
       setRefreshTick((t) => t + 1);
-      navigateTo('/newspaper/page-designer');
+      navigateTo('/newspaper/print-edition');
     } catch (err: any) {
       setAssemblyFeedback({
         type: 'error',
@@ -238,7 +357,7 @@ export const EditionsPage: React.FC = () => {
   const handleOpenEdition = (ed: NewspaperEdition) => {
     writeLocalString('newspress_active_edition_id_v1', ed.editionId);
     brandManagementService.setActiveBrandId(ed.brandId);
-    navigateTo('/newspaper/page-designer');
+    navigateTo('/newspaper/print-edition');
   };
 
   return (
@@ -253,7 +372,7 @@ export const EditionsPage: React.FC = () => {
               size="sm"
               className="flex-1 sm:flex-none"
               leftIcon={<Settings className="w-4 h-4" />}
-              onClick={() => navigateTo('/newspaper/brands')}
+              onClick={() => navigateTo('/settings?tab=paper')}
             >
               Paper Setup
             </Button>
@@ -311,6 +430,10 @@ export const EditionsPage: React.FC = () => {
               </span>
               <span aria-hidden="true">·</span>
               <span>
+                Free Fill: <strong className="text-[#202124] dark:text-white">{freeAppStories.length}</strong>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
                 Target: <strong className="text-[#202124] dark:text-white">{targetStoryCount}</strong>
               </span>
             </div>
@@ -325,7 +448,7 @@ export const EditionsPage: React.FC = () => {
             ) : (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#137333] dark:text-[#81c995]">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                Ready ({combinedStories.length} stories)
+                Ready ({mandatoryCount} mandatory · {freeAppStories.length} free fill)
               </span>
             )}
             <Button
@@ -335,7 +458,7 @@ export const EditionsPage: React.FC = () => {
               onClick={handleAssembleNewspaper}
               disabled={isAssembling || combinedStories.length === 0}
             >
-              Open Page Designer
+              Open Print Edition
             </Button>
           </div>
         </div>

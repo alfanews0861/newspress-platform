@@ -1,0 +1,1224 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Print Edition Workspace (Server-Rendered PDF Only)
+ * Composes and compiles the full multi-page newspaper strictly on the server,
+ * displays a determinate progress bar during generation, renders only the finished PDF,
+ * provides one-click Download PDF, and enforces a 3-per-day generation quota for regular users
+ * (unlimited for Platform Admins and Super Admins).
+ */
+
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import {
+  Calendar,
+  Download,
+  RefreshCw,
+  FileText,
+  AlertCircle,
+  ExternalLink,
+  ShieldCheck,
+  Clock,
+} from 'lucide-react';
+import { useTenant } from '../../hooks/useTenant';
+import { useAuth } from '../../hooks/useAuth';
+import {
+  NewspaperBrand,
+  NewspaperEdition,
+  NewspaperTemplate,
+  AdvertisementPlacement,
+} from '../../types/edition';
+import { NewsArticle } from '../../types/news';
+import {
+  MOCK_BRANDS,
+  MOCK_CURRENT_EDITION,
+  MOCK_NEWS_ARTICLES,
+  TELUGU_NEWS_ARTICLES_100,
+  TELUGU_NEWSPAPER_BRAND,
+  TELUGU_NEWSPAPER_EDITION,
+} from '../../services/mockDataService';
+import { brandManagementService } from '../../services/brandManagementService';
+import { GridCalculationService } from '../../services/gridCalculationService';
+import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
+import { EditionAdvertisementService } from '../../services/editionAdvertisementService';
+import { AdvertisementLayoutAdapter } from '../../services/advertisementLayoutAdapter';
+import { EditorialFillerService } from '../../services/editorialFillerService';
+import { newsSubmissionService } from '../../services/newsSubmissionService';
+import { marketplaceService } from '../../services/marketplaceService';
+import { marketplaceContentWorkspaceService } from '../../services/marketplaceContentWorkspaceService';
+import { wireFeedService } from '../../services/wireFeedService';
+import { UserPortalService } from '../../services/userPortalService';
+import {
+  DAILY_PDF_GENERATION_LIMIT,
+  EditionPdfQuotaService,
+  EditionPdfQuotaStatus,
+  getTodayDateKey,
+  isUnlimitedPdfAdmin,
+} from '../../services/editionPdfQuotaService';
+import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
+import { UsageMeteringService } from '../../services/usageMeteringService';
+import { readLocalString, writeLocalString } from '../../utils/localStore';
+
+interface GeneratedPdfDocument {
+  cacheKey: string;
+  editionId: string;
+  brandId: string;
+  brandName: string;
+  editionDate: string;
+  blobUrl: string;
+  fileName: string;
+  pageCount: number;
+  storyCount: number;
+  sizeKb: number;
+  generatedAt: string;
+}
+
+interface ProgressState {
+  active: boolean;
+  percent: number;
+  stage: string;
+}
+
+// Session-level memory store so revisiting Print Edition displays the latest compiled PDF
+// without spending a generation credit, while explicit regeneration always compiles fresh on server.
+const SESSION_PDF_STORE = new Map<string, GeneratedPdfDocument>();
+
+function cleanSyndicationBoilerplate(txt?: string): string {
+  return (txt || '')
+    .replace(/\[Full Syndicated Wire Dispatch:[\s\S]*?\]/gi, '')
+    .replace(/Authorized for publication under[\s\S]*?terms\.?/gi, '')
+    .trim();
+}
+
+function cleanWireByline(raw?: string): string {
+  const cleaned = (raw || '').replace(/\s*\([^)]*wire[^)]*\)/gi, '').trim();
+  if (!cleaned || /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|rss|feed/i.test(cleaned)) {
+    return 'News Bureau';
+  }
+  return cleaned;
+}
+
+function buildSafeFileName(brandName: string, editionDate: string): string {
+  const base = (brandName || 'print-edition')
+    .replace(/[\\/:*?"<>|]+/g, '')
+    .replace(/\s+/g, '-')
+    .trim();
+  return `${base || 'print-edition'}-${editionDate}.pdf`;
+}
+
+function buildEditionForBrandAndDate(brand: NewspaperBrand, dateIso: string): NewspaperEdition {
+  const isTe =
+    (brand.language || 'en').toLowerCase().slice(0, 2) === 'te' ||
+    Boolean(brand.name?.includes('తెలుగు')) ||
+    Boolean(brand.name?.includes('ఆంధ్ర'));
+  const baseEdition = isTe ? TELUGU_NEWSPAPER_EDITION : MOCK_CURRENT_EDITION;
+  return {
+    ...baseEdition,
+    editionId: `ed-${brand.brandId}-${dateIso}`,
+    brandId: brand.brandId,
+    brandName: brand.name,
+    editionDate: dateIso,
+    publicationDate: dateIso,
+    editionType: brand.frequency || 'daily',
+    pageCount: brand.pageCount || 4,
+    totalPages: brand.pageCount || 4,
+  };
+}
+
+function formatFrequencyLabel(freq?: string): string {
+  switch ((freq || 'daily').toLowerCase()) {
+    case 'weekly':
+      return 'Weekly';
+    case 'fortnightly':
+      return 'Fortnightly';
+    case 'monthly':
+      return 'Monthly';
+    default:
+      return 'Daily';
+  }
+}
+
+function formatTimeShort(iso?: string): string {
+  if (!iso) return '';
+  try {
+    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+export const PrintEditionPage: React.FC = () => {
+  const { currentTenant } = useTenant();
+  const { user } = useAuth();
+
+  const [brandsList, setBrandsList] = useState<NewspaperBrand[]>(() => {
+    const list = brandManagementService.getBrands();
+    return list.length > 0 ? list : MOCK_BRANDS;
+  });
+
+  const [selectedBrand, setSelectedBrand] = useState<NewspaperBrand>(() => {
+    return brandManagementService.getActiveBrand() || TELUGU_NEWSPAPER_BRAND || MOCK_BRANDS[0];
+  });
+
+  const [editionDate, setEditionDate] = useState<string>(() => {
+    const savedDate = readLocalString('newspress_print_edition_date_v1', '');
+    if (savedDate && /^\d{4}-\d{2}-\d{2}$/.test(savedDate)) {
+      return savedDate;
+    }
+    return getTodayDateKey();
+  });
+
+  const [quota, setQuota] = useState<EditionPdfQuotaStatus>(() => {
+    const unlimited = isUnlimitedPdfAdmin(user);
+    return {
+      quotaId: `${user?.uid || 'guest'}_${getTodayDateKey()}`,
+      userId: user?.uid || 'guest',
+      dateKey: getTodayDateKey(),
+      usedToday: 0,
+      dailyLimit: DAILY_PDF_GENERATION_LIMIT,
+      remaining: unlimited ? null : DAILY_PDF_GENERATION_LIMIT,
+      isUnlimitedAdmin: unlimited,
+      canGenerate: true,
+    };
+  });
+  const [quotaLoaded, setQuotaLoaded] = useState(false);
+
+  const cacheKey = useMemo(
+    () => `${selectedBrand.brandId}__${editionDate}`,
+    [selectedBrand.brandId, editionDate]
+  );
+
+  const [pdfDoc, setPdfDoc] = useState<GeneratedPdfDocument | null>(
+    () => SESSION_PDF_STORE.get(`${selectedBrand.brandId}__${editionDate}`) || null
+  );
+
+  const [progress, setProgress] = useState<ProgressState>({
+    active: false,
+    percent: 0,
+    stage: '',
+  });
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  const activeRunIdRef = useRef<number>(0);
+  const autoTriggeredKeyRef = useRef<string>('');
+
+  // Keep brand list synced with Settings / Brand management
+  useEffect(() => {
+    const syncBrands = () => {
+      const list = brandManagementService.getBrands();
+      if (list.length > 0) {
+        setBrandsList(list);
+        const match = list.find((b) => b.brandId === selectedBrand.brandId);
+        if (match) setSelectedBrand(match);
+      }
+    };
+    window.addEventListener('newspress_brands_updated', syncBrands);
+    return () => window.removeEventListener('newspress_brands_updated', syncBrands);
+  }, [selectedBrand.brandId]);
+
+  // Load authoritative daily generation quota for the active user
+  useEffect(() => {
+    let cancelled = false;
+    setQuotaLoaded(false);
+    EditionPdfQuotaService.getQuotaStatus(user)
+      .then((status) => {
+        if (!cancelled) {
+          setQuota(status);
+          setQuotaLoaded(true);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setQuotaLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, user?.platformRole, user?.email]);
+
+  /**
+   * Collects the freshest stories across all 3 tiers (Owner -> Purchased -> Wire/Free)
+   * right before sending to the server so newly arrived breaking news and typo fixes
+   * are always reflected in every fresh generation.
+   */
+  const collectFreshStoriesForServer = useCallback(
+    async (brand: NewspaperBrand, targetEdition: NewspaperEdition): Promise<NewsArticle[]> => {
+      const tenantId = currentTenant?.tenantId || targetEdition.tenantId || 'tenant-demo';
+
+      // Best-effort sync of latest newsroom stories, ads, and editorial fillers before composing
+      await Promise.allSettled([
+        newsSubmissionService.syncTenantArticlesFromFirestore(tenantId),
+        EditorialFillerService.syncFromFirestore(),
+        EditionAdvertisementService.syncFromFirestore(tenantId),
+      ]);
+
+      // Pull any newly published wire listings from Firestore via a short-lived snapshot
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        let unsub: (() => void) | null = null;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          try {
+            unsub?.();
+          } catch {
+            // ignore
+          }
+          resolve();
+        };
+        const timer = window.setTimeout(finish, 1800);
+        try {
+          unsub = wireFeedService.subscribeLiveWireListings((liveListings) => {
+            if (liveListings.length > 0) {
+              marketplaceService.upsertLiveWireListings(liveListings);
+            }
+            window.clearTimeout(timer);
+            finish();
+          });
+        } catch {
+          window.clearTimeout(timer);
+          finish();
+        }
+      });
+
+      // Tier 1: Owner / Newsroom approved & published stories
+      const tier1UserStories: NewsArticle[] = newsSubmissionService
+        .getArticles(tenantId)
+        .filter(
+          (a) =>
+            !EditionContentEligibilityService.isArchiveSeedArticle(a) &&
+            EditionContentEligibilityService.isApprovedOrPublishedArticle(a) &&
+            a.authorType !== 'syndicated' &&
+            !a.isMarketplaceSyndicated
+        )
+        .map((a) => ({
+          ...a,
+          publicationTier: 1 as const,
+          storyOrigin: 'USER_OWNER' as const,
+        }));
+
+      // Tier 2: Active print-eligible purchased marketplace licenses
+      const tenantLicenses = marketplaceService.getLicenses(tenantId);
+      const tier2PurchasedStories: NewsArticle[] = [];
+      const seenTier2Ids = new Set<string>();
+      for (const lic of tenantLicenses) {
+        const isNotExpired = !lic.expiresAt || Date.parse(lic.expiresAt) >= Date.now();
+        if (
+          lic.buyerTenantId === tenantId &&
+          lic.status === 'ACTIVE' &&
+          lic.type !== 'DIGITAL_ONLY' &&
+          isNotExpired
+        ) {
+          const adapted = marketplaceContentWorkspaceService.adaptToNewsroomStory({
+            licenseId: lic.licenseId,
+            tenantId,
+            userId: user?.uid || 'user-editor',
+          });
+          if (adapted.articleId && adapted.headline && !seenTier2Ids.has(adapted.articleId)) {
+            seenTier2Ids.add(adapted.articleId);
+            const cleanLead = cleanSyndicationBoilerplate(adapted.leadParagraph);
+            const cleanBody = cleanSyndicationBoilerplate(adapted.bodyContent) || cleanLead;
+            const imgUrl = adapted.coverImageUrl || adapted.heroImageUrl || adapted.imageUrl;
+
+            tier2PurchasedStories.push({
+              articleId: adapted.articleId,
+              tenantId,
+              headline: adapted.headline,
+              slug: adapted.articleId,
+              summary: cleanLead || adapted.headline,
+              leadParagraph: cleanLead,
+              bodyContent: cleanBody,
+              authorId: lic.sellerReporterId || 'wire',
+              byline: cleanWireByline(adapted.byline),
+              authorType: 'syndicated',
+              publicationTier: 2,
+              storyOrigin: 'MARKETPLACE_PURCHASED',
+              category: adapted.category || 'General',
+              district: adapted.district || 'Regional',
+              coverImageUrl: imgUrl,
+              heroImageUrl: imgUrl,
+              imageUrl: imgUrl,
+              imageCaption: adapted.imageCaption,
+              hasPhotography: Boolean(imgUrl),
+              editorialStatus: 'approved',
+              originalityVerdict: 'verified_original',
+              originalityStatus: 'VERIFIED_ORIGINAL',
+              wordCount: cleanBody.split(/\s+/).filter(Boolean).length || 300,
+              tags: [adapted.category || 'Syndicated'],
+              isMarketplaceListed: false,
+              isMarketplaceEligible: false,
+              publishedAt: lic.grantedAt,
+              createdAt: adapted.createdAt || lic.grantedAt || new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            });
+          }
+        }
+      }
+
+      // Tier 3: Active free/subscription wire stories ranked by editorial importance
+      const mandatoryStories = [...tier1UserStories, ...tier2PurchasedStories];
+      const existingHeadlines = new Set(
+        mandatoryStories.map((s) => (s.headline || '').trim().toLowerCase())
+      );
+      const existingRawNewsIds = new Set(
+        mandatoryStories.map((s) => s.articleId.replace(/^syndicated_/, ''))
+      );
+
+      const freeWireListings = marketplaceService
+        .getListings({ status: 'ACTIVE' })
+        .filter(
+          (l) =>
+            l.sourceType === 'WIRE_FEED' ||
+            l.price === 0 ||
+            Boolean(l.includedInSubscription)
+        )
+        .sort((a, b) => {
+          const scoreA = (a.newsScore ?? 50) * 10 + (a.publicInterestScore ?? 50) * 4;
+          const scoreB = (b.newsScore ?? 50) * 10 + (b.publicInterestScore ?? 50) * 4;
+          if (scoreB !== scoreA) return scoreB - scoreA;
+          return Date.parse(b.publishedAt || '') - Date.parse(a.publishedAt || '');
+        });
+
+      const freeWireArticles: NewsArticle[] = freeWireListings
+        .filter(
+          (l) =>
+            !existingRawNewsIds.has(l.newsId) &&
+            !existingHeadlines.has((l.title || '').trim().toLowerCase())
+        )
+        .map((l) => {
+          const cached = marketplaceService.getWireArticle(l.newsId);
+          const lead = cleanSyndicationBoilerplate(
+            cached?.leadParagraph || (l as any).leadParagraph || l.shortDescription || l.title
+          );
+          const body = cleanSyndicationBoilerplate(
+            cached?.bodyContent ||
+              (l as any).bodyContent ||
+              cached?.leadParagraph ||
+              (l as any).leadParagraph ||
+              l.shortDescription ||
+              l.title
+          );
+          const imgUrl =
+            cached?.coverImageUrl || cached?.heroImageUrl || cached?.imageUrl || l.featuredImageUrl;
+
+          return {
+            articleId: `free_wire_${l.newsId}`,
+            tenantId,
+            headline: cached?.headline || l.title,
+            slug: `free_wire_${l.newsId}`,
+            summary: lead,
+            leadParagraph: lead,
+            bodyContent: body,
+            authorId: l.reporterId || 'wire',
+            byline: cleanWireByline(cached?.byline || l.reporterByline || l.reporterName),
+            authorType: 'syndicated',
+            publicationTier: 3,
+            storyOrigin: 'FREE_APP_NEWS',
+            sourceType: 'WIRE_FEED',
+            category: cached?.category || l.category || 'General',
+            district: cached?.district || l.district || 'Regional',
+            coverImageUrl: imgUrl,
+            heroImageUrl: imgUrl,
+            imageUrl: imgUrl,
+            imageCaption: cached?.imageCaption || l.imageCaption,
+            hasPhotography: Boolean(imgUrl),
+            editorialStatus: 'approved',
+            originalityVerdict: 'verified_original',
+            originalityStatus: 'VERIFIED_ORIGINAL',
+            wordCount: body.split(/\s+/).filter(Boolean).length || l.wordCount || 300,
+            tags: [l.category || 'Wire'],
+            newsScore: cached?.newsScore ?? l.newsScore,
+            publicInterestScore: cached?.publicInterestScore ?? l.publicInterestScore,
+            targetPageHint: cached?.targetPageHint ?? l.targetPageHint,
+            editorialTags: cached?.editorialTags ?? l.editorialTags,
+            isBreaking:
+              cached?.isBreaking ??
+              (typeof (cached?.newsScore ?? l.newsScore) === 'number'
+                ? (cached?.newsScore ?? l.newsScore)! >= 85
+                : false),
+            isMarketplaceListed: false,
+            isMarketplaceEligible: false,
+            publishedAt: l.publishedAt || new Date().toISOString(),
+            createdAt: l.publishedAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+        });
+
+      const targetLang = (brand.language || 'en').toLowerCase().slice(0, 2);
+      const isTeluguBrand =
+        targetLang === 'te' ||
+        Boolean(brand.name?.includes('తెలుగు')) ||
+        Boolean(brand.name?.includes('ఆంధ్ర'));
+
+      // Combine with bundled fallback stories if wire pool is sparse so every edition page is rich
+      const seedFallback = isTeluguBrand ? TELUGU_NEWS_ARTICLES_100 : MOCK_NEWS_ARTICLES;
+      const pool: NewsArticle[] = [
+        ...tier1UserStories,
+        ...tier2PurchasedStories,
+        ...freeWireArticles,
+        ...seedFallback.map((a) => ({
+          ...a,
+          publicationTier: 3 as const,
+          storyOrigin: 'FREE_APP_NEWS' as const,
+        })),
+      ];
+
+      // Filter Tier 3 stories to match publication script while preserving mandatory Tier 1/2
+      const filterByLang = (list: NewsArticle[]) => {
+        if (targetLang === 'mixed') return list;
+        return list.filter((a) => {
+          const sample = `${a.headline || ''} ${a.leadParagraph || ''}`;
+          const hasTe = /[\u0C00-\u0C7F]/.test(sample);
+          if (isTeluguBrand) return hasTe;
+          if (targetLang === 'en') return !hasTe;
+          return true;
+        });
+      };
+
+      const freq = brand.frequency || 'daily';
+      const refDate = EditionContentEligibilityService.resolveEditionReferenceDate(targetEdition);
+      const minTargetCount = Math.max(24, (brand.pageCount || 4) * 9);
+
+      const tier3Raw = pool.filter((s) => s.publicationTier === 3);
+      const langTier3 = filterByLang(tier3Raw);
+      const activeTier3 = langTier3.length > 0 ? langTier3 : tier3Raw;
+      const freshTier3 = EditionContentEligibilityService.selectEditionStoriesWithFreshnessFallback(
+        activeTier3,
+        freq,
+        refDate,
+        minTargetCount
+      );
+      const finalTier3 = (freshTier3.length > 0 ? freshTier3 : activeTier3).sort((a, b) => {
+        const diff =
+          EditionContentEligibilityService.computeFreeNewsScore(b) -
+          EditionContentEligibilityService.computeFreeNewsScore(a);
+        if (diff !== 0) return diff;
+        return (
+          EditionContentEligibilityService.getArticleTimestampMs(b) -
+          EditionContentEligibilityService.getArticleTimestampMs(a)
+        );
+      });
+
+      const seen = new Set<string>();
+      const combined: NewsArticle[] = [];
+      for (const s of [...tier1UserStories, ...tier2PurchasedStories, ...finalTier3]) {
+        if (!seen.has(s.articleId)) {
+          seen.add(s.articleId);
+          combined.push(s);
+        }
+        if (combined.length >= 65) break;
+      }
+
+      return combined;
+    },
+    [currentTenant?.tenantId, user?.uid]
+  );
+
+  const collectAdvertisementsForServer = useCallback(
+    (
+      brand: NewspaperBrand,
+      targetEdition: NewspaperEdition,
+      targetTemplate: NewspaperTemplate
+    ): AdvertisementPlacement[] => {
+      const targetGrid = GridCalculationService.calculatePageGrid(targetTemplate);
+      const totalPages = Math.max(1, targetEdition.pageCount || brand.pageCount || 4);
+      const tenantId = currentTenant?.tenantId || targetEdition.tenantId;
+      const reservations = [
+        ...EditionAdvertisementService.getAdvertisementsForEdition(targetEdition.editionId),
+        ...EditionAdvertisementService.getAdvertisementsForTenant(tenantId),
+      ];
+
+      const collected: AdvertisementPlacement[] = [];
+      const seenRes = new Set<string>();
+
+      for (const res of reservations) {
+        if (!res || res.status === 'CANCELLED' || seenRes.has(res.reservationId)) continue;
+        seenRes.add(res.reservationId);
+        const targetPNum = Math.max(1, Math.min(totalPages, res.pageNumber || 1));
+        const pageId = `page-${targetEdition.editionId}-${targetPNum}`;
+        if (res.sizePreset && res.sizePreset !== 'custom') {
+          const geom = AdvertisementLayoutAdapter.calculateAdPlacement(
+            targetGrid,
+            {
+              advertisementId: res.advertisementId,
+              sponsorName: res.sponsorName,
+              imageUrl: res.imageUrl,
+              targetPage: targetPNum,
+              sizePreset: res.sizePreset,
+            },
+            totalPages
+          );
+          collected.push({ ...geom.placement, editionId: targetEdition.editionId, pageId });
+        } else {
+          collected.push({
+            placementId: `ad-${res.reservationId}`,
+            editionId: targetEdition.editionId,
+            pageId,
+            tenantId,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            columnStart: res.dimensions?.columnStart || 1,
+            columnSpan: res.dimensions?.columnSpan || Math.min(2, targetGrid.columnCount),
+            rowStart: res.dimensions?.rowStart || 28,
+            rowSpan: res.dimensions?.rowSpan || 10,
+            sponsorLabel: res.sponsorName || 'Commercial Sponsor',
+            imageUrl: res.imageUrl,
+            isLocked: true,
+            priority: res.priority || 1,
+          });
+        }
+      }
+
+      if (collected.length === 0) {
+        const brandLang = (brand.language || 'en').toLowerCase().slice(0, 2);
+        const isTeluguBrand =
+          brandLang === 'te' ||
+          Boolean(brand.name?.includes('తెలుగు')) ||
+          Boolean(brand.name?.includes('ఆంధ్ర'));
+
+        (targetTemplate.advertisementZones || []).forEach((z, idx) => {
+          const rawSponsor = z.sponsor || 'Official Sponsor';
+          const safeSponsor =
+            !isTeluguBrand && /[\u0C00-\u0C7F]/.test(rawSponsor)
+              ? 'Manepally Jewellers & Bullion'
+              : rawSponsor;
+          collected.push({
+            placementId: `ad-pl-${idx}`,
+            editionId: targetEdition.editionId,
+            pageId: `page-${targetEdition.editionId}-1`,
+            tenantId,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            columnStart: z.columnStart,
+            columnSpan: z.columnSpan,
+            rowStart: z.rowStart,
+            rowSpan: z.rowSpan,
+            sponsorLabel: safeSponsor,
+            isLocked: true,
+            priority: 1,
+          });
+        });
+      }
+
+      return collected;
+    },
+    [currentTenant?.tenantId]
+  );
+
+  /**
+   * Executes the complete server-side newspaper composition and binary PDF compilation.
+   * Always forces a fresh build (bypassing stale caches) so breaking news and typo corrections appear immediately.
+   */
+  const generateFreshPdfOnServer = useCallback(
+    async (brand: NewspaperBrand, dateIso: string) => {
+      const runId = ++activeRunIdRef.current;
+      setErrorMessage(null);
+      setStatusNotice(null);
+
+      // Step 1: Verify plan edition allowance (strict 2-edition Free Trial cap) & daily quota before invoking server
+      setProgress({
+        active: true,
+        percent: 12,
+        stage: 'Verifying edition allowance...',
+      });
+
+      const activeTenantId = currentTenant?.tenantId || 'tenant-default';
+      const activeSubInfo = SubscriptionEntitlementService.getOrCreateSubscription(activeTenantId);
+      const activePlanId = activeSubInfo.subscription.planId;
+      const isAdminUser = isUnlimitedPdfAdmin(user);
+
+      if (!isAdminUser) {
+        const planEditionCheck = SubscriptionEntitlementService.canCreateEdition(activeTenantId);
+        if (!planEditionCheck.allowed) {
+          setProgress({ active: false, percent: 0, stage: '' });
+          setStatusNotice(
+            planEditionCheck.reason ||
+              'Free Trial limit of 2 newspaper editions reached. Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro in Billing.'
+          );
+          return;
+        }
+      }
+
+      const currentQuota = await EditionPdfQuotaService.getQuotaStatus(user);
+      if (runId !== activeRunIdRef.current) return;
+      setQuota(currentQuota);
+
+      if (!currentQuota.canGenerate) {
+        setProgress({ active: false, percent: 0, stage: '' });
+        setStatusNotice(
+          `Daily limit of ${DAILY_PDF_GENERATION_LIMIT} generations reached. Your allowance resets tomorrow; you can still view and download your latest PDF.`
+        );
+        return;
+      }
+
+      try {
+        // Step 2: Gather freshest stories & ads
+        setProgress({
+          active: true,
+          percent: 30,
+          stage: 'Collecting latest approved, licensed, and wire stories...',
+        });
+
+        const targetEdition = buildEditionForBrandAndDate(brand, dateIso);
+        const targetTemplate = GridCalculationService.getTemplateForBrand(brand);
+        const targetGrid = GridCalculationService.calculatePageGrid(targetTemplate);
+        const stories = await collectFreshStoriesForServer(brand, targetEdition);
+        if (runId !== activeRunIdRef.current) return;
+
+        const advertisements = collectAdvertisementsForServer(brand, targetEdition, targetTemplate);
+        const widthMm = targetTemplate.pageWidthMm || 350;
+        const heightMm = targetTemplate.pageHeightMm || 540;
+        const imprintText = `${brand.name || 'Daily Press Dispatch'} • Printed & Published by ${(brand as any).publisherName || 'YouPress Media Network'} • RNI No: ${(brand as any).rniNumber || 'DELENG/2001/23451'}`;
+
+        // Step 3: Compose layout & compile PDF entirely on the server
+        setProgress({
+          active: true,
+          percent: 58,
+          stage: 'Composing multi-column print pages on editorial server...',
+        });
+
+        // Smooth stage transition while server compiles typography & images
+        const progressTimer = window.setInterval(() => {
+          setProgress((prev) => {
+            if (!prev.active || prev.percent >= 88) return prev;
+            const nextPct = Math.min(88, prev.percent + 5);
+            return {
+              active: true,
+              percent: nextPct,
+              stage:
+                nextPct >= 74
+                  ? 'Compiling press-ready PDF document...'
+                  : 'Composing multi-column print pages on editorial server...',
+            };
+          });
+        }, 420);
+
+        let resp: Response;
+        try {
+          resp = await fetch('/api/newspaper/generate-edition-pdf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              userId: user?.uid || 'guest',
+              userEmail: user?.email || '',
+              platformRole: user?.platformRole || 'none',
+              planId: activePlanId,
+              dateKey: getTodayDateKey(),
+              forceFresh: true,
+              editionId: targetEdition.editionId,
+              brandName: brand.name || 'Daily Press Dispatch',
+              brandLanguage: brand.language || 'en',
+              editionDate: dateIso,
+              widthMm,
+              heightMm,
+              pageWidthPx: targetGrid.pageWidth,
+              pageHeightPx: targetGrid.pageHeight,
+              targetPageCount: brand.pageCount || 4,
+              edition: targetEdition,
+              template: targetTemplate,
+              stories,
+              advertisements,
+              imprintText,
+            }),
+          });
+        } finally {
+          window.clearInterval(progressTimer);
+        }
+
+        if (runId !== activeRunIdRef.current) return;
+
+        const data = await resp.json().catch(() => ({}));
+
+        if (
+          resp.status === 429 ||
+          data?.code === 'DAILY_LIMIT_REACHED' ||
+          data?.code === 'TRIAL_EDITION_LIMIT_REACHED'
+        ) {
+          if (data?.quota) {
+            setQuota(data.quota);
+          }
+          setProgress({ active: false, percent: 0, stage: '' });
+          setStatusNotice(
+            data?.error ||
+              (data?.code === 'TRIAL_EDITION_LIMIT_REACHED'
+                ? 'Free Trial limit reached (2 of 2 newspaper editions used). Upgrade to Newsroom Pro (₹2,999/mo) or recharge Pay As You Go (₹499) in Billing.'
+                : `Daily generation limit reached (${DAILY_PDF_GENERATION_LIMIT}/${DAILY_PDF_GENERATION_LIMIT}). Your allowance resets tomorrow.`)
+          );
+          return;
+        }
+
+        if (!resp.ok || !data?.pdfBase64) {
+          throw new Error(data?.error || `Server PDF generation failed (HTTP ${resp.status}).`);
+        }
+
+        // Step 4: Decode binary PDF and mount direct viewer
+        setProgress({
+          active: true,
+          percent: 94,
+          stage: 'Loading press-ready PDF viewer...',
+        });
+
+        const bin = atob(data.pdfBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) {
+          bytes[i] = bin.charCodeAt(i);
+        }
+        const blob = new Blob([bytes], { type: 'application/pdf' });
+        const blobUrl = URL.createObjectURL(blob);
+
+        const key = `${brand.brandId}__${dateIso}`;
+        const previousDoc = SESSION_PDF_STORE.get(key);
+        if (previousDoc?.blobUrl && previousDoc.blobUrl !== blobUrl) {
+          URL.revokeObjectURL(previousDoc.blobUrl);
+        }
+
+        const nextDoc: GeneratedPdfDocument = {
+          cacheKey: key,
+          editionId: data.editionId || targetEdition.editionId,
+          brandId: brand.brandId,
+          brandName: brand.name || 'Daily Press Dispatch',
+          editionDate: dateIso,
+          blobUrl,
+          fileName: buildSafeFileName(brand.name || 'Print-Edition', dateIso),
+          pageCount: Number(data.pageCount) || brand.pageCount || 4,
+          storyCount: Number(data.storyCount) || stories.length,
+          sizeKb: Math.max(1, Math.round((Number(data.sizeBytes) || bytes.length) / 1024)),
+          generatedAt: data.generatedAt || new Date().toISOString(),
+        };
+
+        SESSION_PDF_STORE.set(key, nextDoc);
+        setPdfDoc(nextDoc);
+
+        // Record quota increment in Firestore & billing usage meter strictly AFTER valid PDF compilation
+        const updatedQuota = await EditionPdfQuotaService.recordSuccessfulGeneration(user, {
+          editionId: nextDoc.editionId,
+          brandName: nextDoc.brandName,
+          serverUsedToday: data?.quota?.usedToday,
+          generatedAt: nextDoc.generatedAt,
+        });
+        UsageMeteringService.recordUsage({
+          tenantId: activeTenantId,
+          subscriptionId: activeSubInfo.subscription.subscriptionId,
+          planId: activePlanId,
+          metric: 'EDITION_CREATED',
+          quantity: 1,
+          unit: 'EDITIONS',
+          sourceEntityType: 'NewspaperEdition',
+          sourceEntityId: nextDoc.editionId,
+        });
+        if (runId !== activeRunIdRef.current) return;
+        setQuota(updatedQuota);
+
+        // Log edition in User Portal archive
+        UserPortalService.recordGeneratedPaper({
+          editionId: nextDoc.editionId,
+          brandId: brand.brandId,
+          frequency: brand.frequency || 'daily',
+          editionTitle: `${brand.name || 'Newspaper'} — ${dateIso}`,
+          editionDate: dateIso,
+          language: (brand.language || 'en').toUpperCase(),
+          pageCount: nextDoc.pageCount,
+          storyCount: nextDoc.storyCount,
+          isNightPressLocked: true,
+        });
+
+        setProgress({ active: true, percent: 100, stage: 'Print edition ready' });
+        window.setTimeout(() => {
+          if (runId === activeRunIdRef.current) {
+            setProgress({ active: false, percent: 100, stage: '' });
+          }
+        }, 180);
+      } catch (err: any) {
+        if (runId !== activeRunIdRef.current) return;
+        setProgress({ active: false, percent: 0, stage: '' });
+        setErrorMessage(
+          err?.message || 'Unable to generate the print edition PDF on the server right now. Please try again.'
+        );
+      }
+    },
+    [user, collectFreshStoriesForServer, collectAdvertisementsForServer]
+  );
+
+  // On page open or Brand/Date switch: display existing session PDF if present,
+  // otherwise immediately trigger fresh server generation (without showing any layout editor).
+  useEffect(() => {
+    if (!quotaLoaded) return;
+
+    const existing = SESSION_PDF_STORE.get(cacheKey) || null;
+    setPdfDoc(existing);
+    setErrorMessage(null);
+
+    if (existing) {
+      autoTriggeredKeyRef.current = cacheKey;
+      setStatusNotice(null);
+      return;
+    }
+
+    if (autoTriggeredKeyRef.current === cacheKey) return;
+    autoTriggeredKeyRef.current = cacheKey;
+
+    void generateFreshPdfOnServer(selectedBrand, editionDate);
+  }, [cacheKey, quotaLoaded, selectedBrand, editionDate, generateFreshPdfOnServer]);
+
+  const handleBrandChange = (brandId: string) => {
+    const found = brandsList.find((b) => b.brandId === brandId);
+    if (!found) return;
+    brandManagementService.setActiveBrandId(found.brandId);
+    setSelectedBrand(found);
+  };
+
+  const handleDateChange = (nextDate: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
+    writeLocalString('newspress_print_edition_date_v1', nextDate);
+    setEditionDate(nextDate);
+  };
+
+  const handleRegenerateFresh = () => {
+    if (progress.active) return;
+    autoTriggeredKeyRef.current = cacheKey;
+    void generateFreshPdfOnServer(selectedBrand, editionDate);
+  };
+
+  const handleDownloadPdf = () => {
+    if (!pdfDoc?.blobUrl) return;
+    const link = document.createElement('a');
+    link.href = pdfDoc.blobUrl;
+    link.download = pdfDoc.fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // List of other PDFs already generated in this session so quota-capped users can still view/download them
+  const sessionGeneratedList = useMemo(
+    () => Array.from(SESSION_PDF_STORE.values()),
+    [pdfDoc, progress.active]
+  );
+
+  const isLimitReached = !quota.isUnlimitedAdmin && quota.usedToday >= quota.dailyLimit;
+
+  return (
+    <div className="flex flex-col h-full w-full min-h-0 bg-[#e2e5eb] dark:bg-[#151518] overflow-hidden select-none">
+      {/* Top Utility Bar — Single-line controls, clean unboxed metadata, primary Download PDF action */}
+      <div className="bg-white dark:bg-[#1e2023] border-b border-[#dadce0] dark:border-[#3c4043] px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 shrink-0 z-20">
+        {/* Left Zone: Publication Brand & Edition Date */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-[#dc2626] text-white flex items-center justify-center shrink-0">
+            <FileText className="w-4 h-4" />
+          </div>
+
+          <select
+            aria-label="Select Newspaper Brand"
+            value={selectedBrand.brandId}
+            onChange={(e) => handleBrandChange(e.target.value)}
+            disabled={progress.active}
+            className="h-9 max-w-[200px] sm:max-w-[260px] rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f8f9fa] dark:bg-[#282a2d] px-2.5 text-sm font-semibold text-[#202124] dark:text-[#f8f9fa] focus:outline-none focus:ring-2 focus:ring-[#1a73e8] cursor-pointer disabled:opacity-60 truncate"
+          >
+            {brandsList.map((b) => (
+              <option key={b.brandId} value={b.brandId}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+
+          <label className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f8f9fa] dark:bg-[#282a2d] px-2.5 text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] cursor-pointer shrink-0">
+            <Calendar className="w-3.5 h-3.5 text-[#5f6368] dark:text-[#9aa0a6] shrink-0" />
+            <input
+              type="date"
+              aria-label="Select Edition Date"
+              value={editionDate}
+              disabled={progress.active}
+              onChange={(e) => handleDateChange(e.target.value)}
+              className="bg-transparent text-xs font-medium text-[#202124] dark:text-[#f8f9fa] focus:outline-none cursor-pointer tabular-nums"
+            />
+          </label>
+
+          <span className="hidden md:inline text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6] whitespace-nowrap">
+            {formatFrequencyLabel(selectedBrand.frequency)}
+          </span>
+        </div>
+
+        {/* Center Zone: Clean Unboxed Edition & Daily Quota Metadata */}
+        <div className="hidden xl:flex items-center gap-2 text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums whitespace-nowrap">
+          {pdfDoc && (
+            <>
+              <span>
+                <strong className="font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                  {pdfDoc.pageCount}
+                </strong>{' '}
+                pages
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>
+                <strong className="font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                  {pdfDoc.sizeKb} KB
+                </strong>
+              </span>
+              {pdfDoc.generatedAt && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Updated {formatTimeShort(pdfDoc.generatedAt)}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+            </>
+          )}
+
+          {quota.isUnlimitedAdmin ? (
+            <span className="inline-flex items-center gap-1 font-medium text-[#1e40af] dark:text-[#93c5fd]">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Unlimited · Admin</span>
+            </span>
+          ) : (
+            <span
+              className={
+                isLimitReached
+                  ? 'font-semibold text-[#dc2626] dark:text-[#f87171]'
+                  : quota.remaining === 1
+                    ? 'font-medium text-[#b45309] dark:text-[#fbbf24]'
+                    : 'font-medium text-[#3c4043] dark:text-[#e8eaed]'
+              }
+            >
+              {isLimitReached
+                ? `0 of ${quota.dailyLimit} generations left today · Resets tomorrow`
+                : `${quota.remaining} of ${quota.dailyLimit} generations left today`}
+            </span>
+          )}
+        </div>
+
+        {/* Right Zone: Fresh Regenerate + Primary Download PDF */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleRegenerateFresh}
+            disabled={progress.active || isLimitReached}
+            title={
+              isLimitReached
+                ? `Daily limit of ${quota.dailyLimit} generations reached. Resets tomorrow.`
+                : 'Compose a fresh edition on the server with the latest stories and corrections'
+            }
+            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#282a2d] hover:bg-[#f1f3f4] dark:hover:bg-[#333639] text-xs font-semibold text-[#202124] dark:text-[#f8f9fa] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${progress.active ? 'animate-spin' : ''}`} />
+            <span>Generate New Edition</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={!pdfDoc?.blobUrl || progress.active}
+            title={
+              pdfDoc
+                ? `Download ${pdfDoc.fileName}`
+                : 'PDF will be ready to download once generation finishes'
+            }
+            className="h-9 inline-flex items-center gap-1.5 px-3.5 sm:px-4 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <Download className="w-4 h-4 shrink-0" />
+            <span>Download PDF</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Compact Secondary Info Strip on Tablet/Mobile for Quota + Size visibility */}
+      <div className="xl:hidden bg-[#f8f9fa] dark:bg-[#1a1c1e] border-b border-[#dadce0] dark:border-[#3c4043] px-3 sm:px-5 py-1.5 flex items-center justify-between gap-3 text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums shrink-0">
+        <div className="flex items-center gap-2 truncate">
+          {pdfDoc ? (
+            <>
+              <span>{pdfDoc.pageCount} pages</span>
+              <span aria-hidden="true">·</span>
+              <span>{pdfDoc.sizeKb} KB</span>
+            </>
+          ) : (
+            <span>{formatFrequencyLabel(selectedBrand.frequency)} Print Edition</span>
+          )}
+        </div>
+        <div className="shrink-0 font-medium">
+          {quota.isUnlimitedAdmin ? (
+            <span className="text-[#1e40af] dark:text-[#93c5fd]">Unlimited · Admin</span>
+          ) : isLimitReached ? (
+            <span className="text-[#dc2626] dark:text-[#f87171]">
+              0 / {quota.dailyLimit} left today
+            </span>
+          ) : (
+            <span className="text-[#202124] dark:text-[#e8eaed]">
+              {quota.remaining} / {quota.dailyLimit} left today
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Inline Status / Quota Warning Banner */}
+      {statusNotice && !progress.active && (
+        <div className="bg-[#fffbeb] dark:bg-[#2a2112] border-b border-[#fde68a] dark:border-[#78350f] px-4 py-2 text-xs text-[#92400e] dark:text-[#fde68a] flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Clock className="w-4 h-4 shrink-0" />
+            <span>{statusNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="text-xs font-semibold underline cursor-pointer shrink-0"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Main Viewport Stage — Strictly Progress Bar or Direct PDF Only (Zero Layout Canvas) */}
+      <div className="flex-1 min-h-0 relative flex flex-col items-center justify-center overflow-hidden">
+        {/* Generating Progress Bar State */}
+        {progress.active && (
+          <div className="w-full h-full flex items-center justify-center p-4 bg-[#e2e5eb] dark:bg-[#151518]">
+            <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#1e2023] border border-[#dadce0] dark:border-[#3c4043] p-6 shadow-sm">
+              <div className="flex items-baseline justify-between gap-3 mb-2">
+                <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                  Preparing Print Edition PDF
+                </h2>
+                <span className="text-xs font-mono font-semibold text-[#1a73e8] dark:text-[#8ab4f8] tabular-nums">
+                  {progress.percent}%
+                </span>
+              </div>
+
+              <div
+                className="w-full h-2 bg-[#e8eaed] dark:bg-[#3c4043] rounded-full overflow-hidden mb-3"
+                role="progressbar"
+                aria-valuenow={progress.percent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div
+                  className="h-full bg-[#1a73e8] dark:bg-[#8ab4f8] rounded-full transition-all duration-300 ease-out"
+                  style={{ width: `${progress.percent}%` }}
+                />
+              </div>
+
+              <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">{progress.stage}</p>
+              <p className="mt-3 pt-3 border-t border-[#e8eaed] dark:border-[#3c4043] text-[11px] text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+                {selectedBrand.name} · {editionDate}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Error Recovery State (Does NOT consume daily quota) */}
+        {!progress.active && errorMessage && !pdfDoc && (
+          <div className="w-full h-full flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#1e2023] border border-[#dadce0] dark:border-[#3c4043] p-6 text-center">
+              <div className="w-10 h-10 rounded-lg bg-[#fef2f2] dark:bg-[#3b1515] text-[#dc2626] dark:text-[#f87171] flex items-center justify-center mx-auto mb-3">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa] mb-1.5">
+                Print Edition Generation Interrupted
+              </h2>
+              <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mb-4 leading-relaxed">
+                {errorMessage} No generation credit was deducted.
+              </p>
+              <button
+                type="button"
+                onClick={handleRegenerateFresh}
+                disabled={isLimitReached}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry Generation</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Quota Exhausted Empty State (when user switches to an ungenerated date after 3/3 used) */}
+        {!progress.active && !errorMessage && !pdfDoc && isLimitReached && (
+          <div className="w-full h-full flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#1e2023] border border-[#dadce0] dark:border-[#3c4043] p-6 text-center">
+              <div className="w-10 h-10 rounded-lg bg-[#fffbeb] dark:bg-[#2a2112] text-[#d97706] dark:text-[#fbbf24] flex items-center justify-center mx-auto mb-3">
+                <Clock className="w-5 h-5" />
+              </div>
+              <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa] mb-1.5">
+                Daily Generation Limit Reached
+              </h2>
+              <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] leading-relaxed mb-4">
+                You have used all {quota.dailyLimit} print edition generations for today ({quota.dateKey}). Your daily allowance resets tomorrow.
+              </p>
+              {sessionGeneratedList.length > 0 && (
+                <div className="border-t border-[#e8eaed] dark:border-[#3c4043] pt-4 text-left">
+                  <div className="text-[11px] font-semibold text-[#5f6368] dark:text-[#9aa0a6] mb-2">
+                    Open a previously generated PDF from today:
+                  </div>
+                  <div className="space-y-1.5">
+                    {sessionGeneratedList.map((item) => (
+                      <button
+                        key={item.cacheKey}
+                        type="button"
+                        onClick={() => {
+                          const b = brandsList.find((br) => br.brandId === item.brandId);
+                          if (b) setSelectedBrand(b);
+                          setEditionDate(item.editionDate);
+                        }}
+                        className="w-full px-3 py-2 rounded-lg border border-[#dadce0] dark:border-[#3c4043] hover:bg-[#f8f9fa] dark:hover:bg-[#282a2d] flex items-center justify-between text-xs text-[#202124] dark:text-[#f8f9fa] cursor-pointer transition-colors"
+                      >
+                        <span className="truncate font-medium">
+                          {item.brandName} · {item.editionDate}
+                        </span>
+                        <span className="text-[#1a73e8] dark:text-[#8ab4f8] font-semibold shrink-0 ml-2">
+                          View PDF
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Direct Server-Rendered PDF Viewer (ONLY the finished PDF is visible) */}
+        {!progress.active && pdfDoc && (
+          <div className="w-full h-full flex flex-col min-h-0">
+            {errorMessage && (
+              <div className="bg-[#fef2f2] dark:bg-[#3b1515] border-b border-[#fecaca] dark:border-[#7f1d1d] px-4 py-2 text-xs text-[#991b1b] dark:text-[#fecaca] flex items-center justify-between gap-3 shrink-0">
+                <span>{errorMessage} Showing your last generated edition below.</span>
+                <button
+                  type="button"
+                  onClick={() => setErrorMessage(null)}
+                  className="font-semibold underline cursor-pointer shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {/* Mobile touch helper bar in case a mobile WebView restricts inline PDF iframe scrolling */}
+            <div className="sm:hidden bg-white dark:bg-[#1e2023] border-b border-[#dadce0] dark:border-[#3c4043] px-3 py-2 flex items-center justify-between gap-2 shrink-0">
+              <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] truncate">
+                {pdfDoc.fileName}
+              </span>
+              <a
+                href={pdfDoc.blobUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#1a73e8] dark:text-[#8ab4f8] whitespace-nowrap shrink-0"
+              >
+                <span>Open Full Screen</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+
+            <div className="flex-1 min-h-0 w-full bg-[#525659] dark:bg-[#151518]">
+              <iframe
+                key={pdfDoc.blobUrl}
+                src={`${pdfDoc.blobUrl}#toolbar=1&navpanes=0&view=FitH`}
+                title={`${pdfDoc.brandName} Print Edition PDF (${pdfDoc.editionDate})`}
+                className="w-full h-full border-0 block"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

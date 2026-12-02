@@ -89,7 +89,7 @@ const DEPARTMENT_CARDS = [
   {
     purpose: 'Editorial & Newsroom Support',
     title: 'Editorial & Newsroom Desk',
-    desc: 'Story workflows, 8-Column Page Designer, Broadcast Studio, and reporter onboarding.',
+    desc: 'Story workflows, Print Edition PDF Desk, Broadcast Studio, and reporter onboarding.',
     sla: 'Response < 4h',
     icon: Newspaper,
   },

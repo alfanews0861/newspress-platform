@@ -124,20 +124,23 @@ export class EditorialPlanService {
     const entitlement = this.getTenantEntitlement(tenantId);
     const { planId, features, monthlyOperationsLimit, currentMonthlyUsage } = entitlement;
 
-    // Rule 1: BASIC plan blocks all generative AI
-    if (planId === 'BASIC' || !features.generativeAiAllowed) {
+    // Rule 1: Feature activation check
+    if (!features.generativeAiAllowed || monthlyOperationsLimit === 0) {
       return {
         allowed: false,
-        reason: 'Basic plan does not permit Generative AI editorial assistance. Upgrade to Standard or Premium for AI capabilities.',
+        reason: 'Editorial desk operations are not enabled on this plan. Switch to Pay As You Go or Newsroom Pro.',
         entitlement,
       };
     }
 
-    // Rule 2: Monthly limit check
+    // Rule 2: Operation limit check (Free Trial 20 ops lifetime, paid plans monthly)
     if (monthlyOperationsLimit > 0 && currentMonthlyUsage >= monthlyOperationsLimit) {
       return {
         allowed: false,
-        reason: `Monthly AI operation limit of ${monthlyOperationsLimit} reached for current billing cycle.`,
+        reason:
+          planId === 'BASIC'
+            ? `Free Trial allowance of ${monthlyOperationsLimit} editorial desk operations reached. Upgrade to Pay As You Go (₹499) or Newsroom Pro.`
+            : `Monthly editorial desk limit of ${monthlyOperationsLimit} operations reached. Add an Extra Editorial Desk Pack (₹799) or upgrade your plan.`,
         entitlement,
       };
     }
@@ -146,7 +149,7 @@ export class EditorialPlanService {
     if (requestedTier === 'ADVANCED' && entitlement.allowedModelTier !== 'ADVANCED') {
       return {
         allowed: false,
-        reason: 'Advanced model tier features require the Premium Publishing Plan.',
+        reason: 'Advanced restructuring and optical photo diagnostics require Media House Max or Pay As You Go.',
         entitlement,
       };
     }
@@ -156,7 +159,7 @@ export class EditorialPlanService {
       case 'HEADLINE_SUGGESTION':
       case 'SUBHEADLINE_SUGGESTION':
         if (!features.headlineAssistant) {
-          return { allowed: false, reason: 'Headline assistant is not enabled for your plan.', entitlement };
+          return { allowed: false, reason: 'Headline desk is not enabled for your plan.', entitlement };
         }
         break;
       case 'SUMMARY':
@@ -172,12 +175,12 @@ export class EditorialPlanService {
         break;
       case 'RESTRUCTURED_COPY':
         if (!features.copyRestructuring) {
-          return { allowed: false, reason: 'Copy restructuring is a Premium plan capability.', entitlement };
+          return { allowed: false, reason: 'Copy restructuring requires Media House Max or Pay As You Go.', entitlement };
         }
         break;
       case 'CAPTION_SUGGESTION':
         if (!features.captionAssistance) {
-          return { allowed: false, reason: 'AI caption assistance is a Premium plan capability.', entitlement };
+          return { allowed: false, reason: 'Caption desk assistance requires Media House Max or Pay As You Go.', entitlement };
         }
         break;
       case 'SECTION_SUGGESTION':
@@ -192,12 +195,12 @@ export class EditorialPlanService {
         break;
       case 'PHOTO_SELECTION':
         if (!features.intelligentPhotoSelection) {
-          return { allowed: false, reason: 'Intelligent photo selection is a Premium plan capability.', entitlement };
+          return { allowed: false, reason: 'Photo quality selection requires Media House Max or Pay As You Go.', entitlement };
         }
         break;
       case 'IMAGE_ENHANCEMENT':
         if (!features.imageEnhancement) {
-          return { allowed: false, reason: 'Image enhancement is a Premium plan capability.', entitlement };
+          return { allowed: false, reason: 'Optical image enhancement requires Media House Max or Pay As You Go.', entitlement };
         }
         break;
     }

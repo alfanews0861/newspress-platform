@@ -85,7 +85,7 @@ async function runNewsroomTests() {
     tenantIsolated,
     isolatedSub,
     undefined,
-    { staffMemberLimit: 1, reporterLimit: 1, monthlyAIUsageLimit: 0, monthlyNewsProcessingLimit: 50, editionLimit: 2, imageProcessingLimit: 10, storageLimitMb: 100 }
+    { staffMemberLimit: 1, reporterLimit: 1, monthlyAIUsageLimit: 0, monthlyNewsProcessingLimit: 50, editionLimit: 2, youtubeVideoLimit: 2, imageProcessingLimit: 10, storageLimitMb: 100 }
   );
 
   await NewsroomStaffService.addStaffMember({

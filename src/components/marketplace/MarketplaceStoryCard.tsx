@@ -14,6 +14,7 @@ import { PurchaseState } from '../../services/marketplaceSearchService';
 import { formatINR, formatDate } from '../../utils/formatters';
 import { sanitizeImageUrl } from '../../utils/urlSafety';
 import { WireImage } from './WireImage';
+import { navigateTo } from '../../utils/navigation';
 
 const LANGUAGE_LABELS: Record<string, string> = {
   en: 'English',
@@ -226,7 +227,26 @@ export const MarketplaceStoryCard: React.FC<MarketplaceStoryCardProps> = ({
 
           {/* Footer metadata */}
           <div className="flex items-center gap-2 text-xs text-[#5f6368] dark:text-[#9aa0a6] flex-wrap pt-0.5 tabular-nums">
-            <span className="font-medium text-[#3c4043] dark:text-[#e8eaed] truncate max-w-[180px]">{byline}</span>
+            {listing.reporterId && listing.sourceType !== 'WIRE_FEED' ? (
+              <button
+                type="button"
+                onClick={() => navigateTo(`/marketplace/reporter/${listing.reporterId}`)}
+                className="font-medium text-[#1a73e8] dark:text-[#8ab4f8] hover:underline truncate max-w-[180px] cursor-pointer"
+                title="View reporter profile & story scores"
+              >
+                {byline}
+              </button>
+            ) : (
+              <span className="font-medium text-[#3c4043] dark:text-[#e8eaed] truncate max-w-[180px]">{byline}</span>
+            )}
+            {typeof (listing.originalityScorePercent ?? listing.newsScore) === 'number' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-semibold text-[#137333] dark:text-[#81c995]">
+                  Score {listing.originalityScorePercent ?? listing.newsScore}/100
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>{listing.wordCount || 450} words</span>
             <span aria-hidden="true">·</span>
@@ -324,7 +344,25 @@ export const MarketplaceStoryCard: React.FC<MarketplaceStoryCardProps> = ({
         </p>
 
         <div className="flex items-center gap-2 text-xs text-[#5f6368] dark:text-[#9aa0a6] flex-wrap pt-0.5 tabular-nums">
-          <span className="font-medium text-[#3c4043] dark:text-[#e8eaed] truncate max-w-[160px]">{byline}</span>
+          {listing.reporterId && listing.sourceType !== 'WIRE_FEED' ? (
+            <button
+              type="button"
+              onClick={() => navigateTo(`/marketplace/reporter/${listing.reporterId}`)}
+              className="font-medium text-[#1a73e8] dark:text-[#8ab4f8] hover:underline truncate max-w-[160px] cursor-pointer"
+            >
+              {byline}
+            </button>
+          ) : (
+            <span className="font-medium text-[#3c4043] dark:text-[#e8eaed] truncate max-w-[160px]">{byline}</span>
+          )}
+          {typeof (listing.originalityScorePercent ?? listing.newsScore) === 'number' && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-semibold text-[#137333] dark:text-[#81c995]">
+                Score {listing.originalityScorePercent ?? listing.newsScore}/100
+              </span>
+            </>
+          )}
           <span aria-hidden="true">·</span>
           <span>{listing.wordCount || 450} words</span>
           <span aria-hidden="true">·</span>

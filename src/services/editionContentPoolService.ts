@@ -169,6 +169,16 @@ export class EditionContentPoolService {
       pool.push(item);
     }
 
+    pool.sort((a, b) => {
+      const tierA = EditionContentEligibilityService.classifyStoryTier(a.article, tenantId, licenses).publicationTier;
+      const tierB = EditionContentEligibilityService.classifyStoryTier(b.article, tenantId, licenses).publicationTier;
+      if (tierA !== tierB) return tierA - tierB;
+      return (
+        EditionContentEligibilityService.computeFreeNewsScore(b.article) -
+        EditionContentEligibilityService.computeFreeNewsScore(a.article)
+      );
+    });
+
     return pool;
   }
 }

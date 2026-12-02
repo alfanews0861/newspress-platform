@@ -319,4 +319,100 @@ export class EditionContentEligibilityService {
 
     return result;
   }
+
+  /**
+   * Identifies built-in static archive/sample articles so they are never treated as live user/owner submissions.
+   */
+  public static isArchiveSeedArticle(article: Pick<NewsArticle, 'articleId'>): boolean {
+    const id = article?.articleId || '';
+    return (
+      id.startsWith('art-te-') ||
+      id.startsWith('mock-') ||
+      id.startsWith('telugu-') ||
+      id === 'art-001' ||
+      id === 'art-002' ||
+      id === 'art-003' ||
+      id === 'art-004'
+    );
+  }
+
+  /**
+   * Checks whether an article has an approved or published editorial status eligible for print.
+   */
+  public static isApprovedOrPublishedArticle(article: Pick<NewsArticle, 'editorialStatus'>): boolean {
+    return (
+      article.editorialStatus === 'approved' ||
+      article.editorialStatus === 'published' ||
+      article.editorialStatus === 'marketplace_listed'
+    );
+  }
+
+  /**
+   * Resolves the strict 3-tier priority for newspaper design:
+   * Tier 1 (USER_OWNER): Approved/published user or paper-owner newsroom stories.
+   * Tier 2 (MARKETPLACE_PURCHASED): Purchased/licensed marketplace stories for the tenant.
+   * Tier 3 (FREE_APP_NEWS): Free app/wire news and archive fallback stories.
+   */
+  public static classifyStoryTier(
+    article: NewsArticle,
+    tenantId?: string,
+    licenses: NewsLicense[] = []
+  ): {
+    publicationTier: 1 | 2 | 3;
+    storyOrigin: 'USER_OWNER' | 'MARKETPLACE_PURCHASED' | 'FREE_APP_NEWS';
+  } {
+    if (article.publicationTier && article.storyOrigin) {
+      return {
+        publicationTier: article.publicationTier,
+        storyOrigin: article.storyOrigin,
+      };
+    }
+
+    const id = article.articleId || '';
+    if (
+      id.startsWith('free_wire_') ||
+      article.sourceType === 'WIRE_FEED' ||
+      this.isArchiveSeedArticle(article)
+    ) {
+      return { publicationTier: 3, storyOrigin: 'FREE_APP_NEWS' };
+    }
+
+    const hasActiveLicense = licenses.some(
+      (lic) =>
+        lic.newsId === id &&
+        lic.status === 'ACTIVE' &&
+        (!tenantId || lic.buyerTenantId === tenantId) &&
+        lic.type !== 'DIGITAL_ONLY' &&
+        (!lic.expiresAt || Date.parse(lic.expiresAt) >= Date.now())
+    );
+
+    if (
+      id.startsWith('syndicated_') ||
+      article.isMarketplaceSyndicated ||
+      article.authorType === 'syndicated' ||
+      hasActiveLicense
+    ) {
+      return { publicationTier: 2, storyOrigin: 'MARKETPLACE_PURCHASED' };
+    }
+
+    if ((!tenantId || article.tenantId === tenantId) && this.isApprovedOrPublishedArticle(article)) {
+      return { publicationTier: 1, storyOrigin: 'USER_OWNER' };
+    }
+
+    return { publicationTier: 3, storyOrigin: 'FREE_APP_NEWS' };
+  }
+
+  /**
+   * Computes deterministic score for Tier 3 free app news so highest-scoring free stories fill remaining space first.
+   */
+  public static computeFreeNewsScore(article: NewsArticle): number {
+    const newsScore = typeof article.newsScore === 'number' ? article.newsScore : 50;
+    const publicInterest = typeof article.publicInterestScore === 'number' ? article.publicInterestScore : 50;
+    const breakingBonus = article.isBreaking ? 150 : 0;
+    const hasImg = Boolean(article.heroImageUrl || article.imageUrl || article.coverImageUrl || article.hasPhotography);
+    const imageBonus = hasImg ? 40 : 0;
+    const bodyLen = `${article.leadParagraph || ''} ${article.bodyContent || ''}`.trim().length;
+    const lengthBonus = bodyLen >= 800 ? 60 : bodyLen >= 400 ? 30 : 0;
+    return newsScore * 10 + publicInterest * 4 + breakingBonus + imageBonus + lengthBonus;
+  }
 }

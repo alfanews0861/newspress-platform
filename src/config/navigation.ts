@@ -43,9 +43,9 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
         requiredPermission: 'edition.view',
       },
       {
-        id: 'page_designer',
-        label: 'Page Designer',
-        href: '/newspaper/page-designer',
+        id: 'print_edition',
+        label: 'Print Edition',
+        href: '/newspaper/print-edition',
         requiredPermission: 'editions.edit',
       },
       {
@@ -93,11 +93,6 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
         href: '/user/portal?tab=reporter',
       },
       {
-        id: 'user_youtube',
-        label: 'YouTube Settings',
-        href: '/user/portal?tab=youtube',
-      },
-      {
         id: 'user_broadcast_logs',
         label: 'Broadcast Video Logs',
         href: '/user/portal?tab=broadcasts',
@@ -110,21 +105,10 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
     defaultCollapsed: false,
     items: [
       {
-        id: 'paper_settings',
-        label: 'Paper & Brand',
-        href: '/newspaper/brands',
-        requiredPermission: 'edition.view',
-      },
-      {
         id: 'reporters',
         label: 'Reporters',
         href: '/newsroom/reporters',
         requiredPermission: 'reporters.read',
-      },
-      {
-        id: 'user_portal',
-        label: 'Account & Wallet',
-        href: '/user/portal',
       },
       {
         id: 'wire_feeds',

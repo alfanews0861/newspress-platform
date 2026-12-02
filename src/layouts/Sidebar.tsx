@@ -10,7 +10,7 @@ import {
   FileText,
   Users,
   BookOpen,
-  Palette,
+  Printer,
   ShoppingBag,
   Settings,
   PanelLeftClose,
@@ -32,7 +32,7 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   news: <Newspaper className="w-4 h-4" />,
   youtube_studio: <Youtube className="w-4 h-4" />,
   editions: <BookOpen className="w-4 h-4" />,
-  page_designer: <Palette className="w-4 h-4" />,
+  print_edition: <Printer className="w-4 h-4" />,
   paper_settings: <Sliders className="w-4 h-4" />,
   marketplace_home: <ShoppingBag className="w-4 h-4" />,
   reporters: <Users className="w-4 h-4" />,
@@ -81,16 +81,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed top-0 lg:top-[60px] bottom-0 left-0 z-50 bg-white dark:bg-[#1a1c1e] border-r border-[#e0e3e7] dark:border-[#3c4043] flex flex-col transition-transform duration-200 shadow-2xl lg:shadow-none ${
+        className={`fixed top-0 lg:top-[70px] bottom-0 left-0 z-50 bg-white dark:bg-[#1a1c1e] border-r border-[#e0e3e7] dark:border-[#3c4043] flex flex-col transition-transform duration-200 shadow-2xl lg:shadow-none ${
           isCollapsed ? 'lg:w-20 w-72' : 'w-72 lg:w-60'
         } ${isOpenMobile ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
         {/* Top bar inside sidebar */}
-        <div className="h-14 px-4 border-b border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between shrink-0 lg:h-12">
+        <div className="h-16 px-4 border-b border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between shrink-0 lg:h-12">
           <span className="lg:hidden">
             <BrandLogo size="sm" />
           </span>
-          <span className={`hidden lg:inline text-xs font-semibold text-[#5f6368] dark:text-[#9aa0a6] ${isCollapsed ? 'lg:hidden' : ''}`}>
+          <span className={`hidden lg:inline text-xs font-bold text-[#1f1f1f] ${isCollapsed ? 'lg:hidden' : ''}`}>
             Navigation
           </span>
 
@@ -98,7 +98,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="hidden lg:flex w-8 h-8 items-center justify-center rounded-lg text-[#5f6368] hover:text-[#202124] dark:text-[#9aa0a6] dark:hover:text-white hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer ml-auto"
+              className="hidden lg:flex w-8 h-8 items-center justify-center rounded-lg text-[#1f1f1f] hover:text-black hover:bg-[#f1f3f4] transition-colors cursor-pointer ml-auto"
               title={isCollapsed ? 'Expand menu' : 'Collapse menu'}
               aria-label={isCollapsed ? 'Expand menu' : 'Collapse menu'}
             >
@@ -109,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <button
             type="button"
             onClick={onCloseMobile}
-            className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#5f6368] hover:text-[#202124] dark:text-[#bdc1c6] dark:hover:text-white hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer"
+            className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-full text-[#1f1f1f] hover:text-black hover:bg-[#f1f3f4] transition-colors cursor-pointer"
             aria-label="Close menu"
           >
             <X className="w-5 h-5" />
@@ -121,7 +121,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {visibleSections.map((section) => (
             <div key={section.id} className="space-y-1">
               {!isCollapsed && (
-                <div className="px-3 pb-1 text-[11px] font-semibold text-[#70757a] dark:text-[#9aa0a6]">
+                <div className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-[#262626]">
                   {section.title}
                 </div>
               )}
@@ -134,6 +134,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       : item.href === '/marketplace'
                       ? currentPath === '/marketplace' ||
                         (currentPath.startsWith('/marketplace/') && !currentPath.startsWith('/marketplace/my-listings'))
+                      : item.href === '/newspaper/print-edition'
+                      ? currentPath.startsWith('/newspaper/print-edition') ||
+                        currentPath.startsWith('/newspaper/page-designer')
+                      : item.href === '/settings'
+                      ? currentPath.startsWith('/settings') || currentPath.startsWith('/newspaper/brands')
                       : currentPath.startsWith(item.href);
 
                   const icon = ICON_MAP[item.id] || <FileText className="w-4 h-4" />;
@@ -149,10 +154,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       title={item.label}
                       className={`w-full min-h-[44px] lg:min-h-[38px] flex items-center ${
                         isCollapsed ? 'lg:justify-center lg:px-0 px-3' : 'px-3'
-                      } gap-3 rounded-xl text-sm lg:text-[13px] font-medium transition-colors cursor-pointer select-none whitespace-nowrap ${
+                      } gap-3 rounded-xl text-sm lg:text-[13.5px] font-semibold transition-colors cursor-pointer select-none whitespace-nowrap ${
                         isActive
-                          ? 'bg-[#e8f0fe] text-[#1a73e8] dark:bg-[#173054] dark:text-[#8ab4f8] font-semibold'
-                          : 'text-[#3c4043] dark:text-[#dadce0] hover:text-[#202124] dark:hover:text-white hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135]'
+                          ? 'bg-[#e8f0fe] text-[#1a73e8] font-bold'
+                          : 'text-black hover:bg-[#f1f3f4]'
                       }`}
                     >
                       <span className="shrink-0">{icon}</span>

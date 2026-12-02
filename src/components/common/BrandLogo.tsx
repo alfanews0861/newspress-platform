@@ -10,11 +10,11 @@ export interface BrandLogoProps {
 }
 
 const SIZE_CLASSES: Record<NonNullable<BrandLogoProps['size']>, string> = {
-  xs: 'h-5',
-  sm: 'h-6 sm:h-7',
-  md: 'h-7 sm:h-8',
-  lg: 'h-9 sm:h-10',
-  xl: 'h-11 sm:h-12',
+  xs: 'h-10',
+  sm: 'h-12 sm:h-14',
+  md: 'h-14 sm:h-16',
+  lg: 'h-[72px] sm:h-20',
+  xl: 'h-[88px] sm:h-24',
 };
 
 export const BrandLogo: React.FC<BrandLogoProps> = ({

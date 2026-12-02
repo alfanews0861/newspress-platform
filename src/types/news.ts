@@ -34,6 +34,9 @@ export type ArticleOriginalityVerdict =
   | 'flagged_plagiarism'
   | 'disputed';
 
+export type StoryPublicationTier = 1 | 2 | 3;
+export type StoryOriginType = 'USER_OWNER' | 'MARKETPLACE_PURCHASED' | 'FREE_APP_NEWS';
+
 export interface NewsArticle {
   articleId: string;
   tenantId: string;
@@ -51,14 +54,19 @@ export interface NewsArticle {
   authorUserId?: string; // alias for authorId
   authorType: 'staff' | 'freelance' | 'syndicated';
   reporterType?: 'staff' | 'freelance' | 'syndicated' | string;
+  publicationTier?: StoryPublicationTier;
+  storyOrigin?: StoryOriginType;
   category: string;
   subcategory?: string;
   deskId?: string;
   beat?: string;
   freelanceDeclaration?: boolean;
   location?: string;
+  mandal?: string;
   district?: string;
   state?: string;
+  language?: string;
+  editingNeeded?: boolean;
   eventDateTime?: string;
   sourceType?: string;
   sourceUrl?: string;

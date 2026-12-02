@@ -1671,6 +1671,9 @@ class MarketplaceService {
     this.licenses.set(licenseId, license);
     this.idempotencyRecords.set(idempotencyKey, purchase);
     this.persistState();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('newspress:marketplace-updated', { detail: { license } }));
+    }
 
     // 12. Audit Trail
     await auditService.log({
@@ -1902,6 +1905,9 @@ class MarketplaceService {
     this.licenses.set(licenseId, license);
     this.idempotencyRecords.set(idempotencyKey, redemption);
     this.persistState();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('newspress:marketplace-updated', { detail: { license } }));
+    }
 
     // Ledger record for redemption (Every redemption individually recorded)
     this.ledger.push({
@@ -2113,6 +2119,9 @@ class MarketplaceService {
     this.licenses.set(licenseId, license);
     this.idempotencyRecords.set(idempotencyKey, purchase);
     this.persistState();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('newspress:marketplace-updated', { detail: { license } }));
+    }
 
     await auditService.log({
       tenantId: buyerTenantId,

@@ -36,13 +36,13 @@ export class AffiliateService {
       phone: '+91 98480 12345',
       referralCode: 'PRESS_PARTNER',
       referralLink: 'https://newspress.in/r/PRESS_PARTNER',
-      tier: 'GOLD',
-      commissionRatePercent: 25,
+      tier: 'SILVER',
+      commissionRatePercent: 15,
       upiId: 'vikramaditya@upi',
       panNumber: 'ABCDE1234F',
-      totalEarnings: 38450,
-      availableBalance: 14250,
-      paidEarnings: 24200,
+      totalEarnings: 22480,
+      availableBalance: 6480,
+      paidEarnings: 16000,
       activeReferralsCount: 8,
       clicksCount: 342,
       conversionsCount: 8,
@@ -63,8 +63,8 @@ export class AffiliateService {
         email: 'editor@nationalchronicle.in',
         currentPlanId: 'STANDARD',
         status: 'ACTIVE_SUBSCRIPTION',
-        monthlyRevenue: 4999,
-        commissionEarnedToDate: 8748,
+        monthlyRevenue: 2999,
+        commissionEarnedToDate: 3598,
         firstClickAt: '2026-03-01T08:00:00.000Z',
         joinedAt: '2026-03-04T11:20:00.000Z',
         lastPaymentAt: '2026-11-04T11:20:00.000Z',
@@ -78,8 +78,8 @@ export class AffiliateService {
         email: 'prasad@deccanbulletin.in',
         currentPlanId: 'PREMIUM',
         status: 'ACTIVE_SUBSCRIPTION',
-        monthlyRevenue: 14999,
-        commissionEarnedToDate: 26248,
+        monthlyRevenue: 9999,
+        commissionEarnedToDate: 10498,
         firstClickAt: '2026-04-10T14:30:00.000Z',
         joinedAt: '2026-04-12T09:15:00.000Z',
         lastPaymentAt: '2026-11-12T09:15:00.000Z',
@@ -93,8 +93,8 @@ export class AffiliateService {
         email: 'editor@vanguardweekly.org',
         currentPlanId: 'PAY_AS_YOU_GO',
         status: 'PAYG_ACTIVE',
-        monthlyRevenue: 1200,
-        commissionEarnedToDate: 1454,
+        monthlyRevenue: 1500,
+        commissionEarnedToDate: 900,
         firstClickAt: '2026-06-18T16:00:00.000Z',
         joinedAt: '2026-06-20T10:45:00.000Z',
         lastPaymentAt: '2026-11-18T15:30:00.000Z',
@@ -106,10 +106,10 @@ export class AffiliateService {
         organizationName: 'Prime News Media TV',
         contactPerson: 'Suresh Varma (Head of Digital Broadcast)',
         email: 'digital@primenewsmedia.live',
-        currentPlanId: 'CREATOR',
+        currentPlanId: 'STANDARD',
         status: 'ACTIVE_SUBSCRIPTION',
-        monthlyRevenue: 1499,
-        commissionEarnedToDate: 2000,
+        monthlyRevenue: 2999,
+        commissionEarnedToDate: 1799,
         firstClickAt: '2026-08-05T12:00:00.000Z',
         joinedAt: '2026-08-07T14:10:00.000Z',
         lastPaymentAt: '2026-11-07T14:10:00.000Z',
@@ -122,11 +122,11 @@ export class AffiliateService {
         commissionId: 'comm-101',
         affiliateId: demoAffiliateId,
         tenantId: 'tenant-deccan-bulletin',
-        organizationName: 'Deccan Daily Bulletin News',
+        organizationName: 'Deccan Daily Bulletin News (Media House Max)',
         invoiceId: 'inv-nov-2026-002',
-        orderAmount: 14999,
-        commissionRatePercent: 25,
-        commissionAmount: 3749.75,
+        orderAmount: 9999,
+        commissionRatePercent: 15,
+        commissionAmount: 1499.85,
         commissionType: 'RECURRING_SUBSCRIPTION',
         status: 'CLEARED',
         createdAt: '2026-11-12T09:15:00.000Z',
@@ -136,11 +136,11 @@ export class AffiliateService {
         commissionId: 'comm-102',
         affiliateId: demoAffiliateId,
         tenantId: 'tenant-national-chronicle',
-        organizationName: 'The National Chronicle Daily',
+        organizationName: 'The National Chronicle Daily (Newsroom Pro)',
         invoiceId: 'inv-nov-2026-001',
-        orderAmount: 4999,
-        commissionRatePercent: 25,
-        commissionAmount: 1249.75,
+        orderAmount: 2999,
+        commissionRatePercent: 15,
+        commissionAmount: 449.85,
         commissionType: 'RECURRING_SUBSCRIPTION',
         status: 'CLEARED',
         createdAt: '2026-11-04T11:20:00.000Z',
@@ -150,11 +150,11 @@ export class AffiliateService {
         commissionId: 'comm-103',
         affiliateId: demoAffiliateId,
         tenantId: 'tenant-prime-news-network',
-        organizationName: 'Prime News Media TV',
+        organizationName: 'Prime News Media TV (Newsroom Pro)',
         invoiceId: 'inv-nov-2026-003',
-        orderAmount: 1499,
-        commissionRatePercent: 25,
-        commissionAmount: 374.75,
+        orderAmount: 2999,
+        commissionRatePercent: 15,
+        commissionAmount: 449.85,
         commissionType: 'RECURRING_SUBSCRIPTION',
         status: 'CLEARED',
         createdAt: '2026-11-07T14:10:00.000Z',
@@ -166,9 +166,9 @@ export class AffiliateService {
         tenantId: 'tenant-vanguard-weekly',
         organizationName: 'Vanguard City Weekly (PAYG Wallet Recharge)',
         invoiceId: 'inv-payg-nov-004',
-        orderAmount: 2000,
+        orderAmount: 1500,
         commissionRatePercent: 10,
-        commissionAmount: 200.0,
+        commissionAmount: 150.0,
         commissionType: 'PAYG_WALLET',
         status: 'CLEARED',
         createdAt: '2026-11-18T15:30:00.000Z',
@@ -181,12 +181,12 @@ export class AffiliateService {
       {
         payoutId: 'payout-oct-2026',
         affiliateId: demoAffiliateId,
-        grossAmount: 12000,
+        grossAmount: 8000,
         tdsRatePercent: 5,
-        tdsAmount: 600,
-        netPayoutAmount: 11400,
+        tdsAmount: 400,
+        netPayoutAmount: 7600,
         payoutMethod: 'UPI',
-        upiId: 'ramanamedia@upi',
+        upiId: 'vikramaditya@upi',
         status: 'COMPLETED',
         utrNumber: 'UPI/261011492049/AXIS',
         requestedAt: '2026-10-05T09:00:00.000Z',
@@ -196,12 +196,12 @@ export class AffiliateService {
       {
         payoutId: 'payout-sep-2026',
         affiliateId: demoAffiliateId,
-        grossAmount: 12842,
+        grossAmount: 8000,
         tdsRatePercent: 5,
-        tdsAmount: 642,
-        netPayoutAmount: 12200,
+        tdsAmount: 400,
+        netPayoutAmount: 7600,
         payoutMethod: 'UPI',
-        upiId: 'ramanamedia@upi',
+        upiId: 'vikramaditya@upi',
         status: 'COMPLETED',
         utrNumber: 'UPI/260908381920/HDFC',
         requestedAt: '2026-09-05T10:15:00.000Z',
@@ -244,16 +244,16 @@ export class AffiliateService {
       updatedAt: new Date().toISOString(),
     };
 
-    // Auto-upgrade tier based on active referrals
-    if (updated.activeReferralsCount >= 21) {
+    // Sustainable 12-month recurring tiers: Silver (1-10: 15%), Gold (11-25: 18%), Platinum (26+: 20%)
+    if (updated.activeReferralsCount >= 26) {
       updated.tier = 'PLATINUM';
-      updated.commissionRatePercent = 30;
-    } else if (updated.activeReferralsCount >= 6) {
+      updated.commissionRatePercent = 20;
+    } else if (updated.activeReferralsCount >= 11) {
       updated.tier = 'GOLD';
-      updated.commissionRatePercent = 25;
+      updated.commissionRatePercent = 18;
     } else {
       updated.tier = 'SILVER';
-      updated.commissionRatePercent = 20;
+      updated.commissionRatePercent = 15;
     }
 
     this.partners.set(affiliateId, updated);
@@ -332,7 +332,7 @@ export class AffiliateService {
         category: 'WHATSAPP',
         language: 'en',
         languageLabel: 'English',
-        content: `Greetings! 🙏\n\nLooking to modernize your newspaper production & digital newsroom?\n\nIntroducing *NewsPress Platform* — India's leading digital publishing suite:\n\n✨ *Key Highlights:*\n• 1-Click 300+ DPI print-ready vector PDF broadsheet plates\n• Professional headline drafting and dynamic copy-fitting tools\n• Broadcast YouTube News Studio with automated video synthesis\n• Affordable Pay-As-You-Go plan (starting from just ₹49 per edition!)\n\nSign up with my link to claim a 15% discount or ₹500 welcome credits on your first plan:\n👉 ${refLink}\n\nCoupon Code: *${affiliateCode}*`,
+        content: `Greetings!\n\nLooking to modernize your daily newspaper production and digital newsroom?\n\nIntroducing *NewsPress Platform* — built for Indian newspapers and regional news desks:\n\n• 1-Click multi-script vector PDF broadsheet & tabloid editions\n• Headline desk, story summaries, and column copy-fitting tools\n• 1080p YouTube News Broadcast Studio with 24kHz regional anchor voice-overs\n• Free Trial includes 2 newspaper editions & 2 YouTube bulletins\n• Pay As You Go from ₹499 wallet (₹79/edition, ₹39/video) or Newsroom Pro at ₹2,999/month (+GST)\n\nStart your Free Trial with my referral link:\n${refLink}\n\nPartner Code: *${affiliateCode}*`,
       },
       {
         assetId: 'asset-wa-en-02',
@@ -340,7 +340,7 @@ export class AffiliateService {
         category: 'WHATSAPP',
         language: 'en',
         languageLabel: 'English',
-        content: `Hi there!\n\nAre you looking to modernize your newspaper production & YouTube news desk?\n\nCheck out *NewsPress Platform* — India's leading multi-tenant newspaper SaaS & Wire service:\n\n📰 Print-ready 300+ DPI vector PDF plates with Indic typography\n⚡ Headline Desk, Copy-fitting & High-energy broadcast news anchors\n💰 Flexible Pay As You Go model (No monthly commitment!)\n\nSign up using my link for an instant 15% discount or ₹500 welcome credits:\n👉 ${refLink}\n\nUse Code: *${affiliateCode}*`,
+        content: `Hi there,\n\nProduce daily regional newspapers and 1080p YouTube news bulletins from one desk with *NewsPress Platform*:\n\n• Press-ready multi-script broadsheet & tabloid PDF exports\n• 24kHz studio anchor narration, breaking tickers & custom channel watermarks\n• Start with a Free Trial (2 Editions + 2 Videos) — then Pay As You Go (₹499 wallet) or Newsroom Pro (₹2,999/mo + GST)\n\nTry it here:\n${refLink}\n\nReferral Code: *${affiliateCode}*`,
       },
       {
         assetId: 'asset-pitch-dtp-03',
@@ -348,7 +348,7 @@ export class AffiliateService {
         category: 'EMAIL_TEMPLATE',
         language: 'en',
         languageLabel: 'English',
-        content: `Subject: Modernizing Daily Layout Production with NewsPress Publishing Platform\n\nDear Publisher / Press Owner,\n\nEliminate late-night layout delays and complex DTP bottlenecks with NewsPress.\n\nBenefits:\n1. Cuts layout design and plate generation time by over 70%.\n2. Automated copy-fitting aligns articles neatly into columns without manual tweaking.\n3. Native support for broadsheets and district tabloids at crisp 300 DPI.\n\nExplore interactive demo: ${refLink}`,
+        content: `Subject: Faster Daily Newspaper Pagination & Broadcast Desk with NewsPress\n\nDear Publisher / Press Owner,\n\nStreamline late-night newspaper layout and digital video bulletins with NewsPress.\n\nHighlights:\n1. Multi-column broadsheet & tabloid pagination with server-compiled vector PDF output.\n2. Copy-fitting tools, headline desk options, and column filler placement.\n3. Flexible pricing: Free Trial (2 editions + 2 videos), Pay As You Go (₹79/edition, ₹499 min wallet), or Newsroom Pro (30 daily editions/month at ₹2,999 + GST).\n\nExplore the workspace: ${refLink}`,
       },
     ];
   }

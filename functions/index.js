@@ -228,31 +228,370 @@ function probeHasAudio(filePath) {
   });
 }
 
+const GOOGLE_OAUTH_CLIENT_ID_REGEX = /^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/;
+const YOUTUBE_VIDEO_UPLOAD_UNITS = 1600;
+const YOUTUBE_THUMBNAIL_UNITS = 50;
+const PLATFORM_ADMIN_EMAILS = ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
+
+function getYouTubePtDateKey(date = new Date()) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(date);
+    const y = parts.find((p) => p.type === 'year')?.value || '2026';
+    const m = parts.find((p) => p.type === 'month')?.value || '01';
+    const d = parts.find((p) => p.type === 'day')?.value || '01';
+    return `${y}-${m}-${d}`;
+  } catch {
+    return date.toISOString().slice(0, 10);
+  }
+}
+
+function getNextYouTubeResetIso(now = new Date()) {
+  // YouTube Data API v3 daily quota resets at 00:00 Pacific Time (America/Los_Angeles).
+  const ptDateStr = getYouTubePtDateKey(now);
+  const [y, m, d] = ptDateStr.split('-').map((n) => parseInt(n, 10));
+  const candidateUtc = new Date(Date.UTC(y, m - 1, d + 1, 8, 0, 0));
+  // Check whether America/Los_Angeles is in PDT (-7) or PST (-8) at next midnight
+  try {
+    const tzName = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles',
+      timeZoneName: 'short',
+    }).format(candidateUtc);
+    if (tzName.includes('PDT')) {
+      return new Date(Date.UTC(y, m - 1, d + 1, 7, 0, 0)).toISOString();
+    }
+  } catch {}
+  return candidateUtc.toISOString();
+}
+
+function maskClientId(clientId = '') {
+  const clean = String(clientId || '').trim();
+  if (clean.length <= 28) return clean;
+  return `${clean.slice(0, 14)}…${clean.slice(-26)}`;
+}
+
+async function verifyPlatformSuperAdminRequest(req) {
+  const authHeader = String(req.headers.authorization || '');
+  if (!authHeader.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error: 'Missing Authorization Bearer token.' };
+  }
+  try {
+    const decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
+    const email = String(decoded.email || '').toLowerCase();
+    if (decoded.email_verified && PLATFORM_ADMIN_EMAILS.includes(email)) {
+      return { ok: true, uid: decoded.uid, email };
+    }
+    const userSnap = await admin.firestore().collection('users').doc(decoded.uid).get();
+    const role = userSnap.exists ? String(userSnap.data()?.platformRole || '') : '';
+    if (role === 'super_admin' || role === 'platform_admin') {
+      return { ok: true, uid: decoded.uid, email };
+    }
+    return { ok: false, status: 403, error: 'Platform Super Admin access required.' };
+  } catch (err) {
+    return { ok: false, status: 401, error: 'Invalid or expired authentication token.' };
+  }
+}
+
+async function loadQuotaPoolSnapshot() {
+  const dateKeyPt = getYouTubePtDateKey();
+  const nextResetAtUtc = getNextYouTubeResetIso();
+  const nowMs = Date.now();
+
+  let poolDocs = [];
+  let usageMap = new Map();
+  try {
+    const [poolSnap, usageSnap] = await Promise.all([
+      admin.firestore().collection('youtube_oauth_pool').get(),
+      admin.firestore().collection('youtube_quota_usage').where('dateKeyPt', '==', dateKeyPt).get(),
+    ]);
+    poolDocs = poolSnap.docs.map((d) => ({ nodeId: d.id, ...(d.data() || {}) }));
+    usageSnap.docs.forEach((d) => {
+      const data = d.data() || {};
+      if (data.nodeId) usageMap.set(data.nodeId, data);
+    });
+  } catch (err) {
+    console.warn('[composeVideo] Failed to load quota pool snapshot:', err.message);
+  }
+
+  // Always include the server's primary default OAuth client if configured and not already in Firestore pool
+  if (DEFAULT_CLIENT_ID && !poolDocs.some((n) => n.clientId === DEFAULT_CLIENT_ID)) {
+    poolDocs.unshift({
+      nodeId: 'primary_default',
+      label: 'Primary Platform Broadcast Node',
+      clientId: DEFAULT_CLIENT_ID,
+      clientSecret: DEFAULT_CLIENT_SECRET,
+      projectId: 'alfa-news-service-test-project',
+      dailyUnitLimit: Number(process.env.YOUTUBE_DEFAULT_DAILY_QUOTA || 10000),
+      enabled: true,
+      priority: 1,
+      isPrimaryDefault: true,
+    });
+  }
+
+  const nodes = poolDocs
+    .map((node) => {
+      const usage = usageMap.get(node.nodeId) || {};
+      const dailyUnitLimit = Math.max(1600, Number(node.dailyUnitLimit) || 10000);
+      const unitsUsedToday = Math.max(0, Number(usage.unitsUsed) || 0);
+      const uploadsCompletedToday = Math.max(0, Number(usage.uploadsCompleted) || 0);
+      const cooldownUntil = typeof usage.cooldownUntil === 'string' ? usage.cooldownUntil : null;
+      const inCooldown = Boolean(cooldownUntil && new Date(cooldownUntil).getTime() > nowMs);
+      const remainingUnitsToday = inCooldown ? 0 : Math.max(0, dailyUnitLimit - unitsUsedToday);
+      const utilizationPercent = Math.min(100, Math.round((unitsUsedToday / dailyUnitLimit) * 100));
+      const estimatedUploadsRemaining = Math.floor(
+        remainingUnitsToday / (YOUTUBE_VIDEO_UPLOAD_UNITS + YOUTUBE_THUMBNAIL_UNITS)
+      );
+      const enabled = node.enabled !== false;
+
+      let status = 'active';
+      if (!enabled) status = 'paused';
+      else if (inCooldown || remainingUnitsToday < YOUTUBE_VIDEO_UPLOAD_UNITS) status = 'cooling_down';
+      else if (utilizationPercent >= 75) status = 'near_limit';
+
+      return {
+        nodeId: node.nodeId,
+        label: node.label || node.nodeId,
+        clientId: node.clientId || '',
+        clientIdMasked: maskClientId(node.clientId || ''),
+        projectId: node.projectId || '',
+        dailyUnitLimit,
+        unitsUsedToday,
+        uploadsCompletedToday,
+        remainingUnitsToday,
+        estimatedUploadsRemaining,
+        utilizationPercent,
+        enabled,
+        priority: Number(node.priority) || 10,
+        hasServerSecret: Boolean(node.clientSecret && String(node.clientSecret).trim()),
+        isPrimaryDefault: Boolean(node.isPrimaryDefault),
+        status,
+        cooldownUntil: inCooldown ? cooldownUntil : null,
+        updatedAt: node.updatedAt || null,
+      };
+    })
+    .sort((a, b) => a.priority - b.priority || a.utilizationPercent - b.utilizationPercent);
+
+  const enabledNodes = nodes.filter((n) => n.enabled);
+  const activeNodes = enabledNodes.filter((n) => n.status === 'active' || n.status === 'near_limit');
+  const totalDailyUnits = enabledNodes.reduce((sum, n) => sum + n.dailyUnitLimit, 0);
+  const totalUnitsUsed = enabledNodes.reduce((sum, n) => sum + n.unitsUsedToday, 0);
+  const totalUploadsCompletedToday = enabledNodes.reduce((sum, n) => sum + n.uploadsCompletedToday, 0);
+  const totalRemainingUnits = enabledNodes.reduce((sum, n) => sum + n.remainingUnitsToday, 0);
+  const estimatedUploadsRemaining = enabledNodes.reduce((sum, n) => sum + n.estimatedUploadsRemaining, 0);
+  const aggregateUtilizationPercent =
+    totalDailyUnits > 0 ? Math.min(100, Math.round((totalUnitsUsed / totalDailyUnits) * 100)) : 0;
+
+  const scaleUpAdvisory = totalDailyUnits > 0 && (aggregateUtilizationPercent >= 70 || activeNodes.length === 0);
+  let scaleUpMessage = null;
+  if (activeNodes.length === 0 && enabledNodes.length > 0) {
+    scaleUpMessage =
+      'All active broadcast capacity nodes have reached today’s YouTube upload ceiling. New uploads are automatically queued until reset or until another capacity node is added.';
+  } else if (aggregateUtilizationPercent >= 70) {
+    scaleUpMessage = `Daily broadcast capacity is at ${aggregateUtilizationPercent}% utilization (${estimatedUploadsRemaining} uploads remaining today). Add another capacity node or raise an audited project’s limit to auto-scale seamlessly.`;
+  }
+
+  return {
+    dateKeyPt,
+    nextResetAtUtc,
+    totalDailyUnits,
+    totalUnitsUsed,
+    totalUploadsCompletedToday,
+    totalRemainingUnits,
+    estimatedUploadsRemaining,
+    aggregateUtilizationPercent,
+    activeNodeCount: activeNodes.length,
+    totalNodeCount: nodes.length,
+    scaleUpAdvisory,
+    scaleUpMessage,
+    nodes,
+  };
+}
+
+async function selectHealthiestPoolNode() {
+  const snapshot = await loadQuotaPoolSnapshot();
+  const candidates = snapshot.nodes.filter(
+    (n) => n.enabled && GOOGLE_OAUTH_CLIENT_ID_REGEX.test(n.clientId)
+  );
+  if (candidates.length === 0) return null;
+
+  const healthy = candidates.filter((n) => n.status !== 'cooling_down');
+  const pool = healthy.length > 0 ? healthy : candidates;
+
+  pool.sort((a, b) => {
+    if (a.hasServerSecret !== b.hasServerSecret) return a.hasServerSecret ? -1 : 1;
+    if (a.utilizationPercent !== b.utilizationPercent) return a.utilizationPercent - b.utilizationPercent;
+    return a.priority - b.priority;
+  });
+
+  return { selected: pool[0], snapshot };
+}
+
+async function resolvePoolNodeIdForClient(clientId, explicitPoolNodeId = '') {
+  if (explicitPoolNodeId) return explicitPoolNodeId;
+  const cleanClientId = String(clientId || '').trim();
+  if (!cleanClientId || cleanClientId === DEFAULT_CLIENT_ID) return 'primary_default';
+  try {
+    const snap = await admin
+      .firestore()
+      .collection('youtube_oauth_pool')
+      .where('clientId', '==', cleanClientId)
+      .limit(1)
+      .get();
+    if (!snap.empty) return snap.docs[0].id;
+  } catch {}
+  return 'primary_default';
+}
+
+async function recordQuotaUnitsUsed(clientId, poolNodeId, units, isVideoUpload = false) {
+  try {
+    const nodeId = await resolvePoolNodeIdForClient(clientId, poolNodeId);
+    const dateKeyPt = getYouTubePtDateKey();
+    const docId = `${nodeId}_${dateKeyPt}`;
+    await admin
+      .firestore()
+      .collection('youtube_quota_usage')
+      .doc(docId)
+      .set(
+        {
+          nodeId,
+          dateKeyPt,
+          unitsUsed: admin.firestore.FieldValue.increment(units),
+          ...(isVideoUpload ? { uploadsCompleted: admin.firestore.FieldValue.increment(1) } : {}),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+  } catch (err) {
+    console.warn('[composeVideo] Failed to record quota units:', err.message);
+  }
+}
+
+async function markQuotaNodeCooldown(clientId, poolNodeId, reason = 'quotaExceeded') {
+  const resetAt = getNextYouTubeResetIso();
+  try {
+    const nodeId = await resolvePoolNodeIdForClient(clientId, poolNodeId);
+    const dateKeyPt = getYouTubePtDateKey();
+    const docId = `${nodeId}_${dateKeyPt}`;
+    await admin
+      .firestore()
+      .collection('youtube_quota_usage')
+      .doc(docId)
+      .set(
+        {
+          nodeId,
+          dateKeyPt,
+          quotaExhaustedAt: new Date().toISOString(),
+          cooldownUntil: resetAt,
+          exhaustedReason: String(reason || 'quotaExceeded').slice(0, 120),
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+  } catch (err) {
+    console.warn('[composeVideo] Failed to mark quota node cooldown:', err.message);
+  }
+  return resetAt;
+}
+
+/**
+ * Resolves the server-side OAuth Client Secret from:
+ * 1. Explicit secret argument (internal only)
+ * 2. Platform Quota Pool (`youtube_oauth_pool`) by poolNodeId or clientId
+ * 3. Legacy `youtube_oauth_clients` lookup
+ * 4. Default platform secret when using DEFAULT_CLIENT_ID
+ */
+async function resolvePublisherOAuthSecret(clientId, explicitSecret = '', poolNodeId = '') {
+  const cleanSecret = typeof explicitSecret === 'string' ? explicitSecret.trim() : '';
+  if (cleanSecret) return cleanSecret;
+
+  const cleanNodeId = typeof poolNodeId === 'string' ? poolNodeId.trim() : '';
+  if (cleanNodeId && cleanNodeId !== 'primary_default') {
+    try {
+      const nodeSnap = await admin.firestore().collection('youtube_oauth_pool').doc(cleanNodeId).get();
+      if (nodeSnap.exists && typeof nodeSnap.data()?.clientSecret === 'string' && nodeSnap.data().clientSecret.trim()) {
+        return nodeSnap.data().clientSecret.trim();
+      }
+    } catch (err) {
+      console.warn('[composeVideo] Could not load quota pool node secret:', err.message);
+    }
+  }
+
+  const cleanClientId = typeof clientId === 'string' ? clientId.trim() : '';
+  if (cleanClientId) {
+    try {
+      const poolQuery = await admin
+        .firestore()
+        .collection('youtube_oauth_pool')
+        .where('clientId', '==', cleanClientId)
+        .limit(1)
+        .get();
+      if (!poolQuery.empty) {
+        const sec = poolQuery.docs[0].data()?.clientSecret;
+        if (typeof sec === 'string' && sec.trim()) {
+          return sec.trim();
+        }
+      }
+    } catch (err) {
+      console.warn('[composeVideo] Could not query quota pool by clientId:', err.message);
+    }
+  }
+
+  if (cleanClientId && cleanClientId !== DEFAULT_CLIENT_ID) {
+    try {
+      const snap = await admin.firestore().collection('youtube_oauth_clients').doc(cleanClientId).get();
+      if (snap.exists && typeof snap.data()?.clientSecret === 'string' && snap.data().clientSecret.trim()) {
+        return snap.data().clientSecret.trim();
+      }
+    } catch (err) {
+      console.warn('[composeVideo] Could not load legacy OAuth client secret:', err.message);
+    }
+    return '';
+  }
+
+  return DEFAULT_CLIENT_SECRET;
+}
+
 /**
  * Shared Google OAuth Refresh Token Exchange Helper
  * - Supports server-side fallback from Firestore `youtube_server_tokens/{channelId}`
+ * - Resolves OAuth Client Secret from platform quota pool (`youtube_oauth_pool`) or server env
  * - Persists rotated refresh tokens when Google issues a new one
  * - Classifies `invalid_grant` / expired / revoked errors with `requiresReconnect: true`
  */
-async function refreshGoogleOAuthToken({ refreshToken, clientId, clientSecret, channelId } = {}) {
+async function refreshGoogleOAuthToken({ refreshToken, clientId, clientSecret, channelId, poolNodeId } = {}) {
   let effectiveRefreshToken = refreshToken || '';
   let effectiveClientId = clientId || DEFAULT_CLIENT_ID;
-  const effectiveClientSecret = clientSecret || DEFAULT_CLIENT_SECRET;
+  let effectivePoolNodeId = poolNodeId || '';
 
-  if (!effectiveRefreshToken && channelId) {
+  if ((!effectiveRefreshToken || !clientId || !effectivePoolNodeId) && channelId) {
     try {
       const snap = await admin.firestore().collection('youtube_server_tokens').doc(channelId).get();
       if (snap.exists) {
         const stored = snap.data() || {};
-        if (stored.refreshToken) {
+        if (!effectiveRefreshToken && stored.refreshToken) {
           effectiveRefreshToken = stored.refreshToken;
-          if (!clientId && stored.clientId) effectiveClientId = stored.clientId;
+        }
+        if (!clientId && stored.clientId) {
+          effectiveClientId = stored.clientId;
+        }
+        if (!effectivePoolNodeId && stored.poolNodeId) {
+          effectivePoolNodeId = stored.poolNodeId;
         }
       }
     } catch (fsErr) {
       console.warn('[composeVideo] Could not load server backup refresh token:', fsErr.message);
     }
   }
+
+  const effectiveClientSecret = await resolvePublisherOAuthSecret(
+    effectiveClientId,
+    clientSecret,
+    effectivePoolNodeId
+  );
 
   if (!effectiveRefreshToken) {
     return {
@@ -438,7 +777,19 @@ async function uploadToYouTubeFromServer({
   if (!initResp.ok) {
     const errText = await initResp.text().catch(() => '');
     if (initResp.status === 401 || errText.includes('invalid authentication credentials') || errText.includes('UNAUTHENTICATED')) {
-      throw new Error('Your YouTube channel session has expired (Google OAuth tokens expire after 1 hour). Please click "Reconnect YouTube Channel" below to refresh your token.');
+      throw new Error('Your YouTube channel session needs a quick reconnect. Please click "Reconnect Channel" in Channel Settings.');
+    }
+    if (
+      initResp.status === 403 &&
+      /quotaExceeded|uploadLimitExceeded|rateLimitExceeded|dailyLimitExceeded/i.test(errText)
+    ) {
+      const resetAt = await markQuotaNodeCooldown(clientId, '', 'quotaExceeded');
+      const quotaErr = new Error(
+        `YOUTUBE_QUOTA_EXCEEDED: Daily broadcast capacity reached. Scheduled automatically for next available slot (${resetAt}).`
+      );
+      quotaErr.code = 'YOUTUBE_QUOTA_EXCEEDED';
+      quotaErr.resetAt = resetAt;
+      throw quotaErr;
     }
     throw new Error(`YouTube API Initialization Failed (HTTP ${initResp.status}): ${errText}`);
   }
@@ -463,12 +814,25 @@ async function uploadToYouTubeFromServer({
 
   if (!uploadResp.ok) {
     const upErrText = await uploadResp.text().catch(() => '');
+    if (
+      uploadResp.status === 403 &&
+      /quotaExceeded|uploadLimitExceeded|rateLimitExceeded|dailyLimitExceeded/i.test(upErrText)
+    ) {
+      const resetAt = await markQuotaNodeCooldown(clientId, '', 'quotaExceeded');
+      const quotaErr = new Error(
+        `YOUTUBE_QUOTA_EXCEEDED: Daily broadcast capacity reached. Scheduled automatically for next available slot (${resetAt}).`
+      );
+      quotaErr.code = 'YOUTUBE_QUOTA_EXCEEDED';
+      quotaErr.resetAt = resetAt;
+      throw quotaErr;
+    }
     throw new Error(`YouTube video binary upload failed (HTTP ${uploadResp.status}): ${upErrText}`);
   }
 
   const uploadData = await uploadResp.json();
   const videoId = uploadData.id;
   console.log(`[composeVideo] Video published successfully to YouTube! Video ID: ${videoId}`);
+  await recordQuotaUnitsUsed(clientId, '', YOUTUBE_VIDEO_UPLOAD_UNITS, true);
 
   // 4. Attach Custom Breaking News Thumbnail if provided
   if (thumbnailPath && fs.existsSync(thumbnailPath) && videoId) {
@@ -488,6 +852,7 @@ async function uploadToYouTubeFromServer({
       );
       if (thumbResp.ok) {
         console.log('[composeVideo] Custom thumbnail set successfully on YouTube video!');
+        await recordQuotaUnitsUsed(clientId, '', YOUTUBE_THUMBNAIL_UNITS, false);
       } else {
         console.warn('[composeVideo] Thumbnail set returned HTTP', thumbResp.status);
       }
@@ -506,11 +871,12 @@ async function uploadToYouTubeFromServer({
 
 /**
  * Cloud Function: composeVideo
- * Gen 2 Cloud Function running on Google Cloud Run
- * Memory: 4GiB, CPU: 2, Timeout: 900s (15 minutes for 10-minute multi-clip packages)
+ * Gen 2 Cloud Function running on Google Cloud Run (Mumbai asia-south1)
+ * Memory: 8GiB, CPU: 4, Timeout: 900s
  */
 exports.composeVideo = onRequest(
   {
+    region: 'asia-south1',
     memory: '8GiB',
     cpu: 4,
     timeoutSeconds: 900,
@@ -519,7 +885,147 @@ exports.composeVideo = onRequest(
   },
   (req, res) => {
     return cors(req, res, async () => {
-      // Action: 1-Click Google OAuth Authorization Code Exchange for Permanent Refresh Token
+      // Action: Resolve Healthiest Platform YouTube OAuth Client (Zero Secrets Exposed)
+      if (req.query.action === 'get_connect_config') {
+        try {
+          const picked = await selectHealthiestPoolNode();
+          if (picked?.selected?.clientId) {
+            return res.status(200).json({
+              ok: true,
+              clientId: picked.selected.clientId,
+              poolNodeId: picked.selected.nodeId,
+              hasServerSecret: picked.selected.hasServerSecret,
+              capacityStatus: picked.selected.status,
+              nextResetAtUtc: picked.snapshot.nextResetAtUtc,
+            });
+          }
+          return res.status(200).json({
+            ok: Boolean(DEFAULT_CLIENT_ID),
+            clientId: DEFAULT_CLIENT_ID || '',
+            poolNodeId: 'primary_default',
+            hasServerSecret: Boolean(DEFAULT_CLIENT_SECRET),
+            capacityStatus: 'active',
+            nextResetAtUtc: getNextYouTubeResetIso(),
+          });
+        } catch (cfgErr) {
+          console.error('[composeVideo] get_connect_config failed:', cfgErr);
+          return res.status(500).json({ ok: false, error: 'Failed to resolve broadcast connection settings.' });
+        }
+      }
+
+      // Action: Report Client-Side Quota Exhaustion to Trigger Automatic Cooldown & Pool Failover
+      if (req.query.action === 'report_quota_exhausted') {
+        let body = {};
+        if (typeof req.body === 'string') {
+          try { body = JSON.parse(req.body); } catch (e) {}
+        } else if (req.body && typeof req.body === 'object') {
+          body = req.body;
+        }
+        const cId = typeof body.clientId === 'string' ? body.clientId.trim() : '';
+        const pNodeId = typeof body.poolNodeId === 'string' ? body.poolNodeId.trim() : '';
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : 'quotaExceeded';
+        const resetAt = await markQuotaNodeCooldown(cId, pNodeId, reason);
+        return res.status(200).json({ ok: true, resetAt });
+      }
+
+      // Action: Platform Super Admin Broadcast Capacity & Quota Pool Management
+      if (req.query.action === 'quota_pool_admin') {
+        const authCheck = await verifyPlatformSuperAdminRequest(req);
+        if (!authCheck.ok) {
+          return res.status(authCheck.status || 403).json({ ok: false, error: authCheck.error });
+        }
+
+        try {
+          if (req.method === 'GET') {
+            const snapshot = await loadQuotaPoolSnapshot();
+            const safeNodes = snapshot.nodes.map(({ clientId, ...rest }) => rest);
+            return res.status(200).json({ ok: true, ...snapshot, nodes: safeNodes });
+          }
+
+          let body = {};
+          if (typeof req.body === 'string') {
+            try { body = JSON.parse(req.body); } catch (e) {}
+          } else if (req.body && typeof req.body === 'object') {
+            body = req.body;
+          }
+
+          if (req.method === 'DELETE' || body.op === 'delete') {
+            const targetId = String(body.nodeId || req.query.nodeId || '').trim();
+            if (!targetId || targetId === 'primary_default') {
+              return res.status(400).json({ ok: false, error: 'Cannot remove the default platform node.' });
+            }
+            await admin.firestore().collection('youtube_oauth_pool').doc(targetId).delete();
+            const snapshot = await loadQuotaPoolSnapshot();
+            const safeNodes = snapshot.nodes.map(({ clientId, ...rest }) => rest);
+            return res.status(200).json({ ok: true, ...snapshot, nodes: safeNodes });
+          }
+
+          if (req.method === 'POST') {
+            const rawNodeId = String(body.nodeId || '').trim();
+            const safeNodeId =
+              rawNodeId && /^[a-zA-Z0-9_-]{2,80}$/.test(rawNodeId)
+                ? rawNodeId
+                : `yt_pool_${Date.now().toString(36)}`;
+            const existingRef = admin.firestore().collection('youtube_oauth_pool').doc(safeNodeId);
+            const existingSnap = await existingRef.get();
+            const existingData = existingSnap.exists ? existingSnap.data() || {} : {};
+
+            const cId =
+              typeof body.clientId === 'string' && body.clientId.trim()
+                ? body.clientId.trim()
+                : String(existingData.clientId || '');
+            if (!GOOGLE_OAUTH_CLIENT_ID_REGEX.test(cId)) {
+              return res.status(400).json({
+                ok: false,
+                error: 'Valid Google OAuth Client ID (*.apps.googleusercontent.com) is required.',
+              });
+            }
+
+            const cSecret = typeof body.clientSecret === 'string' ? body.clientSecret.trim() : '';
+            if (cSecret.length > 256) {
+              return res.status(400).json({ ok: false, error: 'Client secret exceeds maximum length.' });
+            }
+
+            const dailyUnitLimit = Math.max(
+              10000,
+              Math.min(100000000, parseInt(String(body.dailyUnitLimit || existingData.dailyUnitLimit || 10000), 10) || 10000)
+            );
+            const priority = Math.max(
+              1,
+              Math.min(100, parseInt(String(body.priority || existingData.priority || 10), 10) || 10)
+            );
+            const label = String(body.label || existingData.label || 'Broadcast Capacity Node').trim().slice(0, 100);
+            const projectId = String(body.projectId || existingData.projectId || '').trim().slice(0, 128);
+            const enabled = body.enabled !== undefined ? Boolean(body.enabled) : existingData.enabled !== false;
+
+            const payload = {
+              nodeId: safeNodeId,
+              label,
+              clientId: cId,
+              projectId,
+              dailyUnitLimit,
+              priority,
+              enabled,
+              ...(cSecret ? { clientSecret: cSecret } : {}),
+              updatedBy: authCheck.uid,
+              updatedAt: new Date().toISOString(),
+              ...(!existingSnap.exists ? { createdAt: new Date().toISOString() } : {}),
+            };
+            await existingRef.set(payload, { merge: true });
+
+            const snapshot = await loadQuotaPoolSnapshot();
+            const safeNodes = snapshot.nodes.map(({ clientId, ...rest }) => rest);
+            return res.status(200).json({ ok: true, ...snapshot, nodes: safeNodes });
+          }
+
+          return res.status(405).json({ ok: false, error: 'Method not allowed.' });
+        } catch (adminErr) {
+          console.error('[composeVideo] quota_pool_admin error:', adminErr);
+          return res.status(500).json({ ok: false, error: adminErr.message || 'Quota pool update failed.' });
+        }
+      }
+
+      // Action: 1-Click Google OAuth Authorization Code Exchange + Full Multi-Channel Discovery
       if (req.query.action === 'exchange_code') {
         let body = {};
         if (typeof req.body === 'string') {
@@ -533,9 +1039,31 @@ exports.composeVideo = onRequest(
           return res.status(400).json({ error: 'Missing code parameter' });
         }
 
-        const cId = body.clientId || req.query.clientId || DEFAULT_CLIENT_ID;
-        const cSecret = body.clientSecret || req.query.clientSecret || DEFAULT_CLIENT_SECRET;
+        const poolNodeId = String(body.poolNodeId || req.query.poolNodeId || '').trim();
+        let cId = (body.clientId || req.query.clientId || '').trim();
+        if (!cId) {
+          const picked = await selectHealthiestPoolNode();
+          cId = picked?.selected?.clientId || DEFAULT_CLIENT_ID || '';
+        }
+        const cSecret = await resolvePublisherOAuthSecret(
+          cId,
+          body.clientSecret || req.query.clientSecret || '',
+          poolNodeId
+        );
         const redirectUri = body.redirectUri || req.query.redirectUri || 'postmessage';
+
+        if (!cId) {
+          return res.status(400).json({
+            error: 'missing_client_id',
+            error_description: 'Platform broadcast connection is not configured yet. Please contact support.',
+          });
+        }
+        if (!cSecret) {
+          return res.status(400).json({
+            error: 'missing_client_secret',
+            error_description: 'Platform broadcast server credentials are pending setup.',
+          });
+        }
 
         try {
           console.log('[composeVideo] Exchanging OAuth authorization code for permanent tokens...');
@@ -561,47 +1089,71 @@ exports.composeVideo = onRequest(
 
           const accessToken = tokenData.access_token;
           let refreshToken = tokenData.refresh_token || '';
+          let googleEmail = '';
 
-          // Fetch authentic YouTube Channel Details
-          let channelId = 'UC_YouTubeChannel';
-          let channelTitle = 'Official YouTube Channel';
-          let channelAvatar = '';
-          let subscriberCount = 0;
-
+          // Fetch ALL YouTube channels owned/managed by this Google account (paginated up to 3 pages)
+          const discoveredChannels = [];
           if (accessToken) {
             try {
-              const chResp = await fetch(
-                'https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true',
-                {
+              let pageToken = '';
+              for (let page = 0; page < 3; page++) {
+                const pageUrl = `https://www.googleapis.com/youtube/v3/channels?part=snippet,statistics&mine=true&maxResults=50${
+                  pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''
+                }`;
+                const chResp = await fetch(pageUrl, {
                   headers: { Authorization: `Bearer ${accessToken}` },
-                }
-              );
-              if (chResp.ok) {
+                });
+                if (!chResp.ok) break;
                 const chData = await chResp.json();
-                if (chData.items && chData.items.length > 0) {
-                  const item = chData.items[0];
-                  channelId = item.id;
-                  channelTitle = item.snippet?.title || channelTitle;
-                  channelAvatar = item.snippet?.thumbnails?.default?.url || '';
-                  subscriberCount = parseInt(item.statistics?.subscriberCount || '0', 10);
+                if (Array.isArray(chData.items)) {
+                  for (const item of chData.items) {
+                    if (!item?.id) continue;
+                    discoveredChannels.push({
+                      channelId: item.id,
+                      channelTitle: item.snippet?.title || 'YouTube Channel',
+                      channelCustomUrl: item.snippet?.customUrl || '',
+                      channelAvatar:
+                        item.snippet?.thumbnails?.medium?.url ||
+                        item.snippet?.thumbnails?.default?.url ||
+                        '',
+                      subscriberCount: parseInt(item.statistics?.subscriberCount || '0', 10) || 0,
+                      videoCount: parseInt(item.statistics?.videoCount || '0', 10) || 0,
+                    });
+                  }
                 }
+                pageToken = chData.nextPageToken || '';
+                if (!pageToken) break;
               }
             } catch (chErr) {
-              console.warn('[composeVideo] Channel detail fetch warning:', chErr.message);
+              console.warn('[composeVideo] Channel discovery fetch warning:', chErr.message);
             }
+
+            try {
+              const infoResp = await fetch('https://www.googleapis.com/oauth2/v2/userinfo', {
+                headers: { Authorization: `Bearer ${accessToken}` },
+              });
+              if (infoResp.ok) {
+                const infoData = await infoResp.json();
+                googleEmail = infoData?.email || '';
+              }
+            } catch {}
           }
 
-          // Persist or recover permanent refresh token in server-only Firestore collection
-          if (channelId && channelId !== 'UC_YouTubeChannel') {
+          const resolvedNodeId = await resolvePoolNodeIdForClient(cId, poolNodeId);
+
+          // Persist or recover permanent refresh token for EVERY discovered channel
+          for (const ch of discoveredChannels) {
             try {
-              const tokenDocRef = admin.firestore().collection('youtube_server_tokens').doc(channelId);
+              const tokenDocRef = admin.firestore().collection('youtube_server_tokens').doc(ch.channelId);
               if (refreshToken) {
                 await tokenDocRef.set(
                   {
-                    channelId,
-                    channelTitle,
+                    channelId: ch.channelId,
+                    channelTitle: ch.channelTitle,
                     refreshToken,
                     clientId: cId,
+                    poolNodeId: resolvedNodeId,
+                    ...(googleEmail ? { googleEmail } : {}),
                     updatedAt: new Date().toISOString(),
                   },
                   { merge: true }
@@ -617,26 +1169,29 @@ exports.composeVideo = onRequest(
             }
           }
 
+          const primary = discoveredChannels[0] || null;
           const hasRefreshToken = Boolean(refreshToken);
           console.log(
-            hasRefreshToken
-              ? `[composeVideo] Channel "${channelTitle}" (${channelId}) linked permanently with refresh token!`
-              : `[composeVideo] Channel "${channelTitle}" (${channelId}) linked WITHOUT refresh_token (1-hour session).`
+            `[composeVideo] Discovered ${discoveredChannels.length} channel(s) on pool node "${resolvedNodeId}" (refreshToken: ${hasRefreshToken})`
           );
 
           return res.status(200).json({
             success: true,
-            isConnected: true,
-            channelId,
-            channelTitle,
-            channelAvatar,
-            subscriberCount,
+            isConnected: discoveredChannels.length > 0,
+            channels: discoveredChannels,
+            channelId: primary?.channelId || '',
+            channelTitle: primary?.channelTitle || '',
+            channelCustomUrl: primary?.channelCustomUrl || '',
+            channelAvatar: primary?.channelAvatar || '',
+            subscriberCount: primary?.subscriberCount || 0,
+            googleEmail,
             accessToken,
             ...(refreshToken ? { refreshToken } : {}),
             hasRefreshToken,
             needsReconnect: false,
             tokenExpiresAt: Date.now() + (tokenData.expires_in || 3600) * 1000,
             clientId: cId,
+            poolNodeId: resolvedNodeId,
             connectedAt: new Date().toISOString(),
           });
         } catch (e) {
@@ -960,13 +1515,15 @@ OUTPUT STRICT JSON ONLY:
           });
         }
 
-        const cId = body.clientId || req.query.clientId || DEFAULT_CLIENT_ID;
-        const cSecret = body.clientSecret || req.query.clientSecret || DEFAULT_CLIENT_SECRET;
+        const cId = (body.clientId || req.query.clientId || '').trim();
+        const cSecret = body.clientSecret || req.query.clientSecret || '';
+        const poolNodeId = (body.poolNodeId || req.query.poolNodeId || '').trim();
         const result = await refreshGoogleOAuthToken({
           refreshToken,
-          clientId: cId,
-          clientSecret: cSecret,
+          clientId: cId || undefined,
+          clientSecret: cSecret || undefined,
           channelId,
+          poolNodeId: poolNodeId || undefined,
         });
 
         if (result.ok) {
@@ -1229,15 +1786,23 @@ OUTPUT STRICT JSON ONLY:
             videoInputs.push({ path: outroVideoPath, role: 'outro' });
           }
 
-          // Probe each video input for duration, audio stream, and orientation (from first clip)
+          // Probe each video input for duration, audio stream, and strict Full HD 1080p resolution guard
           for (const vi of videoInputs) {
-            command.input(vi.path);
             vi.duration = await getVideoDuration(vi.path);
             vi.hasAudio = await probeHasAudio(vi.path);
-            if (!vi.role || vi.role === 'clip_1') {
-              vi.dims = await getVideoDimensions(vi.path);
+            vi.dims = await getVideoDimensions(vi.path);
+            const longEdge = Math.max(vi.dims.width || 0, vi.dims.height || 0);
+            const shortEdge = Math.min(vi.dims.width || 0, vi.dims.height || 0);
+            if (vi.role && vi.role.startsWith('clip_') && (longEdge > 1920 || shortEdge > 1080)) {
+              console.warn(`[composeVideo] Rejecting oversized clip [${vi.role}]: ${vi.dims.width}x${vi.dims.height} (>1080p)`);
+              cleanup();
+              return res.status(400).json({
+                error: 'RESOLUTION_EXCEEDS_1080P',
+                details: `Uploaded footage (${vi.dims.width}x${vi.dims.height}) exceeds the maximum supported Full HD 1080p limit (1920x1080 landscape or 1080x1920 vertical). Please upload 1080p or 720p footage.`,
+              });
             }
-            console.log(`[composeVideo] Input [${vi.role}] duration: ${vi.duration.toFixed(1)}s, hasAudio: ${vi.hasAudio}`);
+            command.input(vi.path);
+            console.log(`[composeVideo] Input [${vi.role}] ${vi.dims.width}x${vi.dims.height}, duration: ${vi.duration.toFixed(1)}s, hasAudio: ${vi.hasAudio}`);
           }
 
           const firstClip = videoInputs.find((vi) => vi.role === 'clip_1') || videoInputs[0];
@@ -1581,7 +2146,7 @@ OUTPUT STRICT JSON ONLY:
                     accessToken: fields.youtubeAccessToken,
                     refreshToken: fields.youtubeRefreshToken,
                     clientId: fields.youtubeClientId || DEFAULT_CLIENT_ID,
-                    clientSecret: DEFAULT_CLIENT_SECRET || fields.youtubeClientSecret,
+                    clientSecret: '',
                     channelId: fields.youtubeChannelId,
                     title: fields.youtubeTitle || 'NewsPress Broadcast',
                     description: fields.youtubeDescription || '',
@@ -2124,6 +2689,7 @@ function cleanFiles(filePaths) {
  */
 exports.processBroadcastQueueJob = onDocumentCreated(
   {
+    region: 'asia-south1',
     document: 'youtube_broadcast_queue/{jobId}',
     memory: '512MiB',
     cpu: 1,
@@ -2161,7 +2727,9 @@ exports.processBroadcastQueueJob = onDocumentCreated(
       const fields = { ...(job.fields || {}), directPublish: 'true' };
       const assetUrls = job.assetUrls || {};
 
-      const composeEndpoint = 'https://composevideo-vz346mffwa-uc.a.run.app';
+      const composeEndpoint =
+        process.env.COMPOSE_VIDEO_URL ||
+        'https://youpress.in/api/composeVideo';
       const resp = await fetch(composeEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -2952,11 +3520,11 @@ function buildServerPrintHtml({
   <meta charset="utf-8" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Noto+Sans+Bengali:wght@400;700&family=Noto+Sans+Devanagari:wght@400;700&family=Noto+Sans+Kannada:wght@400;700&family=Noto+Sans+Malayalam:wght@400;700&family=Noto+Sans+Tamil:wght@400;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap" rel="stylesheet" />
   <style>
     @page { size: ${widthMm}mm ${heightMm}mm; margin: 0mm; }
     * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    html, body { margin: 0; padding: 0; background: #fff; font-family: 'Noto Sans Telugu', Georgia, serif; }
+    html, body { margin: 0; padding: 0; background: #fff; font-family: 'Noto Sans Telugu', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Kannada', 'Noto Sans Malayalam', 'Noto Sans Bengali', Georgia, serif; }
     .sheet:last-child { page-break-after: auto; }
   </style>
 </head>
@@ -2988,6 +3556,7 @@ exports.renderEditionPdf = onRequest(
           pages = [],
           smartCropFocusMap = {},
           imprintText = '',
+          forceFresh = true,
         } = req.body || {};
 
         if (!Array.isArray(pages) || pages.length === 0) {
@@ -3003,20 +3572,22 @@ exports.renderEditionPdf = onRequest(
         const bucket = admin.storage().bucket('alfa-news-service-test-project.firebasestorage.app');
         const file = bucket.file(storagePath);
 
-        try {
-          const [exists] = await file.exists();
-          if (exists) {
-            const [cachedBuf] = await file.download();
-            return res.json({
-              success: true,
-              cached: true,
-              sizeBytes: cachedBuf.byteLength,
-              pageCount: pages.length,
-              pdfBase64: cachedBuf.toString('base64'),
-            });
+        if (!forceFresh) {
+          try {
+            const [exists] = await file.exists();
+            if (exists) {
+              const [cachedBuf] = await file.download();
+              return res.json({
+                success: true,
+                cached: true,
+                sizeBytes: cachedBuf.byteLength,
+                pageCount: pages.length,
+                pdfBase64: cachedBuf.toString('base64'),
+              });
+            }
+          } catch {
+            // Cache check miss or unavailable — proceed to render
           }
-        } catch {
-          // Cache check miss or unavailable — proceed to render
         }
 
         const chromium = require('@sparticuz/chromium');

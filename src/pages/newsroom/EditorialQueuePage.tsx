@@ -241,32 +241,59 @@ export const EditorialQueuePage: React.FC = () => {
                 </div>
 
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 font-sans leading-snug">
+                  <h2 className="text-lg sm:text-xl font-extrabold text-black font-sans leading-snug">
                     {selectedArticle.headline}
                   </h2>
                   {selectedArticle.subheadline && (
-                    <p className="text-xs font-sans text-slate-600 dark:text-slate-400 italic mt-1">
+                    <p className="text-xs font-sans text-[#1f1f1f] italic mt-1">
                       {selectedArticle.subheadline}
                     </p>
                   )}
                 </div>
 
-                <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800/80 text-xs text-slate-700 dark:text-slate-300 leading-relaxed font-sans">
-                  <strong className="text-blue-700 dark:text-blue-400 font-mono block text-[10px] uppercase mb-1">
-                    Lead Paragraph / Dateline:
-                  </strong>
-                  {selectedArticle.leadParagraph}
-                </div>
+                {(selectedArticle.coverImageUrl || selectedArticle.heroImageUrl || selectedArticle.imageUrl) && (
+                  <div className="rounded-xl overflow-hidden border border-[#e0e3e7] bg-[#f8fafd]">
+                    <img
+                      src={selectedArticle.coverImageUrl || selectedArticle.heroImageUrl || selectedArticle.imageUrl}
+                      alt={selectedArticle.coverImageCaption || selectedArticle.headline}
+                      className="w-full max-h-56 object-cover"
+                    />
+                    {selectedArticle.coverImageCaption && (
+                      <div className="px-3 py-1.5 text-xs text-[#1f1f1f] border-t border-[#e0e3e7]">
+                        {selectedArticle.coverImageCaption}
+                      </div>
+                    )}
+                  </div>
+                )}
 
-                <div className="text-xs text-slate-800 dark:text-slate-200 leading-relaxed font-sans whitespace-pre-wrap max-h-96 overflow-y-auto pr-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+                {selectedArticle.leadParagraph && (
+                  <div className="p-3 rounded-lg bg-[#f8fafd] border border-[#e0e3e7] text-xs sm:text-sm text-black leading-relaxed font-sans">
+                    <strong className="text-[#1a73e8] font-mono block text-[10px] uppercase mb-1">
+                      Summary / Dateline:
+                    </strong>
+                    {selectedArticle.leadParagraph}
+                  </div>
+                )}
+
+                <div className="text-sm text-black leading-relaxed font-sans whitespace-pre-wrap max-h-96 overflow-y-auto pr-2 border-b border-[#e0e3e7] pb-3">
                   {selectedArticle.bodyContent}
                 </div>
 
-                <div className="space-y-1 text-xs font-mono text-slate-500 dark:text-slate-400">
-                  <div>Byline: <strong className="text-slate-800 dark:text-slate-200">{selectedArticle.byline}</strong></div>
-                  <div>Location: {selectedArticle.location || 'Metro Area'} ({selectedArticle.district || 'Unassigned'})</div>
+                <div className="space-y-1 text-xs font-mono text-[#1f1f1f]">
+                  <div>Byline: <strong className="text-black">{selectedArticle.byline}</strong></div>
+                  <div>
+                    Location:{' '}
+                    <span className="text-black font-semibold">
+                      {[selectedArticle.mandal, selectedArticle.district, selectedArticle.state]
+                        .filter(Boolean)
+                        .join(', ') || selectedArticle.location || 'National Desk'}
+                    </span>
+                  </div>
+                  {selectedArticle.language && (
+                    <div>Language: <strong className="text-black uppercase">{selectedArticle.language}</strong></div>
+                  )}
                   <div>Event Time: {selectedArticle.eventDateTime || 'Live Filing'}</div>
-                  <div>Content Fingerprint: <span className="text-blue-600 dark:text-blue-400">{selectedArticle.contentFingerprint || 'fp_pending'}</span></div>
+                  <div>Content Fingerprint: <span className="text-[#1a73e8]">{selectedArticle.contentFingerprint || 'fp_pending'}</span></div>
                 </div>
               </div>
             </Card>

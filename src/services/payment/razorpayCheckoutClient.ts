@@ -29,6 +29,12 @@ export interface RazorpayCheckoutRequest {
   preferUpi?: boolean;
   upiVpa?: string;
   notes?: Record<string, string>;
+  routeTransfer?: {
+    linkedAccountId: string;
+    transferAmountPaise: number;
+    holdWindowHours?: number;
+    notes?: Record<string, string>;
+  };
 }
 
 export interface RazorpayCheckoutSuccess {
@@ -112,6 +118,7 @@ export async function openRazorpayCheckout(
       tenantId: req.tenantId,
       purpose: req.purpose,
       notes: req.notes,
+      routeTransfer: req.routeTransfer,
     }),
   });
 

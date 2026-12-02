@@ -3,101 +3,231 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   LayoutDashboard,
   Newspaper,
-  BookOpen,
   ShoppingBag,
   Menu,
+  Plus,
+  X,
+  FilePenLine,
+  Youtube,
+  ChevronRight,
 } from 'lucide-react';
 
 export interface MobileBottomNavProps {
   currentPath: string;
   onNavigate: (path: string) => void;
   onOpenMenu: () => void;
+  onQuickNewStory?: () => void;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   currentPath,
   onNavigate,
   onOpenMenu,
+  onQuickNewStory,
 }) => {
+  const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setIsCreateMenuOpen(false);
+  }, [currentPath]);
+
+  useEffect(() => {
+    if (!isCreateMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsCreateMenuOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isCreateMenuOpen]);
+
   const isDashboardActive =
     currentPath === '/dashboard' || currentPath === '/overview';
   const isStoriesActive = currentPath.startsWith('/newsroom/news');
-  const isNewspaperActive =
-    currentPath.startsWith('/newspaper/page-designer') ||
-    currentPath.startsWith('/newspaper/editions');
   const isMarketplaceActive =
     currentPath.startsWith('/marketplace') &&
     !currentPath.startsWith('/marketplace/my-listings');
 
-  const items = [
-    {
-      id: 'dashboard',
-      label: 'Home',
-      icon: LayoutDashboard,
-      isActive: isDashboardActive,
-      onClick: () => onNavigate('/dashboard'),
-    },
-    {
-      id: 'stories',
-      label: 'Stories',
-      icon: Newspaper,
-      isActive: isStoriesActive,
-      onClick: () => onNavigate('/newsroom/news'),
-    },
-    {
-      id: 'newspaper',
-      label: 'Paper',
-      icon: BookOpen,
-      isActive: isNewspaperActive,
-      onClick: () => onNavigate('/newspaper/page-designer'),
-    },
-    {
-      id: 'marketplace',
-      label: 'Market',
-      icon: ShoppingBag,
-      isActive: isMarketplaceActive,
-      onClick: () => onNavigate('/marketplace'),
-    },
-    {
-      id: 'menu',
-      label: 'More',
-      icon: Menu,
-      isActive: false,
-      onClick: onOpenMenu,
-    },
-  ];
+  const handlePaperStory = () => {
+    setIsCreateMenuOpen(false);
+    if (onQuickNewStory) {
+      onQuickNewStory();
+    } else {
+      onNavigate('/newsroom/compose');
+    }
+  };
+
+  const handleYouTubeStudio = () => {
+    setIsCreateMenuOpen(false);
+    onNavigate('/newsroom/youtube-studio');
+  };
 
   return (
-    <nav
-      aria-label="Mobile Navigation"
-      className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#1a1c1e]/95 backdrop-blur-md border-t border-[#e0e3e7] dark:border-[#3c4043] lg:hidden select-none pb-[env(safe-area-inset-bottom)]"
-    >
-      <div className="h-14 max-w-lg mx-auto grid grid-cols-5 items-center px-1">
-        {items.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={item.onClick}
-              className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-                item.isActive
-                  ? 'text-[#1a73e8] dark:text-[#8ab4f8]'
-                  : 'text-[#5f6368] dark:text-[#9aa0a6] hover:text-[#202124] dark:hover:text-white'
-              }`}
-            >
-              <Icon className="w-5 h-5" strokeWidth={item.isActive ? 2.25 : 1.75} />
-              <span className={`text-[10px] leading-none ${item.isActive ? 'font-semibold' : 'font-medium'}`}>
-                {item.label}
+    <>
+      {isCreateMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-[#202124]/40 backdrop-blur-[2px] lg:hidden flex flex-col justify-end"
+          onClick={() => setIsCreateMenuOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create or publish options"
+        >
+          <div
+            className="mx-3 mb-[calc(4.5rem+env(safe-area-inset-bottom))] max-w-md w-[calc(100%-1.5rem)] self-center rounded-2xl bg-white border border-[#e0e3e7] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-[#e0e3e7] flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#5f6368] uppercase tracking-wider">
+                Create &amp; Publish
               </span>
+              <button
+                type="button"
+                onClick={() => setIsCreateMenuOpen(false)}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-[#5f6368] hover:bg-[#f1f3f4] cursor-pointer"
+                aria-label="Close options"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-2.5 space-y-2">
+              <button
+                type="button"
+                onClick={handlePaperStory}
+                className="w-full p-3 rounded-xl bg-[#f8fafd] hover:bg-[#e8f0fe] border border-[#d2e3fc] flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+              >
+                <span className="w-11 h-11 rounded-full bg-[#1a73e8] text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <FilePenLine className="w-5 h-5" />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-bold text-[#202124]">
+                    Write Paper News
+                  </span>
+                  <span className="block text-xs text-[#5f6368] mt-0.5">
+                    Draft and submit a story for print edition
+                  </span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#1a73e8] shrink-0" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleYouTubeStudio}
+                className="w-full p-3 rounded-xl bg-[#fef7f6] hover:bg-[#fce8e6] border border-[#fad2cf] flex items-center gap-3.5 text-left transition-colors cursor-pointer"
+              >
+                <span className="w-11 h-11 rounded-full bg-[#ea4335] text-white flex items-center justify-center shrink-0 shadow-xs">
+                  <Youtube className="w-5 h-5" />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-bold text-[#202124]">
+                    YouTube Studio
+                  </span>
+                  <span className="block text-xs text-[#5f6368] mt-0.5">
+                    Create and publish a video news bulletin
+                  </span>
+                </span>
+                <ChevronRight className="w-4 h-4 text-[#ea4335] shrink-0" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <nav
+        aria-label="Mobile Navigation"
+        className={`fixed bottom-0 left-0 right-0 ${
+          isCreateMenuOpen ? 'z-50' : 'z-40'
+        } bg-white/95 backdrop-blur-md border-t border-[#e0e3e7] lg:hidden select-none pb-[env(safe-area-inset-bottom)]`}
+      >
+        <div className="h-14 max-w-lg mx-auto grid grid-cols-5 items-center px-1">
+          <button
+            type="button"
+            onClick={() => {
+              setIsCreateMenuOpen(false);
+              onNavigate('/dashboard');
+            }}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              isDashboardActive
+                ? 'text-[#1a73e8]'
+                : 'text-[#1f1f1f] hover:text-black'
+            }`}
+          >
+            <LayoutDashboard className="w-5 h-5" strokeWidth={isDashboardActive ? 2.25 : 1.85} />
+            <span className={`text-[11px] leading-none ${isDashboardActive ? 'font-bold' : 'font-semibold'}`}>
+              Home
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsCreateMenuOpen(false);
+              onNavigate('/newsroom/news');
+            }}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              isStoriesActive
+                ? 'text-[#1a73e8]'
+                : 'text-[#1f1f1f] hover:text-black'
+            }`}
+          >
+            <Newspaper className="w-5 h-5" strokeWidth={isStoriesActive ? 2.25 : 1.85} />
+            <span className={`text-[11px] leading-none ${isStoriesActive ? 'font-bold' : 'font-semibold'}`}>
+              Stories
+            </span>
+          </button>
+
+          {/* Center Round Blue Plus Button replacing Paper */}
+          <div className="flex items-center justify-center">
+            <button
+              type="button"
+              onClick={() => setIsCreateMenuOpen((prev) => !prev)}
+              className="w-11 h-11 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] active:scale-95 text-white shadow-md shadow-[#1a73e8]/30 flex items-center justify-center transition-all cursor-pointer"
+              aria-label="Create paper news or open YouTube Studio"
+              aria-expanded={isCreateMenuOpen}
+            >
+              <Plus
+                className={`w-6 h-6 transition-transform duration-200 ${
+                  isCreateMenuOpen ? 'rotate-45' : ''
+                }`}
+                strokeWidth={2.5}
+              />
             </button>
-          );
-        })}
-      </div>
-    </nav>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsCreateMenuOpen(false);
+              onNavigate('/marketplace');
+            }}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              isMarketplaceActive
+                ? 'text-[#1a73e8]'
+                : 'text-[#1f1f1f] hover:text-black'
+            }`}
+          >
+            <ShoppingBag className="w-5 h-5" strokeWidth={isMarketplaceActive ? 2.25 : 1.85} />
+            <span className={`text-[11px] leading-none ${isMarketplaceActive ? 'font-bold' : 'font-semibold'}`}>
+              Market
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsCreateMenuOpen(false);
+              onOpenMenu();
+            }}
+            className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer text-[#1f1f1f] hover:text-black"
+          >
+            <Menu className="w-5 h-5" strokeWidth={1.85} />
+            <span className="text-[11px] leading-none font-semibold">More</span>
+          </button>
+        </div>
+      </nav>
+    </>
   );
 };

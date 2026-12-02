@@ -10,7 +10,7 @@ import { AuditService } from './auditService';
 
 export const INITIAL_PLATFORM_CONFIG: PlatformConfig = {
   version: 1,
-  availablePlans: ['BASIC', 'STANDARD', 'PREMIUM'],
+  availablePlans: ['BASIC', 'PAY_AS_YOU_GO', 'STANDARD', 'BROADCAST_PRO', 'PREMIUM'],
   trialPolicies: {
     defaultTrialDays: 14,
     gracePeriodDays: 3,

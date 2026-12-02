@@ -388,6 +388,84 @@ async function runTests() {
     (global as any).fetch = prevFetch;
   }
 
+  console.log('\n12. Multi-Channel Checklist Selection & Production Server Origin Safety:');
+  const { getProductionOrigin, getComposeVideoBaseUrl } = await import('../config/videoServiceConfig');
+  const { YouTubeQueueService } = await import('../services/youtubeQueueService');
+  const prodOrigin = getProductionOrigin();
+  assert(
+    prodOrigin === 'https://youpress.in' &&
+      !prodOrigin.includes('ais-dev-') &&
+      !prodOrigin.includes('ais-pre-') &&
+      !prodOrigin.includes('localhost'),
+    `Production origin resolves to custom domain without preview/localhost URLs: ${prodOrigin}`
+  );
+  const composeBaseUrl = getComposeVideoBaseUrl();
+  assert(
+    composeBaseUrl === 'https://youpress.in/api/composeVideo' && !composeBaseUrl.includes('cloudfunctions.net'),
+    `Compose endpoint targets live custom domain /api/composeVideo route: ${composeBaseUrl}`
+  );
+
+  // Verify fallback config does not falsely assert server secret when backend returns health JSON
+  const savedFetchForCfg = global.fetch;
+  try {
+    (global as any).fetch = async () =>
+      new Response(JSON.stringify({ status: 'healthy', service: 'newspress-video-compositor' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    const fallbackCfg = await YouTubeService.getPlatformConnectConfig();
+    assert(fallbackCfg.fromServerPool === false, 'Health-check response sets fromServerPool=false');
+    assert(fallbackCfg.hasServerSecret === false, 'Fallback config does not falsely assert hasServerSecret=true');
+  } finally {
+    (global as any).fetch = savedFetchForCfg;
+  }
+
+  YouTubeService.disconnectYouTubeChannel();
+  const activePicked = YouTubeService.connectSelectedChannels(
+    {
+      channels: [
+        { channelId: 'UC_PICK_1', channelTitle: 'Bharat News 24x7', subscriberCount: 54000 },
+        { channelId: 'UC_PICK_2', channelTitle: 'Metro Crime Watch', subscriberCount: 18500 },
+        { channelId: 'UC_PICK_3', channelTitle: 'Personal Test Channel', subscriberCount: 12 },
+      ],
+      accessToken: 'mock_tok_pick',
+      refreshToken: 'mock_ref_pick',
+      hasRefreshToken: true,
+      tokenExpiresAt: Date.now() + 3600_000,
+      googleEmail: 'publisher@bharatnews.in',
+      clientId: '970306052942-v8nui4keia6k8kvvntgh02hset1qcqi8.apps.googleusercontent.com',
+      poolNodeId: 'pool_node_2',
+    },
+    ['UC_PICK_1', 'UC_PICK_2']
+  );
+  const pickedList = YouTubeService.getConnectedAccountsList();
+  assert(activePicked.channelId === 'UC_PICK_1', 'First selected channel becomes active broadcast channel');
+  assert(activePicked.poolNodeId === 'pool_node_2', 'Connected channel records assigned quota pool node');
+  assert(pickedList.length === 2, 'Only the 2 checked channels are connected (unchecked 3rd channel excluded)');
+  assert(!pickedList.some((c) => c.channelId === 'UC_PICK_3'), 'Unchecked channel is not persisted');
+
+  YouTubeQueueService.resetStore();
+  YouTubeQueueService.pauseWorker();
+  const qJob = await YouTubeQueueService.enqueueJob({
+    tenantId: 'tenant_quota_test',
+    userId: 'u_1',
+    userName: 'News Desk',
+    title: 'Peak Hour Bulletin',
+    priority: 'P1_FLASH_BREAKING',
+    payload: {
+      newsText: 'National highway expansion opens across five states.',
+      language: 'en',
+      clipDurationMode: 'bulletin',
+      activeClipsMeta: [],
+    },
+  });
+  qJob.status = 'SCHEDULED_QUOTA_WAIT';
+  qJob.stage = 'quota_wait';
+  qJob.quotaWaitUntil = new Date(Date.now() + 1800_000).toISOString();
+  const qStats = YouTubeQueueService.getQueueStats('tenant_quota_test');
+  assert(qStats.scheduledCount === 1, 'Queue stats track SCHEDULED_QUOTA_WAIT failover jobs separately from failures');
+  assert(qStats.failedCount === 0, 'Quota failover jobs are never marked as FAILED');
+
   console.log(`\n=== Verification Results: ${passed}/${total} assertions passed ===\n`);
   if (passed === total) {
     console.log('🎉 ALL YOUTUBE STUDIO TESTS PASSED SUCCESSFULLY!');
