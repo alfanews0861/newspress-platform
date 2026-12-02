@@ -50,7 +50,7 @@ interface LegalCenterPageProps {
 }
 
 export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
-  initialTab = 'terms',
+  initialTab = 'privacy',
   onNavigate,
 }) => {
   const [activeTab, setActiveTab] = useState<LegalTabKey>(initialTab);
@@ -61,6 +61,10 @@ export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
     }
     return 'en';
   });
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     const handleLang = (e: any) => {
@@ -398,65 +402,59 @@ const PrivacyPolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
   <article className="space-y-6 text-slate-700 dark:text-slate-300 text-sm leading-relaxed">
     <div className="border-b border-slate-200 dark:border-slate-800 pb-4 mb-6">
       <div className="text-xs font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wide">
-        Statutory Document • DPDP Act 2023 & IT Act 2000 Compliant
+        YouPress Privacy Policy • DPDP Act 2023 &amp; Google API User Data Compliant
       </div>
       <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
-        Digital Personal Data Protection & Privacy Policy
+        YouPress Privacy Policy &amp; Data Protection Notice
       </h2>
       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-        Operated by Alfa New Gen Platforms for Readers, Journalists, and News Organizations
+        Applies to YouPress (https://youpress.in) operated by Alfa New Gen Platforms • Last Updated: December 2026
       </p>
     </div>
 
     <div className="p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200">
-      <strong>Digital Personal Data Protection (DPDP Act 2023): </strong> Alfa New Gen Platforms protects user data under the highest statutory standards. Journalist press IDs, government credentials, bank details, and UPI VPAs are used solely for accreditation and royalty settlements, and are never sold to data brokers.
+      <strong>Privacy Commitment: </strong> YouPress (operated by Alfa New Gen Platforms at <code className="font-mono">https://youpress.in</code>) respects the privacy of news publishers, editors, field reporters, and readers. We collect only the minimum data necessary to operate our newspaper production, editorial workflow, marketplace, and YouTube broadcast publishing services, and we never sell personal or Google account data to third parties.
     </div>
 
     <section className="space-y-3">
-      <h3 className="text-base font-bold text-slate-900 dark:text-white">1. Data Fiduciary Identity</h3>
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">1. Who We Are &amp; Contact Information</h3>
       <p>
-        The Data Fiduciary under the Digital Personal Data Protection Act, 2023 (DPDP Act) is:
-        <br />
-        <strong>Alfa New Gen Platforms, 4th Floor, Press Towers, HITEC City, Hyderabad, Telangana 500081, India</strong>.
-        Email: <code className="text-blue-600 dark:text-blue-400">privacy@alfanewgen.com</code>.
+        YouPress (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://youpress.in</code>) is operated by <strong>Alfa New Gen Platforms</strong>, 4th Floor, Press Towers, HITEC City, Hyderabad, Telangana 500081, India.
+      </p>
+      <p>
+        For privacy inquiries, data access requests, or deletion requests, contact our Privacy &amp; Support Desk at{' '}
+        <a href="mailto:alfanewsservice@gmail.com" className="text-blue-600 dark:text-blue-400 underline">alfanewsservice@gmail.com</a>{' '}
+        or <a href="mailto:privacy@alfanewgen.com" className="text-blue-600 dark:text-blue-400 underline">privacy@alfanewgen.com</a>.
       </p>
     </section>
 
     <section className="space-y-3">
-      <h3 className="text-base font-bold text-slate-900 dark:text-white">2. Categories of Data Collected</h3>
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">2. Information We Collect</h3>
       <ul className="list-disc pl-5 space-y-1.5">
-        <li><strong>Google OAuth Identity:</strong> Name, verified email address, and profile picture provided via Google Sign-In.</li>
-        <li><strong>Contact & Geographic Coordinates:</strong> Mobile number (OTP verified), state, district, mandal, and GPS location tagged to field dispatches.</li>
-        <li><strong>Journalist KYC Data:</strong> PIB/State I&PR press accreditation number, government ID mask, and digital press badge records.</li>
-        <li><strong>Financial Settlement Identifiers:</strong> UPI Virtual Payment Address (VPA) and bank account tokens used strictly for disbursing wire royalties.</li>
-        <li><strong>Technical Telemetry:</strong> IP hash, browser agent, and SHA-256 session tokens.</li>
+        <li><strong>Google Account &amp; Sign-In Identity:</strong> Full name, verified email address, and profile avatar provided when you sign in with Google or register an account.</li>
+        <li><strong>Connected YouTube Channel Information:</strong> When a publisher explicitly connects a YouTube channel via Google OAuth 2.0, we retrieve the list of YouTube channels managed by that Google account (channel ID, channel title, custom handle, channel avatar, subscriber count, and video count) and OAuth tokens solely to publish publisher-approved videos to the channels selected by the publisher.</li>
+        <li><strong>Editorial, Print &amp; Broadcast Content:</strong> News drafts, headlines, photographs, field video clips, audio voiceovers, print page layouts, and broadcast thumbnails voluntarily uploaded by authorized newsroom users.</li>
+        <li><strong>Journalist Accreditation &amp; Payout Details:</strong> Mobile number, beat/region details, press accreditation details, and UPI VPA or bank settlement identifiers provided by reporters for wire royalty payouts and statutory Form 16A compliance.</li>
+        <li><strong>Billing &amp; Subscription Metadata:</strong> Organization billing contact, GSTIN (if provided), subscription tier, and payment reference IDs processed through licensed payment gateways.</li>
+        <li><strong>Security &amp; Technical Logs:</strong> Session identifiers, browser user-agent, IP address hashes, and audit logs strictly for account protection, fraud prevention, and service reliability.</li>
       </ul>
     </section>
 
     <section className="space-y-3">
-      <h3 className="text-base font-bold text-slate-900 dark:text-white">3. Lawful Processing & Purpose Limitation</h3>
-      <p>
-        Data is processed strictly for:
-      </p>
-      <ol className="list-decimal pl-5 space-y-1">
-        <li>Authenticating users and maintaining role-based access control (RBAC).</li>
-        <li>Verifying editorial originality and computing anti-plagiarism scores.</li>
-        <li>Disbursing wire royalties via UPI and issuing statutory Form 16A certificates under Section 194J.</li>
-        <li>Preventing security intrusions, bot abuse, and protecting server integrity.</li>
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">3. How We Use Collected Information</h3>
+      <ol className="list-decimal pl-5 space-y-1.5">
+        <li><strong>Authentication &amp; Role-Based Access Control:</strong> Verify user identity and enforce tenant isolation across publishers, editors, designers, and reporters.</li>
+        <li><strong>Direct YouTube Broadcast Publishing:</strong> Display the publisher&apos;s own YouTube channels for selection, upload publisher-approved news videos, metadata, and custom thumbnails to the chosen channel, and monitor YouTube video processing readiness.</li>
+        <li><strong>Newspaper Production &amp; Editorial Verification:</strong> Format print editions, verify story originality, and manage editorial approval queues.</li>
+        <li><strong>Marketplace Licensing &amp; Payouts:</strong> Process story licensing, issue GST/tax invoices, and disburse reporter royalties.</li>
+        <li><strong>Platform Security &amp; Support:</strong> Prevent unauthorized access, investigate technical issues upon user request, and comply with Indian statutory obligations.</li>
       </ol>
     </section>
 
     <section className="space-y-3">
-      <h3 className="text-base font-bold text-slate-900 dark:text-white">4. Data Localization & Sovereign Storage</h3>
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">4. Google API Services User Data Policy &amp; Limited Use Disclosure</h3>
       <p>
-        All Alfa New Gen Platforms databases, archives, and financial ledgers are hosted exclusively in MeitY-empanelled Google Cloud regions in India: <strong>Mumbai (asia-south1)</strong> and <strong>Delhi (asia-south2)</strong>. Personal data never leaves the sovereign borders of the Republic of India.
-      </p>
-    </section>
-
-    <section className="space-y-3">
-      <h3 className="text-base font-bold text-slate-900 dark:text-white">5. Google &amp; YouTube API Services Data Usage (Limited Use Disclosure)</h3>
-      <p>
-        YouPress (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://youpress.in</code>), operated by Alfa New Gen Platforms, uses Google OAuth 2.0 and YouTube API Services strictly to allow authorized news publishers to connect their own YouTube channels and publish broadcast videos directly from their newsroom workspace. YouPress&apos;s use and transfer to any other app of information received from Google APIs strictly adheres to the{' '}
+        YouPress&apos;s (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://youpress.in</code>) use and transfer to any other app of information received from Google APIs strictly adheres to the{' '}
         <a
           href="https://developers.google.com/terms/api-services-user-data-policy"
           target="_blank"
@@ -469,30 +467,75 @@ const PrivacyPolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
       </p>
       <ul className="list-disc pl-5 space-y-1.5">
         <li>
-          <strong>YouTube Upload Scope</strong> (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.upload</code>): Used exclusively to upload publisher-approved news broadcast videos, titles, descriptions, tags, and custom thumbnails to the specific YouTube channel selected by the publisher.
+          <strong>Identity Scopes</strong> (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">openid</code>, <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">email</code>, <code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">profile</code>): Used solely to authenticate your YouPress account and display your name, email, and avatar inside your workspace.
         </li>
         <li>
-          <strong>YouTube Read-Only Scope</strong> (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.readonly</code>): Used exclusively to list the publisher&apos;s own YouTube channels during channel selection (channel title, handle, avatar, subscriber count) and check upload processing status.
+          <strong>YouTube Upload Scope</strong> (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.upload</code>): Used exclusively to upload publisher-approved news broadcast videos, titles, descriptions, tags, and custom thumbnails to the exact YouTube channel selected by the publisher. YouPress never uploads videos without explicit publisher initiation or scheduling.
         </li>
         <li>
-          <strong>Data Protection &amp; Limited Use:</strong> Google and YouTube user data is never sold, shared with advertisers or data brokers, or used to train generalized machine learning models.
+          <strong>YouTube Read-Only Scope</strong> (<code className="text-xs bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded">https://www.googleapis.com/auth/youtube.readonly</code>): Used exclusively to list the YouTube channels owned or managed by the signed-in Google account in our channel picker (title, handle, avatar, subscriber count) and check whether an uploaded broadcast has finished processing on YouTube.
         </li>
         <li>
-          <strong>YouTube Terms &amp; Revocation:</strong> By connecting a YouTube channel, you agree to the{' '}
+          <strong>No Sale, Advertising, or Model Training:</strong> Google and YouTube user data is never sold, never shared with advertising networks or data brokers, never inspected by humans (except with explicit user consent for technical support or when required by law), and never used to train generalized machine learning models.
+        </li>
+      </ul>
+    </section>
+
+    <section className="space-y-3">
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">5. Data Sharing &amp; Third-Party Services</h3>
+      <p>
+        We do not sell or rent user personal information. Data is transmitted only to essential infrastructure providers strictly under confidentiality and data-processing safeguards:
+      </p>
+      <ul className="list-disc pl-5 space-y-1.5">
+        <li><strong>Google Cloud &amp; Firebase (India Regions):</strong> Hosting, authentication, encrypted Firestore databases, and media storage located in Mumbai (<code className="text-xs">asia-south1</code>) and Delhi (<code className="text-xs">asia-south2</code>).</li>
+        <li><strong>YouTube API Services:</strong> Only when a publisher actively connects a channel and initiates a broadcast upload. By using YouTube features in YouPress, you also agree to the{' '}
           <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5">
             YouTube Terms of Service <ExternalLink className="w-3 h-3" />
           </a>{' '}
-          and{' '}
+          and the{' '}
           <a href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5">
             Google Privacy Policy <ExternalLink className="w-3 h-3" />
-          </a>
-          . You may disconnect your channel anytime in Channel Settings or revoke access at{' '}
+          </a>.
+        </li>
+        <li><strong>Payment Processors:</strong> Regulated Indian payment gateways strictly to process publisher subscriptions and reporter payouts.</li>
+      </ul>
+    </section>
+
+    <section className="space-y-3">
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">6. Data Security, Storage &amp; Retention</h3>
+      <ul className="list-disc pl-5 space-y-1.5">
+        <li><strong>Encryption &amp; Access Controls:</strong> All data in transit is encrypted via HTTPS/TLS. Databases enforce strict tenant-scoped security rules and server-isolated OAuth credential storage; client secrets and refresh tokens are never exposed to unauthorized users.</li>
+        <li><strong>Data Localization:</strong> Core YouPress databases and editorial archives are hosted in Google Cloud India regions (Mumbai <code className="text-xs">asia-south1</code> and Delhi <code className="text-xs">asia-south2</code>).</li>
+        <li><strong>Retention &amp; Deletion:</strong> Account and newsroom data are retained while your account remains active. Connected YouTube OAuth tokens are cleared immediately when you disconnect your channel in Channel Settings or revoke access via Google. Temporary raw video processing files are automatically purged after broadcast completion. Financial and tax invoices are retained only for the period required by Indian tax law.</li>
+      </ul>
+    </section>
+
+    <section className="space-y-3">
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">7. Your Rights, Revoking Google Access &amp; Account Deletion</h3>
+      <p>
+        Under India&apos;s DPDP Act 2023 and Google API Policies, you have the right to access, correct, export, or permanently delete your personal data:
+      </p>
+      <ul className="list-disc pl-5 space-y-1.5">
+        <li><strong>Disconnect YouTube Anytime:</strong> Open <strong>Settings → YouTube &amp; Broadcast</strong> and click <strong>Disconnect All</strong> (or remove an individual channel).</li>
+        <li><strong>Revoke via Google Security Settings:</strong> Revoke YouPress&apos;s access to your Google Account at any time at{' '}
           <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5">
             https://myaccount.google.com/permissions <ExternalLink className="w-3 h-3" />
-          </a>
-          .
+          </a>.
+        </li>
+        <li><strong>Permanent Account &amp; Data Deletion:</strong> Submit a deletion request anytime at{' '}
+          <a href="https://youpress.in/user/account-deletion" className="text-blue-600 dark:text-blue-400 underline">
+            https://youpress.in/user/account-deletion
+          </a>{' '}
+          or email <a href="mailto:alfanewsservice@gmail.com" className="text-blue-600 dark:text-blue-400 underline">alfanewsservice@gmail.com</a>. Requests are fulfilled within seven (7) business days.
         </li>
       </ul>
+    </section>
+
+    <section className="space-y-3">
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">8. Children&apos;s Privacy &amp; Policy Updates</h3>
+      <p>
+        YouPress is designed for adult media professionals, publishers, and journalists aged 18 and above. We do not knowingly collect personal information from children. We may update this Privacy Policy periodically and will publish the latest effective date on this page (<code className="text-xs">https://youpress.in/privacy</code>).
+      </p>
     </section>
   </article>
 );

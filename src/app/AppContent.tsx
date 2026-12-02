@@ -163,8 +163,9 @@ export const AppContent: React.FC = () => {
     basePath === '/play-store-policy' ||
     basePath === '/liability-refund'
   ) {
-    let initialTab: LegalTabKey = 'terms';
-    if (basePath === '/privacy') initialTab = 'privacy';
+    let initialTab: LegalTabKey = 'privacy';
+    if (basePath === '/terms') initialTab = 'terms';
+    else if (basePath === '/privacy' || basePath === '/legal') initialTab = 'privacy';
     else if (basePath === '/editorial-policy') initialTab = 'editorial';
     else if (basePath === '/grievance') initialTab = 'grievance';
     else if (basePath === '/cookies') initialTab = 'cookies';
