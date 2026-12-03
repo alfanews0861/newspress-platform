@@ -17,11 +17,6 @@ import { isFirebaseConfigured } from '../config/firebase';
 import { User, Person, TenantMember, UserSession } from '../types/user';
 import { RBACService } from './rbacService';
 import { AuthError } from '../utils/errors';
-import {
-  MOCK_USERS,
-  MOCK_PERSONS,
-  MOCK_TENANT_MEMBERS,
-} from './mockDataService';
 
 const PLATFORM_ADMIN_EMAILS = ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
 
@@ -36,7 +31,6 @@ export class AuthService {
    */
   static onAuthStateChanged(callback: (user: FirebaseUser | null) => void): () => void {
     if (!isFirebaseConfigured || !auth) {
-      // In offline/demo fallback mode, simulate an initial callback
       callback(null);
       return () => {};
     }
@@ -48,7 +42,7 @@ export class AuthService {
    */
   static async signInWithEmail(email: string, pass: string): Promise<FirebaseUser | null> {
     if (!isFirebaseConfigured || !auth) {
-      throw new AuthError('Firebase credentials not configured. Please supply keys in .env or choose a simulated demo role.');
+      throw new AuthError('Authentication service is not configured.');
     }
     try {
       const cred = await signInWithEmailAndPassword(auth, email, pass);
@@ -64,7 +58,7 @@ export class AuthService {
    */
   static async signUpWithEmail(email: string, pass: string, displayName: string): Promise<FirebaseUser | null> {
     if (!isFirebaseConfigured || !auth) {
-      throw new AuthError('Firebase is not configured for registration.');
+      throw new AuthError('Authentication service is not configured for registration.');
     }
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, pass);
@@ -89,7 +83,7 @@ export class AuthService {
           email,
           displayName,
           platformRole: isPlatformAdminEmail(email) ? 'super_admin' : 'none',
-          activeTenantId: 'tenant-metro-chronicle',
+          activeTenantId: `tenant_${user.uid}`,
           status: 'active',
           createdAt: now,
           updatedAt: now,
@@ -132,25 +126,20 @@ export class AuthService {
   }
 
   /**
-   * Hydrates the complete UserSession including Person, Active Tenant Member,
-   * all Organization Memberships, and dynamically resolved RBAC permissions.
+   * Hydrates the complete UserSession strictly for real authenticated Firebase users.
    */
   static async hydrateSession(
     firebaseUser: FirebaseUser | null,
     activeTenantId: string,
-    simulatedUserId?: string
+    _simulatedUserId?: string
   ): Promise<UserSession | null> {
-    const targetUid = firebaseUser?.uid || simulatedUserId;
-
-    if (!targetUid) {
+    if (!firebaseUser) {
       return null;
     }
 
-    // 1. Try fetching from Firestore if live Firebase is active
+    const targetUid = firebaseUser.uid;
     let user: User | null = null;
     let person: Person | null = null;
-    let currentMembership: TenantMember | null = null;
-    let allMemberships: TenantMember[] = [];
 
     if (isFirebaseConfigured && db) {
       try {
@@ -170,11 +159,12 @@ export class AuthService {
       }
     }
 
-    // 2. If authenticated via Firebase Auth and no Firestore user doc exists yet, provision real profile
-    if (!user && firebaseUser) {
-      const now = new Date().toISOString();
+    const now = new Date().toISOString();
+    const resolvedTenantId = activeTenantId || user?.activeTenantId || `tenant_${firebaseUser.uid}`;
+
+    if (!user) {
       const email = firebaseUser.email || '';
-      const displayName = firebaseUser.displayName || (email ? email.split('@')[0] : 'NewsPress User');
+      const displayName = firebaseUser.displayName || (email ? email.split('@')[0] : 'Publisher');
       const personId = `person_${firebaseUser.uid}`;
       const platformRole = isPlatformAdminEmail(email) ? 'super_admin' : 'none';
 
@@ -185,7 +175,7 @@ export class AuthService {
         displayName,
         avatarUrl: firebaseUser.photoURL || undefined,
         platformRole,
-        activeTenantId: activeTenantId || 'tenant-metro-chronicle',
+        activeTenantId: resolvedTenantId,
         status: 'active',
         createdAt: now,
         updatedAt: now,
@@ -209,49 +199,31 @@ export class AuthService {
       }
     }
 
-    // 3. Fallback to mock persona ONLY when in offline/demo mode (no firebaseUser)
-    if (!user && !firebaseUser) {
-      user = MOCK_USERS.find((u) => u.uid === targetUid) || MOCK_USERS[0];
-    }
-
-    if (!user) {
-      return null;
-    }
-
     if (!person) {
-      if (firebaseUser) {
-        const now = new Date().toISOString();
-        person = {
-          personId: user.personId || `person_${firebaseUser.uid}`,
-          legalName: user.displayName || firebaseUser.displayName || 'NewsPress User',
-          email: user.email || firebaseUser.email || '',
-          createdAt: now,
-          updatedAt: now,
-        };
-      } else {
-        person = MOCK_PERSONS.find((p) => p.personId === user?.personId) || MOCK_PERSONS[0];
-      }
+      person = {
+        personId: user.personId || `person_${firebaseUser.uid}`,
+        legalName: user.displayName || firebaseUser.displayName || 'Publisher',
+        email: user.email || firebaseUser.email || '',
+        createdAt: user.createdAt || now,
+        updatedAt: now,
+      };
     }
 
-    // Load memberships for this user
-    allMemberships = MOCK_TENANT_MEMBERS.filter((m) => m.userId === user?.uid);
-    if (allMemberships.length === 0 && (user.platformRole === 'super_admin' || user.platformRole === 'platform_admin')) {
-      allMemberships = [
-        {
-          memberId: `mem_${user.uid}`,
-          tenantId: activeTenantId || 'tenant-metro-chronicle',
-          userId: user.uid,
-          personId: user.personId,
-          organizationRole: 'owner',
-          reporterRole: 'staff_reporter',
-          marketplaceRole: 'marketplace_both',
-          status: 'active',
-          joinedAt: user.createdAt || new Date().toISOString(),
-          updatedAt: user.updatedAt || new Date().toISOString(),
-        },
-      ];
-    }
-    currentMembership = allMemberships.find((m) => m.tenantId === activeTenantId) || allMemberships[0] || null;
+    const membership: TenantMember = {
+      memberId: `mem_${user.uid}_${resolvedTenantId}`,
+      tenantId: resolvedTenantId,
+      userId: user.uid,
+      personId: user.personId,
+      organizationRole: 'owner',
+      reporterRole: 'staff_reporter',
+      marketplaceRole: 'marketplace_both',
+      status: 'active',
+      joinedAt: user.createdAt || now,
+      updatedAt: user.updatedAt || now,
+    };
+
+    const allMemberships: TenantMember[] = [membership];
+    const currentMembership: TenantMember = membership;
 
     // Resolve RBAC permissions
     const resolvedPermissions = RBACService.resolvePermissions(user, currentMembership);

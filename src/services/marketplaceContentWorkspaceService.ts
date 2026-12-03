@@ -188,7 +188,7 @@ export class MarketplaceContentWorkspaceService {
       headline: fullContent.headline,
       leadParagraph: fullContent.leadParagraph,
       bodyContent: cleanBody || fullContent.leadParagraph,
-      byline: isTechnicalWireByline ? 'News Bureau' : rawByline,
+      byline: isTechnicalWireByline ? 'Alfa News Service' : rawByline,
       authorType: 'syndicated',
       publicationTier: 2,
       storyOrigin: 'MARKETPLACE_PURCHASED',

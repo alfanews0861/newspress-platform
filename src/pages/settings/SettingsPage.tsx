@@ -21,8 +21,11 @@ import { Tabs } from '../../components/ui/Tabs';
 import { StatusBadge } from '../../components/ui/StatusBadge';
 import { DataTable } from '../../components/ui/DataTable';
 import { useTenant } from '../../hooks/useTenant';
+import { useAuth } from '../../hooks/useAuth';
 import { usePermission } from '../../hooks/usePermission';
-import { MOCK_TENANT_MEMBERS, MOCK_USERS, MOCK_SUBSCRIPTION } from '../../services/mockDataService';
+import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
+import { PlanCatalogService } from '../../services/planCatalogService';
+import { NewsroomStaffService } from '../../services/newsroomStaffService';
 import { formatCurrency } from '../../utils/formatters';
 
 import { PublishingPlanSection } from './PublishingPlanSection';
@@ -50,6 +53,7 @@ function resolveTabFromUrl(fallback: SettingsTabId = 'general'): SettingsTabId {
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'general' }) => {
   const { currentTenant, updateCurrentTenant } = useTenant();
+  const { user, currentMembership } = useAuth();
   const { can } = usePermission();
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() => resolveTabFromUrl(initialTab));
@@ -122,7 +126,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
     { id: 'team_plan', label: 'Team & Plan', icon: <CreditCard className="w-4 h-4 text-[#1a73e8]" /> },
   ];
 
-  const members = MOCK_TENANT_MEMBERS.filter((m) => m.tenantId === currentTenant.tenantId);
+  const { subscription } = SubscriptionEntitlementService.getOrCreateSubscription(currentTenant.tenantId);
+  const activePlan = PlanCatalogService.getPlan(subscription.planId);
+  const staffMembers = NewsroomStaffService.getTenantMembers(currentTenant.tenantId);
+
+  const members = [
+    ...(user
+      ? [
+          {
+            memberId: currentMembership?.memberId || `member-${user.uid}`,
+            displayName: user.displayName || user.email,
+            avatarUrl: user.avatarUrl,
+            title: currentMembership?.title || 'Account Owner',
+            organizationRole: currentMembership?.organizationRole || 'owner',
+            status: currentMembership?.status || 'active',
+          },
+        ]
+      : []),
+    ...staffMembers
+      .filter((s) => s.userId !== user?.uid)
+      .map((s) => ({
+        memberId: s.memberId,
+        displayName: s.designation || s.userId,
+        avatarUrl: undefined as string | undefined,
+        title: s.department || 'Newsroom Staff',
+        organizationRole: s.role.toLowerCase(),
+        status: s.status.toLowerCase(),
+      })),
+  ];
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
@@ -224,12 +255,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-bold text-black">
-                    {MOCK_SUBSCRIPTION.planName}
+                    {activePlan?.name || subscription.planId}
                   </h3>
-                  <StatusBadge status={MOCK_SUBSCRIPTION.status} />
+                  <StatusBadge status={subscription.status} />
                 </div>
                 <p className="text-xs text-[#1f1f1f] tabular-nums">
-                  {formatCurrency(MOCK_SUBSCRIPTION.monthlyPriceCents || 0)} / month · {MOCK_SUBSCRIPTION.seatsUsed}/{MOCK_SUBSCRIPTION.seatsAllocated} seats · {MOCK_SUBSCRIPTION.editionsUsedThisCycle}/{MOCK_SUBSCRIPTION.editionsPerMonthLimit} editions
+                  {formatCurrency((subscription.price || 0) * 100)} / {subscription.billingInterval === 'ANNUAL' ? 'year' : 'month'} · {members.length} active member{members.length === 1 ? '' : 's'}
                 </p>
               </div>
             </div>
@@ -245,26 +276,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
                 {
                   key: 'member',
                   header: 'Member',
-                  render: (row) => {
-                    const memberUser = MOCK_USERS.find((u) => u.uid === row.userId);
-                    return (
-                      <div className="flex items-center gap-3 min-w-[180px]">
-                        <img
-                          src={memberUser?.avatarUrl || getInitialsAvatarDataUrl(memberUser?.displayName || 'User')}
-                          alt={memberUser?.displayName || 'User'}
-                          className="w-8 h-8 rounded-full object-cover border border-[#e0e3e7] shrink-0"
-                        />
-                        <div className="min-w-0">
-                          <div className="font-semibold text-black text-xs sm:text-sm truncate">
-                            {memberUser?.displayName}
-                          </div>
-                          <div className="text-xs text-[#262626] truncate">
-                            {row.title || 'Team Member'}
-                          </div>
+                  render: (row) => (
+                    <div className="flex items-center gap-3 min-w-[180px]">
+                      <img
+                        src={row.avatarUrl || getInitialsAvatarDataUrl(row.displayName || 'User')}
+                        alt={row.displayName || 'User'}
+                        className="w-8 h-8 rounded-full object-cover border border-[#e0e3e7] shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="font-semibold text-black text-xs sm:text-sm truncate">
+                          {row.displayName}
+                        </div>
+                        <div className="text-xs text-[#262626] truncate">
+                          {row.title || 'Team Member'}
                         </div>
                       </div>
-                    );
-                  },
+                    </div>
+                  ),
                 },
                 {
                   key: 'orgRole',

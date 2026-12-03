@@ -186,7 +186,7 @@ export const LicensedContentWorkspacePage: React.FC = () => {
     const targetEd = availableEditions.find((e) => e.editionCode === selectedEditionCode) || availableEditions[0];
     if (targetEd) {
       const activeBrand = brandManagementService.getActiveBrand();
-      const template = GridCalculationService.getTemplateForBrand(activeBrand);
+      const template = GridCalculationService.getTemplateForBrand(activeBrand ?? undefined);
       const stories = newsSubmissionService
         .getArticles(currentTenant.tenantId)
         .filter((a) => ['approved', 'published', 'marketplace_listed'].includes(a.editorialStatus));
@@ -501,7 +501,7 @@ export const LicensedContentWorkspacePage: React.FC = () => {
             {/* Actions */}
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <span className="text-xs text-slate-500 dark:text-slate-400 font-sans">
-                Attribution: <em>"{selectedItem.articlePreview.byline} / NewsPress Wire"</em>
+                Attribution: <em>"{!selectedItem.articlePreview.byline || /wire\s*desk|ap7am/i.test(selectedItem.articlePreview.byline) ? 'Alfa News Service' : selectedItem.articlePreview.byline}"</em>
               </span>
 
               <div className="flex items-center gap-2">

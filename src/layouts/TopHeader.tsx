@@ -23,8 +23,6 @@ import { useAuth } from '../hooks/useAuth';
 import { Badge } from '../components/ui/Badge';
 import { TenantSwitcherModal } from './TenantSwitcherModal';
 import { PersonaSwitcherModal } from './PersonaSwitcherModal';
-import { formatTimeLeft } from '../utils/formatters';
-import { MOCK_CURRENT_EDITION } from '../services/mockDataService';
 import { navigateTo } from '../utils/navigation';
 import { getInitialsAvatarDataUrl } from '../utils/avatarFallback';
 import { BrandLogo } from '../components/common/BrandLogo';
@@ -94,23 +92,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleMobileMenu }) => {
           </button>
         </div>
 
-        {/* Center: Live Edition Deadline Bar & Fast Navigation */}
+        {/* Center: Fast Navigation */}
         <div className="hidden lg:flex items-center gap-4">
-          <div
-            onClick={() => navigateTo('/newspaper/editions')}
-            className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs hover:border-blue-500 cursor-pointer transition-colors"
-            title="Click to view Active Edition"
-          >
-            <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
-            <span className="text-slate-900 dark:text-white font-medium">
-              {MOCK_CURRENT_EDITION.brandName} #{MOCK_CURRENT_EDITION.issueNumber}
-            </span>
-            <span className="text-slate-300 dark:text-slate-600">•</span>
-            <span className="text-slate-600 dark:text-slate-400 text-[11px] font-semibold">
-              {formatTimeLeft(MOCK_CURRENT_EDITION.printDeadline)}
-            </span>
-          </div>
-
           {/* Quick Header Nav Links */}
           <nav className="flex items-center gap-1 text-xs font-semibold">
             <button
@@ -167,11 +150,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleMobileMenu }) => {
             <Smartphone className="w-4 h-4" />
           </button>
 
-          {/* RBAC Persona Switcher Trigger */}
+          {/* Active Account Role */}
           <button
             onClick={() => setIsPersonaModalOpen(true)}
             className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900 transition-all text-blue-700 dark:text-blue-400 text-xs font-semibold cursor-pointer"
-            title="Switch Simulated Role"
+            title="View Account Role"
           >
             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span className="capitalize hidden md:inline truncate max-w-[100px]">
@@ -190,7 +173,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({ onToggleMobileMenu }) => {
             <button
               onClick={() => logout()}
               className="p-1.5 text-slate-500 hover:text-red-600 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-              title="Sign Out / Reset Persona"
+              title="Sign Out"
             >
               <LogOut className="w-4 h-4" />
             </button>

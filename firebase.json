@@ -45,6 +45,13 @@
         }
       },
       {
+        "source": "/api/newspaper/generate-edition-pdf",
+        "function": {
+          "functionId": "renderEditionPdf",
+          "region": "asia-south1"
+        }
+      },
+      {
         "source": "/api/contact/submit",
         "function": {
           "functionId": "contactSubmit",

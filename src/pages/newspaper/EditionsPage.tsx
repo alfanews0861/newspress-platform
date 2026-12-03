@@ -34,8 +34,6 @@ import { newsSubmissionService } from '../../services/newsSubmissionService';
 import { marketplaceService } from '../../services/marketplaceService';
 import { marketplaceContentWorkspaceService } from '../../services/marketplaceContentWorkspaceService';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
-import { MOCK_NEWS_ARTICLES } from '../../services/mockDataService';
-import { TELUGU_NEWS_ARTICLES_100 } from '../../data/teluguSampleNews';
 import { formatINR, formatTimeLeft } from '../../utils/formatters';
 import { navigateTo } from '../../utils/navigation';
 import { writeLocalString } from '../../utils/localStore';
@@ -56,9 +54,9 @@ export const EditionsPage: React.FC = () => {
   );
 
   const { ownApprovedStories, licensedStories, freeAppStories, combinedStories, targetStoryCount } = useMemo(() => {
-    const tenantId = currentTenant?.tenantId || 'tenant-metro-chronicle';
-    const brandLang = (activeBrand.language || 'en').toLowerCase().slice(0, 2);
-    const isTelugu = brandLang === 'te' || Boolean(activeBrand.name?.includes('తెలుగు')) || Boolean(activeBrand.name?.includes('ఆంధ్ర'));
+    const tenantId = currentTenant?.tenantId || 'tenant-default';
+    const brandLang = (activeBrand?.language || 'en').toLowerCase().slice(0, 2);
+    const isTelugu = brandLang === 'te' || Boolean(activeBrand?.name?.includes('తెలుగు')) || Boolean(activeBrand?.name?.includes('ఆంధ్ర'));
     const isHindi = brandLang === 'hi';
     const isMixed = brandLang === 'mixed';
 
@@ -104,7 +102,7 @@ export const EditionsPage: React.FC = () => {
           leadParagraph: adapted.leadParagraph || adapted.headline,
           bodyContent: adapted.bodyContent || adapted.leadParagraph || adapted.headline,
           authorId: item.license.sellerReporterId || 'wire',
-          byline: adapted.byline || 'News Bureau',
+          byline: adapted.byline || 'Alfa News Service',
           authorType: 'syndicated',
           publicationTier: 2,
           storyOrigin: 'MARKETPLACE_PURCHASED',
@@ -156,7 +154,7 @@ export const EditionsPage: React.FC = () => {
         leadParagraph: lead,
         bodyContent: body,
         authorId: l.reporterId || 'wire',
-        byline: cached?.byline || l.reporterByline || l.reporterName || 'News Bureau',
+        byline: cached?.byline || l.reporterByline || l.reporterName || 'Alfa News Service',
         authorType: 'syndicated',
         publicationTier: 3,
         storyOrigin: 'FREE_APP_NEWS',
@@ -200,20 +198,6 @@ export const EditionsPage: React.FC = () => {
         EditionContentEligibilityService.computeFreeNewsScore(a)
     );
 
-    if (own.length + licensed.length + freeSorted.length < 24 && !isHindi) {
-      const usedTitles = new Set([...mandatoryHeadlines, ...freeSorted.map((s) => (s.headline || '').trim().toLowerCase())]);
-      const archivePool = isTelugu ? TELUGU_NEWS_ARTICLES_100 : MOCK_NEWS_ARTICLES;
-      for (const arch of archivePool) {
-        if (!usedTitles.has((arch.headline || '').trim().toLowerCase())) {
-          freeSorted.push({
-            ...arch,
-            publicationTier: 3,
-            storyOrigin: 'FREE_APP_NEWS',
-          });
-        }
-      }
-    }
-
     const seen = new Set<string>();
     const combined: NewsArticle[] = [];
     for (const s of [...own, ...licensed, ...freeSorted]) {
@@ -223,7 +207,7 @@ export const EditionsPage: React.FC = () => {
       }
     }
 
-    const target = Math.max(8, (activeBrand.pageCount || 4) * 5);
+    const target = Math.max(8, (activeBrand?.pageCount || 4) * 5);
     return {
       ownApprovedStories: own,
       licensedStories: licensed,
@@ -261,7 +245,7 @@ export const EditionsPage: React.FC = () => {
         buyerUserId: user.uid,
         buyerUserName: user.displayName || 'Publisher',
         selectedLicense: selectedLic,
-        territory: activeBrand.imprint?.placeOfPublication || 'Regional',
+        territory: activeBrand?.imprint?.placeOfPublication || 'Regional',
       });
 
       setAssemblyFeedback({
@@ -280,7 +264,7 @@ export const EditionsPage: React.FC = () => {
   };
 
   const handleAssembleNewspaper = async () => {
-    if (!currentTenant || !user) return;
+    if (!currentTenant || !user || !activeBrand) return;
     setIsAssembling(true);
     setAssemblyFeedback(null);
     try {
@@ -364,7 +348,11 @@ export const EditionsPage: React.FC = () => {
     <div className="space-y-5">
       <PageHeader
         title="Editions"
-        subtitle={`${activeBrand.name} · ${activeBrand.pageCount || 4} pages`}
+        subtitle={
+          activeBrand
+            ? `${activeBrand.name} · ${activeBrand.pageCount || 4} pages`
+            : 'Configure your publication in Paper Setup to start assembling editions'
+        }
         actions={
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <Button
@@ -381,7 +369,7 @@ export const EditionsPage: React.FC = () => {
               size="sm"
               className="flex-1 sm:flex-none"
               onClick={handleAssembleNewspaper}
-              disabled={isAssembling || combinedStories.length === 0}
+              disabled={!activeBrand || isAssembling || combinedStories.length === 0}
             >
               {isAssembling ? 'Building...' : 'Build Paper'}
             </Button>
@@ -407,6 +395,31 @@ export const EditionsPage: React.FC = () => {
       )}
 
       {/* Today's Edition Readiness */}
+      {!activeBrand ? (
+        <Card className="p-6 text-center space-y-3">
+          <div className="w-10 h-10 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] flex items-center justify-center mx-auto">
+            <Newspaper className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-[#202124] dark:text-white">
+              No Publication Configured Yet
+            </h2>
+            <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] max-w-md mx-auto">
+              Add your newspaper masthead, language, and page count in Paper Setup before building editions.
+            </p>
+          </div>
+          <div>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Settings className="w-4 h-4" />}
+              onClick={() => navigateTo('/settings?tab=paper')}
+            >
+              Create Publication
+            </Button>
+          </div>
+        </Card>
+      ) : (
       <Card className="p-4 sm:p-5 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1">
@@ -516,6 +529,7 @@ export const EditionsPage: React.FC = () => {
           </div>
         )}
       </Card>
+      )}
 
       {/* Saved Editions — Mobile List + Desktop Table */}
       <Card title="Saved Editions">

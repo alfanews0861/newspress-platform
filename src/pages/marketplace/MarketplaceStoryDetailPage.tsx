@@ -98,7 +98,7 @@ export const MarketplaceStoryDetailPage: React.FC = () => {
         setSelectedLicense(item.licenseOptions[0]);
       }
       if (item) {
-        document.title = `${item.title} | NewsPress Wire`;
+        document.title = `${item.title} | Alfa News Service`;
       }
     };
 
@@ -266,8 +266,20 @@ export const MarketplaceStoryDetailPage: React.FC = () => {
     return true;
   });
 
+  const isWireDispatch =
+    listing.sourceType === 'WIRE_FEED' ||
+    listing.listingId.startsWith('lst_wire_') ||
+    listing.sourceTenantId === 'newspress_syndication_wire';
+  const rawDisplayByline = (listing.reporterByline || listing.reporterName || '').trim();
+  const displayByline =
+    isWireDispatch ||
+    !rawDisplayByline ||
+    /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|rss|feed/i.test(rawDisplayByline)
+      ? 'Alfa News Service'
+      : rawDisplayByline;
+
   const handleCopyByline = () => {
-    navigator.clipboard.writeText(`By ${listing.reporterByline || listing.reporterName} / NewsPress Wire`);
+    navigator.clipboard.writeText(`By ${displayByline}`);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -407,7 +419,7 @@ export const MarketplaceStoryDetailPage: React.FC = () => {
 
       <PageHeader
         title={listing.title}
-        subtitle={`Syndication Listing • Byline: ${listing.reporterByline || listing.reporterName} • ${listing.district || 'Pan-India'}, ${listing.state || 'India'}`}
+        subtitle={`Syndication Listing • Byline: ${displayByline} • ${listing.district || 'Pan-India'}, ${listing.state || 'India'}`}
         breadcrumbs={[
           { label: 'Marketplace', href: '#/marketplace' },
           { label: listing.category },
@@ -678,14 +690,14 @@ export const MarketplaceStoryDetailPage: React.FC = () => {
             </h4>
             <div className="space-y-1">
               <span className="text-sm font-semibold text-slate-900 dark:text-white block font-sans">
-                {listing.reporterByline || listing.reporterName}
+                {displayByline}
               </span>
               <span className="text-xs text-slate-500 dark:text-slate-400 font-sans block">
-                Source Desk: {listing.sourceFeedName || listing.sourceTenantId || 'NewsPress Syndication Desk'}
+                Source Desk: {isWireDispatch ? 'Alfa News Service' : (listing.sourceTenantId || 'Alfa News Service')}
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed border-t border-slate-200 dark:border-slate-800 pt-2 font-sans">
-              Mandatory credit: <em>"{listing.reporterByline || listing.reporterName} / NewsPress Wire"</em> must accompany any print broadsheet or web publication.
+              Mandatory credit: <em>"{displayByline}"</em> must accompany any print broadsheet or web publication.
             </p>
           </Card>
         </div>

@@ -9,8 +9,7 @@ import { User, Person, TenantMember, UserSession } from '../../types/user';
 import { AppPermission, OrganizationRole, PlatformRole, ReporterRole, MarketplaceRole } from '../../types/rbac';
 import { AuthService } from '../../services/authService';
 import { RBACService } from '../../services/rbacService';
-import { isFirebaseConfigured } from '../../config/firebase';
-import { readLocalString, writeLocalString } from '../../utils/localStore';
+import { writeLocalString } from '../../utils/localStore';
 
 const AUTH_SIMULATED_USER_KEY = 'newspress_active_user_id_v1';
 
@@ -41,12 +40,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   activeTenantId,
 }) => {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
-  const [simulatedUserId, setSimulatedUserId] = useState<string>(() => {
-    if (isFirebaseConfigured) {
-      return '';
-    }
-    return readLocalString(AUTH_SIMULATED_USER_KEY, 'user-alfa-superadmin');
-  });
+  const [simulatedUserId, setSimulatedUserId] = useState<string>('');
   const [session, setSession] = useState<UserSession | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
 

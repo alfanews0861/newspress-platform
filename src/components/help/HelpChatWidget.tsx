@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   X,
   Send,
@@ -17,6 +17,8 @@ import {
   MicOff,
   Volume2,
   Square,
+  Headphones,
+  Globe,
 } from 'lucide-react';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
@@ -33,11 +35,31 @@ export interface HelpChatWidgetProps {
   onNavigate: (href: string) => void;
 }
 
+const VOICE_LANGUAGES = [
+  { code: 'te-IN', label: 'Telugu' },
+  { code: 'hi-IN', label: 'Hindi' },
+  { code: 'en-IN', label: 'English' },
+  { code: 'ta-IN', label: 'Tamil' },
+  { code: 'kn-IN', label: 'Kannada' },
+  { code: 'ml-IN', label: 'Malayalam' },
+  { code: 'mr-IN', label: 'Marathi' },
+  { code: 'bn-IN', label: 'Bengali' },
+  { code: 'gu-IN', label: 'Gujarati' },
+] as const;
+
+const STUDIO_VOICES = [
+  { id: 'Kore', label: 'Kore (Clear)' },
+  { id: 'Zephyr', label: 'Zephyr (Warm)' },
+  { id: 'Puck', label: 'Puck (Bright)' },
+  { id: 'Fenrir', label: 'Fenrir (Deep)' },
+  { id: 'Charon', label: 'Charon (Calm)' },
+] as const;
+
 const WELCOME_MESSAGE: HelpChatMessage = {
   id: 'help-welcome',
   role: 'assistant',
   content:
-    'Welcome to the NewsPress Help Desk. Ask any question about writing stories, Print Edition PDF generation, Broadcast Studio, Wire Marketplace, billing, or account settings.',
+    'Welcome to the YouPress Help Desk. Type or use Voice Chat in English, Telugu, Hindi, Tamil, Kannada, Marathi, Bengali, or any Indian language — replies will match the language you use.',
   suggestedLinks: [{ label: 'Browse Help Center', path: '/help' }],
   createdAt: new Date().toISOString(),
 };
@@ -53,14 +75,31 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
   const [messages, setMessages] = useState<HelpChatMessage[]>([WELCOME_MESSAGE]);
   const [inputValue, setInputValue] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [isVoiceChatMode, setIsVoiceChatMode] = useState(false);
+  const [voiceLang, setVoiceLang] = useState<string>('te-IN');
+  const [selectedVoice, setSelectedVoice] = useState<string>('Kore');
   const [isListening, setIsListening] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState('');
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [loadingAudioMsgId, setLoadingAudioMsgId] = useState<string | null>(null);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<any>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCacheRef = useRef<Map<string, string>>(new Map());
+  const voiceChatModeRef = useRef<boolean>(false);
+  const transcriptRef = useRef<string>('');
+  const messagesRef = useRef<HelpChatMessage[]>(messages);
+
+  useEffect(() => {
+    voiceChatModeRef.current = isVoiceChatMode;
+  }, [isVoiceChatMode]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   const isSpeechSupported =
     typeof window !== 'undefined' &&
@@ -89,7 +128,10 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
   useEffect(() => {
     const handleOpenEvent = (e: Event) => {
       setIsOpen(true);
-      const custom = e as CustomEvent<{ prompt?: string }>;
+      const custom = e as CustomEvent<{ prompt?: string; voiceMode?: boolean }>;
+      if (custom.detail?.voiceMode) {
+        setIsVoiceChatMode(true);
+      }
       if (custom.detail?.prompt) {
         setInputValue(custom.detail.prompt);
       }
@@ -104,151 +146,229 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
     if (isOpen) {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages, isOpen, isSending]);
+  }, [messages, isOpen, isSending, liveTranscript]);
 
-  const handleSend = async (overrideText?: string) => {
-    const text = (overrideText ?? inputValue).trim();
-    if (!text || isSending) return;
-
-    const userMsg: HelpChatMessage = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      content: text,
-      createdAt: new Date().toISOString(),
-    };
-
-    const nextHistory = [...messages, userMsg];
-    setMessages(nextHistory);
-    if (!overrideText) setInputValue('');
-    setIsSending(true);
-
-    try {
-      const result = await sendHelpChatMessage({
-        message: text,
-        history: nextHistory.filter((m) => m.id !== 'help-welcome'),
-        context: {
-          currentPath,
-          pageTitle: typeof document !== 'undefined' ? document.title : undefined,
-          tenantName: currentTenant?.organizationName,
-          userRole: user?.platformRole || 'Editor',
-          recentDiagnostics: getRecentHelpDiagnostics(),
-        },
-      });
-
-      const assistantMsg: HelpChatMessage = {
-        id: `desk-${Date.now()}`,
-        role: 'assistant',
-        content: result.reply,
-        suggestedLinks: result.suggestedLinks,
-        followUpQuestions: result.followUpQuestions,
-        createdAt: new Date().toISOString(),
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
-    } finally {
-      setIsSending(false);
-    }
-  };
-
-  const stopAudioPlayback = () => {
+  const stopAudioPlayback = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
       audioRef.current = null;
     }
     setSpeakingMsgId(null);
-  };
+  }, []);
+
+  const stopListening = useCallback(() => {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.onend = null;
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore stop error
+      }
+      recognitionRef.current = null;
+    }
+    setIsListening(false);
+    setLiveTranscript('');
+  }, []);
+
+  const playMessageVoice = useCallback(
+    async (msg: HelpChatMessage) => {
+      stopAudioPlayback();
+      setVoiceNotice(null);
+
+      const cacheKey = `${selectedVoice}:${msg.id}`;
+      const cachedSrc = audioCacheRef.current.get(cacheKey);
+      if (cachedSrc) {
+        const audio = new Audio(cachedSrc);
+        audioRef.current = audio;
+        setSpeakingMsgId(msg.id);
+        audio.onended = () => setSpeakingMsgId(null);
+        audio.onerror = () => setSpeakingMsgId(null);
+        audio.play().catch(() => setSpeakingMsgId(null));
+        return;
+      }
+
+      setLoadingAudioMsgId(msg.id);
+      try {
+        const resp = await fetch('/api/help/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: msg.content,
+            voiceName: selectedVoice,
+          }),
+        });
+        if (!resp.ok || !(resp.headers.get('content-type') || '').includes('application/json')) {
+          setVoiceNotice('Voice playback is temporarily unavailable.');
+          return;
+        }
+        const data = await resp.json();
+        if (data?.audioBase64) {
+          const src = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
+          audioCacheRef.current.set(cacheKey, src);
+          const audio = new Audio(src);
+          audioRef.current = audio;
+          setSpeakingMsgId(msg.id);
+          audio.onended = () => setSpeakingMsgId(null);
+          audio.onerror = () => setSpeakingMsgId(null);
+          await audio.play().catch(() => setSpeakingMsgId(null));
+        } else {
+          setVoiceNotice('Voice playback is temporarily unavailable.');
+        }
+      } catch {
+        setVoiceNotice('Unable to reach voice desk right now.');
+      } finally {
+        setLoadingAudioMsgId(null);
+      }
+    },
+    [selectedVoice, stopAudioPlayback]
+  );
+
+  const handleSend = useCallback(
+    async (overrideText?: string, autoSpeakReply = false) => {
+      const text = (overrideText ?? inputValue).trim();
+      if (!text || isSending) return;
+
+      stopAudioPlayback();
+      setVoiceNotice(null);
+
+      const userMsg: HelpChatMessage = {
+        id: `user-${Date.now()}`,
+        role: 'user',
+        content: text,
+        createdAt: new Date().toISOString(),
+      };
+
+      const nextHistory = [...messagesRef.current, userMsg];
+      setMessages(nextHistory);
+      if (!overrideText) setInputValue('');
+      setIsSending(true);
+
+      try {
+        const result = await sendHelpChatMessage({
+          message: text,
+          history: nextHistory.filter((m) => m.id !== 'help-welcome'),
+          context: {
+            currentPath,
+            pageTitle: typeof document !== 'undefined' ? document.title : undefined,
+            tenantName: currentTenant?.organizationName,
+            userRole: user?.platformRole || 'Editor',
+            recentDiagnostics: getRecentHelpDiagnostics(),
+          },
+        });
+
+        const assistantMsg: HelpChatMessage = {
+          id: `desk-${Date.now()}`,
+          role: 'assistant',
+          content: result.reply,
+          suggestedLinks: result.suggestedLinks,
+          followUpQuestions: result.followUpQuestions,
+          createdAt: new Date().toISOString(),
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+
+        if (autoSpeakReply || voiceChatModeRef.current) {
+          void playMessageVoice(assistantMsg);
+        }
+      } finally {
+        setIsSending(false);
+      }
+    },
+    [currentPath, currentTenant?.organizationName, inputValue, isSending, playMessageVoice, stopAudioPlayback, user?.platformRole]
+  );
 
   const handleToggleListen = async (msg: HelpChatMessage) => {
     if (speakingMsgId === msg.id) {
       stopAudioPlayback();
       return;
     }
-
-    stopAudioPlayback();
-
-    const cachedSrc = audioCacheRef.current.get(msg.id);
-    if (cachedSrc) {
-      const audio = new Audio(cachedSrc);
-      audioRef.current = audio;
-      setSpeakingMsgId(msg.id);
-      audio.onended = () => setSpeakingMsgId(null);
-      audio.onerror = () => setSpeakingMsgId(null);
-      audio.play().catch(() => setSpeakingMsgId(null));
-      return;
-    }
-
-    setLoadingAudioMsgId(msg.id);
-    try {
-      const resp = await fetch('/api/help/tts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: msg.content }),
-      });
-      if (!resp.ok) return;
-      const data = await resp.json();
-      if (data?.audioBase64) {
-        const src = `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`;
-        audioCacheRef.current.set(msg.id, src);
-        const audio = new Audio(src);
-        audioRef.current = audio;
-        setSpeakingMsgId(msg.id);
-        audio.onended = () => setSpeakingMsgId(null);
-        audio.onerror = () => setSpeakingMsgId(null);
-        await audio.play().catch(() => setSpeakingMsgId(null));
-      }
-    } finally {
-      setLoadingAudioMsgId(null);
-    }
+    await playMessageVoice(msg);
   };
 
-  const handleToggleMic = () => {
-    if (!isSpeechSupported || isSending) return;
-
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-      return;
-    }
-
-    const SpeechRecognitionCtor =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognitionCtor) return;
-
-    const recognition = new SpeechRecognitionCtor();
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.lang = navigator.language || 'en-IN';
-
-    recognition.onresult = (event: any) => {
-      let transcript = '';
-      for (let i = 0; i < event.results.length; i++) {
-        transcript += event.results[i][0]?.transcript || '';
+  const handleToggleMic = useCallback(
+    (autoSendOnFinish = false) => {
+      if (!isSpeechSupported) {
+        setVoiceNotice('Voice input requires Chrome, Edge, or Safari with microphone access.');
+        return;
       }
-      if (transcript.trim()) {
-        setInputValue(transcript.trim());
+      if (isSending) return;
+
+      if (isListening) {
+        stopListening();
+        const spoken = transcriptRef.current.trim();
+        transcriptRef.current = '';
+        if (autoSendOnFinish && spoken) {
+          void handleSend(spoken, true);
+        }
+        return;
       }
-    };
 
-    recognition.onerror = () => {
-      setIsListening(false);
-    };
+      stopAudioPlayback();
+      setVoiceNotice(null);
+      transcriptRef.current = '';
+      setLiveTranscript('');
 
-    recognition.onend = () => {
-      setIsListening(false);
-      inputRef.current?.focus();
-    };
+      const SpeechRecognitionCtor =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (!SpeechRecognitionCtor) return;
 
-    recognitionRef.current = recognition;
-    setIsListening(true);
-    recognition.start();
-  };
+      const recognition = new SpeechRecognitionCtor();
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.lang = voiceLang || navigator.language || 'en-IN';
+
+      recognition.onresult = (event: any) => {
+        let transcript = '';
+        for (let i = 0; i < event.results.length; i++) {
+          transcript += event.results[i][0]?.transcript || '';
+        }
+        const cleaned = transcript.trim();
+        transcriptRef.current = cleaned;
+        if (cleaned) {
+          setLiveTranscript(cleaned);
+          if (!autoSendOnFinish) {
+            setInputValue(cleaned);
+          }
+        }
+      };
+
+      recognition.onerror = (evt: any) => {
+        setIsListening(false);
+        setLiveTranscript('');
+        if (evt?.error === 'not-allowed') {
+          setVoiceNotice('Microphone permission was blocked. Please allow microphone access.');
+        } else if (evt?.error !== 'aborted' && evt?.error !== 'no-speech') {
+          setVoiceNotice('Could not hear clearly. Tap the microphone and try again.');
+        }
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+        const finalSpoken = transcriptRef.current.trim();
+        transcriptRef.current = '';
+        setLiveTranscript('');
+        if ((autoSendOnFinish || voiceChatModeRef.current) && finalSpoken) {
+          void handleSend(finalSpoken, true);
+        } else {
+          inputRef.current?.focus();
+        }
+      };
+
+      recognitionRef.current = recognition;
+      setIsListening(true);
+      try {
+        recognition.start();
+      } catch {
+        setIsListening(false);
+      }
+    },
+    [handleSend, isListening, isSending, isSpeechSupported, stopAudioPlayback, stopListening, voiceLang]
+  );
 
   const handleReset = () => {
     stopAudioPlayback();
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-    }
+    stopListening();
+    setVoiceNotice(null);
     setMessages([
       {
         ...WELCOME_MESSAGE,
@@ -257,6 +377,13 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
     ]);
     setInputValue('');
   };
+
+  useEffect(() => {
+    return () => {
+      stopAudioPlayback();
+      stopListening();
+    };
+  }, [stopAudioPlayback, stopListening]);
 
   const quickPrompts = getContextualQuickPrompts(currentPath);
   const showQuickPrompts = messages.length <= 1 && !isSending;
@@ -277,10 +404,43 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
 
   return (
     <>
+      {/* Persistent Floating Help Desk & Voice Chat Launcher */}
+      {!isOpen && (
+        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setIsOpen(true);
+              setIsVoiceChatMode(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-white dark:bg-[#242629] hover:bg-[#eef4ff] dark:hover:bg-[#2e3135] text-[#1a73e8] dark:text-[#8ab4f8] text-xs sm:text-sm font-semibold shadow-lg border border-[#d2e3fc] dark:border-[#3c4043] transition-all cursor-pointer"
+            title="Start Voice Chat"
+            aria-label="Start Voice Chat"
+          >
+            <Headphones className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Voice Chat</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setIsOpen(true);
+              setTimeout(() => inputRef.current?.focus(), 120);
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-lg shadow-[#1a73e8]/30 border border-white/15 transition-all cursor-pointer"
+            title="Open YouPress Help Desk"
+            aria-label="Open YouPress Help Desk"
+          >
+            <LifeBuoy className="w-4 h-4 shrink-0" />
+            <span>Help Desk</span>
+          </button>
+        </div>
+      )}
+
       {/* Expandable Help Desk Chat Drawer */}
       {isOpen && (
         <div
-          className="fixed bottom-20 lg:bottom-6 right-3 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[400px] h-[min(560px,calc(100dvh-7rem))] bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          className="fixed bottom-20 lg:bottom-6 right-3 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[410px] h-[min(590px,calc(100dvh-7rem))] bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
           role="dialog"
           aria-label="YouPress Help Desk Chat"
         >
@@ -295,7 +455,7 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
                   YouPress Help Desk
                 </div>
                 <div className="text-[11px] text-white/85 truncate">
-                  Editorial &amp; Publishing Support
+                  {isVoiceChatMode ? 'Live Voice Conversation Active' : 'Multilingual Text & Voice Support'}
                 </div>
               </div>
             </div>
@@ -304,14 +464,34 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  const next = !isVoiceChatMode;
+                  setIsVoiceChatMode(next);
+                  if (!next) {
+                    stopListening();
+                    stopAudioPlayback();
+                  }
+                }}
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer ${
+                  isVoiceChatMode
+                    ? 'bg-white text-[#1a73e8]'
+                    : 'bg-white/15 hover:bg-white/25 text-white'
+                }`}
+                title={isVoiceChatMode ? 'Exit Voice Chat Mode' : 'Switch to Voice Chat Mode'}
+              >
+                <Headphones className="w-3.5 h-3.5" />
+                <span>Voice</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   setIsOpen(false);
                   onNavigate('/help');
                 }}
-                className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-medium flex items-center gap-1 transition-colors cursor-pointer"
+                className="p-1.5 rounded-lg hover:bg-white/15 transition-colors cursor-pointer"
                 title="Open full Help Center"
+                aria-label="Open full Help Center"
               >
-                <span>Help Center</span>
-                <ArrowUpRight className="w-3 h-3" />
+                <ArrowUpRight className="w-4 h-4" />
               </button>
               <button
                 type="button"
@@ -326,6 +506,7 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
                 type="button"
                 onClick={() => {
                   stopAudioPlayback();
+                  stopListening();
                   setIsOpen(false);
                 }}
                 className="p-1.5 rounded-lg hover:bg-white/15 transition-colors cursor-pointer"
@@ -336,6 +517,87 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
               </button>
             </div>
           </div>
+
+          {/* Live Voice Chat Controls Panel */}
+          {isVoiceChatMode && (
+            <div className="px-3.5 py-3 bg-[#eef4ff] dark:bg-[#17263d] border-b border-[#d2e3fc] dark:border-[#2a3f5f] space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Globe className="w-3.5 h-3.5 text-[#1a73e8] dark:text-[#8ab4f8] shrink-0" />
+                  <select
+                    value={voiceLang}
+                    onChange={(e) => setVoiceLang(e.target.value)}
+                    aria-label="Spoken language"
+                    className="text-xs font-medium bg-white dark:bg-[#242629] text-[#202124] dark:text-[#f8f9fa] border border-[#d2e3fc] dark:border-[#3c4043] rounded-lg px-2 py-1 focus:outline-none"
+                  >
+                    {VOICE_LANGUAGES.map((lang) => (
+                      <option key={lang.code} value={lang.code}>
+                        Speak: {lang.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <select
+                  value={selectedVoice}
+                  onChange={(e) => setSelectedVoice(e.target.value)}
+                  aria-label="Reply voice"
+                  className="text-xs font-medium bg-white dark:bg-[#242629] text-[#202124] dark:text-[#f8f9fa] border border-[#d2e3fc] dark:border-[#3c4043] rounded-lg px-2 py-1 focus:outline-none"
+                >
+                  {STUDIO_VOICES.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      Voice: {v.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleToggleMic(true)}
+                  disabled={isSending}
+                  className={`flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-semibold transition-all cursor-pointer disabled:opacity-50 ${
+                    isListening
+                      ? 'bg-[#ea4335] text-white shadow-md animate-pulse'
+                      : 'bg-[#1a73e8] hover:bg-[#1557b0] text-white shadow-sm'
+                  }`}
+                >
+                  {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+                  <span>
+                    {isListening
+                      ? 'Listening... Tap to Send'
+                      : isSending
+                      ? 'Preparing spoken reply...'
+                      : speakingMsgId
+                      ? 'Tap to Interrupt & Speak'
+                      : 'Tap to Speak Question'}
+                  </span>
+                </button>
+
+                {speakingMsgId && (
+                  <button
+                    type="button"
+                    onClick={stopAudioPlayback}
+                    className="px-3 py-2.5 rounded-xl bg-white dark:bg-[#242629] border border-[#d2e3fc] dark:border-[#3c4043] text-xs font-semibold text-[#d93025] dark:text-[#f28b82] hover:bg-[#fce8e6] transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1"
+                  >
+                    <Square className="w-3 h-3 fill-current" />
+                    <span>Stop</span>
+                  </button>
+                )}
+              </div>
+
+              {liveTranscript && (
+                <div className="text-xs text-[#174ea6] dark:text-[#aecbfa] bg-white/80 dark:bg-[#242629]/80 rounded-lg px-2.5 py-1.5 border border-[#d2e3fc] dark:border-[#3c4043]">
+                  “{liveTranscript}”
+                </div>
+              )}
+
+              {voiceNotice && (
+                <div className="text-[11px] text-[#b3261e] dark:text-[#f28b82]">{voiceNotice}</div>
+              )}
+            </div>
+          )}
 
           {/* Messages Area */}
           <div className="flex-1 overflow-y-auto p-3.5 space-y-3 bg-[#f8fafd] dark:bg-[#1a1c1e]">
@@ -374,9 +636,9 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
                         )}
                         <span>
                           {loadingAudioMsgId === msg.id
-                            ? 'Loading voice...'
+                            ? 'Generating voice...'
                             : speakingMsgId === msg.id
-                            ? 'Stop'
+                            ? 'Stop Voice'
                             : 'Listen'}
                         </span>
                       </button>
@@ -471,7 +733,7 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
             {isSpeechSupported && (
               <button
                 type="button"
-                onClick={handleToggleMic}
+                onClick={() => handleToggleMic(isVoiceChatMode)}
                 disabled={isSending}
                 className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                   isListening
@@ -489,7 +751,7 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder={isListening ? 'Listening...' : 'Ask how to use NewsPress...'}
+              placeholder={isListening ? 'Listening...' : 'Ask in English, Telugu, Hindi, or any language...'}
               disabled={isSending}
               className="flex-1 min-w-0 h-9 px-3 rounded-full bg-[#f1f3f4] dark:bg-[#1a1c1e] border border-transparent focus:border-[#1a73e8] text-xs sm:text-sm text-[#202124] dark:text-[#f8f9fa] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] focus:outline-none"
             />

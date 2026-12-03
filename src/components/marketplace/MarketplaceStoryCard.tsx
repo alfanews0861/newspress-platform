@@ -67,7 +67,14 @@ export const MarketplaceStoryCard: React.FC<MarketplaceStoryCardProps> = ({
   );
   const langLabel = listing.language ? LANGUAGE_LABELS[listing.language] || listing.language.toUpperCase() : null;
   const storyTypeLabel = listing.storyType ? STORY_TYPE_LABELS[listing.storyType] : null;
-  const byline = listing.reporterByline || listing.reporterName || 'Syndication Desk';
+  const rawByline = (listing.reporterByline || listing.reporterName || '').trim();
+  const byline =
+    listing.sourceType === 'WIRE_FEED' ||
+    listing.listingId.startsWith('lst_wire_') ||
+    !rawByline ||
+    /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|rss|feed/i.test(rawByline)
+      ? 'Alfa News Service'
+      : rawByline;
   const safeImageUrl = sanitizeImageUrl(listing.featuredImageUrl);
 
   const statusIndicator = () => {

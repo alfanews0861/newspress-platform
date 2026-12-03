@@ -19,6 +19,7 @@ import {
   ExternalLink,
   ShieldCheck,
   Clock,
+  Settings,
 } from 'lucide-react';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
@@ -29,16 +30,10 @@ import {
   AdvertisementPlacement,
 } from '../../types/edition';
 import { NewsArticle } from '../../types/news';
-import {
-  MOCK_BRANDS,
-  MOCK_CURRENT_EDITION,
-  MOCK_NEWS_ARTICLES,
-  TELUGU_NEWS_ARTICLES_100,
-  TELUGU_NEWSPAPER_BRAND,
-  TELUGU_NEWSPAPER_EDITION,
-} from '../../services/mockDataService';
 import { brandManagementService } from '../../services/brandManagementService';
+import { navigateTo } from '../../utils/navigation';
 import { GridCalculationService } from '../../services/gridCalculationService';
+import { PagePlanningEngine } from '../../services/pagePlanningEngine';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
 import { EditionAdvertisementService } from '../../services/editionAdvertisementService';
 import { AdvertisementLayoutAdapter } from '../../services/advertisementLayoutAdapter';
@@ -93,7 +88,7 @@ function cleanSyndicationBoilerplate(txt?: string): string {
 function cleanWireByline(raw?: string): string {
   const cleaned = (raw || '').replace(/\s*\([^)]*wire[^)]*\)/gi, '').trim();
   if (!cleaned || /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|rss|feed/i.test(cleaned)) {
-    return 'News Bureau';
+    return 'Alfa News Service';
   }
   return cleaned;
 }
@@ -106,22 +101,38 @@ function buildSafeFileName(brandName: string, editionDate: string): string {
   return `${base || 'print-edition'}-${editionDate}.pdf`;
 }
 
-function buildEditionForBrandAndDate(brand: NewspaperBrand, dateIso: string): NewspaperEdition {
-  const isTe =
-    (brand.language || 'en').toLowerCase().slice(0, 2) === 'te' ||
-    Boolean(brand.name?.includes('తెలుగు')) ||
-    Boolean(brand.name?.includes('ఆంధ్ర'));
-  const baseEdition = isTe ? TELUGU_NEWSPAPER_EDITION : MOCK_CURRENT_EDITION;
+function buildEditionForBrandAndDate(
+  brand: NewspaperBrand,
+  dateIso: string,
+  tenantId: string
+): NewspaperEdition {
+  const nowIso = new Date().toISOString();
+  const pageCount = brand.pageCount || 4;
   return {
-    ...baseEdition,
     editionId: `ed-${brand.brandId}-${dateIso}`,
+    tenantId,
     brandId: brand.brandId,
     brandName: brand.name,
+    editionName: brand.editionsList?.[0] || 'Main Edition',
+    editionCode: `${(brand.code || brand.name.slice(0, 3) || 'ED').toUpperCase()}-${dateIso}`,
     editionDate: dateIso,
     publicationDate: dateIso,
     editionType: brand.frequency || 'daily',
-    pageCount: brand.pageCount || 4,
-    totalPages: brand.pageCount || 4,
+    issueNumber: Number(brand.issueNumber) || 1,
+    volumeNumber: Number(brand.volumeNumber) || 1,
+    status: 'DESIGNING',
+    pageCount,
+    totalPages: pageCount,
+    placedArticlesCount: 0,
+    printDeadline: new Date(Date.now() + 8 * 3600 * 1000).toISOString(),
+    pressSpecs: {
+      format: (brand.paperSize as any) || 'broadsheet',
+      colorMode: 'cmyk',
+      bleedMm: 3.5,
+      dpi: 300,
+    },
+    createdAt: nowIso,
+    updatedAt: nowIso,
   };
 }
 
@@ -152,12 +163,11 @@ export const PrintEditionPage: React.FC = () => {
   const { user } = useAuth();
 
   const [brandsList, setBrandsList] = useState<NewspaperBrand[]>(() => {
-    const list = brandManagementService.getBrands();
-    return list.length > 0 ? list : MOCK_BRANDS;
+    return brandManagementService.getBrands();
   });
 
-  const [selectedBrand, setSelectedBrand] = useState<NewspaperBrand>(() => {
-    return brandManagementService.getActiveBrand() || TELUGU_NEWSPAPER_BRAND || MOCK_BRANDS[0];
+  const [selectedBrand, setSelectedBrand] = useState<NewspaperBrand | null>(() => {
+    return brandManagementService.getActiveBrand();
   });
 
   const [editionDate, setEditionDate] = useState<string>(() => {
@@ -184,12 +194,12 @@ export const PrintEditionPage: React.FC = () => {
   const [quotaLoaded, setQuotaLoaded] = useState(false);
 
   const cacheKey = useMemo(
-    () => `${selectedBrand.brandId}__${editionDate}`,
-    [selectedBrand.brandId, editionDate]
+    () => (selectedBrand ? `${selectedBrand.brandId}__${editionDate}` : ''),
+    [selectedBrand?.brandId, editionDate]
   );
 
-  const [pdfDoc, setPdfDoc] = useState<GeneratedPdfDocument | null>(
-    () => SESSION_PDF_STORE.get(`${selectedBrand.brandId}__${editionDate}`) || null
+  const [pdfDoc, setPdfDoc] = useState<GeneratedPdfDocument | null>(() =>
+    selectedBrand ? SESSION_PDF_STORE.get(`${selectedBrand.brandId}__${editionDate}`) || null : null
   );
 
   const [progress, setProgress] = useState<ProgressState>({
@@ -207,15 +217,17 @@ export const PrintEditionPage: React.FC = () => {
   useEffect(() => {
     const syncBrands = () => {
       const list = brandManagementService.getBrands();
-      if (list.length > 0) {
-        setBrandsList(list);
-        const match = list.find((b) => b.brandId === selectedBrand.brandId);
-        if (match) setSelectedBrand(match);
+      setBrandsList(list);
+      if (list.length === 0) {
+        setSelectedBrand(null);
+        return;
       }
+      const match = selectedBrand ? list.find((b) => b.brandId === selectedBrand.brandId) : null;
+      setSelectedBrand(match || brandManagementService.getActiveBrand() || list[0]);
     };
     window.addEventListener('newspress_brands_updated', syncBrands);
     return () => window.removeEventListener('newspress_brands_updated', syncBrands);
-  }, [selectedBrand.brandId]);
+  }, [selectedBrand?.brandId]);
 
   // Load authoritative daily generation quota for the active user
   useEffect(() => {
@@ -450,17 +462,10 @@ export const PrintEditionPage: React.FC = () => {
         Boolean(brand.name?.includes('తెలుగు')) ||
         Boolean(brand.name?.includes('ఆంధ్ర'));
 
-      // Combine with bundled fallback stories if wire pool is sparse so every edition page is rich
-      const seedFallback = isTeluguBrand ? TELUGU_NEWS_ARTICLES_100 : MOCK_NEWS_ARTICLES;
       const pool: NewsArticle[] = [
         ...tier1UserStories,
         ...tier2PurchasedStories,
         ...freeWireArticles,
-        ...seedFallback.map((a) => ({
-          ...a,
-          publicationTier: 3 as const,
-          storyOrigin: 'FREE_APP_NEWS' as const,
-        })),
       ];
 
       // Filter Tier 3 stories to match publication script while preserving mandatory Tier 1/2
@@ -582,7 +587,7 @@ export const PrintEditionPage: React.FC = () => {
           const rawSponsor = z.sponsor || 'Official Sponsor';
           const safeSponsor =
             !isTeluguBrand && /[\u0C00-\u0C7F]/.test(rawSponsor)
-              ? 'Manepally Jewellers & Bullion'
+              ? 'Commercial Sponsor'
               : rawSponsor;
           collected.push({
             placementId: `ad-pl-${idx}`,
@@ -663,75 +668,154 @@ export const PrintEditionPage: React.FC = () => {
           stage: 'Collecting latest approved, licensed, and wire stories...',
         });
 
-        const targetEdition = buildEditionForBrandAndDate(brand, dateIso);
+        const targetEdition = buildEditionForBrandAndDate(brand, dateIso, activeTenantId);
         const targetTemplate = GridCalculationService.getTemplateForBrand(brand);
         const targetGrid = GridCalculationService.calculatePageGrid(targetTemplate);
         const stories = await collectFreshStoriesForServer(brand, targetEdition);
         if (runId !== activeRunIdRef.current) return;
 
+        if (stories.length === 0) {
+          setProgress({ active: false, percent: 0, stage: '' });
+          setStatusNotice(
+            'No approved stories or live wire dispatches are available yet. Publish a story or open Marketplace Wire Feeds first.'
+          );
+          return;
+        }
+
         const advertisements = collectAdvertisementsForServer(brand, targetEdition, targetTemplate);
         const widthMm = targetTemplate.pageWidthMm || 350;
         const heightMm = targetTemplate.pageHeightMm || 540;
-        const imprintText = `${brand.name || 'Daily Press Dispatch'} • Printed & Published by ${(brand as any).publisherName || 'YouPress Media Network'} • RNI No: ${(brand as any).rniNumber || 'DELENG/2001/23451'}`;
+        const publisherLabel = brand.imprint?.publisherName || (brand as any).publisherName || 'YouPress Media Network';
+        const rniLabel = brand.imprint?.rniNumber || (brand as any).rniNumber || '';
+        const imprintText = rniLabel
+          ? `${brand.name} • Printed & Published by ${publisherLabel} • RNI No: ${rniLabel}`
+          : `${brand.name} • Printed & Published by ${publisherLabel}`;
 
-        // Step 3: Compose layout & compile PDF entirely on the server
+        // Step 3: Compose deterministic multi-column newspaper layout pages
         setProgress({
           active: true,
-          percent: 58,
-          stage: 'Composing multi-column print pages on editorial server...',
+          percent: 48,
+          stage: 'Composing multi-column print pages...',
+        });
+
+        const planned = PagePlanningEngine.planEditionLayout({
+          edition: targetEdition,
+          template: targetTemplate,
+          stories,
+          existingPlacements: [],
+          advertisements,
+          targetPageCount: brand.pageCount || 4,
+          preserveLocks: false,
+        });
+
+        const isHttpsOrigin =
+          typeof window !== 'undefined' && window.location.origin.startsWith('https://');
+        const resolveRemoteImageUrl = (rawUrl?: string): string | undefined => {
+          if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+          const trimmed = rawUrl.trim();
+          if (!trimmed) return undefined;
+          if (trimmed.startsWith('/') && isHttpsOrigin) {
+            return `${window.location.origin}${trimmed}`;
+          }
+          return trimmed;
+        };
+
+        const preparedPages = (planned.pages || []).map((pg) => ({
+          ...pg,
+          blocks: (pg.blocks || []).map((b) => ({
+            ...b,
+            imageUrl: resolveRemoteImageUrl(b.imageUrl),
+          })),
+          adPlacements: (pg.adPlacements || []).map((ad) => ({
+            ...ad,
+            imageUrl: resolveRemoteImageUrl(ad.imageUrl),
+          })),
+        }));
+
+        if (preparedPages.length === 0) {
+          throw new Error('Unable to compose print edition pages: no eligible stories available.');
+        }
+
+        // Step 4: Compile press-ready PDF on the server (/api/renderEditionPdf works on both Firebase Hosting Cloud Functions & Express)
+        setProgress({
+          active: true,
+          percent: 62,
+          stage: 'Compiling press-ready PDF document on print server...',
         });
 
         // Smooth stage transition while server compiles typography & images
         const progressTimer = window.setInterval(() => {
           setProgress((prev) => {
             if (!prev.active || prev.percent >= 88) return prev;
-            const nextPct = Math.min(88, prev.percent + 5);
+            const nextPct = Math.min(88, prev.percent + 4);
             return {
               active: true,
               percent: nextPct,
               stage:
-                nextPct >= 74
-                  ? 'Compiling press-ready PDF document...'
-                  : 'Composing multi-column print pages on editorial server...',
+                nextPct >= 76
+                  ? 'Finalizing press-ready PDF pages...'
+                  : 'Compiling press-ready PDF document on print server...',
             };
           });
-        }, 420);
+        }, 450);
 
-        let resp: Response;
-        try {
-          resp = await fetch('/api/newspaper/generate-edition-pdf', {
+        const basePayload = {
+          userId: user?.uid || 'guest',
+          userEmail: user?.email || '',
+          platformRole: user?.platformRole || 'none',
+          planId: activePlanId,
+          dateKey: getTodayDateKey(),
+          forceFresh: true,
+          editionId: targetEdition.editionId,
+          brandName: brand.name || 'Daily Press Dispatch',
+          brandLanguage: brand.language || 'en',
+          editionDate: dateIso,
+          widthMm,
+          heightMm,
+          pageWidthPx: targetGrid.pageWidth,
+          pageHeightPx: targetGrid.pageHeight,
+          targetPageCount: brand.pageCount || 4,
+          pages: preparedPages,
+          smartCropFocusMap: {},
+          imprintText,
+        };
+
+        const postPdfRequest = async (endpoint: string, payload: Record<string, unknown>) => {
+          const response = await fetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              userId: user?.uid || 'guest',
-              userEmail: user?.email || '',
-              platformRole: user?.platformRole || 'none',
-              planId: activePlanId,
-              dateKey: getTodayDateKey(),
-              forceFresh: true,
-              editionId: targetEdition.editionId,
-              brandName: brand.name || 'Daily Press Dispatch',
-              brandLanguage: brand.language || 'en',
-              editionDate: dateIso,
-              widthMm,
-              heightMm,
-              pageWidthPx: targetGrid.pageWidth,
-              pageHeightPx: targetGrid.pageHeight,
-              targetPageCount: brand.pageCount || 4,
+            body: JSON.stringify(payload),
+          });
+          const contentType = (response.headers.get('content-type') || '').toLowerCase();
+          const isJson = contentType.includes('application/json');
+          const parsed = isJson ? await response.json().catch(() => ({})) : {};
+          return { response, isJson, data: parsed };
+        };
+
+        let result: { response: Response; isJson: boolean; data: any };
+        try {
+          result = await postPdfRequest('/api/renderEditionPdf', basePayload);
+
+          // If primary endpoint returned non-JSON (e.g. SPA HTML fallback in a custom host), try legacy Express route
+          if (!result.isJson || (!result.response.ok && result.response.status === 404)) {
+            const fallbackResult = await postPdfRequest('/api/newspaper/generate-edition-pdf', {
+              ...basePayload,
               edition: targetEdition,
               template: targetTemplate,
               stories,
               advertisements,
-              imprintText,
-            }),
-          });
+            });
+            if (fallbackResult.isJson) {
+              result = fallbackResult;
+            }
+          }
         } finally {
           window.clearInterval(progressTimer);
         }
 
         if (runId !== activeRunIdRef.current) return;
 
-        const data = await resp.json().catch(() => ({}));
+        const { response: resp, isJson, data } = result;
 
         if (
           resp.status === 429 ||
@@ -751,23 +835,45 @@ export const PrintEditionPage: React.FC = () => {
           return;
         }
 
-        if (!resp.ok || !data?.pdfBase64) {
+        if (!isJson) {
+          throw new Error(
+            'Print PDF service endpoint did not return a valid PDF response. Please refresh and try again.'
+          );
+        }
+
+        if (!resp.ok || (!data?.pdfBase64 && !data?.pdfUrl)) {
           throw new Error(data?.error || `Server PDF generation failed (HTTP ${resp.status}).`);
         }
 
-        // Step 4: Decode binary PDF and mount direct viewer
+        // Step 5: Decode binary PDF and mount direct viewer
         setProgress({
           active: true,
           percent: 94,
           stage: 'Loading press-ready PDF viewer...',
         });
 
-        const bin = atob(data.pdfBase64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) {
-          bytes[i] = bin.charCodeAt(i);
+        let blob: Blob;
+        let byteLength = Number(data.sizeBytes) || 0;
+
+        if (typeof data.pdfBase64 === 'string' && data.pdfBase64.length > 0) {
+          const bin = atob(data.pdfBase64);
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+          blob = new Blob([bytes], { type: 'application/pdf' });
+          byteLength = byteLength || bytes.length;
+        } else if (typeof data.pdfUrl === 'string' && /^https:\/\//i.test(data.pdfUrl)) {
+          const pdfResp = await fetch(data.pdfUrl);
+          if (!pdfResp.ok) {
+            throw new Error(`Unable to download compiled PDF (HTTP ${pdfResp.status}).`);
+          }
+          blob = await pdfResp.blob();
+          byteLength = byteLength || blob.size;
+        } else {
+          throw new Error('Server returned an empty PDF document.');
         }
-        const blob = new Blob([bytes], { type: 'application/pdf' });
+
         const blobUrl = URL.createObjectURL(blob);
 
         const key = `${brand.brandId}__${dateIso}`;
@@ -775,6 +881,11 @@ export const PrintEditionPage: React.FC = () => {
         if (previousDoc?.blobUrl && previousDoc.blobUrl !== blobUrl) {
           URL.revokeObjectURL(previousDoc.blobUrl);
         }
+
+        const compiledStoryCount = preparedPages.reduce(
+          (sum, p) => sum + (Array.isArray(p.blocks) ? p.blocks.length : 0),
+          0
+        );
 
         const nextDoc: GeneratedPdfDocument = {
           cacheKey: key,
@@ -784,9 +895,9 @@ export const PrintEditionPage: React.FC = () => {
           editionDate: dateIso,
           blobUrl,
           fileName: buildSafeFileName(brand.name || 'Print-Edition', dateIso),
-          pageCount: Number(data.pageCount) || brand.pageCount || 4,
-          storyCount: Number(data.storyCount) || stories.length,
-          sizeKb: Math.max(1, Math.round((Number(data.sizeBytes) || bytes.length) / 1024)),
+          pageCount: Number(data.pageCount) || preparedPages.length || brand.pageCount || 4,
+          storyCount: Number(data.storyCount) || compiledStoryCount || stories.length,
+          sizeKb: Math.max(1, Math.round(byteLength / 1024)),
           generatedAt: data.generatedAt || new Date().toISOString(),
         };
 
@@ -846,7 +957,7 @@ export const PrintEditionPage: React.FC = () => {
   // On page open or Brand/Date switch: display existing session PDF if present,
   // otherwise immediately trigger fresh server generation (without showing any layout editor).
   useEffect(() => {
-    if (!quotaLoaded) return;
+    if (!quotaLoaded || !selectedBrand || !cacheKey) return;
 
     const existing = SESSION_PDF_STORE.get(cacheKey) || null;
     setPdfDoc(existing);
@@ -878,7 +989,7 @@ export const PrintEditionPage: React.FC = () => {
   };
 
   const handleRegenerateFresh = () => {
-    if (progress.active) return;
+    if (progress.active || !selectedBrand) return;
     autoTriggeredKeyRef.current = cacheKey;
     void generateFreshPdfOnServer(selectedBrand, editionDate);
   };
@@ -900,6 +1011,32 @@ export const PrintEditionPage: React.FC = () => {
   );
 
   const isLimitReached = !quota.isUnlimitedAdmin && quota.usedToday >= quota.dailyLimit;
+
+  if (!selectedBrand) {
+    return (
+      <div className="flex flex-col h-full w-full min-h-0 bg-[#f8f9fa] dark:bg-[#151518] items-center justify-center p-6">
+        <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#1e2023] border border-[#dadce0] dark:border-[#3c4043] p-6 text-center shadow-sm">
+          <div className="w-11 h-11 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] flex items-center justify-center mx-auto mb-3">
+            <FileText className="w-5 h-5" />
+          </div>
+          <h2 className="text-base font-semibold text-[#202124] dark:text-[#f8f9fa] mb-1.5">
+            No Publication Configured Yet
+          </h2>
+          <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mb-5 leading-relaxed">
+            Create your newspaper publication title, language, and page count in Paper Setup before generating print editions.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigateTo('/settings?tab=paper')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Settings className="w-4 h-4" />
+            <span>Open Paper Setup</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col h-full w-full min-h-0 bg-[#e2e5eb] dark:bg-[#151518] overflow-hidden select-none">

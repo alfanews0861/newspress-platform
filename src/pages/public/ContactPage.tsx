@@ -533,7 +533,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   <Input
                     value={organizationName}
                     onChange={(e) => setOrganizationName(e.target.value)}
-                    placeholder="e.g., The Metropolitan Chronicle"
+                    placeholder="e.g., Your Publication Name"
                   />
                 </div>
                 <div>

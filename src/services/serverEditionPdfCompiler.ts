@@ -234,12 +234,13 @@ async function loadImageBufferForPdf(
 
     // 2. Local workspace asset (/assets/... or /src/assets/...)
     if (trimmed.startsWith('/') && !trimmed.startsWith('/api/')) {
+      const normalizedRoot = path.resolve(workspaceRoot);
       const candidates = [
-        path.resolve(workspaceRoot, 'public', trimmed.replace(/^\/+/, '')),
-        path.resolve(workspaceRoot, trimmed.replace(/^\/+/, '')),
+        path.resolve(normalizedRoot, 'public', trimmed.replace(/^\/+/, '')),
+        path.resolve(normalizedRoot, trimmed.replace(/^\/+/, '')),
       ];
       for (const candidate of candidates) {
-        if (!candidate.startsWith(workspaceRoot)) continue;
+        if (!candidate.startsWith(normalizedRoot + path.sep)) continue;
         if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
           const buf = fs.readFileSync(candidate);
           if (isSupportedPdfImageBuffer(buf)) return buf;

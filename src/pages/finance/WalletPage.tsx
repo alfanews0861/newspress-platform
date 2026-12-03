@@ -10,21 +10,21 @@ import React from 'react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { ReporterWalletUI } from '../../components/finance/ReporterWalletUI';
 import { useAuth } from '../../hooks/useAuth';
-import { MOCK_REPORTER_PROFILES } from '../../services/mockDataService';
+import { useTenant } from '../../hooks/useTenant';
 
 export const WalletPage: React.FC = () => {
   const { user } = useAuth();
+  const { currentTenant } = useTenant();
 
-  const reporterProfile =
-    MOCK_REPORTER_PROFILES.find((r) => r.userId === user?.uid) ||
-    MOCK_REPORTER_PROFILES.find((r) => r.reporterId === 'rep-david-okafor') ||
-    MOCK_REPORTER_PROFILES[0];
+  const reporterId = user?.uid || 'unassigned-reporter';
+  const reporterName = user?.displayName || user?.email?.split('@')[0] || 'Publisher';
+  const tenantId = currentTenant?.tenantId || 'tenant-default';
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Reporter Royalty Ledger & Settlement Wallet"
-        subtitle={`Server-authoritative financial ledger, available payable balance, 7-day settlement hold, and payout eligibility for ${reporterProfile.byline}.`}
+        subtitle={`Server-authoritative financial ledger, available payable balance, 7-day settlement hold, and payout eligibility for ${reporterName}.`}
         breadcrumbs={[
           { label: 'Finance', href: '#' },
           { label: 'Wallet' },
@@ -32,9 +32,9 @@ export const WalletPage: React.FC = () => {
       />
 
       <ReporterWalletUI
-        reporterId={reporterProfile.reporterId}
-        reporterName={reporterProfile.byline}
-        tenantId={reporterProfile.tenantId}
+        reporterId={reporterId}
+        reporterName={reporterName}
+        tenantId={tenantId}
       />
     </div>
   );

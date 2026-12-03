@@ -50,12 +50,9 @@ import { originalityEvaluator } from './originalityEvaluationService';
 import { eventGroupService } from './eventGroupService';
 import { auditService } from './auditService';
 import { canArticleEnterMarketplace, validateStatusTransition } from './newsLifecycle';
-import { MOCK_NEWS_ARTICLES, MOCK_REPORTER_PROFILES } from './mockDataService';
 import { hasLocalStorage, readLocalJson, writeLocalJson } from '../utils/localStore';
 
-import { TELUGU_NEWS_ARTICLES_100 } from '../data/teluguSampleNews';
-
-const NEWSROOM_STORAGE_KEY = 'newspress_newsroom_state_v1';
+const NEWSROOM_STORAGE_KEY = 'youpress_newsroom_state_v2';
 
 // Local storage stores for offline / development / reactive UI sync
 const memoryArticles: Map<string, NewsArticle> = new Map();
@@ -67,83 +64,14 @@ const memoryReporters: Map<string, ReporterProfile> = new Map();
 
 function persistNewsroomState() {
   if (!hasLocalStorage()) return;
-  const seedIds = new Set(MOCK_NEWS_ARTICLES.map((a) => a.articleId));
-  // Persist all newly created or modified articles
-  const customOrUpdatedArticles = Array.from(memoryArticles.values()).filter((a) => {
-    if (!seedIds.has(a.articleId)) return true;
-    const orig = MOCK_NEWS_ARTICLES.find((m) => m.articleId === a.articleId);
-    return orig && (orig.updatedAt !== a.updatedAt || orig.editorialStatus !== a.editorialStatus || orig.isMarketplaceListed !== a.isMarketplaceListed);
-  });
-  const seedRepIds = new Set(MOCK_REPORTER_PROFILES.map((r) => r.reporterId));
-  const customReporters = Array.from(new Set(memoryReporters.values())).filter((r) => !seedRepIds.has(r.reporterId));
   writeLocalJson(NEWSROOM_STORAGE_KEY, {
-    articles: customOrUpdatedArticles,
-    reporters: customReporters,
+    articles: Array.from(memoryArticles.values()),
+    reporters: Array.from(new Set(memoryReporters.values())),
   });
 }
 
-// Initialize memory store with Phase 1 mock seed data to ensure zero regressions
+// Rehydrate only real user-created or persisted browser items (zero dummy seed articles/reporters)
 function initMemoryStore() {
-  if (memoryArticles.size === 0) {
-    for (const art of MOCK_NEWS_ARTICLES) {
-      const enhanced: NewsArticle = {
-        ...art,
-        summary: art.leadParagraph,
-        originalityStatus: 'VERIFIED_ORIGINAL',
-        isMarketplaceEligible: art.editorialStatus === 'approved',
-        contentFingerprint: generateContentFingerprint(art.headline, art.bodyContent),
-        serverSubmittedAt: art.createdAt,
-        evidenceReferences: []
-      };
-      memoryArticles.set(art.articleId, enhanced);
-    }
-  }
-
-  if (memoryReporters.size === 0) {
-    for (const rep of MOCK_REPORTER_PROFILES) {
-      const enhanced: ReporterProfile = {
-        ...rep,
-        originalFieldReports: rep.articlesPublishedCount > 50 ? 42 : 12,
-        verifiedOriginalReports: rep.articlesPublishedCount > 50 ? 38 : 10,
-        independentReports: 8,
-        duplicateReports: 1,
-        confirmedDuplicates: 0,
-        disputedReports: 0,
-        corrections: 1,
-        marketplaceSales: rep.marketplaceListingsCount
-      };
-      memoryReporters.set(rep.userId, enhanced);
-      memoryReporters.set(rep.reporterId, enhanced);
-    }
-  }
-
-  // Pre-seed an Event Group demonstration
-  if (memoryEventGroups.size === 0) {
-    const demoEvent: EventGroup = {
-      eventId: 'evt-transit-modernization',
-      tenantId: 'tenant-metro-chronicle',
-      title: 'Metro Subway Modernization Overhaul Testing',
-      summary: 'Multi-artery signaling tests and track automation upgrades',
-      category: 'Metro & Transit',
-      district: 'Manhattan & Queens',
-      state: 'New York',
-      location: '14 Key Transit Arteries',
-      firstReportedAt: '2026-10-03T05:30:00.000Z',
-      firstSubmissionId: 'sub-art-001',
-      firstReporterId: 'user-sofia-chen',
-      firstReporterName: 'Sofia Chen',
-      reportCount: 1,
-      submissionIds: ['sub-art-001'],
-      articleIds: ['art-001'],
-      isBreakingStoryLocked: false,
-      status: 'active',
-      createdAt: '2026-10-03T05:30:00.000Z',
-      updatedAt: '2026-10-03T05:30:00.000Z'
-    };
-    memoryEventGroups.set(demoEvent.eventId, demoEvent);
-  }
-
-  // Rehydrate user-created or modified browser items
   if (hasLocalStorage()) {
     const saved = readLocalJson<{ articles?: NewsArticle[]; reporters?: ReporterProfile[] } | null>(
       NEWSROOM_STORAGE_KEY,
@@ -1131,20 +1059,8 @@ export class NewsSubmissionService {
       }
     }
 
-    // 2. Second priority: Regional authentic Telugu state news articles
-    for (const art of TELUGU_NEWS_ARTICLES_100) {
-      if (isStateArticle(art)) {
-        const cleanHeadline = (art.headline || art.title || '').trim();
-        if (cleanHeadline && !seen.has(cleanHeadline)) {
-          seen.add(cleanHeadline);
-          headlines.push(cleanHeadline);
-          if (headlines.length >= count) return headlines;
-        }
-      }
-    }
-
-    // 3. Fallback: Any other fresh top headlines from newsroom or sample feed
-    for (const art of [...articles, ...TELUGU_NEWS_ARTICLES_100]) {
+    // Fallback: Any other fresh top headlines from real newsroom articles
+    for (const art of articles) {
       const cleanHeadline = (art.headline || art.title || '').trim();
       if (cleanHeadline && !seen.has(cleanHeadline)) {
         seen.add(cleanHeadline);
@@ -1157,7 +1073,7 @@ export class NewsSubmissionService {
   }
 
   /**
-   * Generates a unified, formatted broadcast ticker crawl string of state headlines.
+   * Generates a unified, formatted broadcast ticker crawl string of real newsroom headlines.
    * Separated by TV broadcast symbol "✦".
    */
   getStateTickerString(tenantId?: string): string {
@@ -1165,7 +1081,7 @@ export class NewsSubmissionService {
     if (list.length > 0) {
       return list.join(' ✦ ');
     }
-    return 'Amaravati Capital City Development Works Fast-Tracked ✦ New Industrial Policy Announced to Boost Tech Job Creation ✦ Water Resources Ministry Reviews Key Irrigation Projects ✦ Metro Rail Phase-2 Airport Corridor Expansion Accelerated';
+    return '';
   }
 }
 

@@ -46,7 +46,7 @@ export const AdvertisementUploadManager: React.FC = () => {
   const { user } = useAuth();
 
   // Active Brand and Dynamic Grid State derived from user's Paper Settings
-  const [activeBrand, setActiveBrand] = useState<NewspaperBrand>(() => {
+  const [activeBrand, setActiveBrand] = useState<NewspaperBrand | null>(() => {
     return brandManagementService.getActiveBrand();
   });
 
@@ -59,7 +59,7 @@ export const AdvertisementUploadManager: React.FC = () => {
   }, []);
 
   const activeTemplate = useMemo(() => {
-    return GridCalculationService.getTemplateForBrand(activeBrand);
+    return GridCalculationService.getTemplateForBrand(activeBrand ?? undefined);
   }, [activeBrand]);
 
   const activeGrid = useMemo(() => {
@@ -67,10 +67,10 @@ export const AdvertisementUploadManager: React.FC = () => {
   }, [activeTemplate]);
 
   const dynamicAdSizes = useMemo(() => {
-    return getDynamicAdSizeOptions(activeGrid, activeBrand.paperSize || 'broadsheet');
+    return getDynamicAdSizeOptions(activeGrid, activeBrand?.paperSize || 'broadsheet');
   }, [activeGrid, activeBrand]);
 
-  const totalPages = activeBrand.pageCount || 4;
+  const totalPages = activeBrand?.pageCount || 4;
 
   // Form State
   const [sponsorName, setSponsorName] = useState('');

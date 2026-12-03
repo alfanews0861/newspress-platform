@@ -502,12 +502,10 @@ export class NewsroomStaffService {
   // --- Read Methods ---
 
   public static getTenantMembers(tenantId: string): NewsroomMember[] {
-    this.seedDefaultStaff(tenantId);
     return Array.from(staffStore.values()).filter((m) => m.tenantId === tenantId);
   }
 
   public static getTenantReporters(tenantId: string): ReporterProfile[] {
-    this.seedDefaultStaff(tenantId);
     return Array.from(canonicalReporters.values()).filter(
       (r) => r.tenantId === tenantId || r.organizationId === `org_${tenantId}`
     );

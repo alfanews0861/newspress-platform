@@ -3,27 +3,28 @@
  * SPDX-License-Identifier: Apache-2.0
  * 
  * Newspaper Brand & Paper Settings Management Service
- * Provides persistent storage (localStorage + memory) for newspaper brands, mastheads,
- * physical paper specifications, issue numbering, and PRB Act statutory imprints.
+ * Provides persistent storage (localStorage + memory) for user-created newspaper brands,
+ * mastheads, physical paper specifications, issue numbering, and PRB Act statutory imprints.
  */
 
 import { NewspaperBrand, StatutoryImprintDetails } from '../types/edition';
-import { MOCK_BRANDS } from './mockDataService';
 
-const BRANDS_STORAGE_KEY = 'newspress_newspaper_brands_v3';
-const ACTIVE_BRAND_KEY = 'newspress_active_brand_id';
+const BRANDS_STORAGE_KEY = 'youpress_newspaper_brands_v4';
+const ACTIVE_BRAND_KEY = 'youpress_active_brand_id_v4';
 const EVENT_NAME = 'newspress:brands-updated';
 
 class BrandManagementService {
   private inMemoryBrands: NewspaperBrand[] = [];
+  private initialized = false;
 
   constructor() {
     this.init();
   }
 
   private init() {
+    this.initialized = true;
     if (typeof window === 'undefined') {
-      this.inMemoryBrands = [...MOCK_BRANDS];
+      this.inMemoryBrands = [];
       return;
     }
 
@@ -31,8 +32,7 @@ class BrandManagementService {
       const stored = localStorage.getItem(BRANDS_STORAGE_KEY);
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          // Ensure all brands have unique IDs so they can be selected and deleted individually
+        if (Array.isArray(parsed)) {
           const seen = new Set<string>();
           this.inMemoryBrands = parsed.map((item, idx) => {
             let id = item.brandId || `brand-${idx}`;
@@ -46,20 +46,10 @@ class BrandManagementService {
         }
       }
     } catch (e) {
-      console.warn('Failed to read brands from localStorage, using defaults', e);
+      console.warn('Failed to read brands from localStorage:', e);
     }
 
-    // Initialize with unique IDs from MOCK_BRANDS
-    const seen = new Set<string>();
-    this.inMemoryBrands = MOCK_BRANDS.map((item, idx) => {
-      let id = item.brandId || `brand-${idx}`;
-      if (seen.has(id)) {
-        id = `${id}-${idx}-${Math.random().toString(36).substring(2, 6)}`;
-      }
-      seen.add(id);
-      return { ...item, brandId: id };
-    });
-    this.persist();
+    this.inMemoryBrands = [];
   }
 
   private persist() {
@@ -73,7 +63,7 @@ class BrandManagementService {
   }
 
   public getBrands(): NewspaperBrand[] {
-    if (this.inMemoryBrands.length === 0) {
+    if (!this.initialized) {
       this.init();
     }
     return [...this.inMemoryBrands];
@@ -83,21 +73,24 @@ class BrandManagementService {
     return this.inMemoryBrands.find((b) => b.brandId === brandId);
   }
 
-  public getActiveBrand(): NewspaperBrand {
+  public getActiveBrand(): NewspaperBrand | null {
     const brands = this.getBrands();
+    if (brands.length === 0) return null;
     const activeId = typeof window !== 'undefined' ? localStorage.getItem(ACTIVE_BRAND_KEY) : null;
     if (activeId) {
       const found = brands.find((b) => b.brandId === activeId);
       if (found) return found;
     }
-    // Prioritize Andhra Prabha (Telugu Newspaper brand) as primary publication
-    const telugu = brands.find((b) => b.brandId === 'brand-andhra-prabha' || b.language === 'te');
-    return telugu || brands[0] || MOCK_BRANDS[0];
+    return brands[0] || null;
   }
 
   public setActiveBrandId(brandId: string) {
     if (typeof window !== 'undefined') {
-      localStorage.setItem(ACTIVE_BRAND_KEY, brandId);
+      if (brandId) {
+        localStorage.setItem(ACTIVE_BRAND_KEY, brandId);
+      } else {
+        localStorage.removeItem(ACTIVE_BRAND_KEY);
+      }
       window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: { activeBrandId: brandId } }));
     }
   }
@@ -115,6 +108,10 @@ class BrandManagementService {
       this.inMemoryBrands.push(updatedBrand);
     }
 
+    if (typeof window !== 'undefined' && !localStorage.getItem(ACTIVE_BRAND_KEY)) {
+      localStorage.setItem(ACTIVE_BRAND_KEY, updatedBrand.brandId);
+    }
+
     this.persist();
     return updatedBrand;
   }
@@ -123,10 +120,9 @@ class BrandManagementService {
     const brandId = `brand-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
     const now = new Date().toISOString();
 
-    const isTelugu = data.language === 'te' || data.name?.includes('తెలుగు') || false;
+    const isTelugu = data.language === 'te';
     const freq = data.frequency || 'daily';
 
-    // RNI / Government of India Press standards: Auto-fill paperSize, cols and page count by frequency
     let defaultPaperSize: 'broadsheet' | 'tabloid' | 'berliner' | 'a3' | 'a4' = 'broadsheet';
     let defaultCols = 8;
     let defaultPages = 8;
@@ -145,13 +141,28 @@ class BrandManagementService {
       defaultPages = 24;
     }
 
+    const cleanName = (data.name || '').trim() || 'Untitled Publication';
+    const cleanCode =
+      (data.code || '').trim() ||
+      cleanName
+        .split(/\s+/)
+        .map((w) => w[0] || '')
+        .join('')
+        .toUpperCase()
+        .slice(0, 3) ||
+      'PUB';
+
     const newBrand: NewspaperBrand = {
       brandId,
-      tenantId: data.tenantId || 'tenant-metro-chronicle',
-      name: data.name || (isTelugu ? 'ఆంధ్ర ప్రభ దినపత్రిక' : 'The National Chronicle Daily'),
-      code: data.code || (isTelugu ? 'AP' : 'NC'),
-      tagline: data.tagline || (isTelugu ? 'తెలుగు ప్రజల విశ్వసనీయ వార్తా దినపత్రిక' : 'The Independent Voice of Record & Integrity'),
-      logoUrl: data.logoUrl || `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="18" fill="#991b1b"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="serif" font-size="42" font-weight="700">${(data.code || (isTelugu ? 'ఆప్ర' : 'NP')).slice(0, 3)}</text></svg>`)}`,
+      tenantId: data.tenantId || 'tenant-primary',
+      name: cleanName,
+      code: cleanCode,
+      tagline: data.tagline || '',
+      logoUrl:
+        data.logoUrl ||
+        `data:image/svg+xml;utf8,${encodeURIComponent(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120"><rect width="120" height="120" rx="18" fill="#1a73e8"/><text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="#ffffff" font-family="serif" font-size="42" font-weight="700">${cleanCode.slice(0, 3)}</text></svg>`
+        )}`,
       frequency: freq,
       volumeNumber: data.volumeNumber || 1,
       issueNumber: data.issueNumber || 1,
@@ -160,35 +171,26 @@ class BrandManagementService {
       defaultColumnCount: data.defaultColumnCount || defaultCols,
       pageCount: data.pageCount || defaultPages,
       price: data.price || '₹5.00',
-      editionsList: data.editionsList && data.editionsList.length > 0 
-        ? data.editionsList 
-        : (isTelugu ? ['హైదరాబాద్ మెయిన్ (Hyderabad Main)', 'విజయవాడ (Vijayawada)', 'విశాఖపట్నం (Visakhapatnam)'] : ['City Main Edition', 'National Edition', 'Metropolitan Suburbs']),
+      editionsList:
+        data.editionsList && data.editionsList.length > 0 ? data.editionsList : ['Main Edition'],
       imprint: data.imprint || {
-        rniNumber: isTelugu ? 'RNI No. AP/TEL/2026/0001' : 'RNI No. DELENG/2026/0042',
-        titleCode: isTelugu ? 'TEL001' : 'DELENG0042',
-        editorName: isTelugu ? 'కె. వెంకటేశ్వరరావు' : 'Editor-in-Chief',
-        publisherName: isTelugu ? 'న్యూస్‌ప్రెస్ పబ్లిషర్స్' : 'NewsPress Media Publications Ltd.',
-        ownerName: isTelugu ? 'మీడియా ట్రస్ట్ గ్రూప్' : 'National Chronicle Media Trust',
-        printingPressName: isTelugu ? 'శ్రీ సత్యసాయి రోటరీ ఆఫ్సెట్ ప్రెస్' : 'Apex Rotary Web Offset Press',
-        printingPressAddress: isTelugu ? 'ప్లాట్ 12, ఇండస్ట్రియల్ ఏరియా, హైదరాబాద్ - 500076' : 'Plot 42, Industrial Area Phase II, New Delhi - 110020',
-        publishedAtAddress: isTelugu ? 'ప్రెస్ భవన్, హైదరాబాద్ - 500033' : 'Press Enclave, Bahadur Shah Zafar Marg, New Delhi - 110002',
-        placeOfPublication: isTelugu ? 'హైదరాబాద్ (Hyderabad)' : 'New Delhi',
-        contactPhone: '+91 11-23456789',
-        contactEmail: 'editor@nationalchronicle.com',
-        legalJurisdiction: isTelugu ? 'హైదరాబాద్ న్యాయపరిధి' : 'Disputes subject to New Delhi Jurisdiction',
-        declarationText: this.generateImprintDeclaration({
-          editorName: isTelugu ? 'కె. వెంకటేశ్వరరావు' : 'Arthur J. Pendelton',
-          publisherName: isTelugu ? 'న్యూస్‌ప్రెస్ పబ్లిషర్స్' : 'NewsPress Media Publications Ltd.',
-          ownerName: isTelugu ? 'మీడియా ట్రస్ట్ గ్రూప్' : 'National Chronicle Media Trust',
-          printingPressName: isTelugu ? 'శ్రీ సత్యసాయి రోటరీ ఆఫ్సెట్ ప్రెస్' : 'Apex Rotary Web Offset Press',
-          printingPressAddress: isTelugu ? 'ప్లాట్ 12, ఇండస్ట్రియల్ ఏరియా, హైదరాబాద్ - 500076' : 'Plot 42, Industrial Area Phase II, New Delhi - 110020',
-          publishedAtAddress: isTelugu ? 'ప్రెస్ భవన్, హైదరాబాద్ - 500033' : 'Press Enclave, BSZ Marg, New Delhi - 110002',
-          placeOfPublication: isTelugu ? 'హైదరాబాద్' : 'New Delhi',
-        }, isTelugu ? 'te' : 'en'),
+        rniNumber: '',
+        titleCode: '',
+        editorName: '',
+        publisherName: '',
+        ownerName: '',
+        printingPressName: '',
+        printingPressAddress: '',
+        publishedAtAddress: '',
+        placeOfPublication: '',
+        contactPhone: '',
+        contactEmail: '',
+        legalJurisdiction: '',
+        declarationText: '',
       },
       masthead: data.masthead || {
-        title: data.name || (isTelugu ? 'ఆంధ్ర ప్రభ' : 'THE NATIONAL CHRONICLE'),
-        subtitle: data.tagline || (isTelugu ? 'దినపత్రిక • సమగ్ర వార్తా స్రవంతి' : 'DAILY MORNING NEWSPAPER • NATIONAL & WORLD DISPATCHES'),
+        title: cleanName,
+        subtitle: data.tagline || '',
         fontFamily: isTelugu ? "'Ramabhadra', 'Noto Serif Telugu', serif" : 'Cinzel, serif',
         fontSizePt: 52,
         style: isTelugu ? 'bilingual_banner' : 'classic_blackletter',
@@ -196,12 +198,12 @@ class BrandManagementService {
         showEditionNumber: true,
         showPrice: true,
         priceText: data.price ? String(data.price) : '₹5.00',
-        borderColor: '#991b1b',
+        borderColor: '#1a73e8',
         showLogo: true,
         logoPlacement: 'left',
         logoHeightPx: 58,
       },
-      language: data.language || (isTelugu ? 'te' : 'en'),
+      language: data.language || 'en',
       defaultFonts: data.defaultFonts || {
         headlineFont: isTelugu ? "'Ramabhadra', 'Mallanna', serif" : 'Newsreader, serif',
         bodyFont: isTelugu ? "'Mallanna', sans-serif" : 'Inter, sans-serif',
@@ -209,11 +211,11 @@ class BrandManagementService {
         mastheadFont: isTelugu ? "'Ramabhadra', 'Noto Serif Telugu', serif" : 'Cinzel, serif',
       },
       colors: data.colors || {
-        primary: '#991b1b',
-        secondary: '#b91c1c',
+        primary: '#1a73e8',
+        secondary: '#174ea6',
         defaultText: '#0f172a',
         pageBackground: '#ffffff',
-        accent: '#dc2626',
+        accent: '#d93025',
       },
       defaultMargins: data.defaultMargins || {
         top: 20,
@@ -246,20 +248,23 @@ class BrandManagementService {
       updatedAt: now,
     };
 
-    return this.saveBrand(newBrand);
+    const saved = this.saveBrand(newBrand);
+    this.setActiveBrandId(saved.brandId);
+    return saved;
   }
 
   public deleteBrand(brandId: string): boolean {
-    if (this.inMemoryBrands.length <= 1) {
-      return false; // Prevent deleting the last brand
-    }
     const index = this.inMemoryBrands.findIndex((b) => b.brandId === brandId);
     if (index >= 0) {
       this.inMemoryBrands.splice(index, 1);
       if (typeof window !== 'undefined') {
         const activeId = localStorage.getItem(ACTIVE_BRAND_KEY);
-        if (activeId === brandId && this.inMemoryBrands.length > 0) {
-          localStorage.setItem(ACTIVE_BRAND_KEY, this.inMemoryBrands[0].brandId);
+        if (activeId === brandId) {
+          if (this.inMemoryBrands.length > 0) {
+            localStorage.setItem(ACTIVE_BRAND_KEY, this.inMemoryBrands[0].brandId);
+          } else {
+            localStorage.removeItem(ACTIVE_BRAND_KEY);
+          }
         }
       }
       this.persist();
@@ -269,30 +274,22 @@ class BrandManagementService {
   }
 
   public resetToDefaults(): NewspaperBrand[] {
-    const seen = new Set<string>();
-    this.inMemoryBrands = MOCK_BRANDS.map((item, idx) => {
-      let id = item.brandId || `brand-${idx}`;
-      if (seen.has(id)) {
-        id = `${id}-${idx}-${Math.random().toString(36).substring(2, 6)}`;
-      }
-      seen.add(id);
-      return { ...item, brandId: id };
-    });
+    this.inMemoryBrands = [];
     if (typeof window !== 'undefined') {
-      localStorage.setItem(ACTIVE_BRAND_KEY, this.inMemoryBrands[0].brandId);
+      localStorage.removeItem(ACTIVE_BRAND_KEY);
     }
     this.persist();
-    return this.getBrands();
+    return [];
   }
 
-  public generateImprintDeclaration(imprint: Partial<StatutoryImprintDetails>, language = 'te'): string {
-    const pub = imprint.publisherName || 'ప్రచురణకర్త';
-    const owner = imprint.ownerName || 'యాజమాన్యం';
-    const press = imprint.printingPressName || 'ముద్రణాలయం';
-    const pressAddr = imprint.printingPressAddress || 'చిరునామా';
-    const pubAddr = imprint.publishedAtAddress || 'ప్రచురణ కార్యాలయం';
-    const place = imprint.placeOfPublication || 'హైదరాబాద్';
-    const ed = imprint.editorName || 'సంపాదకుడు';
+  public generateImprintDeclaration(imprint: Partial<StatutoryImprintDetails>, language = 'en'): string {
+    const pub = imprint.publisherName || 'Publisher';
+    const owner = imprint.ownerName || 'Owner';
+    const press = imprint.printingPressName || 'Printing Press';
+    const pressAddr = imprint.printingPressAddress || 'Press Address';
+    const pubAddr = imprint.publishedAtAddress || 'Publication Office';
+    const place = imprint.placeOfPublication || 'India';
+    const ed = imprint.editorName || 'Editor';
 
     if (language === 'te' || language === 'mixed') {
       return `ప్రచురణకర్త & ముద్రణకర్త: ${pub} చే ${owner} తరపున ముద్రించబడి ప్రచురించబడింది. ముద్రణాలయం: ${press}, ${pressAddr}. ప్రచురణ స్థలం: ${pubAddr}, ${place}. సంపాదకుడు: ${ed}* (*పి.ఆర్.బి. చట్టం ప్రకారం వార్తల ఎంపికకు బాధ్యులు).`;

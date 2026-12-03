@@ -224,7 +224,7 @@ export const PurchasedNewsPage: React.FC = () => {
             {/* Reader Actions */}
             <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between font-sans">
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                Mandatory credit: <em>"{storyContent.byline} / NewsPress Wire"</em>
+                Mandatory credit: <em>"{!storyContent.byline || /wire\s*desk|ap7am/i.test(storyContent.byline) ? 'Alfa News Service' : storyContent.byline}"</em>
               </span>
 
               <div className="flex items-center gap-2">

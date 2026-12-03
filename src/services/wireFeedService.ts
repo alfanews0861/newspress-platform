@@ -52,6 +52,20 @@ function canUseLiveFirestore(): boolean {
   return Boolean(isFirebaseConfigured && db && auth?.currentUser);
 }
 
+export const DEFAULT_WIRE_BYLINE = 'Alfa News Service';
+
+export function normalizeWireByline(raw?: string | null, isWireStory = false): string {
+  const cleaned = (raw || '').replace(/\s*\([^)]*wire[^)]*\)/gi, '').trim();
+  if (
+    isWireStory ||
+    !cleaned ||
+    /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|news bureau|rss|feed/i.test(cleaned)
+  ) {
+    return DEFAULT_WIRE_BYLINE;
+  }
+  return cleaned;
+}
+
 function makeSafeSourceId(name: string, language: string): string {
   const slug = name
     .toLowerCase()
@@ -383,9 +397,20 @@ class WireFeedService {
           .map((d) => {
             const raw = d.data() as MarketplaceListing;
             const safeImg = sanitizeImageUrl(raw.featuredImageUrl);
+            const resolvedId = raw.listingId || d.id;
+            const isWire =
+              raw.sourceType === 'WIRE_FEED' ||
+              resolvedId.startsWith('lst_wire_') ||
+              raw.sourceTenantId === 'newspress_syndication_wire';
+            const normalizedByline = normalizeWireByline(
+              raw.reporterByline || raw.reporterName,
+              isWire
+            );
             return {
               ...raw,
-              listingId: raw.listingId || d.id,
+              listingId: resolvedId,
+              reporterName: isWire ? DEFAULT_WIRE_BYLINE : normalizedByline,
+              reporterByline: normalizedByline,
               featuredImageUrl: safeImg,
               hasPhotography: Boolean(safeImg || raw.hasPhotography),
               photoCount: safeImg ? Math.max(1, raw.photoCount || 1) : raw.photoCount || 0,
@@ -415,9 +440,20 @@ class WireFeedService {
       if (!snap.exists()) return null;
       const raw = snap.data() as MarketplaceListing;
       const safeImg = sanitizeImageUrl(raw.featuredImageUrl);
+      const resolvedId = raw.listingId || snap.id;
+      const isWire =
+        raw.sourceType === 'WIRE_FEED' ||
+        resolvedId.startsWith('lst_wire_') ||
+        raw.sourceTenantId === 'newspress_syndication_wire';
+      const normalizedByline = normalizeWireByline(
+        raw.reporterByline || raw.reporterName,
+        isWire
+      );
       return {
         ...raw,
-        listingId: raw.listingId || snap.id,
+        listingId: resolvedId,
+        reporterName: isWire ? DEFAULT_WIRE_BYLINE : normalizedByline,
+        reporterByline: normalizedByline,
         featuredImageUrl: safeImg,
         hasPhotography: Boolean(safeImg || raw.hasPhotography),
         photoCount: safeImg ? Math.max(1, raw.photoCount || 1) : raw.photoCount || 0,
@@ -443,9 +479,16 @@ class WireFeedService {
       if (!snap.exists()) return null;
       const data = snap.data() as NewsArticle;
       const safeCover = sanitizeImageUrl(data.coverImageUrl || data.heroImageUrl || data.imageUrl);
+      const resolvedId = data.articleId || snap.id;
+      const isWire =
+        (data as any).sourceType === 'WIRE_FEED' ||
+        resolvedId.startsWith('news_wire_') ||
+        data.tenantId === 'newspress_syndication_wire';
+      const normalizedByline = normalizeWireByline(data.byline, isWire);
       return {
         ...data,
-        articleId: data.articleId || snap.id,
+        articleId: resolvedId,
+        byline: normalizedByline,
         coverImageUrl: safeCover,
         heroImageUrl: safeCover,
         imageUrl: safeCover,

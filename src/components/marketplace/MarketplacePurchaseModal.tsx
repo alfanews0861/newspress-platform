@@ -220,7 +220,7 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
               <ul className="space-y-1.5 text-slate-600 dark:text-slate-300 pt-2 border-t border-slate-200 dark:border-slate-700 text-xs font-sans">
                 <li className="flex items-center gap-2">
                   <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>Byline credit mandatory: <em>"{listing.reporterByline} / NewsPress Wire"</em></span>
+                  <span>Byline credit mandatory: <em>"{listing.sourceType === 'WIRE_FEED' || listing.listingId.startsWith('lst_wire_') ? 'Alfa News Service' : (listing.reporterByline || 'Alfa News Service')}"</em></span>
                 </li>
                 <li className="flex items-center gap-2">
                   <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />

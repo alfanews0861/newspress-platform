@@ -8,8 +8,6 @@ import { Mail, Lock, CheckCircle2 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useAuth } from '../../hooks/useAuth';
-import { MOCK_USERS } from '../../services/mockDataService';
-import { isFirebaseConfigured } from '../../config/firebase';
 import { auth } from '../../services/firebase';
 import { GoogleProfileOnboardingModal } from '../../components/auth/GoogleProfileOnboardingModal';
 import { UserPortalService } from '../../services/userPortalService';
@@ -21,7 +19,7 @@ export interface LoginPageProps {
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
-  const { loginWithEmail, registerWithEmail, loginWithGoogle, switchSimulatedPersona, simulatedUserId } = useAuth();
+  const { loginWithEmail, registerWithEmail, loginWithGoogle } = useAuth();
 
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [email, setEmail] = useState('');
@@ -204,34 +202,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                     {mode === 'signin' ? 'Sign In' : 'Create Account'}
                   </Button>
                 </form>
-
-                {/* Offline Demo Accounts (Only shown when Firebase is not configured) */}
-                {!isFirebaseConfigured && (
-                  <div className="pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043] space-y-2">
-                    <div className="text-[11px] font-medium text-[#5f6368] dark:text-[#9aa0a6]">
-                      Quick access
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {MOCK_USERS.slice(0, 3).map((u) => (
-                        <button
-                          key={u.uid}
-                          type="button"
-                          onClick={() => {
-                            switchSimulatedPersona(u.uid);
-                            onSuccess();
-                          }}
-                          className={`min-h-[34px] px-3 rounded-full text-xs transition-colors cursor-pointer ${
-                            u.uid === simulatedUserId
-                              ? 'bg-[#e8f0fe] text-[#1a73e8] dark:bg-[#173054] dark:text-[#8ab4f8] font-semibold'
-                              : 'bg-[#f1f3f4] dark:bg-[#2e3135] text-[#3c4043] dark:text-[#dadce0] hover:bg-[#e8eaed] dark:hover:bg-[#3c4043]'
-                          }`}
-                        >
-                          {u.displayName.split('(')[0].trim()}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
 
                 <div className="flex items-center justify-between text-xs text-[#5f6368] dark:text-[#9aa0a6] pt-2 border-t border-[#e0e3e7] dark:border-[#3c4043]">
                   <span>{mode === 'signin' ? 'New here?' : 'Have an account?'}</span>

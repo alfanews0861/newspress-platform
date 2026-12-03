@@ -6,6 +6,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import QRCode from 'qrcode';
 import {
   Share2,
   Copy,
@@ -68,6 +69,8 @@ export const AffiliateProgramPage: React.FC = () => {
 
   // QR Code Modal
   const [isQrModalOpen, setIsQrModalOpen] = useState(false);
+  const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>('');
+  const [qrError, setQrError] = useState<string | null>(null);
 
   const loadData = () => {
     try {
@@ -91,9 +94,44 @@ export const AffiliateProgramPage: React.FC = () => {
     loadData();
   }, [user]);
 
+  useEffect(() => {
+    const targetUrl = partner?.referralLink;
+    if (!targetUrl) return;
+    let cancelled = false;
+    setQrError(null);
+    QRCode.toDataURL(targetUrl, {
+      width: 480,
+      margin: 2,
+      errorCorrectionLevel: 'H',
+      color: {
+        dark: '#0f172a',
+        light: '#ffffff',
+      },
+    })
+      .then((url) => {
+        if (!cancelled) setQrCodeDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrError('Unable to generate QR code right now.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [partner?.referralLink]);
+
   if (!partner) {
     return <div className="p-8 text-slate-500">Loading Affiliate Partner Console...</div>;
   }
+
+  const handleDownloadQrPng = () => {
+    if (!qrCodeDataUrl) return;
+    const link = document.createElement('a');
+    link.href = qrCodeDataUrl;
+    link.download = `youpress-referral-qr-${partner.referralCode.toLowerCase()}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
 
   const handleCopyLink = () => {
     navigator.clipboard.writeText(partner.referralLink);
@@ -803,21 +841,55 @@ export const AffiliateProgramPage: React.FC = () => {
       >
         <div className="text-center py-4 space-y-4">
           <div className="inline-block p-4 bg-white rounded-2xl border border-slate-200 shadow-md">
-            {/* SVG Representation of QR */}
-            <div className="w-48 h-48 bg-slate-900 rounded-xl flex items-center justify-center p-3">
-              <div className="w-full h-full bg-white rounded-lg p-2 flex flex-col items-center justify-center text-center">
-                <QrCode className="w-28 h-28 text-slate-900" />
-                <span className="text-[10px] font-mono font-bold text-slate-700 mt-1">
-                  {partner.referralCode}
-                </span>
-              </div>
+            <div className="w-56 h-56 bg-white rounded-xl flex items-center justify-center overflow-hidden">
+              {qrCodeDataUrl ? (
+                <img
+                  src={qrCodeDataUrl}
+                  alt={`Scannable referral QR code for ${partner.referralCode}`}
+                  className="w-56 h-56 block"
+                />
+              ) : qrError ? (
+                <div className="text-xs text-red-600 px-4">{qrError}</div>
+              ) : (
+                <div className="text-xs text-slate-400">Generating QR code...</div>
+              )}
+            </div>
+            <div className="text-[11px] font-mono font-bold text-slate-700 mt-2 tracking-wider">
+              {partner.referralCode}
             </div>
           </div>
-          <p className="text-xs text-slate-600 max-w-xs mx-auto">
-            Display this QR code at press conferences, print on visiting cards, or share on digital flyers to onboard publishers directly.
+          <p className="text-xs text-slate-600 dark:text-slate-300 max-w-xs mx-auto">
+            Scan with any phone camera to open your referral page. Print on visiting cards, display at press conferences, or share on flyers.
           </p>
-          <div className="text-xs font-mono font-bold text-blue-600">
+          <a
+            href={partner.referralLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-block text-xs font-mono font-bold text-blue-600 dark:text-blue-400 hover:underline break-all"
+          >
             {partner.referralLink}
+          </a>
+          <div className="flex items-center justify-center gap-2 pt-1">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleCopyLink}
+              className="rounded-xl text-xs"
+            >
+              {copiedLink ? <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 mr-1.5" />}
+              {copiedLink ? 'Link Copied' : 'Copy Link'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!qrCodeDataUrl}
+              onClick={handleDownloadQrPng}
+              className="rounded-xl text-xs bg-slate-900 hover:bg-slate-800 text-white"
+            >
+              <Download className="w-3.5 h-3.5 mr-1.5" />
+              Download PNG
+            </Button>
           </div>
         </div>
       </Modal>

@@ -5,11 +5,10 @@
 
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { Tenant } from '../../types/tenant';
-import { TenantService } from '../../services/tenantService';
-import { MOCK_TENANTS } from '../../services/mockDataService';
+import { TenantService, createDefaultWorkspaceTenant } from '../../services/tenantService';
 import { readLocalString, writeLocalString } from '../../utils/localStore';
 
-const ACTIVE_TENANT_STORAGE_KEY = 'newspress_active_tenant_id_v1';
+const ACTIVE_TENANT_STORAGE_KEY = 'youpress_active_tenant_id_v2';
 
 export interface TenantContextValue {
   currentTenant: Tenant;
@@ -22,22 +21,29 @@ export interface TenantContextValue {
 
 const TenantContext = createContext<TenantContextValue | undefined>(undefined);
 
+const INITIAL_FALLBACK_TENANT = createDefaultWorkspaceTenant();
+
 export const TenantProvider: React.FC<{
   children: (activeTenantId: string) => React.ReactNode;
 }> = ({ children }) => {
-  const [allTenants, setAllTenants] = useState<Tenant[]>(MOCK_TENANTS);
+  const [allTenants, setAllTenants] = useState<Tenant[]>([INITIAL_FALLBACK_TENANT]);
   const [currentTenantId, setCurrentTenantId] = useState<string>(() =>
-    readLocalString(ACTIVE_TENANT_STORAGE_KEY, MOCK_TENANTS[0].tenantId)
+    readLocalString(ACTIVE_TENANT_STORAGE_KEY, INITIAL_FALLBACK_TENANT.tenantId)
   );
   const [isLoadingTenants, setIsLoadingTenants] = useState<boolean>(false);
 
-  const currentTenant = allTenants.find((t) => t.tenantId === currentTenantId) || allTenants[0];
+  const currentTenant =
+    allTenants.find((t) => t.tenantId === currentTenantId) ||
+    allTenants[0] ||
+    INITIAL_FALLBACK_TENANT;
 
   const refreshTenants = useCallback(async () => {
     setIsLoadingTenants(true);
     try {
       const tenants = await TenantService.getAllTenants();
-      setAllTenants(tenants);
+      if (tenants.length > 0) {
+        setAllTenants(tenants);
+      }
     } catch (err) {
       console.error('Error fetching tenants:', err);
     } finally {

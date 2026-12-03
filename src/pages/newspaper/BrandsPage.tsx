@@ -37,6 +37,7 @@ import {
   Maximize2,
   X,
   Palette,
+  Newspaper,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { Card } from '../../components/ui/Card';
@@ -101,8 +102,8 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
   const bannerInputRef = useRef<HTMLInputElement>(null);
 
   const [brands, setBrands] = useState<NewspaperBrand[]>(() => brandManagementService.getBrands());
-  const [selectedBrand, setSelectedBrand] = useState<NewspaperBrand>(() => brandManagementService.getActiveBrand());
-  const [activeBrandId, setActiveBrandId] = useState<string>(() => brandManagementService.getActiveBrand().brandId);
+  const [selectedBrand, setSelectedBrand] = useState<NewspaperBrand | null>(() => brandManagementService.getActiveBrand());
+  const [activeBrandId, setActiveBrandId] = useState<string>(() => brandManagementService.getActiveBrand()?.brandId || '');
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -128,7 +129,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
       const refreshed = brandManagementService.getBrands();
       setBrands(refreshed);
       const active = brandManagementService.getActiveBrand();
-      setActiveBrandId(active.brandId);
+      setActiveBrandId(active?.brandId || '');
       if (!selectedBrand || !refreshed.find((b) => b.brandId === selectedBrand.brandId)) {
         setSelectedBrand(active);
       } else {
@@ -148,61 +149,62 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
     const defaultTmpl = READYMADE_MASTHEAD_TEMPLATES[0];
     setFormData({
       tenantId: currentTenant.tenantId,
-      name: 'The National Chronicle Daily',
-      code: 'NC',
-      tagline: defaultTmpl.subtitle,
+      name: '',
+      code: '',
+      tagline: '',
       language: 'en',
       frequency: 'daily',
-      volumeNumber: defaultTmpl.defaultVolume,
-      issueNumber: defaultTmpl.defaultIssue,
+      volumeNumber: 1,
+      issueNumber: 1,
       autoIncrementIssue: true,
       paperSize: 'broadsheet',
-      pageCount: 16,
-      price: defaultTmpl.defaultPrice,
+      pageCount: 8,
+      price: '₹5.00',
       defaultColumnCount: 8,
       defaultMargins: { top: 20, bottom: 20, left: 20, right: 20 },
       defaultGutters: 4,
-      logoUrl: defaultTmpl.logoUrl,
+      logoUrl: '',
       masthead: {
-        title: 'THE NATIONAL CHRONICLE',
-        subtitle: defaultTmpl.subtitle,
+        title: '',
+        subtitle: '',
         fontFamily: defaultTmpl.fontFamily,
         fontSizePt: defaultTmpl.fontSizePt,
         style: 'classic_blackletter',
         showDate: true,
         showEditionNumber: true,
         showPrice: true,
-        priceText: defaultTmpl.defaultPrice,
+        priceText: '₹5.00',
         borderColor: defaultTmpl.borderColor,
         showLogo: true,
-        showTitleText: false, // Custom artwork logo is the sole title!
-        logoUrl: defaultTmpl.logoUrl,
+        showTitleText: true,
+        logoUrl: '',
         logoPlacement: defaultTmpl.logoPlacement,
         logoHeightPx: defaultTmpl.logoHeightPx,
         templatePreset: defaultTmpl.id,
       },
       imprint: {
-        rniNumber: 'RNI No. DELENG/1982/10294',
-        titleCode: 'DELENG00188',
-        editorName: 'Arthur J. Pendelton (Editor-in-Chief)',
-        publisherName: 'Chronicle Media Group Ltd. by Rajeshwar Rao',
-        ownerName: 'Chronicle Media Trust Holdings',
-        printingPressName: 'Apex Web Rotary Offset Presses Pvt. Ltd.',
-        printingPressAddress: 'Plot 12, Industrial Area Phase II, Okhla, New Delhi - 110020',
-        publishedAtAddress: 'Press House, 4/12 Asaf Ali Road, New Delhi - 110002',
-        placeOfPublication: 'New Delhi',
-        contactPhone: '+91 11-23278890',
-        contactEmail: 'desk@nationalchronicle.com',
-        legalJurisdiction: 'Disputes subject to High Court of Delhi Jurisdiction',
+        rniNumber: '',
+        titleCode: '',
+        editorName: '',
+        publisherName: '',
+        ownerName: '',
+        printingPressName: '',
+        printingPressAddress: '',
+        publishedAtAddress: '',
+        placeOfPublication: '',
+        contactPhone: '',
+        contactEmail: '',
+        legalJurisdiction: '',
       },
-      editionsList: ['National Capital Main', 'Mumbai Financial Bureau', 'Bengaluru Tech Edition', 'Hyderabad Bureau', 'Chennai Edition'],
+      editionsList: ['Main Edition'],
     });
-    setEditionsInput('National Capital Main, Mumbai Financial Bureau, Bengaluru Tech Edition, Hyderabad Bureau, Chennai Edition');
+    setEditionsInput('Main Edition');
     setIsModalOpen(true);
   };
 
   // Open Edit Modal
-  const handleOpenEdit = (brandToEdit: NewspaperBrand = selectedBrand) => {
+  const handleOpenEdit = (brandToEdit: NewspaperBrand | null = selectedBrand) => {
+    if (!brandToEdit) return;
     setModalMode('edit');
     setActiveModalTab('templates');
     const cloned = JSON.parse(JSON.stringify(brandToEdit));
@@ -393,12 +395,8 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
 
   // Delete Brand
   const handleDeleteBrand = (brandId: string) => {
-    if (brands.length <= 1) {
-      setErrorMsg('At least one publication brand must remain active. You cannot delete the last brand.');
-      setTimeout(() => setErrorMsg(null), 3000);
-      return;
-    }
     const targetBrand = brands.find((b) => b.brandId === brandId) || selectedBrand;
+    if (!targetBrand) return;
     setConfirmState({
       isOpen: true,
       title: 'Delete Publication Brand',
@@ -408,11 +406,11 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
         brandManagementService.deleteBrand(brandId);
         const remaining = brandManagementService.getBrands();
         setBrands(remaining);
-        if (selectedBrand.brandId === brandId || !remaining.find((b) => b.brandId === selectedBrand.brandId)) {
-          setSelectedBrand(remaining[0]);
+        if (!selectedBrand || selectedBrand.brandId === brandId || !remaining.find((b) => b.brandId === selectedBrand.brandId)) {
+          setSelectedBrand(remaining[0] || null);
         }
         const active = brandManagementService.getActiveBrand();
-        setActiveBrandId(active.brandId);
+        setActiveBrandId(active?.brandId || '');
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
         setSaveSuccessMsg(`Publication brand '${targetBrand.name}' was deleted successfully.`);
         setTimeout(() => setSaveSuccessMsg(null), 3000);
@@ -420,18 +418,18 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
     });
   };
 
-  // Reset Defaults
+  // Clear All Brands
   const handleResetDefaults = () => {
     setConfirmState({
       isOpen: true,
-      title: 'Reset Brand Settings',
-      message: 'Reset all newspaper brand settings to factory default presets?',
+      title: 'Clear All Publications',
+      message: 'Remove all configured newspaper publications from this workspace?',
       variant: 'danger',
       onConfirm: () => {
         const refreshed = brandManagementService.resetToDefaults();
         setBrands(refreshed);
-        setSelectedBrand(refreshed[0]);
-        setActiveBrandId(refreshed[0].brandId);
+        setSelectedBrand(refreshed[0] || null);
+        setActiveBrandId(refreshed[0]?.brandId || '');
         setConfirmState((prev) => ({ ...prev, isOpen: false }));
       },
     });
@@ -543,6 +541,31 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
         </div>
       )}
 
+      {brands.length === 0 || !selectedBrand ? (
+        <Card variant="bordered" className="p-8 sm:p-10 text-center space-y-4">
+          <div className="w-12 h-12 rounded-2xl bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 flex items-center justify-center mx-auto">
+            <Newspaper className="w-6 h-6" />
+          </div>
+          <div className="space-y-1 max-w-md mx-auto">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              No Publications Configured Yet
+            </h3>
+            <p className="text-sm text-slate-600 dark:text-slate-400">
+              Create your newspaper publication brand, masthead, page dimensions, and statutory imprint to start building print editions.
+            </p>
+          </div>
+          <div>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Plus className="w-4 h-4" />}
+              onClick={handleOpenCreate}
+            >
+              Create Your First Publication
+            </Button>
+          </div>
+        </Card>
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column: Brand List */}
         <div className="space-y-3">
@@ -830,6 +853,7 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
           </Card>
         </div>
       </div>
+      )}
 
       {/* ========================================================================= */}
       {/* COMPREHENSIVE PAPER SETTINGS & BRAND CREATION / EDITING MODAL */}

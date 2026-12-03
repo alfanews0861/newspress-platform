@@ -36,7 +36,7 @@ import { newsSubmissionService } from './newsSubmissionService';
 import { marketplaceService } from './marketplaceService';
 import { REPORTER_PORTRAIT_LIST } from '../data/indianMediaAssets';
 
-const ECOSYSTEM_STORAGE_KEY = 'newspress_reporter_ecosystem_v2';
+const ECOSYSTEM_STORAGE_KEY = 'youpress_reporter_ecosystem_v3';
 
 export const TDS_194O_ANNUAL_THRESHOLD_INR = 500000; // Rs 5,00,000 individual PAN threshold
 export const GST_RATE_ON_PLATFORM_FEE = 0.18; // 18% GST strictly on platform facilitation fee
@@ -701,7 +701,6 @@ class ReporterEcosystemService {
   private kycRecords: Map<string, ReporterSettlementKYC> = new Map();
 
   constructor() {
-    this.seedDefaults();
     this.hydrate();
   }
 

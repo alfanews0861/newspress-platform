@@ -28,10 +28,10 @@ import { EditionPreflightService } from './editionPreflightService';
 import { ProductionQueueService } from './productionQueueService';
 import { AuditService } from './auditService';
 import { NotificationService } from './notificationService';
-import { MOCK_BRANDS, MOCK_TEMPLATES, MOCK_CURRENT_EDITION, MOCK_NEWS_ARTICLES, TELUGU_NEWSPAPER_EDITION, TELUGU_PREPLANNED_PAGES } from './mockDataService';
+import { brandManagementService } from './brandManagementService';
 import { hasLocalStorage, readLocalJson, writeLocalJson } from '../utils/localStore';
 
-const EDITIONS_STORAGE_KEY = 'newspress_editions_state_v1';
+const EDITIONS_STORAGE_KEY = 'youpress_editions_state_v2';
 
 // In-memory persistent caches for developer reactivity & isolated unit testing
 const _inMemoryEditions = new Map<string, NewspaperEdition>();
@@ -45,15 +45,6 @@ function persistEditionsState() {
     editions: Array.from(_inMemoryEditions.values()),
     pages: Array.from(_inMemoryPages.entries()),
   });
-}
-
-// Seed default mock edition and Telugu sample edition if not present
-if (!_inMemoryEditions.has(MOCK_CURRENT_EDITION.editionId)) {
-  _inMemoryEditions.set(MOCK_CURRENT_EDITION.editionId, MOCK_CURRENT_EDITION);
-}
-if (!_inMemoryEditions.has(TELUGU_NEWSPAPER_EDITION.editionId)) {
-  _inMemoryEditions.set(TELUGU_NEWSPAPER_EDITION.editionId, TELUGU_NEWSPAPER_EDITION);
-  _inMemoryPages.set(TELUGU_NEWSPAPER_EDITION.editionId, TELUGU_PREPLANNED_PAGES);
 }
 
 if (hasLocalStorage()) {
@@ -92,10 +83,7 @@ export class EditionPersistenceService {
    * Retrieves edition by ID.
    */
   public static async getEdition(editionId: string): Promise<NewspaperEdition | null> {
-    const ed = _inMemoryEditions.get(editionId);
-    if (ed) return ed;
-    if (editionId === MOCK_CURRENT_EDITION.editionId) return MOCK_CURRENT_EDITION;
-    return null;
+    return _inMemoryEditions.get(editionId) || null;
   }
 
   /**
@@ -224,7 +212,7 @@ export class EditionPersistenceService {
     userRole: string,
     template: NewspaperTemplate,
     brand?: NewspaperBrand,
-    articles: NewsArticle[] = MOCK_NEWS_ARTICLES,
+    articles: NewsArticle[] = [],
     licenses: NewsLicense[] = [],
     options?: { priority?: number; bypassWarnings?: boolean; userDisplayName?: string }
   ): Promise<{
@@ -245,11 +233,7 @@ export class EditionPersistenceService {
       };
     }
 
-    let edition = _inMemoryEditions.get(editionId);
-    if (!edition && editionId === MOCK_CURRENT_EDITION.editionId) {
-      edition = MOCK_CURRENT_EDITION;
-    }
-
+    const edition = _inMemoryEditions.get(editionId);
     if (!edition) {
       return { success: false, errors: [`Edition "${editionId}" not found.`] };
     }
@@ -263,8 +247,15 @@ export class EditionPersistenceService {
 
     const effectiveBrand =
       brand ||
-      MOCK_BRANDS.find((b) => b.brandId === edition?.brandId) ||
-      MOCK_BRANDS[0];
+      brandManagementService.getBrandById(edition.brandId) ||
+      brandManagementService.getActiveBrand();
+
+    if (!effectiveBrand) {
+      return {
+        success: false,
+        errors: ['No newspaper publication brand configured for this edition.'],
+      };
+    }
 
     const pages = _inMemoryPages.get(editionId) || edition.pages || [];
 

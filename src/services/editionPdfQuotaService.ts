@@ -192,7 +192,8 @@ export const EditionPdfQuotaService = {
         email: user?.email || auth?.currentUser?.email || '',
       });
       const resp = await fetch(`/api/newspaper/generation-quota?${query.toString()}`);
-      if (resp.ok) {
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (resp.ok && contentType.includes('application/json')) {
         const serverData = await resp.json();
         if (typeof serverData?.usedToday === 'number' && serverData.usedToday > maxCount) {
           maxCount = serverData.usedToday;

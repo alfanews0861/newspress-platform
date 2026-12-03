@@ -31,7 +31,8 @@ import { useAuth } from '../../hooks/useAuth';
 import { usePermission } from '../../hooks/usePermission';
 import { EditionPlanningService } from '../../services/editionPlanningService';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
-import { MOCK_BRANDS, MOCK_TEMPLATES } from '../../services/mockDataService';
+import { brandManagementService } from '../../services/brandManagementService';
+import { MOCK_TEMPLATES } from '../../services/mockDataService';
 import { formatDate } from '../../utils/formatters';
 
 interface EditionCalendarPageProps {
@@ -47,13 +48,14 @@ export const EditionCalendarPage: React.FC<EditionCalendarPageProps> = ({ onNavi
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
+  const availableBrands = brandManagementService.getBrands();
   // Form states for new edition
-  const [editionDate, setEditionDate] = useState('2026-10-05');
+  const [editionDate, setEditionDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [editionType, setEditionType] = useState('MORNING');
   const [pageCount, setPageCount] = useState(8);
   const [contentDeadlineTime, setContentDeadlineTime] = useState('07:30');
   const [printDeadlineTime, setPrintDeadlineTime] = useState('10:00');
-  const [selectedBrand, setSelectedBrand] = useState(MOCK_BRANDS[0]?.brandId || 'brand-metro-chronicle');
+  const [selectedBrand, setSelectedBrand] = useState(() => availableBrands[0]?.brandId || '');
   const [selectedTemplate, setSelectedTemplate] = useState(MOCK_TEMPLATES[0]?.templateId || 'template-broadsheet-8col');
 
   const tenantEditions = EditionPlanningService.getEditions(currentTenant.tenantId);
@@ -304,7 +306,11 @@ export const EditionCalendarPage: React.FC<EditionCalendarPageProps> = ({ onNavi
               label="Masthead Brand"
               value={selectedBrand}
               onChange={(e) => setSelectedBrand(e.target.value)}
-              options={MOCK_BRANDS.map((b) => ({ value: b.brandId, label: b.name }))}
+              options={
+                availableBrands.length > 0
+                  ? availableBrands.map((b) => ({ value: b.brandId, label: b.name }))
+                  : [{ value: '', label: 'Configure a publication in Paper Setup first' }]
+              }
             />
           </div>
 

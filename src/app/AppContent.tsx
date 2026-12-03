@@ -83,6 +83,7 @@ import { useAuth } from '../hooks/useAuth';
 import { LoadingState } from '../components/ui/LoadingState';
 import { getCurrentPath, navigateTo } from '../utils/navigation';
 import { updateSEO } from '../utils/seo';
+import { AffiliateService } from '../services/affiliateService';
 
 export const AppContent: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>(() => getCurrentPath());
@@ -128,6 +129,32 @@ export const AppContent: React.FC = () => {
     };
   }, []);
 
+  const basePath = currentPath.split('?')[0];
+
+  // Capture partner referral codes from /r/:code QR scans or ?ref=CODE links
+  React.useEffect(() => {
+    if (basePath.startsWith('/r/')) {
+      try {
+        const code = decodeURIComponent(basePath.slice(3).split('/')[0] || '');
+        if (code) {
+          AffiliateService.captureReferralCode(code);
+        }
+      } catch {
+        // Ignore malformed URI encoding
+      }
+    } else if (currentPath.includes('?')) {
+      try {
+        const params = new URLSearchParams(currentPath.split('?')[1] || '');
+        const refParam = params.get('ref');
+        if (refParam) {
+          AffiliateService.captureReferralCode(refParam);
+        }
+      } catch {
+        // Ignore malformed query
+      }
+    }
+  }, [currentPath, basePath]);
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-[#f8fafd] dark:bg-[#202124] flex items-center justify-center">
@@ -139,14 +166,12 @@ export const AppContent: React.FC = () => {
     );
   }
 
-  const basePath = currentPath.split('?')[0];
-
   if (basePath === '/login') {
     return <LoginPage onSuccess={() => navigateTo('/dashboard')} />;
   }
 
-  // Standalone Public Landing Page (Zero login requirement, full-screen public experience)
-  if (basePath === '/' || basePath === '/landing') {
+  // Standalone Public Landing Page & Partner Referral QR Landing (/r/:code)
+  if (basePath === '/' || basePath === '/landing' || basePath.startsWith('/r/')) {
     return <LandingPage onNavigate={navigateTo} />;
   }
 

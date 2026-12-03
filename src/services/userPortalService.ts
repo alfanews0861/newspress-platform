@@ -17,226 +17,131 @@ import {
   UserRoleType,
 } from '../types/userPortal';
 
+import { auth } from './firebase';
+
 const STORAGE_KEYS = {
-  PROFILE: 'alfanewgen_user_profile_v1',
-  PLAN: 'alfanewgen_user_plan_v1',
-  WALLET: 'alfanewgen_user_wallet_v1',
-  PAPERS: 'alfanewgen_user_papers_v1',
-  DISPATCHES: 'alfanewgen_user_dispatches_v1',
-  YOUTUBE: 'alfanewgen_user_youtube_v1',
+  PROFILE: 'youpress_user_profile_v2',
+  PLAN: 'youpress_user_plan_v2',
+  WALLET: 'youpress_user_wallet_v2',
+  PAPERS: 'youpress_user_papers_v2',
+  DISPATCHES: 'youpress_user_dispatches_v2',
+  YOUTUBE: 'youpress_user_youtube_v2',
 };
 
-const DEFAULT_PROFILE: ExtendedUserProfile = {
-  uid: 'usr_alfa_101',
-  displayName: 'K. Shiva Prasad',
-  email: 'shiva.prasad@alfanewgen.com',
-  photoURL: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200&auto=format&fit=crop&q=80',
-  phoneNumber: '+91 98480 22334',
-  isPhoneVerified: true,
-  role: 'reporter',
-  organizationName: 'Alfa New Gen Regional Newsroom',
-  state: 'Telangana',
-  district: 'Hyderabad',
-  mandalOrCity: 'HITEC City',
-  pincode: '500081',
-  pressAccreditationId: 'TS-PIB-2026-8942',
-  govtIdMasked: 'XXXX-XXXX-4589',
-  upiId: 'shivaprasad@okhdfcbank',
-  bankAccountHolderName: 'K. Shiva Prasad',
-  bankAccountNumberMasked: 'XXXXXXXX7890',
-  bankIfsc: 'HDFC0001234',
-  hasAcceptedLegalAgreements: true,
-  agreementsAcceptedAt: '2026-10-15T09:30:00.000Z',
-  agreementsVersion: 'Alfa-v3.0-2026',
-  acceptedPolicies: {
-    termsOfService: true,
-    privacyPolicyDPDP: true,
-    googleApiUserPolicy: true,
-    youtubeTermsOfService: true,
-    playStoreUserPolicy: true,
-    pciEthicsCode: true,
-  },
-  onboardingCompleted: true,
-  createdAt: '2026-10-15T09:30:00.000Z',
-  updatedAt: '2026-11-22T12:00:00.000Z',
-};
+function buildBlankProfile(): ExtendedUserProfile {
+  const fbUser = auth?.currentUser || null;
+  const now = new Date().toISOString();
+  return {
+    uid: fbUser?.uid || '',
+    displayName: fbUser?.displayName || fbUser?.email?.split('@')[0] || '',
+    email: fbUser?.email || '',
+    photoURL: fbUser?.photoURL || '',
+    phoneNumber: fbUser?.phoneNumber || '',
+    isPhoneVerified: false,
+    role: 'publisher',
+    organizationName: '',
+    state: '',
+    district: '',
+    mandalOrCity: '',
+    pincode: '',
+    pressAccreditationId: '',
+    govtIdMasked: '',
+    upiId: '',
+    bankAccountHolderName: '',
+    bankAccountNumberMasked: '',
+    bankIfsc: '',
+    hasAcceptedLegalAgreements: false,
+    agreementsAcceptedAt: '',
+    agreementsVersion: 'YouPress-v3.0-2026',
+    acceptedPolicies: {
+      termsOfService: false,
+      privacyPolicyDPDP: false,
+      googleApiUserPolicy: false,
+      youtubeTermsOfService: false,
+      playStoreUserPolicy: false,
+      pciEthicsCode: false,
+    },
+    onboardingCompleted: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
 
 const DEFAULT_PLAN: UserSubscriptionPlan = {
-  planId: 'reporter_pro',
-  name: 'Reporter Pro & Digital Newsroom',
-  pricePerMonthINR: 499,
+  planId: 'free_reader',
+  name: 'Free Starter Plan',
+  pricePerMonthINR: 0,
   billingCycle: 'monthly',
   status: 'active',
-  startDate: '2026-11-01T00:00:00.000Z',
-  renewalDate: '2026-12-01T00:00:00.000Z',
-  monthlyCreditQuota: 2500,
+  startDate: new Date().toISOString(),
+  renewalDate: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+  monthlyCreditQuota: 0,
   features: [
-    'Digital Press ID Card with QR Verification',
-    'Unlimited Wire Story Submissions with Plagiarism Check',
-    'Direct UPI Royalties on Published BroadSheets',
-    'High-Resolution ePaper BroadSheet Downloads',
-    'Broadcast News-to-Video Reel Creator (10 videos/mo)',
-    'Full Legal Intermediary Safe Harbor & Statutory Protection',
+    'Digital Newsroom Workspace',
+    'Print Edition Composer & Preview',
+    'Broadcast Studio Access',
   ],
-  maxEditions: 5,
-  maxReporters: 3,
-  hasYouTubeAutomation: true,
+  maxEditions: 2,
+  maxReporters: 1,
+  hasYouTubeAutomation: false,
 };
 
 const DEFAULT_WALLET: UserCreditWallet = {
-  currentBalance: 1850,
-  lifetimePurchased: 4500,
-  lifetimeConsumed: 2650,
-  lastRechargeAt: '2026-11-10T14:20:00.000Z',
-  transactions: [
-    {
-      id: 'tx_alfa_101',
-      type: 'credit',
-      amount: 1500,
-      balanceAfter: 1850,
-      description: 'UPI Recharge - Pro Credit Pack',
-      category: 'recharge',
-      timestamp: '2026-11-10T14:20:00.000Z',
-      referenceId: 'UPI-ALFA-991823',
-    },
-    {
-      id: 'tx_alfa_102',
-      type: 'debit',
-      amount: 150,
-      balanceAfter: 350,
-      description: 'Broadcast YouTube News Reel Produced',
-      category: 'youtube_render',
-      timestamp: '2026-11-18T18:45:00.000Z',
-      referenceId: 'YT-JOB-88219',
-    },
-    {
-      id: 'tx_alfa_103',
-      type: 'debit',
-      amount: 100,
-      balanceAfter: 500,
-      description: 'High-Res Vector Print ePaper Plate Generated (Page 1 & 2)',
-      category: 'epaper_export',
-      timestamp: '2026-11-20T08:15:00.000Z',
-      referenceId: 'EPAPER-GEN-4412',
-    },
-    {
-      id: 'tx_alfa_104',
-      type: 'credit',
-      amount: 500,
-      balanceAfter: 600,
-      description: 'Wire Story Royalty Reward - Published in City Edition',
-      category: 'wire_royalty',
-      timestamp: '2026-11-21T11:00:00.000Z',
-      referenceId: 'ROYALTY-DISP-7721',
-    },
-  ],
+  currentBalance: 0,
+  lifetimePurchased: 0,
+  lifetimeConsumed: 0,
+  lastRechargeAt: '',
+  transactions: [],
 };
 
-const DEFAULT_PAPERS: UserPaperBookmark[] = [
-  {
-    id: 'paper-hyd-morning',
-    editionTitle: 'Alfa Daily - Hyderabad City Main Edition',
-    editionDate: '2026-11-22',
-    district: 'Hyderabad / Secunderabad',
-    language: 'Telugu',
-    pageCount: 16,
-    pdfDownloadUrl: '#',
-    thumbnailUrl: 'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=600&auto=format&fit=crop&q=80',
-    isNightPressLocked: true,
-  },
-  {
-    id: 'paper-wgl-morning',
-    editionTitle: 'Alfa Express - Warangal & North Telangana Tabloid',
-    editionDate: '2026-11-22',
-    district: 'Warangal Urban & Rural',
-    language: 'Telugu',
-    pageCount: 12,
-    pdfDownloadUrl: '#',
-    thumbnailUrl: 'https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=600&auto=format&fit=crop&q=80',
-    isNightPressLocked: true,
-  },
-  {
-    id: 'paper-state-financial',
-    editionTitle: 'Alfa New Gen Financial & Commerce BroadSheet',
-    editionDate: '2026-11-21',
-    district: 'Statewide Business Edition',
-    language: 'English',
-    pageCount: 8,
-    pdfDownloadUrl: '#',
-    thumbnailUrl: 'https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?w=600&auto=format&fit=crop&q=80',
-    isNightPressLocked: true,
-  },
-];
+const DEFAULT_PAPERS: UserPaperBookmark[] = [];
 
-const DEFAULT_DISPATCHES: UserReporterDispatch[] = [
-  {
-    id: 'disp-hyd-01',
-    headline: 'Metro Phase-3 Elevated Corridor Geotechnical Soil Testing Begins at Financial District',
-    district: 'Hyderabad',
-    mandal: 'Serilingampally',
-    category: 'Development & Transport',
-    bodyText: 'HMRL officials initiated geotechnical core drilling today along the 12-kilometer IT corridor stretch. The survey involves 45-meter core sampling to assess bedrock density before pylon erection.',
-    originalityScore: 94,
-    photos: ['https://images.unsplash.com/photo-1541872703-74c5e44368f9?w=600&auto=format&fit=crop&q=80'],
-    status: 'published_print',
-    submittedAt: '2026-11-21T14:30:00.000Z',
-    reviewedAt: '2026-11-21T18:40:00.000Z',
-    reviewRemarks: 'Corroborated with HMRL Chief Engineer press release. Approved for Page 3 City Lead.',
-    royaltyEarnedINR: 500,
-    isRoyaltyPaid: true,
-    upiPaymentRef: 'UPI-ALFA-DISP-7721',
-  },
-  {
-    id: 'disp-hyd-02',
-    headline: 'Solar Powered Cold Storage Facility Inaugurated for Organic Mango Farmers in Rangareddy',
-    district: 'Rangareddy',
-    mandal: 'Shabad',
-    category: 'Agriculture & Rural',
-    bodyText: 'A state-of-the-art 500 MT decentralized solar cold storage warehouse opened today, eliminating middlemen distress selling during seasonal bumper harvests.',
-    originalityScore: 98,
-    photos: ['https://images.unsplash.com/photo-1586771107445-d3ca888129ff?w=600&auto=format&fit=crop&q=80'],
-    status: 'under_review',
-    submittedAt: '2026-11-22T10:15:00.000Z',
-    reviewRemarks: 'Under desk verification by Senior Agricultural Editor.',
-    royaltyEarnedINR: 650,
-    isRoyaltyPaid: false,
-  },
-];
+const DEFAULT_DISPATCHES: UserReporterDispatch[] = [];
 
 const DEFAULT_YOUTUBE: UserYouTubeSettingsConfig = {
-  isConnected: true,
-  channelId: 'UC_ALFA_NEW_GEN_24X7',
-  channelTitle: 'Alfa New Gen Live News',
-  channelHandle: '@AlfaNewGenNews',
-  subscriberCount: 84500,
-  connectedAt: '2026-10-18T10:00:00.000Z',
-  autoPublishReels: true,
-  preferredVoice: 'ravi_shankar',
-  voiceLanguage: 'te-IN',
-  newsStyle: 'emotional_breaking',
+  isConnected: false,
+  channelId: '',
+  channelTitle: '',
+  channelHandle: '',
+  subscriberCount: 0,
+  connectedAt: '',
+  autoPublishReels: false,
+  preferredVoice: 'Kore',
+  voiceLanguage: 'en-IN',
+  newsStyle: 'dramatic_primetime',
   scrollingTickerSpeed: 'normal',
   overlayWatermark: true,
-  channelLogoUrl: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=100&auto=format&fit=crop&q=80',
-  communityGuidelinesConsent: true,
+  channelLogoUrl: '',
+  communityGuidelinesConsent: false,
   autoInsertCopyrightDisclaimer: true,
-  safeHarborExemptionAcknowledged: true,
-  defaultDescriptionDisclaimer:
-    'DISCLAIMER & SAFE HARBOR: This video broadcast is powered by Alfa New Gen Platforms technology stack. All editorial reporting, voice commentary, and visuals are published under Section 79 of the Information Technology Act 2000 and YouTube Community Guidelines. Alfa New Gen Platforms holds zero liability for publisher-generated claims or third-party content. For grievances, contact grievance@alfanewgen.com.',
+  safeHarborExemptionAcknowledged: false,
+  defaultDescriptionDisclaimer: '',
 };
 
 export class UserPortalService {
   /**
-   * Get user profile. If absent, initialize with defaults.
+   * Get user profile. If absent, initialize cleanly from the authenticated user.
    */
   static getProfile(): ExtendedUserProfile {
-    if (typeof window === 'undefined') return DEFAULT_PROFILE;
+    const blank = buildBlankProfile();
+    if (typeof window === 'undefined') return blank;
     try {
       const data = localStorage.getItem(STORAGE_KEYS.PROFILE);
-      if (data) return JSON.parse(data);
+      if (data) {
+        const parsed = JSON.parse(data) as ExtendedUserProfile;
+        return {
+          ...blank,
+          ...parsed,
+          uid: parsed.uid || blank.uid,
+          email: parsed.email || blank.email,
+          displayName: parsed.displayName || blank.displayName,
+          photoURL: parsed.photoURL || blank.photoURL,
+        };
+      }
     } catch (e) {
       console.warn('Error reading user profile:', e);
     }
-    return DEFAULT_PROFILE;
+    return blank;
   }
 
   static saveProfile(profile: ExtendedUserProfile): void {

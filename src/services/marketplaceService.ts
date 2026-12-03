@@ -33,7 +33,7 @@ import { MOCK_NEWS_ARTICLES, MOCK_REPORTER_PROFILES } from './mockDataService';
 import { newsSubmissionService } from './newsSubmissionService';
 import { hasLocalStorage, readLocalJson, writeLocalJson } from '../utils/localStore';
 
-const MARKETPLACE_STORAGE_KEY = 'newspress_marketplace_state_v1';
+const MARKETPLACE_STORAGE_KEY = 'youpress_marketplace_state_v2';
 
 // Default standard subscription plans available for news organizations
 export const DEFAULT_SUBSCRIPTION_PLANS: MarketplaceSubscriptionPlan[] = [
@@ -97,7 +97,6 @@ class MarketplaceService {
       this.subscriptionPlans.set(plan.planId, plan);
     }
 
-    this.seedInitialData();
     this.hydrateFromStorage();
   }
 

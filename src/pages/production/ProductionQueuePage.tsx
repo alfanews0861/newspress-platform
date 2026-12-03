@@ -40,8 +40,6 @@ import { usePermission } from '../../hooks/usePermission';
 import { ProductionJob, ProductionSnapshot, ProductionPreflightReport } from '../../types/production';
 import { ProductionQueueService } from '../../services/productionQueueService';
 import { PrintPreflightService } from '../../services/printPreflightService';
-import { MOCK_CURRENT_EDITION, MOCK_TEMPLATES, MOCK_BRANDS } from '../../services/mockDataService';
-import { EditionPersistenceService } from '../../services/editionPersistenceService';
 
 export const ProductionQueuePage: React.FC = () => {
   const { currentTenant } = useTenant();
@@ -63,23 +61,7 @@ export const ProductionQueuePage: React.FC = () => {
   };
 
   useEffect(() => {
-    // If no jobs present yet, initialize default demo queue job if current edition is present
-    const existing = ProductionQueueService.getJobsForTenant(currentTenant.tenantId);
-    if (existing.length === 0) {
-      // Create an initial sample snapshot & queued job for demonstration
-      EditionPersistenceService.finalizeEdition(
-        MOCK_CURRENT_EDITION.editionId,
-        currentTenant.tenantId,
-        user?.uid || 'user-editor-in-chief',
-        'editor_in_chief',
-        MOCK_TEMPLATES[0],
-        MOCK_BRANDS[0]
-      ).then(() => {
-        loadJobs();
-      });
-    } else {
-      loadJobs();
-    }
+    loadJobs();
   }, [currentTenant.tenantId]);
 
   // Run a single worker execution cycle

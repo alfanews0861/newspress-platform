@@ -1728,7 +1728,7 @@ export const PageDesignerPage: React.FC = () => {
     return active || TELUGU_NEWSPAPER_BRAND || MOCK_BRANDS[0];
   });
   const [selectedTemplate, setSelectedTemplate] = useState<NewspaperTemplate>(() => {
-    const active = brandManagementService.getActiveBrand();
+    const active = brandManagementService.getActiveBrand() || TELUGU_NEWSPAPER_BRAND || MOCK_BRANDS[0];
     return GridCalculationService.getTemplateForBrand(active);
   });
   const [edition, setEdition] = useState<NewspaperEdition>(() => {
@@ -2285,8 +2285,8 @@ export const PageDesignerPage: React.FC = () => {
 
     const cleanWireByline = (raw?: string) => {
       const cleaned = (raw || '').replace(/\s*\([^)]*wire[^)]*\)/gi, '').trim();
-      if (!cleaned || /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|rss|feed/i.test(cleaned)) {
-        return 'News Bureau';
+      if (!cleaned || /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|news bureau|rss|feed/i.test(cleaned)) {
+        return 'Alfa News Service';
       }
       return cleaned;
     };
@@ -4163,7 +4163,7 @@ export const PageDesignerPage: React.FC = () => {
                   const isTechnicalWire =
                     !cleanedByline ||
                     /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|news bureau|rss|feed/i.test(cleanedByline);
-                  const rawByline = isTechnicalWire ? blockLabels.bureauFallback : cleanedByline;
+                  const rawByline = isTechnicalWire ? 'Alfa News Service' : cleanedByline;
                   return (
                     <span
                       className="font-normal mr-1 inline"

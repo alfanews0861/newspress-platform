@@ -387,7 +387,7 @@ export async function sendHelpChatMessage(params: {
       }),
     });
 
-    if (resp.ok) {
+    if (resp.ok && (resp.headers.get('content-type') || '').includes('application/json')) {
       const data = await resp.json();
       if (data?.source === 'live' && typeof data.reply === 'string' && data.reply.trim()) {
         return {

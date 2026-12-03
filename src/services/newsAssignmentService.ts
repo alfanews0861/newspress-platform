@@ -367,7 +367,6 @@ export class NewsAssignmentService {
   // --- Read Methods ---
 
   public static getAssignments(tenantId: string): NewsAssignment[] {
-    this.seedDefaultAssignments(tenantId);
     const list = Array.from(assignmentStore.values()).filter((a) => a.tenantId === tenantId);
     // Recalculate deadline states dynamically
     list.forEach((a) => (a.deadlineState = this.calculateDeadlineState(a)));
@@ -375,7 +374,6 @@ export class NewsAssignmentService {
   }
 
   public static getReporterAssignments(reporterId: string, tenantId?: string): NewsAssignment[] {
-    if (tenantId) this.seedDefaultAssignments(tenantId);
     const list = Array.from(assignmentStore.values()).filter((a) => {
       const matchesRep = a.assignedReporterId === reporterId;
       const matchesTen = !tenantId || a.tenantId === tenantId;

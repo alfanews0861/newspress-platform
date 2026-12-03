@@ -101,7 +101,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     ['approved', 'published', 'marketplace_listed'].includes(a.editorialStatus)
   ).length;
   const totalReadyForPaper = approvedOwnCount + purchasedCount;
-  const targetStoryCount = Math.max(8, (activeBrand.pageCount || 4) * 5);
+  const targetStoryCount = Math.max(8, (activeBrand?.pageCount || 4) * 5);
 
   const handleFastApprove = async (e: React.MouseEvent, item: EditorialReviewItem) => {
     e.stopPropagation();
@@ -133,7 +133,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     }
   };
 
-  const totalEditionPages = activeEdition?.totalPages || activeBrand.pageCount || 4;
+  const totalEditionPages = activeEdition?.totalPages || activeBrand?.pageCount || 4;
   const editionPages = activeEdition
     ? EditionPersistenceService.getPagesForEdition(activeEdition.editionId)
     : [];
@@ -161,7 +161,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                 {currentTenant.organizationName}
               </span>
               <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>{activeBrand.name}</span>
+              <span>{activeBrand?.name || 'No publication configured'}</span>
             </div>
             <h1 className="text-2xl sm:text-[1.75rem] font-extrabold tracking-tight text-black leading-tight">
               Welcome, {user?.displayName?.split(' ')[0] || 'Editor'}
@@ -241,7 +241,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               {totalReadyForPaper} / {targetStoryCount} Ready
             </div>
             <div className="text-xs font-medium text-[#1f1f1f] flex items-center justify-between">
-              <span className="tabular-nums">{activeBrand.pageCount || 4} pages</span>
+              <span className="tabular-nums">{activeBrand ? `${activeBrand.pageCount || 4} pages` : 'Setup paper'}</span>
               <ArrowRight className="w-3.5 h-3.5 text-[#137333]" />
             </div>
           </div>
@@ -462,7 +462,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                 Active Edition
               </span>
               <h3 className="text-base font-bold text-[#202124] dark:text-[#f8f9fa] truncate mt-0.5">
-                {activeBrand.name}
+                {activeBrand?.name || 'No Publication Configured'}
               </h3>
             </div>
             <Printer className="w-5 h-5 text-[#1a73e8] dark:text-[#8ab4f8] shrink-0" />
@@ -472,13 +472,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-[#5f6368] dark:text-[#9aa0a6]">Code</span>
               <span className="font-mono font-semibold text-[#202124] dark:text-[#f8f9fa]">
-                {activeEdition?.editionCode || `${activeBrand.code}-${activeBrand.issueNumber}`}
+                {activeEdition?.editionCode || (activeBrand ? `${activeBrand.code}-${activeBrand.issueNumber}` : 'Not set')}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
               <span className="text-[#5f6368] dark:text-[#9aa0a6]">Format</span>
               <span className="font-medium text-[#202124] dark:text-[#f8f9fa] capitalize tabular-nums">
-                {totalEditionPages} pages · {activeBrand.paperSize}
+                {activeBrand ? `${totalEditionPages} pages · ${activeBrand.paperSize}` : 'Setup in Paper Settings'}
               </span>
             </div>
             <div className="py-2.5 flex items-center justify-between gap-2">
