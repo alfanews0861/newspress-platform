@@ -9,6 +9,8 @@ import { User, Person, TenantMember, UserSession } from '../../types/user';
 import { AppPermission, OrganizationRole, PlatformRole, ReporterRole, MarketplaceRole } from '../../types/rbac';
 import { AuthService } from '../../services/authService';
 import { RBACService } from '../../services/rbacService';
+import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
+import { isUnlimitedPdfAdmin } from '../../services/editionPdfQuotaService';
 import { writeLocalString } from '../../utils/localStore';
 
 const AUTH_SIMULATED_USER_KEY = 'newspress_active_user_id_v1';
@@ -82,6 +84,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
       isCurrent = false;
     };
   }, [activeTenantId, simulatedUserId, firebaseUser]);
+
+  useEffect(() => {
+    const isAdmin = Boolean(session?.isPlatformAdmin || isUnlimitedPdfAdmin(session?.user));
+    SubscriptionEntitlementService.setPlatformAdminContext(isAdmin);
+    return () => {
+      SubscriptionEntitlementService.setPlatformAdminContext(false);
+    };
+  }, [session?.isPlatformAdmin, session?.user]);
 
   const loginWithEmail = async (email: string, pass: string) => {
     setIsLoading(true);

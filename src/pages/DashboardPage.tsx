@@ -27,6 +27,7 @@ import { marketplaceService } from '../services/marketplaceService';
 import { EditionPersistenceService } from '../services/editionPersistenceService';
 import { brandManagementService } from '../services/brandManagementService';
 import { YouTubeService } from '../services/youtubeService';
+import { wireFeedService } from '../services/wireFeedService';
 import { EditorialReviewItem, NewsArticle } from '../types/news';
 import { NewspaperEdition } from '../types/edition';
 import { readLocalString } from '../utils/localStore';
@@ -88,11 +89,30 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     };
     window.addEventListener('story_created', handleStoryCreated);
     window.addEventListener('newspress:brands-updated', reloadData);
+
+    let unsubWire: (() => void) | undefined;
+    if (user?.uid && currentTenant.tenantId) {
+      void newsSubmissionService
+        .syncTenantArticlesFromFirestore(currentTenant.tenantId)
+        .then((loadedCount) => {
+          if (loadedCount > 0) reloadData();
+        })
+        .catch(() => {});
+
+      unsubWire = wireFeedService.subscribeLiveWireListings((liveListings) => {
+        if (liveListings.length > 0) {
+          marketplaceService.upsertLiveWireListings(liveListings);
+          reloadData();
+        }
+      });
+    }
+
     return () => {
       window.removeEventListener('story_created', handleStoryCreated);
       window.removeEventListener('newspress:brands-updated', reloadData);
+      if (unsubWire) unsubWire();
     };
-  }, [reloadData]);
+  }, [reloadData, user?.uid, currentTenant.tenantId]);
 
   const activeBrand = brandManagementService.getActiveBrand();
   const ytAccount = YouTubeService.getConnectedAccount();

@@ -4,11 +4,11 @@
  */
 
 import React, { useState } from 'react';
-import { HelpCircle } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { UnifiedPlatformHeader } from '../components/navigation/UnifiedPlatformHeader';
 import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
 import { HelpChatWidget } from '../components/help/HelpChatWidget';
+import { HelpAgentIcon } from '../components/help/HelpAgentIcon';
 import { BrandLogo } from '../components/common/BrandLogo';
 
 export interface DashboardLayoutProps {
@@ -86,12 +86,16 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => window.dispatchEvent(new CustomEvent('newspress_open_help_chat'))}
+                onClick={() =>
+                  window.dispatchEvent(
+                    new CustomEvent('newspress_open_help_chat', { detail: { voiceMode: true } })
+                  )
+                }
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-                aria-label="Open YouPress Help Desk"
+                aria-label="Open Voice Chat"
               >
-                <HelpCircle className="w-3.5 h-3.5 shrink-0" />
-                <span>Help Desk</span>
+                <HelpAgentIcon className="w-4 h-4 shrink-0" />
+                <span>Voice Chat</span>
               </button>
             </footer>
           )}

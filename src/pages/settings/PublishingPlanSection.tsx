@@ -17,6 +17,7 @@ import { PlanCatalogService, ADDON_PACK_CATALOG } from '../../services/planCatal
 import { getPlanGoogleTheme } from '../../config/planThemeConfig';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
 import { SubscriptionUpgradeService } from '../../services/subscriptionUpgradeService';
+import { isUnlimitedPdfAdmin } from '../../services/editionPdfQuotaService';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 
@@ -32,6 +33,7 @@ export const PublishingPlanSection: React.FC = () => {
     return null;
   }
 
+  const isAdminUser = isUnlimitedPdfAdmin(user);
   const activePlans = PlanCatalogService.getActivePlans();
   const { subscription } = SubscriptionEntitlementService.getOrCreateSubscription(currentTenant.tenantId);
   const activePlanId = subscription.planId;
@@ -82,31 +84,46 @@ export const PublishingPlanSection: React.FC = () => {
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Active Publishing Plan
               </span>
-              <Badge variant={activePlanId === 'PREMIUM' ? 'primary' : activePlanId === 'STANDARD' ? 'blue' : 'default'}>
-                {activePlanRecord?.name || activePlanId}
+              <Badge variant={isAdminUser ? 'blue' : activePlanId === 'PREMIUM' ? 'primary' : activePlanId === 'STANDARD' ? 'blue' : 'default'}>
+                {isAdminUser && activePlanId === 'BASIC'
+                  ? 'Unlimited Free Trial · Admin'
+                  : activePlanRecord?.name || activePlanId}
               </Badge>
             </div>
             <h3 className="text-xl font-bold text-slate-900 dark:text-slate-100 font-sans mt-1.5">
               Print Editions, Broadcast Studio &amp; Editorial Desk Entitlements
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-              {activePlanRecord?.description}
+              {isAdminUser
+                ? 'Platform Administrator workspace with unlimited free trials across print editions, YouTube bulletins, and editorial desk operations.'
+                : activePlanRecord?.description}
             </p>
           </div>
 
           <div className="text-left md:text-right shrink-0">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block mb-0.5">
-              Monthly Rate (Excl. 18% GST)
+              {isAdminUser ? 'Admin Allowance' : 'Monthly Rate (Excl. 18% GST)'}
             </span>
             <div className="font-mono tabular-nums text-2xl font-bold text-slate-900 dark:text-slate-100">
-              ₹{(activePlanRecord?.price ?? 0).toLocaleString('en-IN')}
-              <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400 ml-1">
-                {activePlanId === 'PAY_AS_YOU_GO'
-                  ? '/ mo (Prepaid Wallet)'
-                  : activePlanId === 'BASIC'
-                  ? 'Free Trial'
-                  : '/ mo'}
-              </span>
+              {isAdminUser ? (
+                <span>
+                  Unlimited
+                  <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400 ml-1">
+                    Free Trial
+                  </span>
+                </span>
+              ) : (
+                <>
+                  ₹{(activePlanRecord?.price ?? 0).toLocaleString('en-IN')}
+                  <span className="text-xs font-sans font-normal text-slate-500 dark:text-slate-400 ml-1">
+                    {activePlanId === 'PAY_AS_YOU_GO'
+                      ? '/ mo (Prepaid Wallet)'
+                      : activePlanId === 'BASIC'
+                      ? 'Free Trial'
+                      : '/ mo'}
+                  </span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -118,12 +135,18 @@ export const PublishingPlanSection: React.FC = () => {
               Newspaper Print Editions
             </div>
             <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
-              {editionStats.limit === -1
+              {isAdminUser || editionStats.isUnlimitedAdmin
+                ? `${editionStats.used} used · Unlimited`
+                : editionStats.limit === -1
                 ? `${editionStats.used} used · ₹79/edition`
                 : `${editionStats.used} / ${editionStats.limit}`}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {editionStats.isLifetimeCap ? 'Strict one-time trial cap' : 'Current billing cycle'}
+              {isAdminUser || editionStats.isUnlimitedAdmin
+                ? 'Unlimited Free Trial · Admin'
+                : editionStats.isLifetimeCap
+                ? 'Strict one-time trial cap'
+                : 'Current billing cycle'}
             </div>
           </div>
 
@@ -132,12 +155,18 @@ export const PublishingPlanSection: React.FC = () => {
               YouTube News Bulletins
             </div>
             <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
-              {videoStats.limit === -1
+              {isAdminUser || videoStats.isUnlimitedAdmin
+                ? `${videoStats.used} used · Unlimited`
+                : videoStats.limit === -1
                 ? `${videoStats.used} used · ₹39/video`
                 : `${videoStats.used} / ${videoStats.limit}`}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {videoStats.isLifetimeCap ? 'Strict one-time trial cap' : '1080p + 24kHz studio audio'}
+              {isAdminUser || videoStats.isUnlimitedAdmin
+                ? 'Unlimited Free Trial · Admin'
+                : videoStats.isLifetimeCap
+                ? 'Strict one-time trial cap'
+                : '1080p + 24kHz studio audio'}
             </div>
           </div>
 
@@ -146,12 +175,16 @@ export const PublishingPlanSection: React.FC = () => {
               Editorial Desk Operations
             </div>
             <div className="text-lg font-bold font-mono tabular-nums text-slate-900 dark:text-white mt-0.5">
-              {deskOpStats.limit === -1
+              {isAdminUser || deskOpStats.isUnlimitedAdmin
+                ? `${deskOpStats.used} used · Unlimited`
+                : deskOpStats.limit === -1
                 ? `${deskOpStats.used} used · ₹3/op`
                 : `${deskOpStats.used} / ${deskOpStats.limit}`}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Headline lab, summaries &amp; copy-fit
+              {isAdminUser || deskOpStats.isUnlimitedAdmin
+                ? 'Unlimited Free Trial · Admin'
+                : 'Headline lab, summaries & copy-fit'}
             </div>
           </div>
         </div>

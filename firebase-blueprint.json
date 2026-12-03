@@ -1458,6 +1458,142 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["channelId", "refreshToken", "clientId", "updatedAt"]
+    },
+    "InternalNotificationRecord": {
+      "title": "InternalNotificationRecord",
+      "description": "Persisted user-scoped real-time notification for editorial, edition, messaging, and feedback updates.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "recipientUserId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["editorial", "edition", "message", "feedback"] },
+        "type": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 180 },
+        "message": { "type": "string", "maxLength": 800 },
+        "actionUrl": { "type": "string", "maxLength": 240 },
+        "entityId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "readAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["notificationId", "tenantId", "recipientUserId", "category", "type", "title", "message", "read", "createdAt", "updatedAt"]
+    },
+    "InternalMessageChannel": {
+      "title": "InternalMessageChannel",
+      "description": "Tenant-scoped editorial desk channel for group newsroom coordination.",
+      "type": "object",
+      "properties": {
+        "channelId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 100 },
+        "slug": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "deskType": { "type": "string", "enum": ["editorial", "production", "city", "investigative", "custom"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "memberIds": { "type": "array", "description": "Bounded list of participating member UIDs (max 50)" },
+        "lastMessagePreview": { "type": "string", "maxLength": 240 },
+        "lastMessageAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["channelId", "tenantId", "name", "slug", "deskType", "createdBy", "memberIds", "createdAt", "updatedAt"]
+    },
+    "InternalChannelMessage": {
+      "title": "InternalChannelMessage",
+      "description": "Individual message inside an editorial desk channel subcollection.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelId": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderRole": { "type": "string", "maxLength": 64 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "linkedEntityType": { "type": "string", "enum": ["none", "story", "edition"] },
+        "linkedEntityId": { "type": "string", "maxLength": 128 },
+        "linkedEntityTitle": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["messageId", "channelId", "tenantId", "senderId", "senderName", "body", "createdAt"]
+    },
+    "DirectMessageThread": {
+      "title": "DirectMessageThread",
+      "description": "1-to-1 direct messaging thread between two newsroom users.",
+      "type": "object",
+      "properties": {
+        "threadId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "participantA": { "type": "string", "maxLength": 128 },
+        "participantB": { "type": "string", "maxLength": 128 },
+        "participantAName": { "type": "string", "maxLength": 120 },
+        "participantBName": { "type": "string", "maxLength": 120 },
+        "participantARole": { "type": "string", "maxLength": 64 },
+        "participantBRole": { "type": "string", "maxLength": 64 },
+        "lastMessagePreview": { "type": "string", "maxLength": 240 },
+        "lastMessageAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "unreadCountA": { "type": "number" },
+        "unreadCountB": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["threadId", "tenantId", "participantA", "participantB", "participantAName", "participantBName", "createdAt", "updatedAt"]
+    },
+    "DirectThreadMessage": {
+      "title": "DirectThreadMessage",
+      "description": "Individual 1-to-1 direct message inside a direct thread subcollection.",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "recipientId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "linkedEntityType": { "type": "string", "enum": ["none", "story", "edition"] },
+        "linkedEntityId": { "type": "string", "maxLength": 128 },
+        "linkedEntityTitle": { "type": "string", "maxLength": 180 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["messageId", "threadId", "tenantId", "senderId", "recipientId", "senderName", "body", "read", "createdAt"]
+    },
+    "FeatureSuggestion": {
+      "title": "FeatureSuggestion",
+      "description": "Sanitized public suggestion or feature request on the Contact Roadmap Board (strictly PII-free).",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["suggestion", "feature_request"] },
+        "module": { "type": "string", "maxLength": 80 },
+        "impact": { "type": "string", "enum": ["nice_to_have", "daily_workflow", "critical_blocker"] },
+        "title": { "type": "string", "maxLength": 180 },
+        "description": { "type": "string", "maxLength": 2400 },
+        "status": { "type": "string", "enum": ["under_review", "planned", "in_progress", "shipped", "declined"] },
+        "upvotesCount": { "type": "number" },
+        "authorDisplayName": { "type": "string", "maxLength": 100 },
+        "authorOrganization": { "type": "string", "maxLength": 120 },
+        "authorUserId": { "type": "string", "maxLength": 128 },
+        "officialResponse": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["requestId", "type", "module", "impact", "title", "description", "status", "upvotesCount", "authorDisplayName", "authorUserId", "createdAt", "updatedAt"]
+    },
+    "FeatureSuggestionVote": {
+      "title": "FeatureSuggestionVote",
+      "description": "Unique voter record preventing duplicate upvotes on roadmap items.",
+      "type": "object",
+      "properties": {
+        "voteId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "voterId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["voteId", "requestId", "voterId", "createdAt"]
     }
   },
   "firestore": {
@@ -1852,6 +1988,34 @@
     "/youtube_server_tokens/{channelId}": {
       "schema": "YouTubeServerToken",
       "description": "Server-only refresh token vault for unattended broadcast publishing."
+    },
+    "/notifications/{notificationId}": {
+      "schema": "InternalNotificationRecord",
+      "description": "User-scoped real-time notifications for editorial workflow, print edition status, messaging, and roadmap feedback."
+    },
+    "/internalChannels/{channelId}": {
+      "schema": "InternalMessageChannel",
+      "description": "Tenant-scoped editorial desk messaging channels."
+    },
+    "/internalChannels/{channelId}/messages/{messageId}": {
+      "schema": "InternalChannelMessage",
+      "description": "Real-time messages within an editorial desk channel."
+    },
+    "/directThreads/{threadId}": {
+      "schema": "DirectMessageThread",
+      "description": "1-to-1 direct messaging threads between newsroom colleagues."
+    },
+    "/directThreads/{threadId}/messages/{messageId}": {
+      "schema": "DirectThreadMessage",
+      "description": "Real-time direct messages within a 1-to-1 thread."
+    },
+    "/featureRequests/{requestId}": {
+      "schema": "FeatureSuggestion",
+      "description": "Publicly browsable product suggestions and feature requests (strictly PII-free)."
+    },
+    "/featureVotes/{voteId}": {
+      "schema": "FeatureSuggestionVote",
+      "description": "Per-user upvote records for roadmap suggestions and feature requests."
     }
   }
 }

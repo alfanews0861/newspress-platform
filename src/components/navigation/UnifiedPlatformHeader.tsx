@@ -20,6 +20,7 @@ import {
   Settings,
   HelpCircle,
   Mail,
+  MessageSquare,
 } from 'lucide-react';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
@@ -27,6 +28,9 @@ import { TenantSwitcherModal } from '../../layouts/TenantSwitcherModal';
 import { navigateTo as navigateToUtil } from '../../utils/navigation';
 import { getInitialsAvatarDataUrl } from '../../utils/avatarFallback';
 import { BrandLogo } from '../common/BrandLogo';
+import { NotificationBellMenu } from './NotificationBellMenu';
+import { InternalMessagingService } from '../../services/internalMessagingService';
+import { HelpAgentIcon } from '../help/HelpAgentIcon';
 
 export interface UnifiedPlatformHeaderProps {
   currentPath?: string;
@@ -42,12 +46,40 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
   onQuickNewStory,
 }) => {
   const { currentTenant } = useTenant();
-  const { user, logout } = useAuth();
+  const { user, firebaseUser, logout } = useAuth();
 
   const [isTenantModalOpen, setIsTenantModalOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [unreadMessagesCount, setUnreadMessagesCount] = useState(0);
   const profileRef = useRef<HTMLDivElement>(null);
+
+  const activeUserId = firebaseUser?.uid || user?.uid || 'guest';
+  const activeTenantId = currentTenant?.tenantId || 'default';
+
+  useEffect(() => {
+    if (!user) return;
+    InternalMessagingService.ensureSeeded(
+      activeTenantId,
+      activeUserId,
+      user.displayName || 'Newsroom Member'
+    );
+    const refreshUnread = () => {
+      setUnreadMessagesCount(
+        InternalMessagingService.getTotalUnreadDirectCount(activeTenantId, activeUserId)
+      );
+    };
+    refreshUnread();
+    const unsubStore = InternalMessagingService.subscribe(refreshUnread);
+    const unsubFs = InternalMessagingService.attachRealtimeListeners(
+      firebaseUser?.uid,
+      activeTenantId
+    );
+    return () => {
+      unsubStore();
+      unsubFs();
+    };
+  }, [activeTenantId, activeUserId, firebaseUser?.uid, user]);
 
   useEffect(() => {
     if (!isProfileMenuOpen) return;
@@ -82,12 +114,27 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
     document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const PUBLIC_ROUTE_PREFIXES = [
+    '/landing',
+    '/legal',
+    '/privacy',
+    '/terms',
+    '/editorial-policy',
+    '/grievance',
+    '/cookies',
+    '/marketplace-terms',
+    '/google-youtube-policy',
+    '/play-store-policy',
+    '/liability-refund',
+    '/account-deletion',
+    '/user/account-deletion',
+    '/r/',
+  ];
+
   const isInsideNewsroom =
     currentPath !== '/' &&
-    currentPath !== '/landing' &&
-    !currentPath.startsWith('/legal') &&
-    !currentPath.startsWith('/privacy') &&
-    !currentPath.startsWith('/terms');
+    !PUBLIC_ROUTE_PREFIXES.some((prefix) => currentPath.startsWith(prefix)) &&
+    !((currentPath.startsWith('/contact') || currentPath.startsWith('/contact-us') || currentPath.startsWith('/roadmap')) && !user);
 
   const workspaceNavLinks = [
     { label: 'Home', path: '/dashboard', matchPrefix: '/dashboard', icon: LayoutDashboard },
@@ -285,12 +332,41 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
 
             <button
               type="button"
-              onClick={() => window.dispatchEvent(new CustomEvent('newspress_open_help_chat'))}
-              className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
-              title="Help Desk"
-              aria-label="Open Help Desk"
+              onClick={() => navigateTo('/messages')}
+              className="relative min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
+              title={
+                unreadMessagesCount > 0
+                  ? `Internal Messages (${unreadMessagesCount} unread)`
+                  : 'Internal Messages'
+              }
+              aria-label={
+                unreadMessagesCount > 0
+                  ? `Internal Messages, ${unreadMessagesCount} unread`
+                  : 'Internal Messages'
+              }
             >
-              <HelpCircle className="w-4 h-4" />
+              <MessageSquare className="w-4 h-4" />
+              {unreadMessagesCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#1a73e8] text-white text-[10px] font-bold flex items-center justify-center tabular-nums leading-none shadow-xs">
+                  {unreadMessagesCount > 9 ? '9+' : unreadMessagesCount}
+                </span>
+              )}
+            </button>
+
+            <NotificationBellMenu onNavigate={navigateTo} />
+
+            <button
+              type="button"
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent('newspress_open_help_chat', { detail: { voiceMode: true } })
+                )
+              }
+              className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
+              title="Voice Chat"
+              aria-label="Open Voice Chat"
+            >
+              <HelpAgentIcon className="w-[18px] h-[18px]" />
             </button>
 
             {/* Streamlined Account Menu */}

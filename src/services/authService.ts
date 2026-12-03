@@ -20,9 +20,9 @@ import { AuthError } from '../utils/errors';
 
 const PLATFORM_ADMIN_EMAILS = ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
 
-function isPlatformAdminEmail(email?: string | null): boolean {
+export function isPlatformAdminEmail(email?: string | null): boolean {
   if (!email) return false;
-  return PLATFORM_ADMIN_EMAILS.includes(email.toLowerCase());
+  return PLATFORM_ADMIN_EMAILS.includes(email.trim().toLowerCase());
 }
 
 export class AuthService {
@@ -225,11 +225,16 @@ export class AuthService {
     const allMemberships: TenantMember[] = [membership];
     const currentMembership: TenantMember = membership;
 
+    if (user && isPlatformAdminEmail(user.email || firebaseUser.email) && user.platformRole === 'none') {
+      user = { ...user, platformRole: 'super_admin' };
+    }
+
     // Resolve RBAC permissions
     const resolvedPermissions = RBACService.resolvePermissions(user, currentMembership);
     const isPlatformAdmin =
       user.platformRole === 'super_admin' ||
       user.platformRole === 'platform_admin' ||
+      user.platformRole === 'support_admin' ||
       isPlatformAdminEmail(user.email);
 
     return {

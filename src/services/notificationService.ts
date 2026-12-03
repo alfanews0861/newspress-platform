@@ -8,6 +8,7 @@
  */
 
 import { InternalNotification } from '../types/production';
+import { NotificationCenterService } from './notificationCenterService';
 
 const _notificationsStore: InternalNotification[] = [];
 
@@ -18,6 +19,7 @@ export class NotificationService {
     editionId: string;
     title: string;
     message: string;
+    recipientUserId?: string;
   }): Promise<InternalNotification> {
     const notification: InternalNotification = {
       notificationId: `notif-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -31,6 +33,17 @@ export class NotificationService {
     };
 
     _notificationsStore.unshift(notification);
+
+    void NotificationCenterService.dispatch({
+      tenantId: params.tenantId,
+      recipientUserId: params.recipientUserId,
+      category: 'edition',
+      type: params.type,
+      title: params.title,
+      message: params.message,
+      entityId: params.editionId,
+    });
+
     return notification;
   }
 
@@ -62,6 +75,15 @@ export class NotificationService {
       createdAt: new Date().toISOString(),
     };
     _notificationsStore.unshift(notification);
+
+    void NotificationCenterService.dispatch({
+      tenantId: params.tenantId,
+      recipientUserId: params.recipientId,
+      type: params.type || 'edition_finalized',
+      title: params.title,
+      message: params.body || params.message || params.title,
+      entityId: params.metadata?.editionId || params.metadata?.newsId,
+    });
   }
 
   public static markAsRead(notificationId: string): void {
@@ -69,6 +91,7 @@ export class NotificationService {
     if (target) {
       target.read = true;
     }
+    void NotificationCenterService.markAsRead(notificationId);
   }
 
   public static clear(): void {

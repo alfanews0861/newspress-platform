@@ -139,9 +139,21 @@ export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
     },
   ];
 
+  const tabToPath: Record<LegalTabKey, string> = {
+    privacy: '/privacy',
+    terms: '/terms',
+    'google-youtube': '/google-youtube-policy',
+    'play-store': '/play-store-policy',
+    'liability-refund': '/liability-refund',
+    editorial: '/editorial-policy',
+    grievance: '/grievance',
+    marketplace: '/marketplace-terms',
+    cookies: '/cookies',
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#202124] text-slate-900 dark:text-slate-100 font-sans selection:bg-blue-600 selection:text-white transition-colors duration-200">
-      <UnifiedPlatformHeader currentPath="/legal" onNavigate={navigate} />
+      <UnifiedPlatformHeader currentPath={tabToPath[activeTab] || '/legal'} onNavigate={navigate} />
 
       {/* Hero Header */}
       <header className="border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#1e1f20] py-8 sm:py-12 px-4 sm:px-6 lg:px-8">
@@ -194,7 +206,10 @@ export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
                   return (
                     <button
                       key={tab.id}
-                      onClick={() => setActiveTab(tab.id)}
+                      onClick={() => {
+                        setActiveTab(tab.id);
+                        navigate(tabToPath[tab.id] || '/legal');
+                      }}
                       className={`shrink-0 lg:w-full flex items-center lg:items-start gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl text-left transition-all cursor-pointer whitespace-nowrap lg:whitespace-normal ${
                         isActive
                           ? 'bg-blue-50 dark:bg-blue-600/20 text-blue-700 dark:text-blue-400 font-bold border-b-2 lg:border-b-0 lg:border-l-4 border-blue-600'

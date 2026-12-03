@@ -16,9 +16,14 @@ export interface RouteSEOMetadata {
 
 export const ROUTE_SEO_MAP: Record<string, RouteSEOMetadata> = {
   '/': {
-    title: 'YouPress Platform — Multi-Tenant Newspaper SaaS & Syndicated News Wire',
-    description: 'Production-grade multi-tenant SaaS newspaper production system and news marketplace platform for independent publishers, editorial desks, and accredited journalists.',
+    title: 'YouPress | Newspaper Production, Newsroom & Broadcast Platform',
+    description: 'YouPress (youpress.in) is a newspaper production, editorial newsroom, reporter marketplace, and YouTube broadcast publishing platform for Indian media organizations.',
     keywords: 'newspaper publishing, newsroom cms, newspaper production, wire marketplace, editorial queue, epaper, print press',
+    ogType: 'website',
+  },
+  '/landing': {
+    title: 'YouPress | Newspaper Production, Newsroom & Broadcast Platform',
+    description: 'YouPress (youpress.in) is a newspaper production, editorial newsroom, reporter marketplace, and YouTube broadcast publishing platform for Indian media organizations.',
     ogType: 'website',
   },
   '/dashboard': {
@@ -202,8 +207,52 @@ export const ROUTE_SEO_MAP: Record<string, RouteSEOMetadata> = {
     description: 'Secure authentication gateway for newspaper publishers, editors-in-chief, desk editors, and accredited reporters.',
   },
   '/legal': {
-    title: 'Legal & Statutory Compliance Center — PCI, RNI & DPDP | YouPress',
-    description: 'Official legal documentation covering Press Council of India standards, RNI registration, DPDP Act 2023 privacy, and wire terms.',
+    title: 'Privacy Policy & Legal Center | YouPress (youpress.in)',
+    description: 'YouPress Privacy Policy and Legal Center detailing data collection, usage, Google API Services User Data Policy Limited Use compliance, YouTube scopes, and user rights.',
+  },
+  '/privacy': {
+    title: 'Privacy Policy | YouPress (youpress.in)',
+    description: 'YouPress Privacy Policy detailing data collection, usage, storage, Google API Services User Data Policy Limited Use compliance, YouTube scopes, and user rights.',
+  },
+  '/terms': {
+    title: 'Terms of Service | YouPress (youpress.in)',
+    description: 'YouPress Terms of Service for newspaper production, newsroom workflows, reporter marketplace, and YouTube broadcast publishing.',
+  },
+  '/editorial-policy': {
+    title: 'Editorial Policy & PCI Ethics | YouPress (youpress.in)',
+    description: 'Editorial code, fact-checking standards, and Press Council of India norms for YouPress publishers and journalists.',
+  },
+  '/grievance': {
+    title: 'Grievance Redressal Mechanism | YouPress (youpress.in)',
+    description: 'Statutory grievance redressal officer details and complaint procedure under IT Rules 2021 for YouPress.',
+  },
+  '/cookies': {
+    title: 'Cookie & Security Policy | YouPress (youpress.in)',
+    description: 'Cookie, session storage, and multi-tenant security token disclosures for YouPress (youpress.in).',
+  },
+  '/marketplace-terms': {
+    title: 'Marketplace & Reporter Wire Terms | YouPress (youpress.in)',
+    description: 'Syndication licensing, journalist payout rules, and Section 194J compliance terms for the YouPress Marketplace.',
+  },
+  '/google-youtube-policy': {
+    title: 'Google & YouTube API Policies | YouPress (youpress.in)',
+    description: 'Google API Services User Data Policy Limited Use disclosures and YouTube API Terms compliance for YouPress.',
+  },
+  '/play-store-policy': {
+    title: 'Google Play Store User Data Policy | YouPress (youpress.in)',
+    description: 'Google Play Developer User Data and account deletion disclosures for YouPress.',
+  },
+  '/liability-refund': {
+    title: 'Liability & Refund Protection | YouPress (youpress.in)',
+    description: 'Intermediary safe harbor, subscription refund terms, and publisher liability disclosures for YouPress.',
+  },
+  '/account-deletion': {
+    title: 'Account & Data Deletion | YouPress (youpress.in)',
+    description: 'Request permanent deletion of your YouPress account, personal data, and connected YouTube OAuth tokens.',
+  },
+  '/user/account-deletion': {
+    title: 'Account & Data Deletion | YouPress (youpress.in)',
+    description: 'Request permanent deletion of your YouPress account, personal data, and connected YouTube OAuth tokens.',
   },
 };
 
@@ -216,8 +265,8 @@ export function updateSEO(path: string): void {
   // Normalize path (strip query or hash for lookup)
   const normalizedPath = path.split('?')[0].split('#')[0] || '/';
   const meta = ROUTE_SEO_MAP[normalizedPath] || {
-    title: `${normalizedPath.replace(/^\//, '').replace(/\//g, ' • ').replace(/-/g, ' ')} | YouPress Platform`,
-    description: 'Multi-tenant SaaS newspaper production system and syndicated news wire marketplace platform.',
+    title: `${normalizedPath.replace(/^\//, '').replace(/\//g, ' • ').replace(/-/g, ' ')} | YouPress`,
+    description: 'YouPress (youpress.in) — Newspaper production, editorial newsroom, reporter marketplace, and broadcast publishing platform.',
   };
 
   // 1. Update Document Title
@@ -261,7 +310,7 @@ export function updateSEO(path: string): void {
   setMetaTag('property', 'og:description', meta.description);
   setMetaTag('property', 'og:url', currentUrl);
   setMetaTag('property', 'og:type', meta.ogType || 'website');
-  setMetaTag('property', 'og:site_name', 'NewsPress Platform');
+  setMetaTag('property', 'og:site_name', 'YouPress');
 
   // Twitter Card Tags
   setMetaTag('name', 'twitter:title', meta.title);

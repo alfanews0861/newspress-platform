@@ -30,6 +30,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
+import { isUnlimitedPdfAdmin } from '../../services/editionPdfQuotaService';
 import { PlanCatalogService, ADDON_PACK_CATALOG } from '../../services/planCatalogService';
 import { getPlanGoogleTheme } from '../../config/planThemeConfig';
 import { SubscriptionUpgradeService } from '../../services/subscriptionUpgradeService';
@@ -54,6 +55,7 @@ interface UsageMeterSummary {
   limit: number;
   remaining: number;
   isLifetimeCap?: boolean;
+  isUnlimitedAdmin?: boolean;
 }
 
 export const PublisherBillingPage: React.FC = () => {
@@ -125,6 +127,7 @@ export const PublisherBillingPage: React.FC = () => {
     );
   }
 
+  const isAdminUser = isUnlimitedPdfAdmin(user);
   const currentPlanRecord = subscription
     ? PlanCatalogService.getPlan(subscription.planId)
     : undefined;
@@ -344,7 +347,7 @@ export const PublisherBillingPage: React.FC = () => {
       case 'TRIALING':
         return (
           <Badge variant="blue" className="bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800">
-            FREE TRIAL (2 EDITIONS · 2 VIDEOS)
+            {isAdminUser ? 'UNLIMITED FREE TRIAL (ADMIN)' : 'FREE TRIAL (2 EDITIONS · 2 VIDEOS)'}
           </Badge>
         );
       case 'PAST_DUE':
@@ -378,13 +381,18 @@ export const PublisherBillingPage: React.FC = () => {
     meteredRateLabel?: string;
   }) => {
     const { label, icon, meter, unitNoun, meteredRateLabel } = params;
-    const isMetered = meter.limit === -1;
+    const isAdminMeter = Boolean(meter.isUnlimitedAdmin || isAdminUser);
+    const isMetered = !isAdminMeter && meter.limit === -1;
     const pct =
-      !isMetered && meter.limit > 0
+      isAdminMeter
+        ? 100
+        : !isMetered && meter.limit > 0
         ? Math.min(100, Math.round((meter.used / meter.limit) * 100))
         : 0;
     const barColor =
-      pct >= 100
+      isAdminMeter
+        ? 'bg-[#1a73e8]'
+        : pct >= 100
         ? 'bg-red-600'
         : pct >= 80
         ? 'bg-amber-500'
@@ -398,7 +406,11 @@ export const PublisherBillingPage: React.FC = () => {
             <span>{label}</span>
           </span>
           <span className="text-xs font-mono tabular-nums font-semibold text-slate-900 dark:text-slate-100">
-            {isMetered ? `${meter.used} used` : `${meter.used} / ${meter.limit}`}
+            {isAdminMeter
+              ? `${meter.used} used · Unlimited`
+              : isMetered
+              ? `${meter.used} used`
+              : `${meter.used} / ${meter.limit}`}
           </span>
         </div>
 
@@ -410,7 +422,9 @@ export const PublisherBillingPage: React.FC = () => {
         </div>
 
         <p className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-          {isMetered
+          {isAdminMeter
+            ? 'Unlimited Free Trial allowance · Admin'
+            : isMetered
             ? meteredRateLabel || 'Metered via prepaid wallet'
             : meter.remaining === 0
             ? meter.isLifetimeCap
@@ -484,7 +498,9 @@ export const PublisherBillingPage: React.FC = () => {
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                 {isFreeTrialActive
-                  ? `Evaluation Window: ${new Date(subscription.currentPeriodStart).toLocaleDateString()} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString()} · Strict lifetime cap of 2 editions & 2 YouTube bulletins`
+                  ? isAdminUser
+                    ? 'Platform Administrator account · Unlimited Free Trial across editions, YouTube bulletins, and editorial desk operations'
+                    : `Evaluation Window: ${new Date(subscription.currentPeriodStart).toLocaleDateString()} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString()} · Strict lifetime cap of 2 editions & 2 YouTube bulletins`
                   : `Billing Cycle: ${new Date(subscription.currentPeriodStart).toLocaleDateString()} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`}
               </p>
             </div>

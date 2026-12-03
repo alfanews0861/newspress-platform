@@ -101,7 +101,22 @@
     <priority>0.7</priority>
   </url>
   <url>
+    <loc>https://youpress.in/privacy</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
+    <loc>https://youpress.in/terms</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
+  </url>
+  <url>
     <loc>https://youpress.in/legal</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.7</priority>
+  </url>
+  <url>
+    <loc>https://youpress.in/user/account-deletion</loc>
     <changefreq>monthly</changefreq>
     <priority>0.6</priority>
   </url>

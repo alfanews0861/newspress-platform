@@ -1044,7 +1044,14 @@ ${newsText.slice(0, 10000)}`;
 
   const isUnlimitedAdminContext = (platformRole?: unknown, email?: unknown): boolean => {
     const roleStr = typeof platformRole === 'string' ? platformRole.trim().toLowerCase() : '';
-    if (roleStr === 'super_admin' || roleStr === 'platform_admin') return true;
+    if (
+      roleStr === 'super_admin' ||
+      roleStr === 'platform_admin' ||
+      roleStr === 'support_admin' ||
+      roleStr === 'admin'
+    ) {
+      return true;
+    }
     const emailStr = typeof email === 'string' ? email.trim().toLowerCase() : '';
     if (emailStr && PLATFORM_ADMIN_EMAILS.has(emailStr)) return true;
     return false;
@@ -1689,6 +1696,10 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
       const referenceIdInput = clean(body.referenceId, 80);
       const subject = clean(body.subject, 200);
       const message = cleanMultiline(body.message, 4000);
+      const feedbackModule = clean(body.module, 80);
+      const feedbackImpact = clean(body.impact, 40) || 'daily_workflow';
+      const publishToRoadmap = body.publishToRoadmap !== false;
+      const authorUserId = clean(body.authorUserId, 128) || 'guest';
 
       if (!fullName || !email || !subject || !message) {
         return res.status(400).json({
@@ -1720,6 +1731,9 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
         preferredLanguage,
         websiteUrl,
         referenceId: referenceIdInput,
+        feedbackModule,
+        feedbackImpact,
+        publishToRoadmap,
         subject,
         message,
       };
@@ -1735,6 +1749,45 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
           JSON.stringify(record) + '\n',
           'utf8'
         );
+
+        const isIdeaPurpose =
+          purpose === 'Product Suggestion' || purpose === 'Feature Request';
+        if (isIdeaPurpose && publishToRoadmap) {
+          const roadmapFile = path.join(dataDir, 'feature_requests.json');
+          let existingItems: any[] = [];
+          if (fs.existsSync(roadmapFile)) {
+            try {
+              existingItems = JSON.parse(fs.readFileSync(roadmapFile, 'utf8'));
+            } catch {
+              existingItems = [];
+            }
+          }
+          const rawReqId = clean(body.requestId, 120).replace(/[^a-zA-Z0-9_-]/g, '_');
+          const requestId =
+            rawReqId || `fr_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`;
+          const validImpact = ['nice_to_have', 'daily_workflow', 'critical_blocker'].includes(
+            feedbackImpact
+          )
+            ? feedbackImpact
+            : 'daily_workflow';
+          // Strictly PII-free public roadmap entry (no email, no phone)
+          existingItems.unshift({
+            requestId,
+            type: purpose === 'Feature Request' ? 'feature_request' : 'suggestion',
+            module: feedbackModule || 'Editorial & Story Desk',
+            impact: validImpact,
+            title: subject.slice(0, 180),
+            description: message.slice(0, 2400),
+            status: 'under_review',
+            upvotesCount: 1,
+            authorDisplayName: fullName.slice(0, 100),
+            authorOrganization: organizationName ? organizationName.slice(0, 120) : undefined,
+            authorUserId,
+            createdAt: submittedAt,
+            updatedAt: submittedAt,
+          });
+          fs.writeFileSync(roadmapFile, JSON.stringify(existingItems.slice(0, 300), null, 2), 'utf8');
+        }
       } catch (fsErr) {
         console.warn('[Contact API] Could not write local submission log:', fsErr);
       }
@@ -1745,6 +1798,8 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
         `Purpose: ${purpose}`,
         `Urgency: ${urgency}`,
         `Preferred Contact Method: ${preferredContactMethod}`,
+        feedbackModule ? `Module: ${feedbackModule}` : '',
+        feedbackModule ? `Workflow Impact: ${feedbackImpact}` : '',
         `---`,
         `Full Name: ${fullName}`,
         `Email: ${email}`,
@@ -1759,7 +1814,9 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
         `Subject: ${subject}`,
         ``,
         message,
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n');
 
       let deliveryStatus: 'sent' | 'logged' = 'logged';
 
@@ -1807,6 +1864,76 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
       console.error('[Contact API] Error:', err);
       return res.status(500).json({ error: 'Unable to submit contact inquiry right now.' });
     }
+  });
+
+  // 5F. Public Suggestions & Feature Requests Roadmap Endpoints (PII-Free)
+  const readRoadmapFile = (): any[] => {
+    try {
+      const roadmapFile = path.resolve(__dirname, 'data', 'feature_requests.json');
+      if (fs.existsSync(roadmapFile)) {
+        const parsed = JSON.parse(fs.readFileSync(roadmapFile, 'utf8'));
+        return Array.isArray(parsed) ? parsed : [];
+      }
+    } catch {
+      // ignore malformed JSON
+    }
+    return [];
+  };
+
+  const writeRoadmapFile = (items: any[]) => {
+    const dataDir = path.resolve(__dirname, 'data');
+    if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(path.join(dataDir, 'feature_requests.json'), JSON.stringify(items, null, 2), 'utf8');
+  };
+
+  app.get('/api/roadmap', (_req: Request, res: Response) => {
+    return res.json({ ok: true, items: readRoadmapFile() });
+  });
+
+  app.post('/api/roadmap/:id/vote', (req: Request, res: Response) => {
+    const id = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const action = req.body?.action === 'remove' ? 'remove' : 'add';
+    const items = readRoadmapFile();
+    const idx = items.findIndex((i) => i.requestId === id);
+    if (idx === -1) {
+      return res.json({ ok: true, persisted: false });
+    }
+    const delta = action === 'remove' ? -1 : 1;
+    items[idx].upvotesCount = Math.max(0, Number(items[idx].upvotesCount || 0) + delta);
+    items[idx].updatedAt = new Date().toISOString();
+    writeRoadmapFile(items);
+    return res.json({ ok: true, item: items[idx] });
+  });
+
+  app.patch('/api/roadmap/:id/status', (req: Request, res: Response) => {
+    const actorEmail = String(req.body?.actorEmail || '').trim().toLowerCase();
+    const platformRole = String(req.body?.platformRole || '').trim();
+    const isAllowedAdmin =
+      ['alfanews0861@gmail.com', 'alfanewsservice@gmail.com'].includes(actorEmail) ||
+      ['super_admin', 'platform_admin'].includes(platformRole);
+
+    if (!isAllowedAdmin) {
+      return res.status(403).json({ error: 'Platform administrator access required.' });
+    }
+
+    const id = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    const nextStatus = String(req.body?.status || '').trim();
+    if (!['under_review', 'planned', 'in_progress', 'shipped', 'declined'].includes(nextStatus)) {
+      return res.status(400).json({ error: 'Invalid roadmap status.' });
+    }
+
+    const items = readRoadmapFile();
+    const idx = items.findIndex((i) => i.requestId === id);
+    if (idx === -1) {
+      return res.json({ ok: true, persisted: false });
+    }
+    items[idx].status = nextStatus;
+    if (typeof req.body?.officialResponse === 'string') {
+      items[idx].officialResponse = req.body.officialResponse.replace(/[<>]/g, '').trim().slice(0, 800);
+    }
+    items[idx].updatedAt = new Date().toISOString();
+    writeRoadmapFile(items);
+    return res.json({ ok: true, item: items[idx] });
   });
 
   // 6. Vite Dev Middleware or Static Production Build

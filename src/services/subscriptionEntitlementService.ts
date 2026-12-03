@@ -21,6 +21,15 @@ import { AuditService } from './auditService';
 export class SubscriptionEntitlementService {
   private static subscriptionStore: Map<string, PublisherSubscription> = new Map(); // tenantId -> sub
   private static snapshotStore: Map<string, SubscriptionEntitlementSnapshot> = new Map(); // tenantId -> snapshot
+  private static activePlatformAdmin = false;
+
+  public static setPlatformAdminContext(isAdmin: boolean): void {
+    this.activePlatformAdmin = Boolean(isAdmin);
+  }
+
+  public static isPlatformAdminActive(): boolean {
+    return this.activePlatformAdmin;
+  }
 
   public static resetStore(): void {
     this.subscriptionStore.clear();
@@ -169,6 +178,41 @@ export class SubscriptionEntitlementService {
       }
     }
 
+    if (this.activePlatformAdmin) {
+      effectiveFeatures = {
+        ...effectiveFeatures,
+        aiTier: 'ADVANCED',
+        generativeAiAllowed: true,
+        marketplaceAccess: true,
+        newspaperGeneration: true,
+        printPdfGeneration: true,
+        digitalPdfGeneration: true,
+        customBranding: true,
+        headlineAssistant: true,
+        summaryGeneration: true,
+        copyFittingSuggestions: true,
+        copyRestructuring: true,
+        captionAssistance: true,
+        sectionClassification: true,
+        prioritySuggestions: true,
+        intelligentPhotoSelection: true,
+        imageEnhancement: true,
+        priorityLevel: 'HIGH',
+      };
+      effectiveLimits = {
+        ...effectiveLimits,
+        staffMemberLimit: -1,
+        reporterLimit: -1,
+        editionLimit: -1,
+        youtubeVideoLimit: -1,
+        monthlyNewsProcessingLimit: -1,
+        monthlyAIUsageLimit: -1,
+        storageLimitMb: -1,
+        imageProcessingLimit: -1,
+        isLifetimeCap: false,
+      };
+    }
+
     return { features: effectiveFeatures, limits: effectiveLimits, sub };
   }
 
@@ -231,6 +275,9 @@ export class SubscriptionEntitlementService {
     tenantId: string,
     featureKey: keyof PlanFeatures
   ): { allowed: boolean; reason?: string } {
+    if (this.activePlatformAdmin) {
+      return { allowed: true };
+    }
     const { features, sub } = this.getEffectiveEntitlements(tenantId);
     const statusCheck = this.isSubscriptionOperational(sub);
     if (!statusCheck.operational) {
@@ -256,6 +303,9 @@ export class SubscriptionEntitlementService {
     _operationType?: string,
     requestedTier?: 'NONE' | 'LIGHT' | 'ADVANCED'
   ): { allowed: boolean; reason?: string } {
+    if (this.activePlatformAdmin) {
+      return { allowed: true };
+    }
     const { features, limits, sub } = this.getEffectiveEntitlements(tenantId);
     const statusCheck = this.isSubscriptionOperational(sub);
     if (!statusCheck.operational) {
@@ -323,6 +373,9 @@ export class SubscriptionEntitlementService {
    * Free Trial enforces a strict non-resetting lifetime cap of 2 editions.
    */
   public static canCreateEdition(tenantId: string): { allowed: boolean; reason?: string } {
+    if (this.activePlatformAdmin) {
+      return { allowed: true };
+    }
     const { limits, sub } = this.getEffectiveEntitlements(tenantId);
     const statusCheck = this.isSubscriptionOperational(sub);
     if (!statusCheck.operational) {
@@ -359,6 +412,9 @@ export class SubscriptionEntitlementService {
    * Free Trial enforces a strict non-resetting lifetime cap of 2 videos.
    */
   public static canGenerateVideo(tenantId: string): { allowed: boolean; reason?: string } {
+    if (this.activePlatformAdmin) {
+      return { allowed: true };
+    }
     const { limits, sub } = this.getEffectiveEntitlements(tenantId);
     const statusCheck = this.isSubscriptionOperational(sub);
     if (!statusCheck.operational) {
@@ -414,6 +470,9 @@ export class SubscriptionEntitlementService {
     tenantId: string,
     currentStaffCount: number
   ): { allowed: boolean; reason?: string } {
+    if (this.activePlatformAdmin) {
+      return { allowed: true };
+    }
     const { limits, sub } = this.getEffectiveEntitlements(tenantId);
     if (limits.staffMemberLimit > 0 && currentStaffCount >= limits.staffMemberLimit) {
       return {
@@ -431,6 +490,9 @@ export class SubscriptionEntitlementService {
     tenantId: string,
     currentReporterCount: number
   ): { allowed: boolean; reason?: string } {
+    if (this.activePlatformAdmin) {
+      return { allowed: true };
+    }
     const { limits, sub } = this.getEffectiveEntitlements(tenantId);
     if (limits.reporterLimit > 0 && currentReporterCount >= limits.reporterLimit) {
       return {
@@ -448,6 +510,9 @@ export class SubscriptionEntitlementService {
     tenantId: string,
     pdfType: 'print' | 'digital' = 'print'
   ): { allowed: boolean; reason?: string } {
+    if (this.activePlatformAdmin) {
+      return { allowed: true };
+    }
     const { features, sub } = this.getEffectiveEntitlements(tenantId);
     const statusCheck = this.isSubscriptionOperational(sub);
     if (!statusCheck.operational) return { allowed: false, reason: statusCheck.reason };
@@ -465,6 +530,9 @@ export class SubscriptionEntitlementService {
    * Can tenant use news marketplace?
    */
   public static canUseMarketplace(tenantId: string): { allowed: boolean; reason?: string } {
+    if (this.activePlatformAdmin) {
+      return { allowed: true };
+    }
     const { features } = this.getEffectiveEntitlements(tenantId);
     if (!features.marketplaceAccess) {
       return {
@@ -481,7 +549,7 @@ export class SubscriptionEntitlementService {
   public static getRemainingUsage(
     tenantId: string,
     metric: UsageMetric
-  ): { used: number; limit: number; remaining: number; isLifetimeCap?: boolean } {
+  ): { used: number; limit: number; remaining: number; isLifetimeCap?: boolean; isUnlimitedAdmin?: boolean } {
     const { limits, sub } = this.getEffectiveEntitlements(tenantId);
 
     let limit = 0;
@@ -534,8 +602,12 @@ export class SubscriptionEntitlementService {
           sub.currentPeriodEnd
         );
 
+    if (this.activePlatformAdmin) {
+      return { used, limit: -1, remaining: Infinity, isLifetimeCap: false, isUnlimitedAdmin: true };
+    }
+
     const remaining = limit === -1 ? Infinity : limit <= 0 ? 0 : Math.max(0, limit - used);
 
-    return { used, limit, remaining, isLifetimeCap: Boolean(limits.isLifetimeCap) };
+    return { used, limit, remaining, isLifetimeCap: Boolean(limits.isLifetimeCap), isUnlimitedAdmin: false };
   }
 }

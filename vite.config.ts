@@ -15,6 +15,13 @@ const SPA_STATIC_ROUTES = [
   'grievance',
   'cookies',
   'marketplace-terms',
+  'google-youtube-policy',
+  'play-store-policy',
+  'liability-refund',
+  'account-deletion',
+  'user/account-deletion',
+  'contact',
+  'contact-us',
   'dashboard',
   'overview',
   'invite',
@@ -226,6 +233,27 @@ const STATIC_TERMS_HTML = `
   </footer>
 </main>`;
 
+const STATIC_ACCOUNT_DELETION_HTML = `
+<main style="max-width:900px;margin:0 auto;padding:40px 24px;font-family:system-ui,-apple-system,sans-serif;color:#111827;line-height:1.7;">
+  <header style="border-bottom:1px solid #e5e7eb;padding-bottom:20px;margin-bottom:28px;">
+    <h1 style="font-size:30px;font-weight:800;margin:0 0 8px 0;">YouPress Account &amp; Data Deletion</h1>
+    <p style="font-size:14px;color:#4b5563;margin:0;">Applies to YouPress (<a href="https://youpress.in">https://youpress.in</a>), operated by Alfa New Gen Platforms</p>
+  </header>
+  <section style="margin-bottom:20px;">
+    <h2>How to Delete Your Account &amp; Revoke Google/YouTube Access</h2>
+    <ul>
+      <li>Sign into YouPress and open <strong>Settings &rarr; YouTube &amp; Broadcast</strong> to disconnect linked channels immediately.</li>
+      <li>Revoke Google account access anytime at <a href="https://myaccount.google.com/permissions">https://myaccount.google.com/permissions</a>.</li>
+      <li>Email <a href="mailto:alfanewsservice@gmail.com">alfanewsservice@gmail.com</a> from your registered address to permanently erase your account and personal records within 7 business days.</li>
+    </ul>
+  </section>
+  <footer style="border-top:1px solid #e5e7eb;padding-top:20px;margin-top:32px;font-size:14px;">
+    <a href="https://youpress.in/">Home</a> &middot;
+    <a href="https://youpress.in/privacy">Privacy Policy</a> &middot;
+    <a href="https://youpress.in/terms">Terms of Service</a>
+  </footer>
+</main>`;
+
 function injectStaticPageContent(baseHtml, { title, description, canonicalUrl, rootInnerHtml }) {
   let html = baseHtml;
   html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`);
@@ -242,6 +270,7 @@ function injectStaticPageContent(baseHtml, { title, description, canonicalUrl, r
     `<meta property="og:description" content="${description}" />`
   );
   if (canonicalUrl) {
+    html = html.replace(/<link\s+rel="canonical"[^>]*>\s*/gi, '');
     html = html.replace(
       /<\/head>/i,
       `    <link rel="canonical" href="${canonicalUrl}" />\n  </head>`
@@ -294,20 +323,39 @@ function enterpriseApiPlugin() {
           rootInnerHtml: STATIC_TERMS_HTML,
         });
 
+        const deletionHtml = injectStaticPageContent(rawHtmlContent, {
+          title: 'Account & Data Deletion | YouPress (youpress.in)',
+          description:
+            'Request permanent deletion of your YouPress account, personal data, and connected YouTube OAuth tokens.',
+          canonicalUrl: 'https://youpress.in/user/account-deletion',
+          rootInnerHtml: STATIC_ACCOUNT_DELETION_HTML,
+        });
+
         fs.writeFileSync(indexHtmlPath, homepageHtml, 'utf-8');
         fs.writeFileSync(path.join(distDir, '404.html'), rawHtmlContent, 'utf-8');
-
-        // Top-level .html files for cleanUrls: true (HTTP 200 with zero trailing-slash redirect)
-        fs.writeFileSync(path.join(distDir, 'privacy.html'), privacyHtml, 'utf-8');
-        fs.writeFileSync(path.join(distDir, 'legal.html'), legalHtml, 'utf-8');
-        fs.writeFileSync(path.join(distDir, 'terms.html'), termsHtml, 'utf-8');
 
         const routeHtmlOverrides = {
           privacy: privacyHtml,
           legal: legalHtml,
           terms: termsHtml,
+          'editorial-policy': legalHtml,
+          grievance: legalHtml,
+          cookies: legalHtml,
+          'marketplace-terms': termsHtml,
+          'google-youtube-policy': privacyHtml,
+          'play-store-policy': privacyHtml,
+          'liability-refund': termsHtml,
+          'account-deletion': deletionHtml,
+          'user/account-deletion': deletionHtml,
           landing: homepageHtml,
         };
+
+        // Top-level .html files for cleanUrls: true (HTTP 200 with zero trailing-slash redirect)
+        for (const [route, htmlContent] of Object.entries(routeHtmlOverrides)) {
+          if (!route.includes('/')) {
+            fs.writeFileSync(path.join(distDir, `${route}.html`), htmlContent, 'utf-8');
+          }
+        }
 
         for (const route of SPA_STATIC_ROUTES) {
           const routeDir = path.join(distDir, route);

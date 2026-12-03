@@ -65,3 +65,15 @@
 12. **Payload 12: Premature Ineligible Listing**  
     Reporter attempts to list an unapproved or disputed story on the marketplace wire.  
     *Expected Result*: Blocked by `MarketplaceEligibilityService`.
+
+---
+
+## Phase 21 — Notifications, Internal Messaging & Feedback Roadmap Security
+
+### Data Invariants
+1. **Notification Ownership**: Users may only query or mark read notifications where `recipientUserId == request.auth.uid`.
+2. **Direct Thread Isolation**: 1-to-1 `directThreads` and subcollection messages are strictly readable and writable only by `participantA` and `participantB`.
+3. **Channel Membership Gate**: Messages inside `internalChannels/{channelId}/messages` validate parent channel existence and require `senderId == request.auth.uid`.
+4. **PII Isolation on Public Roadmap**: `featureRequests` contains zero email, phone, or private contact metadata.
+5. **Single-Vote Integrity**: `featureVotes/{requestId}_{uid}` enforces deterministic per-user IDs and prevents arbitrary `upvotesCount` inflation (`+1`/`-1` only).
+

@@ -22,6 +22,8 @@ import {
   Rss,
   HelpCircle,
   Mail,
+  Bell,
+  MessageSquare,
 } from 'lucide-react';
 import { NAVIGATION_SECTIONS } from '../config/navigation';
 import { usePermission } from '../hooks/usePermission';
@@ -41,6 +43,8 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   settings: <Settings className="w-4 h-4" />,
   help_center: <HelpCircle className="w-4 h-4" />,
   contact_us: <Mail className="w-4 h-4" />,
+  messages: <MessageSquare className="w-4 h-4" />,
+  notifications: <Bell className="w-4 h-4" />,
 };
 
 export interface SidebarProps {

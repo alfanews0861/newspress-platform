@@ -59,6 +59,16 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
         href: '/marketplace',
         requiredPermission: 'marketplace.browse',
       },
+      {
+        id: 'messages',
+        label: 'Messages',
+        href: '/messages',
+      },
+      {
+        id: 'notifications',
+        label: 'Notifications',
+        href: '/notifications',
+      },
     ],
   },
   {

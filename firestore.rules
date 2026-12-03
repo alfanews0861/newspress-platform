@@ -1711,6 +1711,399 @@ service cloud.firestore {
     match /youtube_oauth_clients/{clientId} {
       allow read, write: if false;
     }
+
+    // =========================================================================
+    // PHASE 21: NOTIFICATIONS, INTERNAL MESSAGING & FEEDBACK ROADMAP
+    // =========================================================================
+
+    function isValidNotificationRecord(data) {
+      return data.keys().hasAll([
+          'notificationId', 'tenantId', 'recipientUserId', 'category',
+          'type', 'title', 'message', 'read', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'notificationId', 'tenantId', 'recipientUserId', 'category',
+          'type', 'title', 'message', 'actionUrl', 'entityId',
+          'read', 'readAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.notificationId) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.recipientUserId is string && data.recipientUserId.size() > 0 && data.recipientUserId.size() <= 128 &&
+        data.category in ['editorial', 'edition', 'message', 'feedback'] &&
+        data.type is string && data.type.size() > 0 && data.type.size() <= 64 &&
+        data.title is string && data.title.size() > 0 && data.title.size() <= 180 &&
+        data.message is string && data.message.size() > 0 && data.message.size() <= 800 &&
+        (!('actionUrl' in data) || (data.actionUrl is string && data.actionUrl.size() <= 240)) &&
+        (!('entityId' in data) || (data.entityId is string && data.entityId.size() <= 128)) &&
+        data.read is bool &&
+        (!('readAt' in data) || (data.readAt is string && data.readAt.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidInternalChannel(data) {
+      return data.keys().hasAll([
+          'channelId', 'tenantId', 'name', 'slug', 'deskType',
+          'createdBy', 'memberIds', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'channelId', 'tenantId', 'name', 'slug', 'description',
+          'deskType', 'createdBy', 'memberIds', 'lastMessagePreview',
+          'lastMessageAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.channelId) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.name is string && data.name.size() > 0 && data.name.size() <= 100 &&
+        data.slug is string && data.slug.size() > 0 && data.slug.size() <= 80 &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 300)) &&
+        data.deskType in ['editorial', 'production', 'city', 'investigative', 'custom'] &&
+        data.createdBy is string && data.createdBy.size() > 0 && data.createdBy.size() <= 128 &&
+        data.memberIds is list && data.memberIds.size() > 0 && data.memberIds.size() <= 50 &&
+        data.memberIds[0] is string &&
+        (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240)) &&
+        (!('lastMessageAt' in data) || (data.lastMessageAt is string && data.lastMessageAt.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidInternalChannelMessage(data) {
+      return data.keys().hasAll([
+          'messageId', 'channelId', 'tenantId', 'senderId',
+          'senderName', 'body', 'memberIds', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messageId', 'channelId', 'tenantId', 'senderId',
+          'senderName', 'senderRole', 'body', 'linkedEntityType',
+          'linkedEntityId', 'linkedEntityTitle', 'memberIds', 'createdAt'
+        ]) &&
+        isValidId(data.messageId) &&
+        isValidId(data.channelId) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.senderId is string && data.senderId == request.auth.uid &&
+        data.senderName is string && data.senderName.size() > 0 && data.senderName.size() <= 120 &&
+        (!('senderRole' in data) || (data.senderRole is string && data.senderRole.size() <= 64)) &&
+        data.body is string && data.body.size() > 0 && data.body.size() <= 2000 &&
+        (!('linkedEntityType' in data) || data.linkedEntityType in ['none', 'story', 'edition']) &&
+        (!('linkedEntityId' in data) || (data.linkedEntityId is string && data.linkedEntityId.size() <= 128)) &&
+        (!('linkedEntityTitle' in data) || (data.linkedEntityTitle is string && data.linkedEntityTitle.size() <= 180)) &&
+        data.memberIds is list && data.memberIds.size() > 0 && data.memberIds.size() <= 50 &&
+        data.memberIds[0] is string &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    function isValidDirectThread(data) {
+      return data.keys().hasAll([
+          'threadId', 'tenantId', 'participantA', 'participantB',
+          'participantAName', 'participantBName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'threadId', 'tenantId', 'participantA', 'participantB',
+          'participantAName', 'participantBName', 'participantARole',
+          'participantBRole', 'lastMessagePreview', 'lastMessageAt',
+          'unreadCountA', 'unreadCountB', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.threadId) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.participantA is string && data.participantA.size() > 0 && data.participantA.size() <= 128 &&
+        data.participantB is string && data.participantB.size() > 0 && data.participantB.size() <= 128 &&
+        data.participantA != data.participantB &&
+        data.participantAName is string && data.participantAName.size() > 0 && data.participantAName.size() <= 120 &&
+        data.participantBName is string && data.participantBName.size() > 0 && data.participantBName.size() <= 120 &&
+        (!('participantARole' in data) || (data.participantARole is string && data.participantARole.size() <= 64)) &&
+        (!('participantBRole' in data) || (data.participantBRole is string && data.participantBRole.size() <= 64)) &&
+        (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240)) &&
+        (!('lastMessageAt' in data) || (data.lastMessageAt is string && data.lastMessageAt.size() <= 64)) &&
+        (!('unreadCountA' in data) || (data.unreadCountA is int && data.unreadCountA >= 0)) &&
+        (!('unreadCountB' in data) || (data.unreadCountB is int && data.unreadCountB >= 0)) &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidDirectThreadMessage(data) {
+      return data.keys().hasAll([
+          'messageId', 'threadId', 'tenantId', 'senderId',
+          'recipientId', 'senderName', 'body', 'read', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messageId', 'threadId', 'tenantId', 'senderId',
+          'recipientId', 'senderName', 'body', 'linkedEntityType',
+          'linkedEntityId', 'linkedEntityTitle', 'read', 'createdAt'
+        ]) &&
+        isValidId(data.messageId) &&
+        isValidId(data.threadId) &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        data.senderId is string && data.senderId == request.auth.uid &&
+        data.recipientId is string && data.recipientId.size() > 0 && data.recipientId.size() <= 128 &&
+        data.senderId != data.recipientId &&
+        data.senderName is string && data.senderName.size() > 0 && data.senderName.size() <= 120 &&
+        data.body is string && data.body.size() > 0 && data.body.size() <= 2000 &&
+        (!('linkedEntityType' in data) || data.linkedEntityType in ['none', 'story', 'edition']) &&
+        (!('linkedEntityId' in data) || (data.linkedEntityId is string && data.linkedEntityId.size() <= 128)) &&
+        (!('linkedEntityTitle' in data) || (data.linkedEntityTitle is string && data.linkedEntityTitle.size() <= 180)) &&
+        data.read is bool &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    function isValidFeatureSuggestion(data) {
+      return data.keys().hasAll([
+          'requestId', 'type', 'module', 'impact', 'title', 'description',
+          'status', 'upvotesCount', 'authorDisplayName', 'authorUserId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'requestId', 'type', 'module', 'impact', 'title', 'description',
+          'status', 'upvotesCount', 'authorDisplayName', 'authorOrganization',
+          'authorUserId', 'officialResponse', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.requestId) &&
+        data.type in ['suggestion', 'feature_request'] &&
+        data.module is string && data.module.size() > 0 && data.module.size() <= 80 &&
+        data.impact in ['nice_to_have', 'daily_workflow', 'critical_blocker'] &&
+        data.title is string && data.title.size() >= 3 && data.title.size() <= 180 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 2400 &&
+        data.status in ['under_review', 'planned', 'in_progress', 'shipped', 'declined'] &&
+        data.upvotesCount is int && data.upvotesCount >= 0 && data.upvotesCount <= 1000000 &&
+        data.authorDisplayName is string && data.authorDisplayName.size() > 0 && data.authorDisplayName.size() <= 100 &&
+        (!('authorOrganization' in data) || (data.authorOrganization is string && data.authorOrganization.size() <= 120)) &&
+        data.authorUserId is string && data.authorUserId.size() > 0 && data.authorUserId.size() <= 128 &&
+        (!('officialResponse' in data) || (data.officialResponse is string && data.officialResponse.size() <= 800)) &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidFeatureVote(data) {
+      return data.keys().hasAll(['voteId', 'requestId', 'voterId', 'createdAt']) &&
+        data.keys().hasOnly(['voteId', 'requestId', 'voterId', 'createdAt']) &&
+        isValidId(data.voteId) &&
+        isValidId(data.requestId) &&
+        data.voterId is string && data.voterId == request.auth.uid &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
+    }
+
+    // --- User-Scoped Real-Time Notifications ---
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (
+        isPlatformAdmin() ||
+        resource.data.recipientUserId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.recipientUserId == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(notificationId) &&
+        request.resource.data.notificationId == notificationId &&
+        isValidNotificationRecord(request.resource.data) && (
+          isPlatformAdmin() ||
+          request.resource.data.recipientUserId == request.auth.uid ||
+          isTenantMember(request.resource.data.tenantId)
+        );
+      allow update: if isSignedIn() &&
+        isValidId(notificationId) &&
+        isValidNotificationRecord(request.resource.data) &&
+        request.resource.data.notificationId == resource.data.notificationId &&
+        request.resource.data.tenantId == resource.data.tenantId &&
+        request.resource.data.recipientUserId == resource.data.recipientUserId &&
+        request.resource.data.createdAt == resource.data.createdAt && (
+          isPlatformAdmin() ||
+          (resource.data.recipientUserId == request.auth.uid &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'readAt', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() && isValidId(notificationId) && (
+        isPlatformAdmin() ||
+        resource.data.recipientUserId == request.auth.uid
+      );
+    }
+
+    // --- Editorial Desk Messaging Channels ---
+    match /internalChannels/{channelId} {
+      allow get: if isSignedIn() && isValidId(channelId) && (
+        isPlatformAdmin() ||
+        request.auth.uid in resource.data.memberIds ||
+        isTenantMember(resource.data.tenantId)
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        request.auth.uid in resource.data.memberIds
+      );
+      allow create: if isSignedIn() &&
+        isValidId(channelId) &&
+        request.resource.data.channelId == channelId &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.auth.uid in request.resource.data.memberIds &&
+        isValidInternalChannel(request.resource.data) && (
+          isPlatformAdmin() ||
+          isTenantMember(request.resource.data.tenantId)
+        );
+      allow update: if isSignedIn() &&
+        isValidId(channelId) &&
+        isValidInternalChannel(request.resource.data) &&
+        request.resource.data.channelId == resource.data.channelId &&
+        request.resource.data.tenantId == resource.data.tenantId &&
+        request.resource.data.createdBy == resource.data.createdBy &&
+        request.resource.data.createdAt == resource.data.createdAt && (
+          isPlatformAdmin() ||
+          ((request.auth.uid in resource.data.memberIds || isTenantMember(resource.data.tenantId)) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'lastMessagePreview', 'lastMessageAt', 'updatedAt', 'memberIds', 'description'
+           ]))
+        );
+      allow delete: if isSignedIn() && isValidId(channelId) && (
+        isPlatformAdmin() ||
+        isTenantAdmin(resource.data.tenantId)
+      );
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(channelId) && isValidId(messageId) && (
+          isPlatformAdmin() ||
+          request.auth.uid in get(/databases/$(database)/documents/internalChannels/$(channelId)).data.memberIds ||
+          isTenantMember(get(/databases/$(database)/documents/internalChannels/$(channelId)).data.tenantId)
+        );
+        allow list: if isSignedIn() && isValidId(channelId) &&
+          resource.data.channelId == channelId && (
+          isPlatformAdmin() ||
+          request.auth.uid in resource.data.memberIds
+        );
+        allow create: if isSignedIn() &&
+          isValidId(channelId) &&
+          isValidId(messageId) &&
+          request.resource.data.messageId == messageId &&
+          request.resource.data.channelId == channelId &&
+          isValidInternalChannelMessage(request.resource.data) &&
+          exists(/databases/$(database)/documents/internalChannels/$(channelId)) && (
+            isPlatformAdmin() ||
+            request.auth.uid in get(/databases/$(database)/documents/internalChannels/$(channelId)).data.memberIds ||
+            isTenantMember(get(/databases/$(database)/documents/internalChannels/$(channelId)).data.tenantId)
+          );
+        allow update: if false;
+        allow delete: if isSignedIn() && isValidId(channelId) && isValidId(messageId) && (
+          isPlatformAdmin() ||
+          resource.data.senderId == request.auth.uid
+        );
+      }
+    }
+
+    // --- 1-to-1 Direct Messaging Threads ---
+    match /directThreads/{threadId} {
+      allow get: if isSignedIn() && isValidId(threadId) && (
+        isPlatformAdmin() ||
+        resource.data.participantA == request.auth.uid ||
+        resource.data.participantB == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.participantA == request.auth.uid ||
+        resource.data.participantB == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(threadId) &&
+        request.resource.data.threadId == threadId &&
+        isValidDirectThread(request.resource.data) && (
+          request.resource.data.participantA == request.auth.uid ||
+          request.resource.data.participantB == request.auth.uid
+        );
+      allow update: if isSignedIn() &&
+        isValidId(threadId) &&
+        isValidDirectThread(request.resource.data) &&
+        request.resource.data.threadId == resource.data.threadId &&
+        request.resource.data.tenantId == resource.data.tenantId &&
+        request.resource.data.participantA == resource.data.participantA &&
+        request.resource.data.participantB == resource.data.participantB &&
+        request.resource.data.createdAt == resource.data.createdAt && (
+          isPlatformAdmin() ||
+          ((resource.data.participantA == request.auth.uid || resource.data.participantB == request.auth.uid) &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'lastMessagePreview', 'lastMessageAt', 'unreadCountA', 'unreadCountB', 'updatedAt'
+           ]))
+        );
+      allow delete: if isPlatformAdmin();
+
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(threadId) && isValidId(messageId) && (
+          isPlatformAdmin() ||
+          get(/databases/$(database)/documents/directThreads/$(threadId)).data.participantA == request.auth.uid ||
+          get(/databases/$(database)/documents/directThreads/$(threadId)).data.participantB == request.auth.uid
+        );
+        allow list: if isSignedIn() && isValidId(threadId) &&
+          resource.data.threadId == threadId && (
+          isPlatformAdmin() ||
+          resource.data.senderId == request.auth.uid ||
+          resource.data.recipientId == request.auth.uid
+        );
+        allow create: if isSignedIn() &&
+          isValidId(threadId) &&
+          isValidId(messageId) &&
+          request.resource.data.messageId == messageId &&
+          request.resource.data.threadId == threadId &&
+          isValidDirectThreadMessage(request.resource.data) &&
+          exists(/databases/$(database)/documents/directThreads/$(threadId)) && (
+            get(/databases/$(database)/documents/directThreads/$(threadId)).data.participantA == request.auth.uid ||
+            get(/databases/$(database)/documents/directThreads/$(threadId)).data.participantB == request.auth.uid
+          );
+        allow update: if isSignedIn() &&
+          isValidId(threadId) &&
+          isValidId(messageId) &&
+          resource.data.recipientId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']) &&
+          request.resource.data.read == true;
+        allow delete: if isPlatformAdmin();
+      }
+    }
+
+    // --- Public Suggestions & Feature Requests Roadmap (Strictly PII-Free) ---
+    match /featureRequests/{requestId} {
+      allow get: if isValidId(requestId);
+      allow list: if true;
+      allow create: if isSignedIn() &&
+        isValidId(requestId) &&
+        request.resource.data.requestId == requestId &&
+        request.resource.data.authorUserId == request.auth.uid &&
+        request.resource.data.status == 'under_review' &&
+        request.resource.data.upvotesCount == 1 &&
+        isValidFeatureSuggestion(request.resource.data);
+      allow update: if isSignedIn() &&
+        isValidId(requestId) &&
+        isValidFeatureSuggestion(request.resource.data) &&
+        request.resource.data.requestId == resource.data.requestId &&
+        request.resource.data.authorUserId == resource.data.authorUserId &&
+        request.resource.data.createdAt == resource.data.createdAt && (
+          (isPlatformAdmin() &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'status', 'officialResponse', 'updatedAt'
+           ])) ||
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'upvotesCount', 'updatedAt'
+           ]) && (
+             request.resource.data.upvotesCount == resource.data.upvotesCount + 1 ||
+             (request.resource.data.upvotesCount == resource.data.upvotesCount - 1 &&
+              request.resource.data.upvotesCount >= 0)
+           ))
+        );
+      allow delete: if isPlatformAdmin();
+    }
+
+    // --- Roadmap Upvote Records (1 Vote Per User Per Item) ---
+    match /featureVotes/{voteId} {
+      allow get: if isSignedIn() && isValidId(voteId) && (
+        isPlatformAdmin() ||
+        resource.data.voterId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.voterId == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+        isValidId(voteId) &&
+        voteId == request.resource.data.requestId + '_' + request.auth.uid &&
+        request.resource.data.voteId == voteId &&
+        isValidFeatureVote(request.resource.data) &&
+        exists(/databases/$(database)/documents/featureRequests/$(request.resource.data.requestId));
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(voteId) && (
+        isPlatformAdmin() ||
+        resource.data.voterId == request.auth.uid
+      );
+    }
   }
 }
 

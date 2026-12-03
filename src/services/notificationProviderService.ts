@@ -7,6 +7,7 @@
  */
 
 import { NotificationEvent, NotificationType, NotificationChannel } from '../types/newsroom';
+import { NotificationCenterService } from './notificationCenterService';
 
 export interface INotificationProvider {
   sendNotification(event: NotificationEvent): Promise<boolean>;
@@ -73,6 +74,16 @@ export class NotificationProviderService {
     notificationStore.set(eventId, event);
     await activeProvider.sendNotification(event);
 
+    void NotificationCenterService.dispatch({
+      tenantId: input.tenantId,
+      recipientUserId: input.userId,
+      category: 'editorial',
+      type: input.type,
+      title: input.title,
+      message: input.message,
+      entityId: input.metadata?.newsId || input.metadata?.assignmentId,
+    });
+
     return event;
   }
 
@@ -82,6 +93,7 @@ export class NotificationProviderService {
       notif.read = true;
       notificationStore.set(eventId, notif);
     }
+    void NotificationCenterService.markAsRead(eventId);
   }
 
   public static getUserNotifications(userId: string, tenantId?: string): NotificationEvent[] {

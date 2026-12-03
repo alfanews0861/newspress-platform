@@ -9,7 +9,6 @@ import {
   Send,
   RotateCcw,
   ArrowUpRight,
-  LifeBuoy,
   MessageSquare,
   Loader2,
   ChevronRight,
@@ -20,6 +19,7 @@ import {
   Headphones,
   Globe,
 } from 'lucide-react';
+import { HelpAgentIcon } from './HelpAgentIcon';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import {
@@ -129,9 +129,7 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
     const handleOpenEvent = (e: Event) => {
       setIsOpen(true);
       const custom = e as CustomEvent<{ prompt?: string; voiceMode?: boolean }>;
-      if (custom.detail?.voiceMode) {
-        setIsVoiceChatMode(true);
-      }
+      setIsVoiceChatMode(custom.detail?.voiceMode !== false);
       if (custom.detail?.prompt) {
         setInputValue(custom.detail.prompt);
       }
@@ -404,51 +402,38 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
 
   return (
     <>
-      {/* Persistent Floating Help Desk & Voice Chat Launcher */}
+      {/* Persistent Floating Voice Chat Launcher */}
       {!isOpen && (
-        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40 flex items-center gap-2">
+        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40">
           <button
             type="button"
             onClick={() => {
               setIsOpen(true);
               setIsVoiceChatMode(true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-white dark:bg-[#242629] hover:bg-[#eef4ff] dark:hover:bg-[#2e3135] text-[#1a73e8] dark:text-[#8ab4f8] text-xs sm:text-sm font-semibold shadow-lg border border-[#d2e3fc] dark:border-[#3c4043] transition-all cursor-pointer"
-            title="Start Voice Chat"
-            aria-label="Start Voice Chat"
-          >
-            <Headphones className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Voice Chat</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setIsOpen(true);
               setTimeout(() => inputRef.current?.focus(), 120);
             }}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-lg shadow-[#1a73e8]/30 border border-white/15 transition-all cursor-pointer"
-            title="Open YouPress Help Desk"
-            aria-label="Open YouPress Help Desk"
+            title="Voice Chat"
+            aria-label="Open Voice Chat"
           >
-            <LifeBuoy className="w-4 h-4 shrink-0" />
-            <span>Help Desk</span>
+            <HelpAgentIcon className="w-5 h-5 shrink-0" />
+            <span>Voice Chat</span>
           </button>
         </div>
       )}
 
-      {/* Expandable Help Desk Chat Drawer */}
+      {/* Expandable Voice Chat & Support Drawer */}
       {isOpen && (
         <div
           className="fixed bottom-20 lg:bottom-6 right-3 sm:right-6 z-50 w-[calc(100vw-1.5rem)] sm:w-[410px] h-[min(590px,calc(100dvh-7rem))] bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl shadow-2xl flex flex-col overflow-hidden"
           role="dialog"
-          aria-label="YouPress Help Desk Chat"
+          aria-label="YouPress Voice Chat"
         >
           {/* Header */}
           <div className="px-4 py-3 bg-[#1a73e8] text-white flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center shrink-0">
-                <LifeBuoy className="w-4 h-4" />
+                <HelpAgentIcon className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-semibold leading-tight truncate">

@@ -532,8 +532,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
           </div>
 
           <div className="border-t border-[#e0e3e7] pt-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#262626]">
-            <span>© 2026 YouPress India</span>
-            <span>desk@newspress-india.org</span>
+            <span>© 2026 YouPress (Alfa New Gen Platforms)</span>
+            <a href="mailto:alfanewsservice@gmail.com" className="hover:text-[#1a73e8]">
+              alfanewsservice@gmail.com
+            </a>
           </div>
         </div>
       </footer>

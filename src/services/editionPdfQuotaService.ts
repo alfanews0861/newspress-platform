@@ -69,7 +69,15 @@ export function sanitizeQuotaUserId(rawId?: string | null): string {
  */
 export function isUnlimitedPdfAdmin(user?: User | null): boolean {
   if (!user) return false;
-  if (user.platformRole === 'super_admin' || user.platformRole === 'platform_admin') {
+  if (
+    user.platformRole === 'super_admin' ||
+    user.platformRole === 'platform_admin' ||
+    user.platformRole === 'support_admin'
+  ) {
+    return true;
+  }
+  const customRole = (user.role || '').trim().toLowerCase();
+  if (customRole === 'admin' || customRole === 'super_admin' || customRole === 'platform_admin') {
     return true;
   }
   const email = (user.email || auth?.currentUser?.email || '').trim().toLowerCase();

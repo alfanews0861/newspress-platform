@@ -6,7 +6,7 @@
  * Route: /contact
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Mail,
   Phone,
@@ -24,6 +24,9 @@ import {
   LifeBuoy,
   ExternalLink,
   ArrowLeft,
+  Lightbulb,
+  Sparkles,
+  Map as MapIcon,
 } from 'lucide-react';
 import { UnifiedPlatformHeader } from '../../components/navigation/UnifiedPlatformHeader';
 import { Card } from '../../components/ui/Card';
@@ -33,16 +36,25 @@ import { Input } from '../../components/ui/Input';
 import { Select } from '../../components/ui/Select';
 import { useAuth } from '../../hooks/useAuth';
 import { useTenant } from '../../hooks/useTenant';
+import { FeedbackRoadmapBoard } from '../../components/contact/FeedbackRoadmapBoard';
+import {
+  FeedbackRoadmapService,
+  ROADMAP_MODULES,
+} from '../../services/feedbackRoadmapService';
+import { FeatureSuggestionImpact } from '../../types/communication';
 
 export interface ContactPageProps {
   onNavigate?: (path: string) => void;
   embedded?: boolean;
+  initialTab?: 'form' | 'roadmap';
 }
 
 const CONTACT_EMAIL = 'alfanews0861@gmail.com';
 
 const PURPOSE_OPTIONS = [
   { value: 'General Inquiry', label: 'General Inquiry' },
+  { value: 'Product Suggestion', label: 'Product Suggestion' },
+  { value: 'Feature Request', label: 'Feature Request' },
   { value: 'Editorial & Newsroom Support', label: 'Editorial & Newsroom Support' },
   { value: 'Enterprise Sales & Publisher Onboarding', label: 'Enterprise Sales & Publisher Onboarding' },
   { value: 'Print Production & SFTP Vendor Setup', label: 'Print Production & SFTP Vendor Setup' },
@@ -128,14 +140,52 @@ const DEPARTMENT_CARDS = [
     sla: 'Statutory SLA',
     icon: ShieldCheck,
   },
+  {
+    purpose: 'Product Suggestion',
+    title: 'Product Suggestion',
+    desc: 'Share workflow ideas, copy-desk improvements, or interface enhancements.',
+    sla: 'Public Roadmap',
+    icon: Lightbulb,
+  },
+  {
+    purpose: 'Feature Request',
+    title: 'Feature Request',
+    desc: 'Propose new editorial, print production, messaging, or broadcast studio capabilities.',
+    sla: 'Community Voting',
+    icon: Sparkles,
+  },
 ];
 
 export const ContactPage: React.FC<ContactPageProps> = ({
   onNavigate,
   embedded = false,
+  initialTab,
 }) => {
-  const { user } = useAuth();
+  const { user, firebaseUser } = useAuth();
   const { currentTenant } = useTenant();
+  const formSectionRef = useRef<HTMLDivElement>(null);
+
+  const [activeTab, setActiveTab] = useState<'form' | 'roadmap'>(() => {
+    if (initialTab) return initialTab;
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'roadmap') return 'roadmap';
+    }
+    return 'form';
+  });
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'roadmap') {
+        setActiveTab('roadmap');
+      }
+    }
+  }, [initialTab]);
 
   const [purpose, setPurpose] = useState('General Inquiry');
   const [urgency, setUrgency] = useState('Standard');
@@ -152,6 +202,10 @@ export const ContactPage: React.FC<ContactPageProps> = ({
   const [preferredLanguage, setPreferredLanguage] = useState('English');
   const [websiteUrl, setWebsiteUrl] = useState('');
   const [referenceId, setReferenceId] = useState('');
+  const [feedbackModule, setFeedbackModule] = useState<string>(ROADMAP_MODULES[0]);
+  const [feedbackImpact, setFeedbackImpact] = useState<FeatureSuggestionImpact>('daily_workflow');
+  const [publishToRoadmap, setPublishToRoadmap] = useState(true);
+  const [roadmapRefreshTick, setRoadmapRefreshTick] = useState(0);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [consent, setConsent] = useState(true);
@@ -163,7 +217,10 @@ export const ContactPage: React.FC<ContactPageProps> = ({
     targetEmail: string;
     deliveryStatus: 'sent' | 'logged';
     mailtoUrl: string;
+    publishedToRoadmap?: boolean;
   } | null>(null);
+
+  const isIdeaPurpose = purpose === 'Product Suggestion' || purpose === 'Feature Request';
 
   const navigate = (path: string) => {
     if (onNavigate) {
@@ -171,6 +228,15 @@ export const ContactPage: React.FC<ContactPageProps> = ({
     } else {
       window.dispatchEvent(new CustomEvent('navigate', { detail: path }));
     }
+  };
+
+  const selectPurposeAndFocus = (nextPurpose: string) => {
+    setPurpose(nextPurpose);
+    setSubmittedResult(null);
+    setActiveTab('form');
+    setTimeout(() => {
+      formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 50);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -182,7 +248,28 @@ export const ContactPage: React.FC<ContactPageProps> = ({
     }
 
     setIsSubmitting(true);
+    const activeAuthorId = firebaseUser?.uid || user?.uid || 'guest';
+    const shouldPublishIdea = isIdeaPurpose && publishToRoadmap;
+    const generatedRequestId = shouldPublishIdea
+      ? `fr_${Date.now().toString(36)}_${Math.random().toString(36).substring(2, 6)}`
+      : undefined;
+
     try {
+      if (shouldPublishIdea) {
+        await FeedbackRoadmapService.createRoadmapItem({
+          requestId: generatedRequestId,
+          type: purpose === 'Feature Request' ? 'feature_request' : 'suggestion',
+          module: feedbackModule,
+          impact: feedbackImpact,
+          title: subject,
+          description: message,
+          authorDisplayName: fullName || user?.displayName || 'Publisher',
+          authorOrganization: organizationName || currentTenant?.organizationName || undefined,
+          authorUserId: activeAuthorId,
+        });
+        setRoadmapRefreshTick((t) => t + 1);
+      }
+
       const payload = {
         purpose,
         urgency,
@@ -197,6 +284,11 @@ export const ContactPage: React.FC<ContactPageProps> = ({
         preferredLanguage,
         websiteUrl,
         referenceId,
+        module: isIdeaPurpose ? feedbackModule : undefined,
+        impact: isIdeaPurpose ? feedbackImpact : undefined,
+        publishToRoadmap: shouldPublishIdea,
+        requestId: generatedRequestId,
+        authorUserId: activeAuthorId,
         subject,
         message,
       };
@@ -216,6 +308,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
             targetEmail: data.targetEmail || CONTACT_EMAIL,
             deliveryStatus: data.deliveryStatus === 'sent' ? 'sent' : 'logged',
             mailtoUrl: data.mailtoUrl,
+            publishedToRoadmap: shouldPublishIdea,
           });
           return;
         }
@@ -235,6 +328,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
           `Reference: ${fallbackId}`,
           `Purpose: ${purpose} (${urgency})`,
           `Preferred Contact: ${preferredContactMethod}`,
+          isIdeaPurpose ? `Module: ${feedbackModule} (${feedbackImpact})` : '',
           `Name: ${fullName}`,
           `Email: ${email}`,
           `Phone: ${phone || 'Not provided'}`,
@@ -247,6 +341,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
           ``,
           message,
         ]
+          .filter(Boolean)
           .join('\n')
           .slice(0, 1800)
       );
@@ -256,6 +351,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
         targetEmail: CONTACT_EMAIL,
         deliveryStatus: 'logged',
         mailtoUrl: `mailto:${CONTACT_EMAIL}?subject=${mailtoSubject}&body=${mailtoBody}`,
+        publishedToRoadmap: shouldPublishIdea,
       });
     } catch {
       const fallbackId = `CNT-${Date.now().toString(36).toUpperCase()}`;
@@ -273,6 +369,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
         targetEmail: CONTACT_EMAIL,
         deliveryStatus: 'logged',
         mailtoUrl: `mailto:${CONTACT_EMAIL}?subject=${mailtoSubject}&body=${mailtoBody}`,
+        publishedToRoadmap: shouldPublishIdea,
       });
     } finally {
       setIsSubmitting(false);
@@ -329,93 +426,165 @@ export const ContactPage: React.FC<ContactPageProps> = ({
         </div>
       </div>
 
-      {/* Department Routing Cards */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-[#202124] dark:text-[#f8f9fa]">
-            Select a Department or Inquiry Purpose
-          </h2>
-          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
-            Click a card to pre-fill the form
-          </span>
+      {/* Top-Level Mode Switcher: Contact Form vs Suggestions & Roadmap Board */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex items-center p-1 rounded-xl bg-[#eef1f5] dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043]">
+          <button
+            type="button"
+            onClick={() => setActiveTab('form')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'form'
+                ? 'bg-white dark:bg-[#1a1c1e] text-[#202124] dark:text-[#f8f9fa] shadow-xs'
+                : 'text-[#5f6368] dark:text-[#bdc1c6] hover:text-[#202124] dark:hover:text-white'
+            }`}
+          >
+            <Mail className="w-3.5 h-3.5" />
+            <span>Submit Inquiry or Idea</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('roadmap')}
+            className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === 'roadmap'
+                ? 'bg-white dark:bg-[#1a1c1e] text-[#202124] dark:text-[#f8f9fa] shadow-xs'
+                : 'text-[#5f6368] dark:text-[#bdc1c6] hover:text-[#202124] dark:hover:text-white'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5" />
+            <span>Suggestions &amp; Roadmap Board</span>
+          </button>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-          {DEPARTMENT_CARDS.map((dept) => {
-            const Icon = dept.icon;
-            const isSelected = purpose === dept.purpose;
-            return (
-              <button
-                key={dept.purpose}
-                type="button"
-                onClick={() => setPurpose(dept.purpose)}
-                className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#e8f0fe]/70 dark:bg-[#173054]/60 border-[#1a73e8] dark:border-[#8ab4f8] shadow-xs'
-                    : 'bg-white dark:bg-[#242629] border-[#e0e3e7] dark:border-[#3c4043] hover:border-[#1a73e8]/60'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2 mb-2">
-                  <div className="w-8 h-8 rounded-xl bg-[#e8f0fe] dark:bg-[#173054] text-[#1a73e8] dark:text-[#8ab4f8] flex items-center justify-center shrink-0">
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <Badge variant="blue" className="text-[10px]">
-                    {dept.sla}
-                  </Badge>
-                </div>
-                <div className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa]">
-                  {dept.title}
-                </div>
-                <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-1 leading-relaxed">
-                  {dept.desc}
-                </p>
-              </button>
-            );
-          })}
-        </div>
+
+        {activeTab === 'form' && (
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => selectPurposeAndFocus('Product Suggestion')}
+              className="whitespace-nowrap"
+            >
+              <Lightbulb className="w-3.5 h-3.5" />
+              <span>Share Suggestion</span>
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => selectPurposeAndFocus('Feature Request')}
+              className="whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Request Feature</span>
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* Main Grid: Comprehensive Form + Detailed Support Info */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left 2 Columns: Multi-Purpose Contact Form */}
-        <Card className="lg:col-span-2 p-5 sm:p-6 border border-[#e0e3e7] dark:border-[#3c4043]">
-          {submittedResult ? (
-            <div className="py-6 space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-[#e6f4ea] dark:bg-[#13331c] text-[#137333] dark:text-[#81c995] flex items-center justify-center">
-                <CheckCircle2 className="w-6 h-6" />
-              </div>
-              <div className="space-y-1">
-                <h3 className="text-lg font-bold text-[#202124] dark:text-[#f8f9fa]">
-                  Inquiry Received — Reference #{submittedResult.submissionId}
-                </h3>
-                <p className="text-sm text-[#5f6368] dark:text-[#9aa0a6]">
-                  {submittedResult.deliveryStatus === 'sent'
-                    ? `Your full details have been dispatched to ${submittedResult.targetEmail}.`
-                    : `Your inquiry has been logged for ${submittedResult.targetEmail}.`}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2.5 pt-2">
-                <a
-                  href={submittedResult.mailtoUrl}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors"
-                >
-                  <Mail className="w-3.5 h-3.5" />
-                  <span>Send Copy via Email App</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setSubmittedResult(null);
-                    setSubject('');
-                    setMessage('');
-                    setReferenceId('');
-                  }}
-                >
-                  Submit Another Inquiry
-                </Button>
-              </div>
+      {activeTab === 'roadmap' ? (
+        <FeedbackRoadmapBoard
+          onRequestNewIdea={(defaultType) => selectPurposeAndFocus(defaultType)}
+          refreshSignal={roadmapRefreshTick}
+        />
+      ) : (
+        <>
+          {/* Department Routing Cards */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold text-[#202124] dark:text-[#f8f9fa]">
+                Select a Department, Suggestion, or Inquiry Purpose
+              </h2>
+              <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
+                Click a card to pre-fill the form
+              </span>
             </div>
-          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              {DEPARTMENT_CARDS.map((dept) => {
+                const Icon = dept.icon;
+                const isSelected = purpose === dept.purpose;
+                return (
+                  <button
+                    key={dept.purpose}
+                    type="button"
+                    onClick={() => selectPurposeAndFocus(dept.purpose)}
+                    className={`text-left p-4 rounded-2xl border transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#e8f0fe]/70 dark:bg-[#173054]/60 border-[#1a73e8] dark:border-[#8ab4f8] shadow-xs'
+                        : 'bg-white dark:bg-[#242629] border-[#e0e3e7] dark:border-[#3c4043] hover:border-[#1a73e8]/60'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2 mb-2">
+                      <div className="w-8 h-8 rounded-xl bg-[#e8f0fe] dark:bg-[#173054] text-[#1a73e8] dark:text-[#8ab4f8] flex items-center justify-center shrink-0">
+                        <Icon className="w-4 h-4" />
+                      </div>
+                      <Badge variant="blue" className="text-[10px]">
+                        {dept.sla}
+                      </Badge>
+                    </div>
+                    <div className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                      {dept.title}
+                    </div>
+                    <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-1 leading-relaxed">
+                      {dept.desc}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Main Grid: Comprehensive Form + Detailed Support Info */}
+          <div id="contact-form-section" ref={formSectionRef} className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* Left 2 Columns: Multi-Purpose Contact Form */}
+            <Card className="lg:col-span-2 p-5 sm:p-6 border border-[#e0e3e7] dark:border-[#3c4043]">
+              {submittedResult ? (
+                <div className="py-6 space-y-4">
+                  <div className="w-12 h-12 rounded-2xl bg-[#e6f4ea] dark:bg-[#13331c] text-[#137333] dark:text-[#81c995] flex items-center justify-center">
+                    <CheckCircle2 className="w-6 h-6" />
+                  </div>
+                  <div className="space-y-1">
+                    <h3 className="text-lg font-bold text-[#202124] dark:text-[#f8f9fa]">
+                      Inquiry Received — Reference #{submittedResult.submissionId}
+                    </h3>
+                    <p className="text-sm text-[#5f6368] dark:text-[#9aa0a6]">
+                      {submittedResult.deliveryStatus === 'sent'
+                        ? `Your full details have been dispatched to ${submittedResult.targetEmail}.`
+                        : `Your inquiry has been logged for ${submittedResult.targetEmail}.`}
+                      {submittedResult.publishedToRoadmap
+                        ? ' It is also live on the Public Suggestions & Roadmap Board for team voting.'
+                        : ''}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2.5 pt-2">
+                    {submittedResult.publishedToRoadmap && (
+                      <Button
+                        type="button"
+                        onClick={() => setActiveTab('roadmap')}
+                      >
+                        <MapIcon className="w-3.5 h-3.5" />
+                        <span>View on Roadmap Board</span>
+                      </Button>
+                    )}
+                    <a
+                      href={submittedResult.mailtoUrl}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors"
+                    >
+                      <Mail className="w-3.5 h-3.5" />
+                      <span>Send Copy via Email App</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                    <Button
+                      variant="secondary"
+                      onClick={() => {
+                        setSubmittedResult(null);
+                        setSubject('');
+                        setMessage('');
+                        setReferenceId('');
+                      }}
+                    >
+                      Submit Another Inquiry
+                    </Button>
+                  </div>
+                </div>
+              ) : (
             <form onSubmit={handleSubmit} className="space-y-5">
               <div>
                 <h2 className="text-base font-bold text-[#202124] dark:text-[#f8f9fa]">
@@ -603,6 +772,58 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                 </div>
               </div>
 
+              {/* Conditional Structured Fields for Product Suggestions & Feature Requests */}
+              {isIdeaPurpose && (
+                <div className="p-4 rounded-xl bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#e0e3e7] dark:border-[#3c4043] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa]">
+                      {purpose} Details
+                    </div>
+                    <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
+                      Helps our product engineering desk prioritize
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#3c4043] dark:text-[#dadce0] mb-1">
+                        Platform Module *
+                      </label>
+                      <Select
+                        value={feedbackModule}
+                        onChange={(e) => setFeedbackModule(e.target.value)}
+                        options={ROADMAP_MODULES.map((m) => ({ value: m, label: m }))}
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[#3c4043] dark:text-[#dadce0] mb-1">
+                        Workflow Impact
+                      </label>
+                      <Select
+                        value={feedbackImpact}
+                        onChange={(e) => setFeedbackImpact(e.target.value as FeatureSuggestionImpact)}
+                        options={[
+                          { value: 'nice_to_have', label: 'Nice to Have' },
+                          { value: 'daily_workflow', label: 'Improves Daily Workflow' },
+                          { value: 'critical_blocker', label: 'Critical Workflow Blocker' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+                  <label className="flex items-start gap-2.5 text-xs text-[#3c4043] dark:text-[#dadce0] cursor-pointer pt-1">
+                    <input
+                      type="checkbox"
+                      checked={publishToRoadmap}
+                      onChange={(e) => setPublishToRoadmap(e.target.checked)}
+                      className="mt-0.5 rounded border-[#dadce0]"
+                    />
+                    <span>
+                      Share this {purpose.toLowerCase()} on the Public Suggestions &amp; Roadmap Board
+                      for publisher upvoting (email and phone numbers are never shared publicly).
+                    </span>
+                  </label>
+                </div>
+              )}
+
               {/* Section 4: Subject & Detailed Message */}
               <div className="space-y-3">
                 <div>
@@ -655,7 +876,13 @@ export const ContactPage: React.FC<ContactPageProps> = ({
               <div className="flex items-center justify-end gap-3 pt-1">
                 <Button type="submit" disabled={isSubmitting} className="inline-flex items-center gap-2">
                   <Send className="w-4 h-4" />
-                  <span>{isSubmitting ? 'Submitting...' : 'Submit Inquiry'}</span>
+                  <span>
+                    {isSubmitting
+                      ? 'Submitting...'
+                      : isIdeaPurpose
+                      ? `Submit ${purpose}`
+                      : 'Submit Inquiry'}
+                  </span>
                 </Button>
               </div>
             </form>
@@ -708,6 +935,17 @@ export const ContactPage: React.FC<ContactPageProps> = ({
             <div className="space-y-2 text-xs">
               <button
                 type="button"
+                onClick={() => setActiveTab('roadmap')}
+                className="w-full p-2.5 rounded-xl bg-[#f8fafd] dark:bg-[#1a1c1e] hover:bg-[#e8f0fe] dark:hover:bg-[#173054] border border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between text-left transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2 font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                  <MapIcon className="w-4 h-4 text-[#1a73e8]" />
+                  <span>Public Roadmap &amp; Voting</span>
+                </span>
+                <span className="text-[#1a73e8]">View Ideas</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => navigate('/help')}
                 className="w-full p-2.5 rounded-xl bg-[#f8fafd] dark:bg-[#1a1c1e] hover:bg-[#e8f0fe] dark:hover:bg-[#173054] border border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between text-left transition-colors cursor-pointer"
               >
@@ -743,6 +981,8 @@ export const ContactPage: React.FC<ContactPageProps> = ({
           </Card>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 

@@ -3,87 +3,243 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
-import { DashboardLayout } from '../layouts/DashboardLayout';
-import { DashboardPage } from '../pages/DashboardPage';
-import { NewsPage } from '../pages/newsroom/NewsPage';
-import { SubmissionsPage } from '../pages/newsroom/SubmissionsPage';
-import { ReportersPage } from '../pages/newsroom/ReportersPage';
-import { EditorialQueuePage } from '../pages/newsroom/EditorialQueuePage';
-import { YouTubeNewsStudioPage } from '../pages/newsroom/YouTubeNewsStudioPage';
-import { QuickStoryComposerPage } from '../pages/newsroom/QuickStoryComposerPage';
-import { EditionsPage } from '../pages/newspaper/EditionsPage';
-import { EditionCalendarPage } from '../pages/newspaper/EditionCalendarPage';
-import { EditionPlanningPage } from '../pages/newspaper/EditionPlanningPage';
-import { FrontPagePlannerPage } from '../pages/newspaper/FrontPagePlannerPage';
-import { EditionReadinessPage } from '../pages/newspaper/EditionReadinessPage';
-import { EditionReviewPage } from '../pages/newspaper/EditionReviewPage';
-import { PrintEditionPage } from '../pages/newspaper/PrintEditionPage';
-import { TemplatesPage } from '../pages/newspaper/TemplatesPage';
-import { MarketplacePage } from '../pages/marketplace/MarketplacePage';
-import { MarketplaceHomePage } from '../pages/marketplace/MarketplaceHomePage';
-import { MarketplaceSearchPage } from '../pages/marketplace/MarketplaceSearchPage';
-import { MarketplaceStoryDetailPage } from '../pages/marketplace/MarketplaceStoryDetailPage';
-import { PurchaseConfirmationPage } from '../pages/marketplace/PurchaseConfirmationPage';
-import { LicensedContentWorkspacePage } from '../pages/marketplace/LicensedContentWorkspacePage';
-import { MarketplacePurchaseHistoryPage } from '../pages/marketplace/MarketplacePurchaseHistoryPage';
-import { LicenseDetailPage } from '../pages/marketplace/LicenseDetailPage';
-import { MarketplaceAdminPage } from '../pages/marketplace/MarketplaceAdminPage';
-import { MarketplaceAnalyticsDashboard } from '../pages/marketplace/MarketplaceAnalyticsDashboard';
-import { PurchasedNewsPage } from '../pages/marketplace/PurchasedNewsPage';
-import { MyListingsPage } from '../pages/marketplace/MyListingsPage';
-import { LicensesPage } from '../pages/marketplace/LicensesPage';
-import { FinalizedEditionsPage } from '../pages/production/FinalizedEditionsPage';
-import { ProductionQueuePage } from '../pages/production/ProductionQueuePage';
-import { DownloadsPage } from '../pages/production/DownloadsPage';
-import { ProductionOperationsDashboard } from '../pages/production/ProductionOperationsDashboard';
-import { EditionProductionDetailPage } from '../pages/production/EditionProductionDetailPage';
-import { VendorManagementPage } from '../pages/production/VendorManagementPage';
-import { RegionManagementPage } from '../pages/production/RegionManagementPage';
-import { WalletPage } from '../pages/finance/WalletPage';
-import { TransactionsPage } from '../pages/finance/TransactionsPage';
-import { ReporterEarningsPage } from '../pages/finance/ReporterEarningsPage';
-import { PayoutsPage } from '../pages/finance/PayoutsPage';
-import { AnalyticsPage } from '../pages/analytics/AnalyticsPage';
-import { ExecutiveIntelligenceDashboard } from '../pages/analytics/ExecutiveIntelligenceDashboard';
-import { MISReportBuilderPage } from '../pages/analytics/MISReportBuilderPage';
-import { PublisherBillingPage } from '../pages/finance/PublisherBillingPage';
-import { BillingAdminPage } from '../pages/admin/BillingAdminPage';
-import { AffiliateProgramPage } from '../pages/affiliate/AffiliateProgramPage';
-import { SettingsPage } from '../pages/settings/SettingsPage';
-import { LoginPage } from '../pages/auth/LoginPage';
-import { StaffManagementPage } from '../pages/newsroom/StaffManagementPage';
-import { MobileOperationsPage } from '../pages/mobile/MobileOperationsPage';
-import { ReporterProfilePage } from '../pages/newsroom/ReporterProfilePage';
-import { BeatManagementPage } from '../pages/newsroom/BeatManagementPage';
-import { DeskManagementPage } from '../pages/newsroom/DeskManagementPage';
-import { AssignmentManagementPage } from '../pages/newsroom/AssignmentManagementPage';
-import { NewsroomDeskPage } from '../pages/newsroom/NewsroomDeskPage';
-import { ReporterDashboardPage } from '../pages/newsroom/ReporterDashboardPage';
-import { ReporterInvitationPage } from '../pages/newsroom/ReporterInvitationPage';
-import { DeveloperAppsPage } from '../pages/developer/DeveloperAppsPage';
-import { ApiKeysPage } from '../pages/developer/ApiKeysPage';
-import { WebhooksPage } from '../pages/developer/WebhooksPage';
-import { WebhookDeliveriesPage } from '../pages/developer/WebhookDeliveriesPage';
-import { ApiUsagePage } from '../pages/developer/ApiUsagePage';
-import { ApiDocumentationPage } from '../pages/developer/ApiDocumentationPage';
-import { ReliabilitySecurityOperationsPage } from '../pages/operations/ReliabilitySecurityOperationsPage';
-import { PlatformSuperAdminPage } from '../pages/admin/PlatformSuperAdminPage';
-import { SupportOperationsPage } from '../pages/admin/SupportOperationsPage';
-import { LaunchReadinessDashboardPage } from '../pages/admin/LaunchReadinessDashboardPage';
-import { CustomerHandoverDocumentationPage } from '../pages/admin/CustomerHandoverDocumentationPage';
-import { WireFeedsAdminPage } from '../pages/admin/WireFeedsAdminPage';
-import { HelpCenterPage } from '../pages/help/HelpCenterPage';
+import React, { Suspense, lazy, useState } from 'react';
 import { LandingPage } from '../pages/public/LandingPage';
 import { LegalCenterPage, LegalTabKey } from '../pages/public/LegalCenterPage';
 import { AccountDeletionPage } from '../pages/public/AccountDeletionPage';
 import { ContactPage } from '../pages/public/ContactPage';
-import { UserPortalPage, UserPortalTabKey } from '../pages/user/UserPortalPage';
 import { useAuth } from '../hooks/useAuth';
 import { LoadingState } from '../components/ui/LoadingState';
 import { getCurrentPath, navigateTo } from '../utils/navigation';
 import { updateSEO } from '../utils/seo';
 import { AffiliateService } from '../services/affiliateService';
+
+// Lazy-load workspace, auth, and heavy studio/print pages so public landing & policy pages load instantaneously
+const DashboardLayout = lazy(() =>
+  import('../layouts/DashboardLayout').then((m) => ({ default: m.DashboardLayout }))
+);
+const DashboardPage = lazy(() =>
+  import('../pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const NewsPage = lazy(() =>
+  import('../pages/newsroom/NewsPage').then((m) => ({ default: m.NewsPage }))
+);
+const SubmissionsPage = lazy(() =>
+  import('../pages/newsroom/SubmissionsPage').then((m) => ({ default: m.SubmissionsPage }))
+);
+const ReportersPage = lazy(() =>
+  import('../pages/newsroom/ReportersPage').then((m) => ({ default: m.ReportersPage }))
+);
+const EditorialQueuePage = lazy(() =>
+  import('../pages/newsroom/EditorialQueuePage').then((m) => ({ default: m.EditorialQueuePage }))
+);
+const YouTubeNewsStudioPage = lazy(() =>
+  import('../pages/newsroom/YouTubeNewsStudioPage').then((m) => ({ default: m.YouTubeNewsStudioPage }))
+);
+const QuickStoryComposerPage = lazy(() =>
+  import('../pages/newsroom/QuickStoryComposerPage').then((m) => ({ default: m.QuickStoryComposerPage }))
+);
+const EditionsPage = lazy(() =>
+  import('../pages/newspaper/EditionsPage').then((m) => ({ default: m.EditionsPage }))
+);
+const EditionCalendarPage = lazy(() =>
+  import('../pages/newspaper/EditionCalendarPage').then((m) => ({ default: m.EditionCalendarPage }))
+);
+const EditionPlanningPage = lazy(() =>
+  import('../pages/newspaper/EditionPlanningPage').then((m) => ({ default: m.EditionPlanningPage }))
+);
+const FrontPagePlannerPage = lazy(() =>
+  import('../pages/newspaper/FrontPagePlannerPage').then((m) => ({ default: m.FrontPagePlannerPage }))
+);
+const EditionReadinessPage = lazy(() =>
+  import('../pages/newspaper/EditionReadinessPage').then((m) => ({ default: m.EditionReadinessPage }))
+);
+const EditionReviewPage = lazy(() =>
+  import('../pages/newspaper/EditionReviewPage').then((m) => ({ default: m.EditionReviewPage }))
+);
+const PrintEditionPage = lazy(() =>
+  import('../pages/newspaper/PrintEditionPage').then((m) => ({ default: m.PrintEditionPage }))
+);
+const TemplatesPage = lazy(() =>
+  import('../pages/newspaper/TemplatesPage').then((m) => ({ default: m.TemplatesPage }))
+);
+const MarketplaceHomePage = lazy(() =>
+  import('../pages/marketplace/MarketplaceHomePage').then((m) => ({ default: m.MarketplaceHomePage }))
+);
+const MarketplaceSearchPage = lazy(() =>
+  import('../pages/marketplace/MarketplaceSearchPage').then((m) => ({ default: m.MarketplaceSearchPage }))
+);
+const MarketplaceStoryDetailPage = lazy(() =>
+  import('../pages/marketplace/MarketplaceStoryDetailPage').then((m) => ({ default: m.MarketplaceStoryDetailPage }))
+);
+const PurchaseConfirmationPage = lazy(() =>
+  import('../pages/marketplace/PurchaseConfirmationPage').then((m) => ({ default: m.PurchaseConfirmationPage }))
+);
+const LicensedContentWorkspacePage = lazy(() =>
+  import('../pages/marketplace/LicensedContentWorkspacePage').then((m) => ({ default: m.LicensedContentWorkspacePage }))
+);
+const MarketplacePurchaseHistoryPage = lazy(() =>
+  import('../pages/marketplace/MarketplacePurchaseHistoryPage').then((m) => ({ default: m.MarketplacePurchaseHistoryPage }))
+);
+const LicenseDetailPage = lazy(() =>
+  import('../pages/marketplace/LicenseDetailPage').then((m) => ({ default: m.LicenseDetailPage }))
+);
+const MarketplaceAdminPage = lazy(() =>
+  import('../pages/marketplace/MarketplaceAdminPage').then((m) => ({ default: m.MarketplaceAdminPage }))
+);
+const MarketplaceAnalyticsDashboard = lazy(() =>
+  import('../pages/marketplace/MarketplaceAnalyticsDashboard').then((m) => ({ default: m.MarketplaceAnalyticsDashboard }))
+);
+const MyListingsPage = lazy(() =>
+  import('../pages/marketplace/MyListingsPage').then((m) => ({ default: m.MyListingsPage }))
+);
+const FinalizedEditionsPage = lazy(() =>
+  import('../pages/production/FinalizedEditionsPage').then((m) => ({ default: m.FinalizedEditionsPage }))
+);
+const ProductionQueuePage = lazy(() =>
+  import('../pages/production/ProductionQueuePage').then((m) => ({ default: m.ProductionQueuePage }))
+);
+const DownloadsPage = lazy(() =>
+  import('../pages/production/DownloadsPage').then((m) => ({ default: m.DownloadsPage }))
+);
+const ProductionOperationsDashboard = lazy(() =>
+  import('../pages/production/ProductionOperationsDashboard').then((m) => ({ default: m.ProductionOperationsDashboard }))
+);
+const EditionProductionDetailPage = lazy(() =>
+  import('../pages/production/EditionProductionDetailPage').then((m) => ({ default: m.EditionProductionDetailPage }))
+);
+const VendorManagementPage = lazy(() =>
+  import('../pages/production/VendorManagementPage').then((m) => ({ default: m.VendorManagementPage }))
+);
+const RegionManagementPage = lazy(() =>
+  import('../pages/production/RegionManagementPage').then((m) => ({ default: m.RegionManagementPage }))
+);
+const WalletPage = lazy(() =>
+  import('../pages/finance/WalletPage').then((m) => ({ default: m.WalletPage }))
+);
+const TransactionsPage = lazy(() =>
+  import('../pages/finance/TransactionsPage').then((m) => ({ default: m.TransactionsPage }))
+);
+const ReporterEarningsPage = lazy(() =>
+  import('../pages/finance/ReporterEarningsPage').then((m) => ({ default: m.ReporterEarningsPage }))
+);
+const PayoutsPage = lazy(() =>
+  import('../pages/finance/PayoutsPage').then((m) => ({ default: m.PayoutsPage }))
+);
+const AnalyticsPage = lazy(() =>
+  import('../pages/analytics/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
+);
+const ExecutiveIntelligenceDashboard = lazy(() =>
+  import('../pages/analytics/ExecutiveIntelligenceDashboard').then((m) => ({ default: m.ExecutiveIntelligenceDashboard }))
+);
+const MISReportBuilderPage = lazy(() =>
+  import('../pages/analytics/MISReportBuilderPage').then((m) => ({ default: m.MISReportBuilderPage }))
+);
+const PublisherBillingPage = lazy(() =>
+  import('../pages/finance/PublisherBillingPage').then((m) => ({ default: m.PublisherBillingPage }))
+);
+const BillingAdminPage = lazy(() =>
+  import('../pages/admin/BillingAdminPage').then((m) => ({ default: m.BillingAdminPage }))
+);
+const AffiliateProgramPage = lazy(() =>
+  import('../pages/affiliate/AffiliateProgramPage').then((m) => ({ default: m.AffiliateProgramPage }))
+);
+const SettingsPage = lazy(() =>
+  import('../pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const LoginPage = lazy(() =>
+  import('../pages/auth/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const StaffManagementPage = lazy(() =>
+  import('../pages/newsroom/StaffManagementPage').then((m) => ({ default: m.StaffManagementPage }))
+);
+const MobileOperationsPage = lazy(() =>
+  import('../pages/mobile/MobileOperationsPage').then((m) => ({ default: m.MobileOperationsPage }))
+);
+const ReporterProfilePage = lazy(() =>
+  import('../pages/newsroom/ReporterProfilePage').then((m) => ({ default: m.ReporterProfilePage }))
+);
+const BeatManagementPage = lazy(() =>
+  import('../pages/newsroom/BeatManagementPage').then((m) => ({ default: m.BeatManagementPage }))
+);
+const DeskManagementPage = lazy(() =>
+  import('../pages/newsroom/DeskManagementPage').then((m) => ({ default: m.DeskManagementPage }))
+);
+const AssignmentManagementPage = lazy(() =>
+  import('../pages/newsroom/AssignmentManagementPage').then((m) => ({ default: m.AssignmentManagementPage }))
+);
+const NewsroomDeskPage = lazy(() =>
+  import('../pages/newsroom/NewsroomDeskPage').then((m) => ({ default: m.NewsroomDeskPage }))
+);
+const ReporterDashboardPage = lazy(() =>
+  import('../pages/newsroom/ReporterDashboardPage').then((m) => ({ default: m.ReporterDashboardPage }))
+);
+const ReporterInvitationPage = lazy(() =>
+  import('../pages/newsroom/ReporterInvitationPage').then((m) => ({ default: m.ReporterInvitationPage }))
+);
+const DeveloperAppsPage = lazy(() =>
+  import('../pages/developer/DeveloperAppsPage').then((m) => ({ default: m.DeveloperAppsPage }))
+);
+const ApiKeysPage = lazy(() =>
+  import('../pages/developer/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage }))
+);
+const WebhooksPage = lazy(() =>
+  import('../pages/developer/WebhooksPage').then((m) => ({ default: m.WebhooksPage }))
+);
+const WebhookDeliveriesPage = lazy(() =>
+  import('../pages/developer/WebhookDeliveriesPage').then((m) => ({ default: m.WebhookDeliveriesPage }))
+);
+const ApiUsagePage = lazy(() =>
+  import('../pages/developer/ApiUsagePage').then((m) => ({ default: m.ApiUsagePage }))
+);
+const ApiDocumentationPage = lazy(() =>
+  import('../pages/developer/ApiDocumentationPage').then((m) => ({ default: m.ApiDocumentationPage }))
+);
+const ReliabilitySecurityOperationsPage = lazy(() =>
+  import('../pages/operations/ReliabilitySecurityOperationsPage').then((m) => ({
+    default: m.ReliabilitySecurityOperationsPage,
+  }))
+);
+const PlatformSuperAdminPage = lazy(() =>
+  import('../pages/admin/PlatformSuperAdminPage').then((m) => ({ default: m.PlatformSuperAdminPage }))
+);
+const SupportOperationsPage = lazy(() =>
+  import('../pages/admin/SupportOperationsPage').then((m) => ({ default: m.SupportOperationsPage }))
+);
+const LaunchReadinessDashboardPage = lazy(() =>
+  import('../pages/admin/LaunchReadinessDashboardPage').then((m) => ({ default: m.LaunchReadinessDashboardPage }))
+);
+const CustomerHandoverDocumentationPage = lazy(() =>
+  import('../pages/admin/CustomerHandoverDocumentationPage').then((m) => ({
+    default: m.CustomerHandoverDocumentationPage,
+  }))
+);
+const WireFeedsAdminPage = lazy(() =>
+  import('../pages/admin/WireFeedsAdminPage').then((m) => ({ default: m.WireFeedsAdminPage }))
+);
+const HelpCenterPage = lazy(() =>
+  import('../pages/help/HelpCenterPage').then((m) => ({ default: m.HelpCenterPage }))
+);
+const UserPortalPage = lazy(() =>
+  import('../pages/user/UserPortalPage').then((m) => ({ default: m.UserPortalPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('../pages/communication/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+const InternalMessagesPage = lazy(() =>
+  import('../pages/communication/InternalMessagesPage').then((m) => ({
+    default: m.InternalMessagesPage,
+  }))
+);
+
+const WorkspaceLoadingFallback = () => (
+  <div className="min-h-screen bg-[#f8fafd] dark:bg-[#202124] flex items-center justify-center">
+    <LoadingState
+      message="Initializing YouPress Platform..."
+      submessage="Resolving multi-tenant permissions and newsroom schema"
+    />
+  </div>
+);
 
 export const AppContent: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>(() => getCurrentPath());
@@ -129,7 +285,7 @@ export const AppContent: React.FC = () => {
     };
   }, []);
 
-  const basePath = currentPath.split('?')[0];
+  const basePath = (currentPath.split('?')[0].replace(/\/+$/, '') || '/');
 
   // Capture partner referral codes from /r/:code QR scans or ?ref=CODE links
   React.useEffect(() => {
@@ -155,27 +311,11 @@ export const AppContent: React.FC = () => {
     }
   }, [currentPath, basePath]);
 
-  if (isLoading) {
-    return (
-      <div className="min-h-screen bg-[#f8fafd] dark:bg-[#202124] flex items-center justify-center">
-        <LoadingState
-          message="Initializing YouPress Platform..."
-          submessage="Resolving multi-tenant permissions and newsroom schema"
-        />
-      </div>
-    );
-  }
-
-  if (basePath === '/login') {
-    return <LoginPage onSuccess={() => navigateTo('/dashboard')} />;
-  }
-
-  // Standalone Public Landing Page & Partner Referral QR Landing (/r/:code)
+  // 1. Public routes MUST render immediately without waiting on Firebase Auth hydration
   if (basePath === '/' || basePath === '/landing' || basePath.startsWith('/r/')) {
     return <LandingPage onNavigate={navigateTo} />;
   }
 
-  // Standalone Statutory & Legal Compliance Center
   if (
     basePath === '/legal' ||
     basePath === '/privacy' ||
@@ -202,19 +342,46 @@ export const AppContent: React.FC = () => {
     return <LegalCenterPage initialTab={initialTab} onNavigate={navigateTo} />;
   }
 
-  // Google Play Store Account & Data Deletion Public Web Page
   if (basePath === '/account-deletion' || basePath === '/user/account-deletion') {
     return <AccountDeletionPage onNavigate={navigateTo} />;
   }
 
-  // Multi-Purpose Contact Page (Accessible both publicly and inside workspace)
+  if ((basePath === '/contact' || basePath === '/contact-us') && !user && !isLoading) {
+    return <ContactPage onNavigate={navigateTo} />;
+  }
+
+  if (basePath === '/roadmap' && !user && !isLoading) {
+    return <ContactPage initialTab="roadmap" onNavigate={navigateTo} />;
+  }
+
+  // 2. Authenticated & workspace routes wait for Firebase Auth hydration
+  if (isLoading) {
+    return <WorkspaceLoadingFallback />;
+  }
+
+  if (basePath === '/login') {
+    return (
+      <Suspense fallback={<WorkspaceLoadingFallback />}>
+        <LoginPage onSuccess={() => navigateTo('/dashboard')} />
+      </Suspense>
+    );
+  }
+
   if ((basePath === '/contact' || basePath === '/contact-us') && !user) {
     return <ContactPage onNavigate={navigateTo} />;
   }
 
+  if (basePath === '/roadmap' && !user) {
+    return <ContactPage initialTab="roadmap" onNavigate={navigateTo} />;
+  }
+
   // Require authenticated session for workspace, newsroom, marketplace, and admin routes
   if (!user && basePath !== '/invite') {
-    return <LoginPage onSuccess={() => navigateTo(currentPath === '/login' ? '/dashboard' : currentPath)} />;
+    return (
+      <Suspense fallback={<WorkspaceLoadingFallback />}>
+        <LoginPage onSuccess={() => navigateTo(currentPath === '/login' ? '/dashboard' : currentPath)} />
+      </Suspense>
+    );
   }
 
   const renderCurrentPage = () => {
@@ -387,6 +554,13 @@ export const AppContent: React.FC = () => {
       case '/help':
       case '/support':
         return <HelpCenterPage onNavigate={navigateTo} />;
+      case '/notifications':
+        return <NotificationsPage onNavigate={navigateTo} />;
+      case '/messages':
+      case '/newsroom/messages':
+        return <InternalMessagesPage onNavigate={navigateTo} />;
+      case '/roadmap':
+        return <ContactPage embedded initialTab="roadmap" onNavigate={navigateTo} />;
       case '/contact':
       case '/contact-us':
         return <ContactPage embedded onNavigate={navigateTo} />;
@@ -415,8 +589,10 @@ export const AppContent: React.FC = () => {
   };
 
   return (
-    <DashboardLayout currentPath={basePath} onNavigate={navigateTo}>
-      {renderCurrentPage()}
-    </DashboardLayout>
+    <Suspense fallback={<WorkspaceLoadingFallback />}>
+      <DashboardLayout currentPath={basePath} onNavigate={navigateTo}>
+        {renderCurrentPage()}
+      </DashboardLayout>
+    </Suspense>
   );
 };

@@ -15,6 +15,8 @@ import {
   updateDoc,
   deleteDoc,
   getDoc,
+  getDocs,
+  getDocsFromServer,
   onSnapshot,
   query,
   orderBy,
@@ -374,6 +376,62 @@ class WireFeedService {
     }
   }
 
+  private normalizeListingDoc(raw: MarketplaceListing, docId: string): MarketplaceListing {
+    const safeImg = sanitizeImageUrl(raw.featuredImageUrl);
+    const resolvedId = raw.listingId || docId;
+    const isWire =
+      raw.sourceType === 'WIRE_FEED' ||
+      resolvedId.startsWith('lst_wire_') ||
+      raw.sourceTenantId === 'newspress_syndication_wire';
+    const normalizedByline = normalizeWireByline(
+      raw.reporterByline || raw.reporterName,
+      isWire
+    );
+    return {
+      ...raw,
+      listingId: resolvedId,
+      reporterName: isWire ? DEFAULT_WIRE_BYLINE : normalizedByline,
+      reporterByline: normalizedByline,
+      featuredImageUrl: safeImg,
+      hasPhotography: Boolean(safeImg || raw.hasPhotography),
+      photoCount: safeImg ? Math.max(1, raw.photoCount || 1) : raw.photoCount || 0,
+    };
+  }
+
+  /**
+   * Fetch active Marketplace / Wire listings directly from Firestore (server-first with cache fallback).
+   */
+  public async fetchLiveWireListingsOnce(maxCount = 600): Promise<MarketplaceListing[]> {
+    if (!canUseLiveFirestore()) {
+      return [];
+    }
+
+    const q = query(
+      collection(db, COLLECTIONS.listings),
+      orderBy('publishedAt', 'desc'),
+      limit(maxCount)
+    );
+
+    try {
+      let snap;
+      try {
+        snap = await getDocsFromServer(q);
+      } catch {
+        snap = await getDocs(q);
+      }
+      return snap.docs
+        .map((d) => this.normalizeListingDoc(d.data() as MarketplaceListing, d.id))
+        .filter((item) => item.status === 'ACTIVE');
+    } catch (error) {
+      try {
+        handleFirestoreError(error, OperationType.LIST, COLLECTIONS.listings);
+      } catch {
+        return [];
+      }
+      return [];
+    }
+  }
+
   /**
    * Subscribe to active Marketplace listings published to Firestore by the GCE e2-micro worker.
    */
@@ -394,28 +452,7 @@ class WireFeedService {
       q,
       (snap) => {
         const synced: MarketplaceListing[] = snap.docs
-          .map((d) => {
-            const raw = d.data() as MarketplaceListing;
-            const safeImg = sanitizeImageUrl(raw.featuredImageUrl);
-            const resolvedId = raw.listingId || d.id;
-            const isWire =
-              raw.sourceType === 'WIRE_FEED' ||
-              resolvedId.startsWith('lst_wire_') ||
-              raw.sourceTenantId === 'newspress_syndication_wire';
-            const normalizedByline = normalizeWireByline(
-              raw.reporterByline || raw.reporterName,
-              isWire
-            );
-            return {
-              ...raw,
-              listingId: resolvedId,
-              reporterName: isWire ? DEFAULT_WIRE_BYLINE : normalizedByline,
-              reporterByline: normalizedByline,
-              featuredImageUrl: safeImg,
-              hasPhotography: Boolean(safeImg || raw.hasPhotography),
-              photoCount: safeImg ? Math.max(1, raw.photoCount || 1) : raw.photoCount || 0,
-            };
-          })
+          .map((d) => this.normalizeListingDoc(d.data() as MarketplaceListing, d.id))
           .filter((item) => item.status === 'ACTIVE');
         onListings(synced);
       },
@@ -438,26 +475,7 @@ class WireFeedService {
     try {
       const snap = await getDoc(doc(db, COLLECTIONS.listings, listingId));
       if (!snap.exists()) return null;
-      const raw = snap.data() as MarketplaceListing;
-      const safeImg = sanitizeImageUrl(raw.featuredImageUrl);
-      const resolvedId = raw.listingId || snap.id;
-      const isWire =
-        raw.sourceType === 'WIRE_FEED' ||
-        resolvedId.startsWith('lst_wire_') ||
-        raw.sourceTenantId === 'newspress_syndication_wire';
-      const normalizedByline = normalizeWireByline(
-        raw.reporterByline || raw.reporterName,
-        isWire
-      );
-      return {
-        ...raw,
-        listingId: resolvedId,
-        reporterName: isWire ? DEFAULT_WIRE_BYLINE : normalizedByline,
-        reporterByline: normalizedByline,
-        featuredImageUrl: safeImg,
-        hasPhotography: Boolean(safeImg || raw.hasPhotography),
-        photoCount: safeImg ? Math.max(1, raw.photoCount || 1) : raw.photoCount || 0,
-      };
+      return this.normalizeListingDoc(snap.data() as MarketplaceListing, snap.id);
     } catch (error) {
       try {
         handleFirestoreError(error, OperationType.GET, path);

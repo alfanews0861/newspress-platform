@@ -3675,13 +3675,29 @@ exports.renderEditionPdf = onRequest(
           }
         }
 
-        const chromium = require('@sparticuz/chromium');
-        const puppeteer = require('puppeteer-core');
+        const chromiumMod = await import('@sparticuz/chromium');
+        const chromium =
+          typeof chromiumMod?.executablePath === 'function'
+            ? chromiumMod
+            : typeof chromiumMod?.default?.executablePath === 'function'
+              ? chromiumMod.default
+              : typeof chromiumMod?.default?.default?.executablePath === 'function'
+                ? chromiumMod.default.default
+                : chromiumMod?.default || chromiumMod;
+        const puppeteerRaw = require('puppeteer-core');
+        const puppeteer =
+          typeof puppeteerRaw?.launch === 'function'
+            ? puppeteerRaw
+            : puppeteerRaw?.default || puppeteerRaw;
+        const executablePath =
+          typeof chromium?.executablePath === 'function'
+            ? await chromium.executablePath()
+            : chromium?.executablePath;
         const browser = await puppeteer.launch({
           args: chromium.args,
           defaultViewport: { width: safePageW, height: safePageH },
-          executablePath: await chromium.executablePath(),
-          headless: chromium.headless,
+          executablePath,
+          headless: chromium.headless !== undefined ? chromium.headless : 'shell',
         });
 
         try {

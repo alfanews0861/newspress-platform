@@ -30,6 +30,7 @@ import {
   AdvertisementPlacement,
 } from '../../types/edition';
 import { NewsArticle } from '../../types/news';
+import { MarketplaceListing } from '../../types/marketplace';
 import { brandManagementService } from '../../services/brandManagementService';
 import { navigateTo } from '../../utils/navigation';
 import { GridCalculationService } from '../../services/gridCalculationService';
@@ -264,34 +265,20 @@ export const PrintEditionPage: React.FC = () => {
         EditionAdvertisementService.syncFromFirestore(tenantId),
       ]);
 
-      // Pull any newly published wire listings from Firestore via a short-lived snapshot
-      await new Promise<void>((resolve) => {
-        let settled = false;
-        let unsub: (() => void) | null = null;
-        const finish = () => {
-          if (settled) return;
-          settled = true;
-          try {
-            unsub?.();
-          } catch {
-            // ignore
-          }
-          resolve();
-        };
-        const timer = window.setTimeout(finish, 1800);
-        try {
-          unsub = wireFeedService.subscribeLiveWireListings((liveListings) => {
-            if (liveListings.length > 0) {
-              marketplaceService.upsertLiveWireListings(liveListings);
-            }
-            window.clearTimeout(timer);
-            finish();
-          });
-        } catch {
-          window.clearTimeout(timer);
-          finish();
+      // Pull live scraped/wire listings directly from Firestore (server-first, 8s safety timeout)
+      try {
+        const liveListings = await Promise.race<MarketplaceListing[]>([
+          wireFeedService.fetchLiveWireListingsOnce(600),
+          new Promise<MarketplaceListing[]>((resolve) =>
+            window.setTimeout(() => resolve([]), 8000)
+          ),
+        ]);
+        if (liveListings.length > 0) {
+          marketplaceService.upsertLiveWireListings(liveListings);
         }
-      });
+      } catch {
+        // Fallback safely to any already-cached marketplace listings
+      }
 
       // Tier 1: Owner / Newsroom approved & published stories
       const tier1UserStories: NewsArticle[] = newsSubmissionService
@@ -493,7 +480,30 @@ export const PrintEditionPage: React.FC = () => {
         refDate,
         minTargetCount
       );
-      const finalTier3 = (freshTier3.length > 0 ? freshTier3 : activeTier3).sort((a, b) => {
+      // If fewer than minTargetCount stories matched the 90-day lookback, supplement from remaining active wire stories
+      const tier3Supplemented: NewsArticle[] = [...freshTier3];
+      if (tier3Supplemented.length < Math.min(activeTier3.length, minTargetCount)) {
+        const seenTier3 = new Set(tier3Supplemented.map((a) => a.articleId));
+        const remainingPool = [...activeTier3]
+          .filter((a) => !seenTier3.has(a.articleId))
+          .sort((a, b) => {
+            const timeDiff =
+              EditionContentEligibilityService.getArticleTimestampMs(b) -
+              EditionContentEligibilityService.getArticleTimestampMs(a);
+            if (timeDiff !== 0) return timeDiff;
+            return (
+              EditionContentEligibilityService.computeFreeNewsScore(b) -
+              EditionContentEligibilityService.computeFreeNewsScore(a)
+            );
+          });
+        for (const extra of remainingPool) {
+          if (tier3Supplemented.length >= minTargetCount) break;
+          seenTier3.add(extra.articleId);
+          tier3Supplemented.push(extra);
+        }
+      }
+
+      const finalTier3 = (tier3Supplemented.length > 0 ? tier3Supplemented : activeTier3).sort((a, b) => {
         const diff =
           EditionContentEligibilityService.computeFreeNewsScore(b) -
           EditionContentEligibilityService.computeFreeNewsScore(a);
@@ -512,6 +522,44 @@ export const PrintEditionPage: React.FC = () => {
           combined.push(s);
         }
         if (combined.length >= 65) break;
+      }
+
+      // Hydrate any Tier 3 wire stories whose full article body isn't cached yet
+      const toHydrate = combined
+        .filter(
+          (s) =>
+            s.publicationTier === 3 &&
+            s.articleId.startsWith('free_wire_') &&
+            (s.bodyContent || '').trim().length < 220
+        )
+        .slice(0, 45);
+
+      if (toHydrate.length > 0) {
+        await Promise.allSettled(
+          toHydrate.map(async (art) => {
+            const rawNewsId = art.articleId.replace(/^free_wire_/, '');
+            const full = await wireFeedService.fetchArticleFromFirestore(rawNewsId);
+            if (!full) return;
+            marketplaceService.cacheWireArticle(full);
+            const cleanLead = cleanSyndicationBoilerplate(full.leadParagraph || art.leadParagraph);
+            const cleanBody = cleanSyndicationBoilerplate(full.bodyContent || full.leadParagraph || art.bodyContent);
+            const img = full.coverImageUrl || full.heroImageUrl || full.imageUrl || art.imageUrl;
+            if (cleanLead) {
+              art.leadParagraph = cleanLead;
+              art.summary = cleanLead;
+            }
+            if (cleanBody && cleanBody.length > (art.bodyContent || '').length) {
+              art.bodyContent = cleanBody;
+              art.wordCount = cleanBody.split(/\s+/).filter(Boolean).length || art.wordCount;
+            }
+            if (img) {
+              art.coverImageUrl = img;
+              art.heroImageUrl = img;
+              art.imageUrl = img;
+              art.hasPhotography = true;
+            }
+          })
+        );
       }
 
       return combined;

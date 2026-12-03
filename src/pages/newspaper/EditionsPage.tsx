@@ -5,7 +5,7 @@
  * Newspaper Editions & Assembly Desk
  */
 
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Plus,
   Layers,
@@ -34,6 +34,7 @@ import { newsSubmissionService } from '../../services/newsSubmissionService';
 import { marketplaceService } from '../../services/marketplaceService';
 import { marketplaceContentWorkspaceService } from '../../services/marketplaceContentWorkspaceService';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
+import { wireFeedService } from '../../services/wireFeedService';
 import { formatINR, formatTimeLeft } from '../../utils/formatters';
 import { navigateTo } from '../../utils/navigation';
 import { writeLocalString } from '../../utils/localStore';
@@ -46,6 +47,52 @@ export const EditionsPage: React.FC = () => {
   const [assemblyFeedback, setAssemblyFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [buyingListingId, setBuyingListingId] = useState<string | null>(null);
   const [isAssembling, setIsAssembling] = useState(false);
+  const [isSyncingFeed, setIsSyncingFeed] = useState(false);
+
+  useEffect(() => {
+    const tenantId = currentTenant?.tenantId;
+    if (!tenantId || !user?.uid) return;
+
+    let cancelled = false;
+    setIsSyncingFeed(true);
+
+    void newsSubmissionService
+      .syncTenantArticlesFromFirestore(tenantId)
+      .then((loadedCount) => {
+        if (!cancelled && loadedCount > 0) {
+          setRefreshTick((t) => t + 1);
+        }
+      })
+      .catch(() => {});
+
+    void wireFeedService
+      .fetchLiveWireListingsOnce(600)
+      .then((liveListings) => {
+        if (cancelled) return;
+        if (liveListings.length > 0) {
+          marketplaceService.upsertLiveWireListings(liveListings);
+          setRefreshTick((t) => t + 1);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setIsSyncingFeed(false);
+      });
+
+    const unsubscribe = wireFeedService.subscribeLiveWireListings((liveListings) => {
+      if (cancelled) return;
+      if (liveListings.length > 0) {
+        marketplaceService.upsertLiveWireListings(liveListings);
+        setRefreshTick((t) => t + 1);
+      }
+      setIsSyncingFeed(false);
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [currentTenant?.tenantId, user?.uid]);
 
   const activeBrand = useMemo(() => brandManagementService.getActiveBrand(), [refreshTick]);
   const editions = useMemo(
@@ -296,6 +343,7 @@ export const EditionsPage: React.FC = () => {
         editionCode: `${(activeBrand.code || activeBrand.name.slice(0, 3)).toUpperCase()}-${todayIso}`,
         issueNumber: Number(activeBrand.issueNumber) || Math.floor(200 + (Date.now() % 100)),
         volumeNumber: Number(activeBrand.volumeNumber) || 65,
+        editionDate: todayIso,
         publicationDate: formattedDate,
         status: 'DESIGNING',
         totalPages: activeBrand.pageCount || 4,
@@ -453,7 +501,11 @@ export const EditionsPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {shortfallCount > 0 ? (
+            {isSyncingFeed && combinedStories.length === 0 ? (
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1a73e8] dark:text-[#8ab4f8]">
+                Syncing wire stories...
+              </span>
+            ) : shortfallCount > 0 ? (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b06000] dark:text-[#fdd663]">
                 <AlertCircle className="w-3.5 h-3.5" />
                 Need {shortfallCount} more

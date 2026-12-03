@@ -59,6 +59,16 @@ export class EditorialPlanService {
       };
       this.entitlementsStore.set(tenantId, entitlement);
     }
+    if (SubscriptionEntitlementService.isPlatformAdminActive()) {
+      const advancedConfig = PUBLISHING_PLAN_CONFIGS.PREMIUM;
+      return {
+        ...entitlement,
+        allowedModelTier: 'ADVANCED',
+        monthlyOperationsLimit: -1,
+        features: { ...advancedConfig },
+      };
+    }
+
     return entitlement;
   }
 
@@ -122,6 +132,14 @@ export class EditorialPlanService {
     entitlement: AIPlanEntitlement;
   } {
     const entitlement = this.getTenantEntitlement(tenantId);
+
+    if (SubscriptionEntitlementService.isPlatformAdminActive()) {
+      return {
+        allowed: true,
+        entitlement,
+      };
+    }
+
     const { planId, features, monthlyOperationsLimit, currentMonthlyUsage } = entitlement;
 
     // Rule 1: Feature activation check
@@ -286,7 +304,10 @@ export class EditorialPlanService {
     const totalOutputTokens = completed.reduce((sum, r) => sum + r.outputTokenEstimate, 0);
     const avgLatencyMs = completed.length > 0 ? Math.round(completed.reduce((s, r) => s + r.processingTimeMs, 0) / completed.length) : 0;
 
-    const remainingOperations = Math.max(0, entitlement.monthlyOperationsLimit - entitlement.currentMonthlyUsage);
+    const remainingOperations =
+      entitlement.monthlyOperationsLimit === -1
+        ? Infinity
+        : Math.max(0, entitlement.monthlyOperationsLimit - entitlement.currentMonthlyUsage);
 
     return {
       planId: entitlement.planId,

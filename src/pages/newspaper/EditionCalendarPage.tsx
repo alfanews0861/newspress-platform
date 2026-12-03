@@ -31,6 +31,7 @@ import { useAuth } from '../../hooks/useAuth';
 import { usePermission } from '../../hooks/usePermission';
 import { EditionPlanningService } from '../../services/editionPlanningService';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
+import { isUnlimitedPdfAdmin } from '../../services/editionPdfQuotaService';
 import { brandManagementService } from '../../services/brandManagementService';
 import { MOCK_TEMPLATES } from '../../services/mockDataService';
 import { formatDate } from '../../utils/formatters';
@@ -89,7 +90,9 @@ export const EditionCalendarPage: React.FC<EditionCalendarPageProps> = ({ onNavi
     }
   };
 
-  const entitlement = SubscriptionEntitlementService.canCreateEdition(currentTenant.tenantId);
+  const entitlement = isUnlimitedPdfAdmin(user)
+    ? { allowed: true }
+    : SubscriptionEntitlementService.canCreateEdition(currentTenant.tenantId);
 
   return (
     <div className="space-y-6">
