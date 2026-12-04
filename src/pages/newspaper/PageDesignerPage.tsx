@@ -2092,6 +2092,9 @@ export const PageDesignerPage: React.FC = () => {
       );
       const tier3Pool = freshTier3.length > 0 ? freshTier3 : activeTier3Pool;
       const sortedTier3 = [...tier3Pool].sort((a, b) => {
+        const aRecent = EditionContentEligibilityService.isWithinLast24Hours(a, refDate) ? 1 : 0;
+        const bRecent = EditionContentEligibilityService.isWithinLast24Hours(b, refDate) ? 1 : 0;
+        if (bRecent !== aRecent) return bRecent - aRecent;
         const diff =
           EditionContentEligibilityService.computeFreeNewsScore(b) -
           EditionContentEligibilityService.computeFreeNewsScore(a);

@@ -3961,14 +3961,42 @@ function buildServerPrintHtml({
     })
     .join('\n');
 
+  const usedScripts = new Set(['en']);
+  const primaryScript = detectServerScript(brandName, brandLanguage);
+  usedScripts.add(primaryScript);
+  for (const pg of pages || []) {
+    const sample = (pg?.blocks || []).slice(0, 4).map((b) => `${b?.articleTitle || ''} ${b?.bodyContent || ''}`).join(' ');
+    usedScripts.add(pg?.scriptCode || detectServerScript(sample || brandName, brandLanguage));
+  }
+
+  const fontLinks = [
+    '<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Playfair+Display:ital,wght@0,400;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&display=swap" rel="stylesheet" />',
+  ];
+  if (usedScripts.has('te')) {
+    fontLinks.push(
+      '<link href="https://fonts.googleapis.com/css2?family=Anek+Telugu:wght@400&family=Gidugu&family=Mallanna&family=Noto+Sans+Telugu:wght@400&family=Noto+Serif+Telugu:wght@400&family=Ramabhadra&family=Ramaraja&family=Sree+Krushnadevaraya&family=Suranna&display=swap" rel="stylesheet" />'
+    );
+  }
+  const otherIndicFamilies = [];
+  if (usedScripts.has('hi')) otherIndicFamilies.push('family=Rozha+One', 'family=Yatra+One', 'family=Khand:wght@400;600', 'family=Mukta:wght@400;600', 'family=Noto+Sans+Devanagari:wght@400;600', 'family=Noto+Serif+Devanagari:wght@400');
+  if (usedScripts.has('ta')) otherIndicFamilies.push('family=Catamaran:wght@400;600', 'family=Noto+Sans+Tamil:wght@400', 'family=Noto+Serif+Tamil:wght@400');
+  if (usedScripts.has('kn')) otherIndicFamilies.push('family=Noto+Sans+Kannada:wght@400', 'family=Noto+Serif+Kannada:wght@400');
+  if (usedScripts.has('ml')) otherIndicFamilies.push('family=Manjari:wght@400', 'family=Noto+Sans+Malayalam:wght@400', 'family=Noto+Serif+Malayalam:wght@400');
+  if (usedScripts.has('bn')) otherIndicFamilies.push('family=Hind+Siliguri:wght@400;600', 'family=Noto+Sans+Bengali:wght@400', 'family=Noto+Serif+Bengali:wght@400');
+  if (usedScripts.has('gu')) otherIndicFamilies.push('family=Rasa:wght@400', 'family=Mukta+Vaani:wght@400', 'family=Noto+Sans+Gujarati:wght@400', 'family=Noto+Serif+Gujarati:wght@400');
+  if (usedScripts.has('pa')) otherIndicFamilies.push('family=Mukta+Mahee:wght@400', 'family=Noto+Serif+Gurmukhi:wght@400');
+  if (usedScripts.has('or')) otherIndicFamilies.push('family=Noto+Sans+Oriya:wght@400', 'family=Noto+Serif+Oriya:wght@400');
+  if (otherIndicFamilies.length > 0) {
+    fontLinks.push(`<link href="https://fonts.googleapis.com/css2?${otherIndicFamilies.join('&')}&display=swap" rel="stylesheet" />`);
+  }
+
   return `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Playfair+Display:ital,wght@0,400;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&family=Anek+Telugu:wght@400&family=Chathura:wght@400&family=Dhurjati&family=Gidugu&family=Gurajada&family=Mallanna&family=Mandali&family=Noto+Sans+Telugu:wght@400&family=Noto+Serif+Telugu:wght@400&family=Peddana&family=Ramabhadra&family=Ramaraja&family=Sree+Krushnadevaraya&family=Suranna&family=Tenali+Ramakrishna&family=Timmana&display=swap" rel="stylesheet" />
-  <link href="https://fonts.googleapis.com/css2?family=Rozha+One&family=Yatra+One&family=Khand:wght@400;600&family=Mukta:wght@400;600&family=Noto+Sans+Devanagari:wght@400;600&family=Noto+Serif+Devanagari:wght@400&family=Catamaran:wght@400;600&family=Pavanam&family=Noto+Sans+Tamil:wght@400&family=Noto+Serif+Tamil:wght@400&family=Noto+Sans+Kannada:wght@400&family=Noto+Serif+Kannada:wght@400&family=Manjari:wght@400&family=Noto+Sans+Malayalam:wght@400&family=Noto+Serif+Malayalam:wght@400&family=Hind+Siliguri:wght@400;600&family=Noto+Sans+Bengali:wght@400&family=Noto+Serif+Bengali:wght@400&family=Rasa:wght@400&family=Mukta+Vaani:wght@400&family=Noto+Sans+Gujarati:wght@400&family=Noto+Serif+Gujarati:wght@400&family=Mukta+Mahee:wght@400&family=Noto+Serif+Gurmukhi:wght@400&family=Noto+Sans+Oriya:wght@400&family=Noto+Serif+Oriya:wght@400&display=swap" rel="stylesheet" />
+  ${fontLinks.join('\n  ')}
   <style>
     @page { size: ${safeWidthMm}mm ${safeHeightMm}mm; margin: 0mm; }
     * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -3986,7 +4014,7 @@ exports.renderEditionPdf = onRequest(
   {
     region: 'asia-south1',
     timeoutSeconds: 120,
-    memory: '2GiB',
+    memory: '4GiB',
     maxInstances: 10,
     cors: true,
     invoker: 'public',
@@ -4015,6 +4043,7 @@ exports.renderEditionPdf = onRequest(
           smartCropFocusMap = {},
           imprintText = '',
           forceFresh = true,
+          fastRender = false,
         } = req.body || {};
 
         if (!Array.isArray(pages) || pages.length === 0) {
@@ -4088,9 +4117,13 @@ exports.renderEditionPdf = onRequest(
         try {
           const page = await browser.newPage();
 
-          // Block non-public, loopback, link-local, metadata, and file:// subrequests inside Chromium
+          // Block non-public, loopback, link-local, metadata, file://, and non-asset subrequests inside Chromium
           await page.setRequestInterception(true);
+          const allowedResourceTypes = new Set(['document', 'stylesheet', 'font', 'image']);
           page.on('request', (intercepted) => {
+            if (!allowedResourceTypes.has(intercepted.resourceType())) {
+              return intercepted.abort();
+            }
             const url = intercepted.url();
             if (url === 'about:blank' || url.startsWith('data:')) {
               return intercepted.continue();
@@ -4125,16 +4158,16 @@ exports.renderEditionPdf = onRequest(
           });
 
           try {
-            await page.setContent(html, { waitUntil: 'networkidle2', timeout: 22000 });
+            await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 10000 });
           } catch (navErr) {
-            console.warn('[renderEditionPdf] Proceeding after image networkidle2 wait:', navErr?.message || navErr);
+            console.warn('[renderEditionPdf] Proceeding after domcontentloaded wait:', navErr?.message || navErr);
           }
 
-          await page.evaluate(async () => {
+          await page.evaluate(async (isFastMode) => {
             if (document.fonts) {
               await Promise.race([
                 document.fonts.ready,
-                new Promise((resolve) => setTimeout(resolve, 4500)),
+                new Promise((resolve) => setTimeout(resolve, isFastMode ? 2200 : 3500)),
               ]);
             }
             const imgs = Array.from(document.querySelectorAll('img'));
@@ -4149,7 +4182,7 @@ exports.renderEditionPdf = onRequest(
                       })
                 )
               ),
-              new Promise((resolve) => setTimeout(resolve, 3500)),
+              new Promise((resolve) => setTimeout(resolve, isFastMode ? 2500 : 4000)),
             ]);
 
             const applySafePhotoSize = (imgEl, targetH, allowGrowth) => {
@@ -4510,7 +4543,7 @@ exports.renderEditionPdf = onRequest(
                 }
               }
             }
-          });
+          }, Boolean(fastRender));
           const pdfUint8 = await page.pdf({
             printBackground: true,
             preferCSSPageSize: true,
@@ -4519,16 +4552,22 @@ exports.renderEditionPdf = onRequest(
 
           let pdfUrl = '';
           try {
+            const downloadToken = crypto.randomUUID();
             await file.save(pdfBuffer, {
               contentType: 'application/pdf',
-              metadata: { cacheControl: 'public, max-age=86400' },
+              metadata: {
+                cacheControl: 'public, max-age=86400',
+                metadata: {
+                  firebaseStorageDownloadTokens: downloadToken,
+                },
+              },
             });
-            await file.makePublic().catch(() => {});
-            pdfUrl = `https://storage.googleapis.com/alfa-news-service-test-project.firebasestorage.app/${storagePath}`;
+            pdfUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${downloadToken}`;
           } catch {
             // Non-fatal if bucket write fails
           }
 
+          const shouldOmitBase64 = Boolean(pdfUrl) && pdfBuffer.byteLength > 14 * 1024 * 1024;
           return res.json({
             success: true,
             cached: false,
@@ -4538,7 +4577,7 @@ exports.renderEditionPdf = onRequest(
             sizeBytes: pdfBuffer.byteLength,
             pageCount: pages.length,
             pdfUrl,
-            pdfBase64: pdfBuffer.toString('base64'),
+            ...(shouldOmitBase64 ? {} : { pdfBase64: pdfBuffer.toString('base64') }),
           });
         } finally {
           await browser.close();

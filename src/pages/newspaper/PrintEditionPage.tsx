@@ -103,6 +103,38 @@ function buildSafeFileName(brandName: string, editionDate: string): string {
   return `${base || 'print-edition'}-${editionDate}.pdf`;
 }
 
+const PRINT_EDITION_DATE_META_KEY = 'newspress_print_edition_date_meta_v1';
+
+function resolveInitialPrintEditionDate(): string {
+  const todayKey = getTodayDateKey();
+  try {
+    const rawMeta = readLocalString(PRINT_EDITION_DATE_META_KEY, '');
+    if (rawMeta) {
+      const parsed = JSON.parse(rawMeta) as { date?: string; savedOn?: string };
+      if (
+        parsed?.savedOn === todayKey &&
+        typeof parsed?.date === 'string' &&
+        /^\d{4}-\d{2}-\d{2}$/.test(parsed.date)
+      ) {
+        return parsed.date;
+      }
+    }
+  } catch {
+    // Ignore malformed metadata and fall back to today's date
+  }
+  return todayKey;
+}
+
+function sanitizePdfPayloadImageUrl(rawUrl?: string, maxDataUrlLength = 350000): string | undefined {
+  if (!rawUrl || typeof rawUrl !== 'string') return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:')) {
+    return trimmed.length <= maxDataUrlLength ? trimmed : undefined;
+  }
+  return trimmed;
+}
+
 function buildEditionForBrandAndDate(
   brand: NewspaperBrand,
   dateIso: string,
@@ -172,13 +204,8 @@ export const PrintEditionPage: React.FC = () => {
     return brandManagementService.getActiveBrand();
   });
 
-  const [editionDate, setEditionDate] = useState<string>(() => {
-    const savedDate = readLocalString('newspress_print_edition_date_v1', '');
-    if (savedDate && /^\d{4}-\d{2}-\d{2}$/.test(savedDate)) {
-      return savedDate;
-    }
-    return getTodayDateKey();
-  });
+  const [editionDate, setEditionDate] = useState<string>(() => resolveInitialPrintEditionDate());
+  const mountedDayKeyRef = useRef<string>(getTodayDateKey());
 
   const [quota, setQuota] = useState<EditionPdfQuotaStatus>(() => {
     const unlimited = isUnlimitedPdfAdmin(user);
@@ -228,8 +255,30 @@ export const PrintEditionPage: React.FC = () => {
       setSelectedBrand(match || brandManagementService.getActiveBrand() || list[0]);
     };
     window.addEventListener('newspress_brands_updated', syncBrands);
-    return () => window.removeEventListener('newspress_brands_updated', syncBrands);
+    window.addEventListener('newspress:brands-updated', syncBrands);
+    return () => {
+      window.removeEventListener('newspress_brands_updated', syncBrands);
+      window.removeEventListener('newspress:brands-updated', syncBrands);
+    };
   }, [selectedBrand?.brandId]);
+
+  // Automatically advance editionDate if the browser stays open across midnight into a new calendar day
+  useEffect(() => {
+    const checkDayRollover = () => {
+      const latestToday = getTodayDateKey();
+      if (latestToday !== mountedDayKeyRef.current) {
+        const previousToday = mountedDayKeyRef.current;
+        mountedDayKeyRef.current = latestToday;
+        setEditionDate((prev) => (prev === previousToday ? latestToday : prev));
+      }
+    };
+    window.addEventListener('focus', checkDayRollover);
+    document.addEventListener('visibilitychange', checkDayRollover);
+    return () => {
+      window.removeEventListener('focus', checkDayRollover);
+      document.removeEventListener('visibilitychange', checkDayRollover);
+    };
+  }, []);
 
   // Load authoritative daily generation quota for the active user
   useEffect(() => {
@@ -504,20 +553,30 @@ export const PrintEditionPage: React.FC = () => {
         }
       }
 
-      const finalTier3 = (tier3Supplemented.length > 0 ? tier3Supplemented : activeTier3).sort((a, b) => {
-        const diff =
-          EditionContentEligibilityService.computeFreeNewsScore(b) -
-          EditionContentEligibilityService.computeFreeNewsScore(a);
-        if (diff !== 0) return diff;
-        return (
-          EditionContentEligibilityService.getArticleTimestampMs(b) -
-          EditionContentEligibilityService.getArticleTimestampMs(a)
-        );
-      });
+      const sortByLast24hAndScore = (list: NewsArticle[]) =>
+        [...list].sort((a, b) => {
+          const aRecent = EditionContentEligibilityService.isWithinLast24Hours(a, refDate) ? 1 : 0;
+          const bRecent = EditionContentEligibilityService.isWithinLast24Hours(b, refDate) ? 1 : 0;
+          if (bRecent !== aRecent) return bRecent - aRecent;
+          const diff =
+            EditionContentEligibilityService.computeFreeNewsScore(b) -
+            EditionContentEligibilityService.computeFreeNewsScore(a);
+          if (diff !== 0) return diff;
+          return (
+            EditionContentEligibilityService.getArticleTimestampMs(b) -
+            EditionContentEligibilityService.getArticleTimestampMs(a)
+          );
+        });
+
+      const finalTier3 = sortByLast24hAndScore(
+        tier3Supplemented.length > 0 ? tier3Supplemented : activeTier3
+      );
+      const sortedTier1 = sortByLast24hAndScore(tier1UserStories);
+      const sortedTier2 = sortByLast24hAndScore(tier2PurchasedStories);
 
       const seen = new Set<string>();
       const combined: NewsArticle[] = [];
-      for (const s of [...tier1UserStories, ...tier2PurchasedStories, ...finalTier3]) {
+      for (const s of [...sortedTier1, ...sortedTier2, ...finalTier3]) {
         if (!seen.has(s.articleId)) {
           seen.add(s.articleId);
           combined.push(s);
@@ -760,13 +819,12 @@ export const PrintEditionPage: React.FC = () => {
         const isHttpsOrigin =
           typeof window !== 'undefined' && window.location.origin.startsWith('https://');
         const resolveRemoteImageUrl = (rawUrl?: string): string | undefined => {
-          if (!rawUrl || typeof rawUrl !== 'string') return undefined;
-          const trimmed = rawUrl.trim();
-          if (!trimmed) return undefined;
-          if (trimmed.startsWith('/') && isHttpsOrigin) {
-            return `${window.location.origin}${trimmed}`;
+          const safe = sanitizePdfPayloadImageUrl(rawUrl, 350000);
+          if (!safe) return undefined;
+          if (safe.startsWith('/') && isHttpsOrigin) {
+            return `${window.location.origin}${safe}`;
           }
-          return trimmed;
+          return safe;
         };
 
         const rawPreparedPages = (planned.pages || []).map((pg) => ({
@@ -814,6 +872,13 @@ export const PrintEditionPage: React.FC = () => {
           });
         }, 450);
 
+        const safeMasthead = brand.masthead
+          ? {
+              ...brand.masthead,
+              logoUrl: sanitizePdfPayloadImageUrl((brand.masthead as any).logoUrl, 120000),
+            }
+          : undefined;
+
         const basePayload = {
           userId: user?.uid || 'guest',
           userEmail: user?.email || '',
@@ -824,7 +889,7 @@ export const PrintEditionPage: React.FC = () => {
           editionId: targetEdition.editionId,
           brandName: brand.name || 'Daily Press Dispatch',
           brandLanguage: brand.language || 'en',
-          brandMasthead: brand.masthead || undefined,
+          brandMasthead: safeMasthead,
           brandColors: brand.colors || undefined,
           editionsList: brand.editionsList || undefined,
           rniNumber: brand.imprint?.rniNumber || undefined,
@@ -842,33 +907,80 @@ export const PrintEditionPage: React.FC = () => {
           imprintText,
         };
 
+        const buildCompactPagesForRetry = (pagesToCompact: typeof preparedPages) =>
+          pagesToCompact.map((pg) => ({
+            ...pg,
+            blocks: (pg.blocks || []).map((b) => ({
+              ...b,
+              bodyContent: typeof b.bodyContent === 'string' ? b.bodyContent.slice(0, 1800) : b.bodyContent,
+              leadParagraph: typeof b.leadParagraph === 'string' ? b.leadParagraph.slice(0, 500) : b.leadParagraph,
+              imageUrl:
+                typeof b.imageUrl === 'string' && !b.imageUrl.startsWith('data:')
+                  ? b.imageUrl
+                  : undefined,
+            })),
+            adPlacements: (pg.adPlacements || []).map((ad) => ({
+              ...ad,
+              imageUrl:
+                typeof ad.imageUrl === 'string' && !ad.imageUrl.startsWith('data:')
+                  ? ad.imageUrl
+                  : undefined,
+            })),
+          }));
+
         const postPdfRequest = async (endpoint: string, payload: Record<string, unknown>) => {
-          const response = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          const contentType = (response.headers.get('content-type') || '').toLowerCase();
-          const isJson = contentType.includes('application/json');
-          const parsed = isJson ? await response.json().catch(() => ({})) : {};
-          return { response, isJson, data: parsed };
+          const controller = new AbortController();
+          const timeoutId = window.setTimeout(() => controller.abort(), 85000);
+          try {
+            const response = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+              signal: controller.signal,
+            });
+            const contentType = (response.headers.get('content-type') || '').toLowerCase();
+            const isJson = contentType.includes('application/json');
+            if (isJson) {
+              const parsed = await response.json().catch(() => ({}));
+              return { response, isJson: true, data: parsed, rawText: '' };
+            }
+            const rawText = await response.text().catch(() => '');
+            return { response, isJson: false, data: {}, rawText };
+          } finally {
+            window.clearTimeout(timeoutId);
+          }
         };
 
-        let result: { response: Response; isJson: boolean; data: any };
+        let result: { response: Response; isJson: boolean; data: any; rawText: string };
         try {
           result = await postPdfRequest('/api/renderEditionPdf', basePayload);
 
-          // If primary endpoint returned non-JSON (e.g. SPA HTML fallback in a custom host), try legacy Express route
-          if (!result.isJson || (!result.response.ok && result.response.status === 404)) {
+          const isSpaFallback =
+            !result.isJson &&
+            result.response.status === 200 &&
+            /<!doctype html|<div id="root"/i.test(result.rawText || '');
+
+          // If primary endpoint returned 404 or SPA HTML fallback, try legacy Express route
+          if ((!result.isJson && isSpaFallback) || (!result.response.ok && result.response.status === 404)) {
             const fallbackResult = await postPdfRequest('/api/newspaper/generate-edition-pdf', {
               ...basePayload,
               edition: targetEdition,
               template: targetTemplate,
-              stories,
+              stories: preparedPages.length === 0 ? stories : [],
               advertisements,
             });
             if (fallbackResult.isJson) {
               result = fallbackResult;
+            }
+          } else if (!result.isJson || result.response.status >= 502 || result.response.status === 413) {
+            // If gateway/proxy returned 502/504/413 or non-JSON, retry once with compact payload & fastRender
+            const compactResult = await postPdfRequest('/api/renderEditionPdf', {
+              ...basePayload,
+              fastRender: true,
+              pages: buildCompactPagesForRetry(preparedPages),
+            });
+            if (compactResult.isJson || compactResult.response.ok) {
+              result = compactResult;
             }
           }
         } finally {
@@ -898,8 +1010,9 @@ export const PrintEditionPage: React.FC = () => {
         }
 
         if (!isJson) {
+          const statusLabel = resp.status ? ` (HTTP ${resp.status})` : '';
           throw new Error(
-            'Print PDF service endpoint did not return a valid PDF response. Please refresh and try again.'
+            `Print PDF service endpoint did not return a valid PDF response${statusLabel}. Please refresh and try again.`
           );
         }
 
@@ -1046,7 +1159,10 @@ export const PrintEditionPage: React.FC = () => {
 
   const handleDateChange = (nextDate: string) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(nextDate)) return;
-    writeLocalString('newspress_print_edition_date_v1', nextDate);
+    writeLocalString(
+      PRINT_EDITION_DATE_META_KEY,
+      JSON.stringify({ date: nextDate, savedOn: getTodayDateKey() })
+    );
     setEditionDate(nextDate);
   };
 

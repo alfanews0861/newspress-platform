@@ -38,6 +38,7 @@ import { wireFeedService } from '../../services/wireFeedService';
 import { formatINR, formatTimeLeft } from '../../utils/formatters';
 import { navigateTo } from '../../utils/navigation';
 import { writeLocalString } from '../../utils/localStore';
+import { getTodayDateKey } from '../../services/editionPdfQuotaService';
 
 export const EditionsPage: React.FC = () => {
   const { currentTenant } = useTenant();
@@ -317,7 +318,7 @@ export const EditionsPage: React.FC = () => {
     try {
       const template = GridCalculationService.getTemplateForBrand(activeBrand);
       const now = new Date();
-      const todayIso = now.toISOString().split('T')[0];
+      const todayIso = getTodayDateKey();
       const isTelugu = activeBrand.language === 'te' || activeBrand.name?.includes('ఆంధ్ర');
       const formattedDate = isTelugu
         ? now.toLocaleDateString('te-IN', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' })

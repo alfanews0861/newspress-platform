@@ -219,6 +219,47 @@ export class EditionContentEligibilityService {
   }
 
   /**
+   * Resolves the rolling 24-hour anchor window [startMs, endMs] for an edition.
+   * When referenceDate is today's local calendar date, endMs is the current timestamp (Date.now())
+   * so morning editions capture all stories from the past 24 hours up to right now.
+   */
+  public static getLast24HoursWindowMs(referenceDateInput?: string | Date): { startMs: number; endMs: number } {
+    let refDate: Date;
+    if (referenceDateInput instanceof Date && !Number.isNaN(referenceDateInput.getTime())) {
+      refDate = referenceDateInput;
+    } else if (typeof referenceDateInput === 'string' && referenceDateInput.trim()) {
+      refDate = this.resolveEditionReferenceDate({ publicationDate: referenceDateInput });
+    } else {
+      refDate = new Date();
+    }
+
+    const now = new Date();
+    const isToday =
+      refDate.getFullYear() === now.getFullYear() &&
+      refDate.getMonth() === now.getMonth() &&
+      refDate.getDate() === now.getDate();
+
+    const endMs = isToday
+      ? now.getTime()
+      : new Date(refDate.getFullYear(), refDate.getMonth(), refDate.getDate(), 23, 59, 59, 999).getTime();
+    const startMs = endMs - 24 * 60 * 60 * 1000;
+    return { startMs, endMs };
+  }
+
+  /**
+   * Returns true if the article was published/created within the rolling 24-hour window of the edition.
+   */
+  public static isWithinLast24Hours(
+    article: NewsArticle,
+    referenceDateInput?: string | Date
+  ): boolean {
+    const ts = this.getArticleTimestampMs(article);
+    if (!ts) return false;
+    const { startMs, endMs } = this.getLast24HoursWindowMs(referenceDateInput);
+    return ts >= startMs && ts <= endMs;
+  }
+
+  /**
    * Filters stories to the publication frequency's date window and sorts newest/freshest first.
    */
   public static filterStoriesByEditionFrequency(
@@ -253,9 +294,9 @@ export class EditionContentEligibilityService {
   }
 
   /**
-   * Selects stories for an edition using the frequency window first, and when a daily/evening
-   * edition has fewer than `minTargetCount` stories on that exact calendar day, safely supplements
-   * from rolling 48-hour and 7-day windows (newest-first, deduplicated) so multi-page papers stay full.
+   * Selects stories for an edition using the frequency window first, then the rolling 24-hour
+   * news window (crucial for morning editions pulling the past 24 hours' dispatches), and finally
+   * multi-day fallback windows (2, 7, 30, 90 days) only if needed to fill multi-page papers.
    */
   public static selectEditionStoriesWithFreshnessFallback(
     articles: NewsArticle[],
@@ -289,6 +330,21 @@ export class EditionContentEligibilityService {
         if (Boolean(b.isBreaking) !== Boolean(a.isBreaking)) return b.isBreaking ? 1 : -1;
         return a.articleId.localeCompare(b.articleId);
       });
+
+    // Step 1: Rolling 24-hour window (captures previous day's afternoon/night news for morning editions)
+    const { startMs: last24StartMs, endMs: last24EndMs } = this.getLast24HoursWindowMs(refDate);
+    const last24Extra = sortByFreshness(
+      articles.filter((a) => {
+        if (seenIds.has(a.articleId)) return false;
+        const ts = this.getArticleTimestampMs(a);
+        return ts >= last24StartMs && ts <= Math.max(endMs, last24EndMs);
+      })
+    );
+    for (const item of last24Extra) {
+      if (result.length >= minTargetCount) break;
+      seenIds.add(item.articleId);
+      result.push(item);
+    }
 
     for (const lookbackDays of [2, 7, 30, 90]) {
       if (result.length >= minTargetCount) break;

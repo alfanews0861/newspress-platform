@@ -298,7 +298,7 @@ async function createApp() {
   const app = express();
   app.use(
     express.json({
-      limit: '25mb',
+      limit: '35mb',
       verify: (req: any, _res, buf) => {
         req.rawBody = buf;
       },
@@ -1958,6 +1958,16 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
     items[idx].updatedAt = new Date().toISOString();
     writeRoadmapFile(items);
     return res.json({ ok: true, item: items[idx] });
+  });
+
+  // Ensure API middleware errors (e.g. PayloadTooLargeError or SyntaxError) always return JSON, never HTML
+  app.use('/api', (err: any, _req: Request, res: Response, _next: express.NextFunction) => {
+    const status = Number(err?.status || err?.statusCode) || 500;
+    console.error('[NewsPress API Middleware Error]:', err?.message || err);
+    return res.status(status).json({
+      error: err?.message || 'API request failed.',
+      code: err?.type || 'API_ERROR',
+    });
   });
 
   // 6. Vite Dev Middleware or Static Production Build
