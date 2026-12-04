@@ -115,6 +115,7 @@ import {
   getCategoryColorTheme,
   getLocalizedCategoryLabel,
   hyphenateTextForJustify,
+  enrichPagePlacementTypography,
 } from '../../utils/newspaperTypographyEngine';
 import {
   getLockedBodyTypography,
@@ -3184,18 +3185,32 @@ export const PageDesignerPage: React.FC = () => {
         stage: 'Rendering compact print-ready PDF on server...',
       });
 
+      const enrichedPages = enrichPagePlacementTypography(
+        pages,
+        grid,
+        activeBrand.language || 'en'
+      );
+
       const resp = await fetch('/api/renderEditionPdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           editionId: edition.editionId,
           brandName: activeBrand.name || 'Daily Press Dispatch',
+          brandLanguage: activeBrand.language || 'en',
+          brandMasthead: activeBrand.masthead || undefined,
+          brandColors: activeBrand.colors || undefined,
+          editionsList: activeBrand.editionsList || undefined,
+          rniNumber: (activeBrand as any).rniNumber || activeBrand.imprint?.rniNumber || undefined,
+          paperFormat: template.format || activeBrand.paperSize || 'broadsheet',
+          gridMargins: grid.margins,
+          gridContentWidth: grid.contentWidth,
           editionDate: editionIsoDateValue,
           widthMm,
           heightMm,
           pageWidthPx: grid.pageWidth,
           pageHeightPx: grid.pageHeight,
-          pages,
+          pages: enrichedPages,
           smartCropFocusMap,
           imprintText,
         }),

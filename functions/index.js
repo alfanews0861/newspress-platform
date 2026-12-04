@@ -3411,13 +3411,127 @@ function clampNum(val, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
+function detectServerScript(text, fallbackLang) {
+  const s = String(text || '');
+  if (/[\u0C00-\u0C7F]/.test(s)) return 'te';
+  if (/[\u0900-\u097F]/.test(s)) return 'hi';
+  if (/[\u0B80-\u0BFF]/.test(s)) return 'ta';
+  if (/[\u0C80-\u0CFF]/.test(s)) return 'kn';
+  if (/[\u0D00-\u0D7F]/.test(s)) return 'ml';
+  if (/[\u0980-\u09FF]/.test(s)) return 'bn';
+  if (/[\u0A80-\u0AFF]/.test(s)) return 'gu';
+  if (/[\u0A00-\u0A7F]/.test(s)) return 'pa';
+  if (/[\u0B00-\u0B7F]/.test(s)) return 'or';
+  if (fallbackLang) {
+    const clean = String(fallbackLang).toLowerCase().slice(0, 2);
+    if (['te', 'hi', 'ta', 'kn', 'ml', 'bn', 'gu', 'pa', 'or'].includes(clean)) return clean;
+  }
+  return 'en';
+}
+
+function getServerHeadlineFont(script, idx) {
+  const n = Math.abs(idx || 0);
+  if (script === 'te') {
+    const arr = [
+      "'Ramabhadra', 'Noto Sans Telugu', sans-serif",
+      "'Anek Telugu', 'Noto Sans Telugu', sans-serif",
+      "'Ramaraja', 'Noto Serif Telugu', serif",
+      "'Suranna', 'Noto Serif Telugu', serif",
+      "'Sree Krushnadevaraya', 'Noto Serif Telugu', serif",
+      "'Gidugu', 'Noto Sans Telugu', sans-serif",
+    ];
+    return arr[n % arr.length];
+  }
+  if (script === 'hi') {
+    const arr = [
+      "'Rozha One', 'Noto Serif Devanagari', serif",
+      "'Khand', 'Noto Sans Devanagari', sans-serif",
+      "'Noto Serif Devanagari', 'Mukta', serif",
+      "'Yatra One', 'Noto Sans Devanagari', sans-serif",
+    ];
+    return arr[n % arr.length];
+  }
+  if (script === 'ta') return "'Noto Serif Tamil', 'Catamaran', serif";
+  if (script === 'kn') return "'Noto Serif Kannada', 'Noto Sans Kannada', serif";
+  if (script === 'ml') return "'Noto Serif Malayalam', 'Manjari', serif";
+  if (script === 'bn') return "'Noto Serif Bengali', 'Hind Siliguri', serif";
+  if (script === 'gu') return "'Rasa', 'Noto Serif Gujarati', serif";
+  if (script === 'pa') return "'Noto Serif Gurmukhi', 'Mukta Mahee', sans-serif";
+  if (script === 'or') return "'Noto Serif Oriya', 'Noto Sans Oriya', serif";
+  const enArr = [
+    "'Playfair Display', 'Newsreader', Georgia, serif",
+    "'Cinzel', 'Playfair Display', Georgia, serif",
+    "'Newsreader', 'Playfair Display', Georgia, serif",
+  ];
+  return enArr[n % enArr.length];
+}
+
+function getServerBodyFont(script) {
+  if (script === 'te') return "'Mallanna', 'Noto Sans Telugu', sans-serif";
+  if (script === 'hi') return "'Mukta', 'Noto Sans Devanagari', sans-serif";
+  if (script === 'ta') return "'Catamaran', 'Noto Sans Tamil', sans-serif";
+  if (script === 'kn') return "'Noto Sans Kannada', sans-serif";
+  if (script === 'ml') return "'Manjari', 'Noto Sans Malayalam', sans-serif";
+  if (script === 'bn') return "'Hind Siliguri', 'Noto Sans Bengali', sans-serif";
+  if (script === 'gu') return "'Mukta Vaani', 'Noto Sans Gujarati', sans-serif";
+  if (script === 'pa') return "'Mukta Mahee', 'Noto Sans Gurmukhi', sans-serif";
+  if (script === 'or') return "'Noto Sans Oriya', sans-serif";
+  return "'Newsreader', Georgia, serif";
+}
+
+function getServerLocalizedLabels(script) {
+  if (script === 'te') {
+    return {
+      pageWord: 'పేజీ',
+      dailyEdition: 'ప్రధాన సంచిక • దినపత్రిక',
+      continuedFrom: (n) => `${n}వ పేజీ తరువాయి`,
+      continuedOn: (n) => `${n}వ పేజీలో...`,
+      remainingPart: '✦ మిగిలిన భాగం',
+    };
+  }
+  if (script === 'hi') {
+    return {
+      pageWord: 'पृष्ठ',
+      dailyEdition: 'मुख्य संस्करण • दैनिक',
+      continuedFrom: (n) => `पृष्ठ ${n} से आगे`,
+      continuedOn: (n) => `पृष्ठ ${n} पर...`,
+      remainingPart: '✦ शेष समाचार',
+    };
+  }
+  return {
+    pageWord: 'PAGE',
+    dailyEdition: 'DAILY MORNING EDITION',
+    continuedFrom: (n) => `Continued from Page ${n}`,
+    continuedOn: (n) => `Page ${n}`,
+    remainingPart: '✦ Continued Report',
+  };
+}
+
+function renderTwoToneHeadlineLineHtml(lineText, lineIdx, totalLines, colonLineIdx, baseInk, contrastInk) {
+  const s = String(lineText || '');
+  const cIdx = s.indexOf(':');
+  if (cIdx !== -1) {
+    const before = s.slice(0, cIdx + 1);
+    const after = s.slice(cIdx + 1);
+    return `<span style="color:${escapeHtml(baseInk)};">${escapeHtml(before)}</span>${after ? `<span style="color:${escapeHtml(contrastInk)};">${escapeHtml(after)}</span>` : ''}`;
+  }
+  const useContrast = (colonLineIdx !== -1 && lineIdx > colonLineIdx) || (totalLines === 2 && lineIdx === 1);
+  return `<span style="color:${escapeHtml(useContrast ? contrastInk : baseInk)};">${escapeHtml(s)}</span>`;
+}
+
 function buildServerPrintHtml({
   brandName,
+  brandLanguage = 'en',
+  brandMasthead = null,
+  brandColors = null,
+  editionsList = null,
+  rniNumber = '',
   editionDate,
   widthMm,
   heightMm,
   pageWidthPx,
   pageHeightPx,
+  gridMargins = null,
   pages,
   smartCropFocusMap = {},
   imprintText = '',
@@ -3426,98 +3540,360 @@ function buildServerPrintHtml({
   const safeHeightMm = clampNum(heightMm, 240, 800, 540);
   const safePageW = Math.round(clampNum(pageWidthPx, 600, 3000, 1323));
   const safePageH = Math.round(clampNum(pageHeightPx, 800, 4500, 2041));
+  const marginL = Math.round(clampNum(gridMargins?.left, 16, 120, 36));
+  const marginR = Math.round(clampNum(gridMargins?.right, 16, 120, 36));
+  const marginB = Math.round(clampNum(gridMargins?.bottom, 16, 120, 36));
+  const contentW = Math.max(400, safePageW - marginL - marginR);
 
   const pagesHtml = (pages || [])
     .map((page, idx) => {
       const pNum = Math.round(clampNum(page.pageNumber, 1, 200, idx + 1));
       const totalP = pages.length;
       const isLast = pNum === totalP;
-      const sectionLabel = escapeHtml(page.sectionName || (pNum === 1 ? 'Front Page' : `Page ${pNum}`));
+      const sampleText = (page.blocks || []).slice(0, 4).map((b) => `${b.articleTitle || ''} ${b.bodyContent || ''}`).join(' ');
+      const pageScript = page.scriptCode || detectServerScript(sampleText || brandName, brandLanguage);
+      const isPageIndic = pageScript !== 'en';
+      const labels = getServerLocalizedLabels(pageScript);
+      const folioFont = getServerHeadlineFont(pageScript, 0);
+      const sectionLabel = escapeHtml(page.sectionName || (pNum === 1 ? 'Front Page' : `${labels.pageWord} ${pNum}`));
+      const sectionAccent =
+        pNum === 2 ? '#b91c1c' : pNum === 3 ? '#1d4ed8' : pNum === 4 ? '#047857' : pNum === 5 || pNum === 6 ? '#4338ca' : pNum === 7 ? '#0e7490' : '#be185d';
+
+      const safeTitle = String(brandMasthead?.title || brandName || 'Daily Press Dispatch').trim();
+      const titleColor = brandColors?.primary && brandColors.primary !== '#0f172a' ? brandColors.primary : isPageIndic ? '#0369a1' : '#0f172a';
+      const mastheadFont = brandMasthead?.fontFamily || folioFont;
+      const editionCenterStr =
+        Array.isArray(editionsList) && editionsList.length > 0
+          ? editionsList.join(' • ')
+          : pageScript === 'te'
+          ? 'హైదరాబాద్ • విజయవాడ • విశాఖపట్నం • తిరుపతి • వరంగల్ • కరీంనగర్ • నిజామాబాద్ • నెల్లూరు'
+          : 'NEW DELHI • MUMBAI • BENGALURU • HYDERABAD • CHENNAI • KOLKATA';
+      const safeRni = rniNumber || 'RNI REGISTERED';
+      const displayEdition =
+        pageScript === 'en' || !/[A-Za-z]/.test(String(editionsList?.[0] || ''))
+          ? editionsList?.[0] || labels.dailyEdition
+          : labels.dailyEdition;
+
+      const mastTitleFontSize =
+        safeTitle.length > 20 ? 34 : safeTitle.length > 15 ? 44 : safeTitle.length > 11 ? 56 : 68;
 
       const headerHtml =
         pNum === 1
-          ? `<div style="position:absolute;top:24px;left:36px;right:36px;height:122px;border-bottom:3px double #0f172a;display:flex;flex-direction:column;justify-content:space-between;padding-bottom:6px;box-sizing:border-box;">
-               <div style="text-align:center;font-family:'Cinzel','Noto Sans Telugu','Noto Sans Devanagari',Georgia,serif;font-size:44px;font-weight:700;letter-spacing:1.5px;color:#0f172a;line-height:1.05;">${escapeHtml(brandName)}</div>
-               <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid #334155;padding-top:4px;font-size:10.5px;color:#1e293b;">
-                 <span>${escapeHtml(editionDate)}</span>
-                 <span>${sectionLabel}</span>
-                 <span>Pages: ${totalP}</span>
+          ? `<div style="position:absolute;top:16px;left:${marginL}px;width:${contentW}px;height:168px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;overflow:hidden;">
+               <div style="flex:1;min-height:0;display:flex;align-items:stretch;justify-content:space-between;gap:10px;">
+                 <div style="width:215px;flex-shrink:0;border:1.5px solid #991b1b;background:linear-gradient(135deg,#fffbeb 0%,#ffffff 55%,#fef2f2 100%);padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;">
+                   <div style="background:#991b1b;color:#fff;font-size:8.5px;padding:2px 5px;display:flex;justify-content:space-between;align-items:center;">
+                     <span>★ DAILY EDITION</span>
+                     <span style="background:#fcd34d;color:#0f172a;font-size:7px;padding:1px 4px;">PRINT</span>
+                   </div>
+                   <div style="font-size:10px;color:#7f1d1d;line-height:1.25;">${escapeHtml(displayEdition)}</div>
+                   <div style="font-size:7.5px;color:#334155;border-top:1px solid #fcd34d;padding-top:2px;display:flex;justify-content:space-between;">
+                     <span>${escapeHtml(safePageW >= 1100 ? 'BROADSHEET' : 'EDITION')}</span>
+                     <span style="color:#991b1b;">${totalP} ${escapeHtml(labels.pageWord)}</span>
+                   </div>
+                 </div>
+                 <div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;padding:2px 8px 4px;">
+                   <div style="width:100%;display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#1e293b;border-bottom:1px solid #e2e8f0;padding-bottom:2px;">
+                     <span style="color:#991b1b;">${pageScript === 'te' ? '☀ సత్యమేవ జయతే' : '☀ ESTD. JOURNALISM'}</span>
+                     <span style="color:#0369a1;">${pageScript === 'te' ? '✦ విశ్వసనీయ దినపత్రిక ✦' : '✦ INDEPENDENT DAILY CHRONICLE ✦'}</span>
+                     <span style="color:#991b1b;font-style:italic;">${pageScript === 'te' ? 'నిజమే మా బలం' : 'Truth & Integrity'}</span>
+                   </div>
+                   <div style="flex:1;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;">
+                     <h1 style="margin:0;padding:0;font-family:${escapeHtml(mastheadFont)};font-size:${mastTitleFontSize}px;font-weight:${isPageIndic ? 400 : 700};font-synthesis:none;color:${escapeHtml(titleColor)};line-height:1.14;white-space:nowrap;letter-spacing:normal;">${escapeHtml(safeTitle)}</h1>
+                   </div>
+                 </div>
+                 <div style="width:215px;flex-shrink:0;border:1.5px solid #b45309;background:linear-gradient(135deg,#fffdfa 0%,#fffbeb 55%,#fff1f2 100%);padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;">
+                   <div style="background:#881337;color:#fde68a;font-size:8.5px;padding:2px 5px;display:flex;justify-content:space-between;align-items:center;">
+                     <span>★ MARKETS &amp; BULLETIN</span>
+                     <span style="background:#fcd34d;color:#0f172a;font-size:7px;padding:1px 4px;">TODAY</span>
+                   </div>
+                   <div style="font-size:8px;color:#0f172a;line-height:1.35;">
+                     <div style="display:flex;justify-content:space-between;"><span>Gold 24K (10g):</span><span style="color:#991b1b;">₹81,450</span></div>
+                     <div style="display:flex;justify-content:space-between;"><span>Silver (1Kg):</span><span>₹96,200</span></div>
+                   </div>
+                   <div style="font-size:7.5px;color:#334155;border-top:1px solid #fcd34d;padding-top:2px;display:flex;justify-content:space-between;">
+                     <span>${escapeHtml(editionDate)}</span>
+                     <span style="color:#881337;">${escapeHtml(safeRni)}</span>
+                   </div>
+                 </div>
+               </div>
+               <div style="width:100%;height:40px;flex-shrink:0;margin-top:8px;background:#f8fafc;border-top:2px solid #0f172a;border-bottom:2.5px solid #0f172a;padding:2px 10px;display:flex;flex-direction:column;justify-content:center;gap:2px;box-sizing:border-box;">
+                 <div style="display:flex;justify-content:space-between;font-size:8.5px;color:#1e293b;border-bottom:1px solid #cbd5e1;padding-bottom:1px;">
+                   <span>${escapeHtml(editionCenterStr)}</span>
+                   <span style="font-family:monospace;font-size:8px;">${escapeHtml(safeRni)}</span>
+                 </div>
+                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#0f172a;">
+                   <span style="color:#0369a1;">${escapeHtml(displayEdition)}</span>
+                   <span style="background:#fcd34d;color:#0f172a;padding:1px 8px;">${escapeHtml(editionDate)}</span>
+                   <span>${escapeHtml(labels.pageWord)}: <span style="color:#991b1b;">${totalP}</span></span>
+                 </div>
                </div>
              </div>`
-          : `<div style="position:absolute;top:22px;left:36px;right:36px;height:38px;border-top:2px solid #0f172a;border-bottom:1px solid #334155;display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:#0f172a;box-sizing:border-box;">
-               <span>${escapeHtml(brandName)}</span>
-               <span style="background:#0f172a;color:#fff;padding:2px 10px;font-size:10px;">✦ ${sectionLabel} ✦</span>
-               <span>${escapeHtml(editionDate)} • Page ${pNum}</span>
+          : `<div style="position:absolute;top:22px;left:${marginL}px;width:${contentW}px;height:40px;border-top:3.5px solid ${sectionAccent};border-bottom:2.5px solid #0f172a;background:linear-gradient(90deg,#f8fafc 0%,#ffffff 50%,#f8fafc 100%);display:flex;justify-content:space-between;align-items:center;padding:0 10px;box-sizing:border-box;font-weight:${isPageIndic ? 400 : 600};font-synthesis:none;">
+               <div style="display:flex;align-items:center;gap:8px;">
+                 <span style="font-family:${escapeHtml(folioFont)};font-size:21px;line-height:1;color:${sectionAccent};font-weight:400;">${escapeHtml(safeTitle)}</span>
+                 <span style="color:#94a3b8;">|</span>
+                 <span style="font-size:9.5px;color:#334155;">${escapeHtml(displayEdition)}</span>
+               </div>
+               <div style="background:${sectionAccent};color:#ffffff;font-family:${escapeHtml(folioFont)};font-size:12.5px;padding:2px 14px;font-weight:400;">✦ ${sectionLabel} ✦</div>
+               <div style="display:flex;align-items:center;gap:8px;font-size:10px;color:#1e293b;">
+                 <span>${escapeHtml(editionDate)}</span>
+                 <span style="color:#94a3b8;">•</span>
+                 <span style="background:#0f172a;color:#fcd34d;padding:2px 8px;">${escapeHtml(labels.pageWord)} ${pNum}</span>
+               </div>
              </div>`;
 
       const blocksHtml = (page.blocks || [])
-        .map((b) => {
+        .map((b, blockIndex) => {
           const cols = Math.round(clampNum(b.columnSpan, 1, 8, 1));
-          const bx = clampNum(b.x, 0, safePageW, 0);
-          const by = clampNum(b.y, 0, safePageH, 0);
-          const bw = clampNum(b.width, 40, safePageW, 180);
-          const bh = clampNum(b.height, 40, safePageH, 160);
-          const hlSize = clampNum(b.headlineSize, 12, 60, cols >= 4 ? 32 : cols >= 3 ? 24 : 18);
-          const bodyFont = clampNum(b.bodyFontSize, 9, 20, 11.2);
-          const fullBody = `${b.leadParagraph || ''} ${b.bodyContent || ''}`.trim();
-          const imgUrl = sanitizePdfImageUrl(b.imageUrl || '');
-          const rawFocus = String(smartCropFocusMap[b.imageUrl || ''] || '50% 18%');
-          const focus = /^[0-9.%\s]+$/.test(rawFocus) ? rawFocus : '50% 18%';
-          const subHtml = b.subheadline
-            ? `<div style="font-size:10.5px;color:#7f1d1d;border-left:2.5px solid #b91c1c;padding-left:6px;margin-bottom:4px;line-height:1.25;">${escapeHtml(b.subheadline)}</div>`
+          const bx = Math.round(clampNum(b.x, 0, safePageW, 0));
+          const by = Math.round(clampNum(b.y, 0, safePageH, 0));
+          const bw = Math.round(clampNum(b.width, 40, safePageW, 180));
+          const bh = Math.round(clampNum(b.height, 40, safePageH, 160));
+          const isLead = b.layoutRole === 'LEAD';
+          const isContinuation = Boolean(b.continuedFromPage);
+          const hasRightNeighbor = bx + bw < safePageW - marginR - 4;
+          const hasBottomNeighbor = by + bh < safePageH - marginB - 14;
+
+          const blockSample = `${b.articleTitle || ''} ${b.subheadline || ''} ${b.bodyContent || ''}`;
+          const blockScript = detectServerScript(blockSample, brandLanguage);
+          const isIndic = blockScript !== 'en';
+          const bLabels = getServerLocalizedLabels(blockScript);
+          const hlFont = b.headlineFontFamily || getServerHeadlineFont(blockScript, blockIndex + pNum * 2);
+          const bodyFontFam = b.bodyFontFamily || getServerBodyFont(isIndic ? blockScript : pageScript);
+          const bodyFont = clampNum(b.bodyFontSize, 8.8, 13, isIndic || isPageIndic ? 10.0 : 9.5);
+          const bodyLh = clampNum(b.bodyLineHeight, 1.24, 1.55, isIndic || isPageIndic ? 1.40 : 1.35);
+          const accentHex = b.categoryAccentHex || '#b91c1c';
+          const categoryTintHex = b.categoryTintHex || '#fef2f2';
+
+          if (b.styleVariant === 'pocket_cartoon') {
+            const cImg = sanitizePdfImageUrl(b.imageUrl || '');
+            return `<div style="position:absolute;top:${by}px;left:${bx}px;width:${bw}px;height:${bh}px;box-sizing:border-box;border:1.5px solid #1e293b;background:#fefce8;padding:7px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:${escapeHtml(bodyFontFam)};font-weight:400;">
+              <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:3px;margin-bottom:4px;">
+                <span style="background:#991b1b;color:#fff;font-size:11px;padding:2px 7px;">${escapeHtml(b.cartoon?.title || 'EDITORIAL TOON')}</span>
+                <span style="background:#0f172a;color:#fcd34d;font-size:8px;padding:2px 6px;">${escapeHtml(b.cartoon?.cartoonist || 'Cartoonist')}</span>
+              </div>
+              <div style="flex:1;min-height:0;background:#fff;border:1px solid #cbd5e1;padding:4px;display:flex;flex-direction:column;justify-content:center;align-items:center;overflow:hidden;">
+                ${cImg ? `<img src="${escapeHtml(cImg)}" style="width:100%;height:100%;object-fit:contain;" />` : `<div style="font-size:9px;color:#0f172a;text-align:center;">${escapeHtml(b.cartoon?.dialogue || '')}</div>`}
+              </div>
+            </div>`;
+          }
+
+          const sp = !isContinuation && b.specialBlockStyle ? b.specialBlockStyle : null;
+          const isSpecial = Boolean(sp);
+
+          const containerStyle = sp
+            ? `position:absolute;top:${by}px;left:${bx}px;width:${bw}px;height:${bh}px;box-sizing:border-box;padding:6px 9px;display:flex;flex-direction:column;overflow:hidden;background-color:${escapeHtml(sp.backgroundColor)};${sp.gradientBackground ? `background-image:${escapeHtml(sp.gradientBackground)};` : ''}${sp.border ? `border:${escapeHtml(sp.border)};` : ''}${sp.borderTop ? `border-top:${escapeHtml(sp.borderTop)};` : ''}${sp.borderBottom ? `border-bottom:${escapeHtml(sp.borderBottom)};` : ''}${sp.borderLeft ? `border-left:${escapeHtml(sp.borderLeft)};` : ''}${sp.borderRight ? `border-right:${escapeHtml(sp.borderRight)};` : ''}${sp.boxShadow ? `box-shadow:${escapeHtml(sp.boxShadow)};` : ''}font-weight:400;font-synthesis:none;`
+            : isContinuation
+            ? `position:absolute;top:${by}px;left:${bx}px;width:${bw}px;height:${bh}px;box-sizing:border-box;padding:5px 8px;display:flex;flex-direction:column;overflow:hidden;background:#fafafa;border-top:2px solid #991b1b;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1.5px solid #64748b;' : ''}font-weight:400;font-synthesis:none;`
+            : `position:absolute;top:${by}px;left:${bx}px;width:${bw}px;height:${bh}px;box-sizing:border-box;padding:5px 7px;display:flex;flex-direction:column;overflow:hidden;background:#ffffff;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1px solid #94a3b8;' : ''}font-weight:400;font-synthesis:none;`;
+
+          const ornamentHtml = sp
+            ? `<div style="width:100%;display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:2px;flex-shrink:0;">
+                 <span style="height:1px;flex:1;opacity:0.55;background-color:${escapeHtml(sp.accentRuleColor)};"></span>
+                 <span style="font-size:7px;line-height:1;color:${escapeHtml(sp.cornerOrnamentColor || sp.accentRuleColor)};">❖</span>
+                 <span style="height:1px;flex:1;opacity:0.55;background-color:${escapeHtml(sp.accentRuleColor)};"></span>
+               </div>`
             : '';
 
+          const rawCombined = isContinuation
+            ? String(b.bodyContent || '').trim()
+            : `${b.leadParagraph || ''} ${b.bodyContent || ''}`.trim();
+          const fullBody = rawCombined.replace(/\s+/g, ' ').trim();
+          const minColsForMeasure = cols >= 2 ? Math.max(2, Math.ceil((bw - 16) / 255)) : 1;
+          const internalCols =
+            b.effectiveInternalCols ||
+            (cols <= 1 ? 1 : fullBody.length < 240 ? Math.min(cols, Math.max(minColsForMeasure, 2)) : isSpecial && cols === 3 ? 2 : Math.max(minColsForMeasure, cols));
+
+          if (isContinuation) {
+            const contFromLabel = b.localizedLabels?.continuedFrom || bLabels.continuedFrom(b.continuedFromPage || 1);
+            const remPartLabel = b.localizedLabels?.remainingPart || bLabels.remainingPart;
+            return `<div data-server-block-root="true" data-indic="${isIndic ? 'true' : 'false'}" style="${containerStyle}">
+              <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #cbd5e1;padding-bottom:4px;margin-bottom:4px;flex-shrink:0;gap:8px;">
+                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                  <span style="background:#991b1b;color:#ffffff;font-size:9.5px;padding:2px 7px;flex-shrink:0;line-height:1.1;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(contFromLabel)}</span>
+                  <span style="font-family:${escapeHtml(hlFont)};font-size:14.5px;color:#0f172a;line-height:1.25;font-weight:400;">${escapeHtml(b.articleTitle || '')}</span>
+                </div>
+                <span style="font-size:8.5px;color:#991b1b;flex-shrink:0;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(remPartLabel)}</span>
+              </div>
+              <div data-server-story-body="true" style="flex:1;min-height:0;column-count:${internalCols};column-gap:14px;column-rule:${internalCols >= 2 ? '1px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:justify;font-weight:400;font-synthesis:none;overflow:hidden;">
+                <span style="color:#991b1b;margin-right:4px;">【${escapeHtml(contFromLabel)}】</span>${escapeHtml(fullBody)}
+              </div>
+            </div>`;
+          }
+
+          // Headline lines + sizes + two-tone editorial inks
+          const hlLines = Array.isArray(b.headlineLines) && b.headlineLines.length > 0 ? b.headlineLines : [String(b.articleTitle || '')];
+          const hlSizes = Array.isArray(b.headlineLineSizes) && b.headlineLineSizes.length === hlLines.length
+            ? b.headlineLineSizes
+            : hlLines.map(() => clampNum(b.headlineSize, 12, 60, cols >= 4 ? 32 : cols >= 3 ? 25 : cols === 2 ? 22 : 18));
+          const hlLhs = Array.isArray(b.headlineLineHeights) && b.headlineLineHeights.length === hlLines.length
+            ? b.headlineLineHeights
+            : hlLines.map(() => (isIndic ? '1.25' : '1.15'));
+          const hlVariant = b.headlineVariant || 'classic_editorial';
+          const isLeftAlignedHl = hlVariant === 'left_accent_rule' || (hlVariant === 'classic_editorial' && cols === 1);
+          const baseInk = b.headlineBaseInk || (sp ? sp.headlineColor : '#0f172a');
+          const contrastInk = b.headlineContrastInk || '#b91c1c';
+          const colonLineIdx = hlLines.findIndex((l) => /[:?!]/.test(String(l)));
+
+          const hlTopBorder =
+            hlVariant === 'top_double_rule'
+              ? `border-top:3px double ${escapeHtml(accentHex)};padding-top:3px;`
+              : !isSpecial && (isLead || cols >= 2)
+              ? `border-top:2px solid ${escapeHtml(accentHex)};padding-top:3px;`
+              : 'padding-top:1px;';
+
+          const hlHtmlLines = hlLines
+            .map((lineStr, li) => {
+              const lPx = clampNum(hlSizes[li], 11, 64, 20);
+              const lLh = hlLhs[li] || (isIndic ? '1.25' : '1.15');
+              const isSingle = hlLines.length === 1;
+              const isBottomMain = hlLines.length >= 2 && li === hlLines.length - 1;
+              const innerHtml = renderTwoToneHeadlineLineHtml(lineStr, li, hlLines.length, colonLineIdx, baseInk, contrastInk);
+              return `<div style="width:100%;display:flex;align-items:center;justify-content:${isLeftAlignedHl ? 'flex-start' : 'center'};padding:1px 4px;overflow:visible;">
+                <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-bottom-main="${isBottomMain ? 'true' : 'false'}" data-base-size="${lPx}" style="display:inline-block;white-space:nowrap;font-family:${escapeHtml(hlFont)};font-size:${lPx}px;line-height:${escapeHtml(lLh)};font-weight:${isIndic ? 400 : 700};font-synthesis:none;transform-origin:${isLeftAlignedHl ? 'left center' : 'center center'};">${innerHtml}</span>
+              </div>`;
+            })
+            .join('');
+
+          const headlineHtml = `<div data-server-headline="true" style="width:100%;margin-bottom:3px;flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};${hlTopBorder}padding-bottom:2px;">
+            ${hlHtmlLines}
+            ${hlVariant === 'diamond_divider' && !b.subheadline ? '<div style="height:1px;width:64px;background:#cbd5e1;margin:3px auto 0;"></div>' : ''}
+          </div>`;
+
+          // Subheadline deck variants
+          let subHtml = '';
+          if (b.subheadline) {
+            const subVar = b.subheadlineVariant || 'crimson_ink_deck';
+            const subSize = isIndic ? (cols === 1 && bh <= 230 ? '9.2px' : isLead ? '11.2px' : '10.3px') : '10px';
+            const subLh = isIndic ? (cols === 1 && bh <= 230 ? '1.20' : '1.30') : '1.24';
+            const subColor = sp ? sp.subheadlineColor : '#7f1d1d';
+            const cleanSub = escapeHtml(String(b.subheadline).replace(/\u200C\s+/g, ' ').trim());
+            if (subVar === 'left_rule_deck') {
+              subHtml = `<p data-server-subhead="true" style="margin:0 0 4px;padding-left:7px;border-left:2.5px solid ${escapeHtml(sp ? sp.accentRuleColor : '#b91c1c')};font-family:${escapeHtml(bodyFontFam)};font-size:${subSize};line-height:${subLh};color:${escapeHtml(subColor)};text-align:left;font-weight:400;flex-shrink:0;">${cleanSub}</p>`;
+            } else if (subVar === 'hairline_framed_deck') {
+              subHtml = `<p data-server-subhead="true" style="margin:0 0 4px;padding:2px 4px;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;font-family:${escapeHtml(bodyFontFam)};font-size:${subSize};line-height:${subLh};color:#1e293b;text-align:center;font-weight:400;flex-shrink:0;">${cleanSub}</p>`;
+            } else if (subVar === 'navy_pointer_deck') {
+              subHtml = `<p data-server-subhead="true" style="margin:0 0 4px;padding:0 2px 2px;border-bottom:1px solid rgba(226,232,240,0.8);font-family:${escapeHtml(bodyFontFam)};font-size:${subSize};line-height:${subLh};color:#1e3a8a;text-align:center;font-weight:400;flex-shrink:0;"><span style="color:#b91c1c;margin-right:4px;font-size:9px;">▸</span>${cleanSub}</p>`;
+            } else {
+              subHtml = `<p data-server-subhead="true" style="margin:0 0 4px;padding:0 2px 2px;border-bottom:1px solid rgba(226,232,240,0.7);font-family:${escapeHtml(bodyFontFam)};font-size:${subSize};line-height:${subLh};color:${escapeHtml(sp ? sp.subheadlineColor : '#b91c1c')};text-align:center;font-weight:400;flex-shrink:0;">${cleanSub}</p>`;
+            }
+          }
+
+          // Bullet deck
+          let bulletsHtml = '';
+          const shouldBullets = b.showBullets && Array.isArray(b.bulletPoints) && b.bulletPoints.length > 0;
+          if (shouldBullets) {
+            const bps = isLead && bh < 430 ? b.bulletPoints.slice(0, 2) : b.bulletPoints;
+            const bpColor = sp ? sp.accentRuleColor : accentHex;
+            const bpBg = sp ? 'rgba(255,255,255,0.65)' : categoryTintHex;
+            bulletsHtml = `<div style="margin-bottom:4px;padding:3px 6px;background:${escapeHtml(bpBg)};border-left:2.5px solid ${escapeHtml(bpColor)};font-family:${escapeHtml(bodyFontFam)};font-size:${isIndic ? (isLead ? '10px' : '9.4px') : '9px'};line-height:1.32;color:#0f172a;font-weight:400;flex-shrink:0;">
+              ${bps.map((bp) => `<div style="display:flex;align-items:flex-start;margin-bottom:1px;"><span style="color:${escapeHtml(bpColor)};margin-right:4px;font-size:8.5px;">◆</span><span>${escapeHtml(bp)}</span></div>`).join('')}
+            </div>`;
+          }
+
+          const datelineColor = sp ? sp.headlineColor : accentHex;
+          const datelineSpan = b.datelineText
+            ? `<span style="color:${escapeHtml(datelineColor)};margin-right:4px;font-weight:400;">${escapeHtml(b.datelineText)}</span>`
+            : '';
+
+          const imgUrl = sanitizePdfImageUrl(b.imageUrl || '');
+          const imgPlace = b.effectivePhotoPlacement || b.imagePlacement || 'none';
+          const rawFocus = String(smartCropFocusMap[b.imageUrl || ''] || '50% 14%');
+          const focus = /^[0-9.%\s]+$/.test(rawFocus) ? rawFocus : '50% 14%';
+          const hasImg = Boolean(imgUrl) && imgPlace !== 'none';
+          const useTwoZone =
+            hasImg &&
+            cols >= 3 &&
+            bh >= (cols >= 6 ? 200 : 310) &&
+            fullBody.length >= (cols >= 6 ? 480 : 620) &&
+            (imgPlace === 'left' || imgPlace === 'right');
+
           let contentHtml = '';
-          if (imgUrl && cols >= 3 && (b.imagePlacement === 'left' || b.imagePlacement === 'right')) {
-            const photoCols = cols >= 5 ? 3 : cols === 4 ? 2 : 1;
-            const sideCols = Math.max(1, cols - photoCols);
-            const isRight = b.imagePlacement === 'right';
-            const totalGaps = (cols - 1) * 12;
-            const photoW = `calc((100% - ${totalGaps}px) * ${photoCols / cols} + ${(photoCols - 1) * 12}px)`;
-            const sideW = `calc((100% - ${totalGaps}px) * ${sideCols / cols} + ${(sideCols - 1) * 12}px)`;
-            const words = fullBody.split(/\s+/);
-            const splitAt = Math.round(words.length * (isRight ? sideCols / cols : (photoCols / cols) * 0.65));
-            const firstTxt = words.slice(0, splitAt).join(' ');
-            const secondTxt = words.slice(splitAt).join(' ');
-            const photoH = Math.min(260, Math.max(120, Math.round(bh * 0.44)));
+          if (useTwoZone) {
+            const photoCols = Math.max(1, Math.min(internalCols - 1, Number(b.photoColumnSpan) || (cols >= 5 ? 3 : cols === 4 ? 2 : 1)));
+            const sideCols = Math.max(1, internalCols - photoCols);
+            const isRight = imgPlace === 'right';
+            const minPhotoH = cols >= 5 ? 115 : 96;
+            const maxPhotoH = Math.min(460, Math.max(minPhotoH + 40, Math.round(bh * 0.56)));
+            const startPhotoH = b.imageHeight
+              ? Math.round(clampNum(b.imageHeight, minPhotoH, maxPhotoH, Math.round(bh * 0.45)))
+              : Math.round(clampNum(bh * 0.45, minPhotoH, maxPhotoH, 190));
 
-            const photoGroup = `<div style="width:${photoW};display:flex;flex-direction:column;overflow:hidden;">
-              <div style="margin-bottom:6px;border:1px solid #cbd5e1;background:#f8fafc;">
-                <img src="${escapeHtml(imgUrl)}" style="width:100%;height:${photoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
-                ${b.imageCaption ? `<div style="font-size:7.5px;padding:3px 5px;color:#1e293b;border-top:2px solid #b91c1c;background:#f8fafc;">${escapeHtml(b.imageCaption)}</div>` : ''}
-              </div>
-              <div style="flex:1;column-count:${photoCols};column-gap:12px;column-rule:${photoCols >= 2 ? '1px solid #cbd5e1' : 'none'};font-size:${bodyFont}px;line-height:1.34;text-align:justify;overflow:hidden;">
-                ${escapeHtml(isRight ? secondTxt : firstTxt)}
+            const words = fullBody.split(/\s+/).filter(Boolean);
+            const splitRatio = isRight ? sideCols / internalCols : (photoCols / internalCols) * 0.62;
+            const splitIdx = Math.max(1, Math.min(words.length, Math.round(words.length * splitRatio)));
+            const firstZoneText = words.slice(0, splitIdx).join(' ');
+            const secondZoneText = words.slice(splitIdx).join(' ');
+
+            const payloadJson = JSON.stringify({
+              words,
+              datelineHtml: datelineSpan,
+              bulletsHtml,
+              isRight,
+              accentHex,
+              bodyFontFam,
+            }).replace(/</g, '\\u003c');
+
+            const colGaps = (internalCols - 1) * 12;
+            const photoPctW = photoCols / internalCols;
+            const sidePctW = sideCols / internalCols;
+            const photoColWExpr = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 12}px)`;
+            const sideColWExpr = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 12}px)`;
+
+            const photoColBlock = `<div data-tz-photo-col="true" style="width:${photoColWExpr};display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;">
+              <figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#f8fafc;flex-shrink:0;overflow:hidden;">
+                <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
+                ${b.imageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(b.imageCaption)}</figcaption>` : ''}
+              </figure>
+              <div data-tz-under="true" style="flex:1;min-height:0;column-count:${photoCols};column-gap:12px;column-rule:${photoCols >= 2 ? '1px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:justify;font-weight:400;overflow:hidden;">
+                ${!isRight ? bulletsHtml : ''}${!isRight ? datelineSpan : ''}${escapeHtml(isRight ? secondZoneText : firstZoneText)}
               </div>
             </div>`;
 
-            const sideGroup = `<div style="width:${sideW};column-count:${sideCols};column-gap:12px;column-rule:${sideCols >= 2 ? '1px solid #cbd5e1' : 'none'};font-size:${bodyFont}px;line-height:1.34;text-align:justify;overflow:hidden;">
-              ${escapeHtml(isRight ? firstTxt : secondTxt)}
+            const sideColBlock = `<div data-tz-side-col="true" style="width:${sideColWExpr};min-height:0;column-count:${sideCols};column-gap:12px;column-rule:${sideCols >= 2 ? '1px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:justify;font-weight:400;overflow:hidden;">
+              ${isRight ? bulletsHtml : ''}${isRight ? datelineSpan : ''}${escapeHtml(isRight ? firstZoneText : secondZoneText)}
             </div>`;
 
-            contentHtml = `<div style="flex:1;min-height:0;display:flex;flex-direction:row;align-items:stretch;overflow:hidden;">
-              ${isRight ? sideGroup : photoGroup}
+            contentHtml = `<div data-server-twozone="true" data-is-right="${isRight ? 'true' : 'false'}" data-body-lh="${bodyLh}" style="flex:1;min-height:0;display:flex;flex-direction:row;align-items:stretch;overflow:hidden;position:relative;">
+              ${isRight ? sideColBlock : photoColBlock}
               <div style="width:12px;display:flex;justify-content:center;flex-shrink:0;"><div style="width:1px;height:100%;background:#cbd5e1;"></div></div>
-              ${isRight ? photoGroup : sideGroup}
+              ${isRight ? photoColBlock : sideColBlock}
+              <script type="application/json" data-tz-payload="true">${payloadJson}</script>
             </div>`;
           } else {
-            const topImgHtml =
-              imgUrl && b.imagePlacement !== 'none'
-                ? `<div style="margin-bottom:5px;border:1px solid #cbd5e1;background:#f8fafc;flex-shrink:0;">
-                     <img src="${escapeHtml(imgUrl)}" style="width:100%;height:${Math.min(220, Math.max(105, Math.round(bh * 0.38)))}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
-                     ${b.imageCaption ? `<div style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid #b91c1c;">${escapeHtml(b.imageCaption)}</div>` : ''}
-                   </div>`
-                : '';
+            const minPhotoH = cols === 1 ? 82 : cols === 2 ? 104 : 124;
+            const maxPhotoH = Math.min(440, Math.max(minPhotoH + 30, Math.round(bh * 0.48)));
+            const startPhotoH = b.imageHeight
+              ? Math.round(clampNum(b.imageHeight, minPhotoH, maxPhotoH, Math.round(bh * 0.38)))
+              : Math.round(clampNum(bh * 0.40, minPhotoH, maxPhotoH, 155));
+
+            const topImgHtml = hasImg
+              ? `<figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#f8fafc;flex-shrink:0;overflow:hidden;">
+                   <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
+                   ${b.imageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(b.imageCaption)}</figcaption>` : ''}
+                 </figure>`
+              : '';
+
             contentHtml = `${topImgHtml}
-              <div data-server-story-body="true" style="flex:1;min-height:0;column-count:${cols};column-gap:12px;column-rule:${cols >= 2 ? '1px solid #cbd5e1' : 'none'};font-size:${bodyFont}px;line-height:1.34;text-align:justify;overflow:hidden;">
-                ${escapeHtml(fullBody)}
+              <div data-server-story-body="true" style="flex:1;min-height:0;column-count:${internalCols};column-gap:12px;column-rule:${internalCols >= 2 ? '1px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:justify;font-weight:400;font-synthesis:none;overflow:hidden;">
+                ${bulletsHtml}${datelineSpan}${escapeHtml(fullBody)}
               </div>`;
           }
 
-          return `<div style="position:absolute;top:${by}px;left:${bx}px;width:${bw}px;height:${bh}px;box-sizing:border-box;padding:3px 4px;border-bottom:1px solid #e2e8f0;display:flex;flex-direction:column;overflow:hidden;background:#ffffff;">
-            <div data-server-headline="true" style="font-size:${hlSize}px;line-height:1.15;color:#0f172a;font-weight:700;margin-bottom:3px;border-top:2px solid #991b1b;padding-top:3px;text-align:${cols >= 2 ? 'center' : 'left'};flex-shrink:0;">${escapeHtml(b.articleTitle)}</div>
+          const jumpBadgeHtml = b.continuedOnPage
+            ? `<div style="position:absolute;bottom:0;right:0;z-index:20;padding:2px 4px 2px 20px;font-family:${escapeHtml(bodyFontFam)};font-size:9.5px;color:#991b1b;display:flex;align-items:center;gap:4px;background:linear-gradient(to left,${sp ? escapeHtml(sp.backgroundColor) : '#ffffff'} 80%,transparent);">
+                 <span>➔ ${escapeHtml(b.localizedLabels?.continuedOn || bLabels.continuedOn(b.continuedOnPage))}</span>
+                 <span style="background:#991b1b;color:#ffffff;font-size:8.5px;padding:1px 5px;line-height:1.1;">${b.continuedOnPage}</span>
+               </div>`
+            : '';
+
+          return `<div data-server-block-root="true" data-indic="${isIndic ? 'true' : 'false'}" style="${containerStyle}">
+            ${ornamentHtml}
+            ${headlineHtml}
             ${subHtml}
             ${contentHtml}
+            ${jumpBadgeHtml}
           </div>`;
         })
         .join('\n');
@@ -3563,14 +3939,14 @@ function buildServerPrintHtml({
         })
         .join('\n');
 
-      const footerTop = safePageH - 36;
+      const footerTop = safePageH - Math.max(26, marginB - 10) - 20;
       const imprintHtml = isLast && imprintText
-        ? `<div style="position:absolute;top:${footerTop - 42}px;left:36px;right:36px;height:36px;border-top:1px solid #0f172a;font-size:8px;color:#334155;display:flex;align-items:center;justify-content:center;text-align:center;">${escapeHtml(imprintText)}</div>`
+        ? `<div style="position:absolute;top:${footerTop - 44}px;left:${marginL}px;width:${contentW}px;height:38px;border-top:1px solid #0f172a;font-size:8px;color:#334155;display:flex;align-items:center;justify-content:center;text-align:center;">${escapeHtml(imprintText)}</div>`
         : '';
 
-      const footerHtml = `<div style="position:absolute;top:${footerTop}px;left:36px;right:36px;height:20px;border-top:1.5px solid #0f172a;display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#334155;">
-        <span>${escapeHtml(brandName)}</span>
-        <span>Page ${pNum} / ${totalP}</span>
+      const footerHtml = `<div style="position:absolute;top:${footerTop}px;left:${marginL}px;width:${contentW}px;height:20px;border-top:1.5px solid #0f172a;display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#334155;">
+        <span>${escapeHtml(safeTitle)}</span>
+        <span>${escapeHtml(labels.pageWord)} ${pNum} / ${totalP}</span>
         <span>${escapeHtml(editionDate)}</span>
       </div>`;
 
@@ -3591,11 +3967,14 @@ function buildServerPrintHtml({
   <meta charset="utf-8" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Noto+Sans+Bengali:wght@400;700&family=Noto+Sans+Devanagari:wght@400;700&family=Noto+Sans+Kannada:wght@400;700&family=Noto+Sans+Malayalam:wght@400;700&family=Noto+Sans+Tamil:wght@400;700&family=Noto+Sans+Telugu:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Playfair+Display:ital,wght@0,400;1,400&family=Newsreader:ital,opsz,wght@0,6..72,400;1,6..72,400&family=Anek+Telugu:wght@400&family=Chathura:wght@400&family=Dhurjati&family=Gidugu&family=Gurajada&family=Mallanna&family=Mandali&family=Noto+Sans+Telugu:wght@400&family=Noto+Serif+Telugu:wght@400&family=Peddana&family=Ramabhadra&family=Ramaraja&family=Sree+Krushnadevaraya&family=Suranna&family=Tenali+Ramakrishna&family=Timmana&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Rozha+One&family=Yatra+One&family=Khand:wght@400;600&family=Mukta:wght@400;600&family=Noto+Sans+Devanagari:wght@400;600&family=Noto+Serif+Devanagari:wght@400&family=Catamaran:wght@400;600&family=Pavanam&family=Noto+Sans+Tamil:wght@400&family=Noto+Serif+Tamil:wght@400&family=Noto+Sans+Kannada:wght@400&family=Noto+Serif+Kannada:wght@400&family=Manjari:wght@400&family=Noto+Sans+Malayalam:wght@400&family=Noto+Serif+Malayalam:wght@400&family=Hind+Siliguri:wght@400;600&family=Noto+Sans+Bengali:wght@400&family=Noto+Serif+Bengali:wght@400&family=Rasa:wght@400&family=Mukta+Vaani:wght@400&family=Noto+Sans+Gujarati:wght@400&family=Noto+Serif+Gujarati:wght@400&family=Mukta+Mahee:wght@400&family=Noto+Serif+Gurmukhi:wght@400&family=Noto+Sans+Oriya:wght@400&family=Noto+Serif+Oriya:wght@400&display=swap" rel="stylesheet" />
   <style>
     @page { size: ${safeWidthMm}mm ${safeHeightMm}mm; margin: 0mm; }
     * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    html, body { margin: 0; padding: 0; background: #fff; font-family: 'Noto Sans Telugu', 'Noto Sans Devanagari', 'Noto Sans Tamil', 'Noto Sans Kannada', 'Noto Sans Malayalam', 'Noto Sans Bengali', Georgia, serif; }
+    html, body { margin: 0; padding: 0; background: #fff; font-family: 'Mallanna', 'Noto Sans Telugu', 'Mukta', 'Noto Sans Devanagari', 'Newsreader', Georgia, serif; }
+    [data-indic="true"], [data-indic="true"] * { font-weight: 400 !important; font-synthesis: none !important; }
+    [data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"] { -webkit-hyphens: auto; hyphens: auto; overflow-wrap: break-word; }
     .sheet:last-child { page-break-after: auto; }
   </style>
 </head>
@@ -3621,11 +4000,17 @@ exports.renderEditionPdf = onRequest(
         const {
           editionId = 'ed-default',
           brandName = 'Daily Press Dispatch',
+          brandLanguage = 'en',
+          brandMasthead = null,
+          brandColors = null,
+          editionsList = null,
+          rniNumber = '',
           editionDate = new Date().toISOString().slice(0, 10),
           widthMm = 350,
           heightMm = 540,
           pageWidthPx = 1323,
           pageHeightPx = 2041,
+          gridMargins = null,
           pages = [],
           smartCropFocusMap = {},
           imprintText = '',
@@ -3723,11 +4108,17 @@ exports.renderEditionPdf = onRequest(
 
           const html = buildServerPrintHtml({
             brandName,
+            brandLanguage,
+            brandMasthead,
+            brandColors,
+            editionsList,
+            rniNumber,
             editionDate,
             widthMm,
             heightMm,
             pageWidthPx: safePageW,
             pageHeightPx: safePageH,
+            gridMargins,
             pages,
             smartCropFocusMap,
             imprintText,
@@ -3736,7 +4127,6 @@ exports.renderEditionPdf = onRequest(
           try {
             await page.setContent(html, { waitUntil: 'networkidle2', timeout: 22000 });
           } catch (navErr) {
-            // If a slow third-party news image host exceeds networkidle2, proceed once DOM & fonts are ready
             console.warn('[renderEditionPdf] Proceeding after image networkidle2 wait:', navErr?.message || navErr);
           }
 
@@ -3744,25 +4134,382 @@ exports.renderEditionPdf = onRequest(
             if (document.fonts) {
               await Promise.race([
                 document.fonts.ready,
-                new Promise((resolve) => setTimeout(resolve, 4000)),
+                new Promise((resolve) => setTimeout(resolve, 4500)),
               ]);
             }
-            // Calibrate headlines & story column leading inside Chromium for 100% print parity
-            document.querySelectorAll('[data-server-headline="true"]').forEach((el) => {
-              let fs = parseFloat(getComputedStyle(el).fontSize || '20');
-              while (el.scrollHeight > el.clientHeight + 2 && fs > 13) {
-                fs -= 1;
-                el.style.fontSize = fs + 'px';
+            const imgs = Array.from(document.querySelectorAll('img'));
+            await Promise.race([
+              Promise.all(
+                imgs.map((im) =>
+                  im.complete
+                    ? Promise.resolve()
+                    : new Promise((resImg) => {
+                        im.addEventListener('load', resImg, { once: true });
+                        im.addEventListener('error', resImg, { once: true });
+                      })
+                )
+              ),
+              new Promise((resolve) => setTimeout(resolve, 3500)),
+            ]);
+
+            const applySafePhotoSize = (imgEl, targetH, allowGrowth) => {
+              if (!imgEl) return;
+              const natW = imgEl.naturalWidth || 0;
+              const natH = imgEl.naturalHeight || 0;
+              const boxW = imgEl.parentElement?.clientWidth || imgEl.clientWidth || 0;
+              let resH = Math.round(targetH);
+              let resW = '100%';
+              let center = false;
+              let focus = imgEl.style.objectPosition || '50% 14%';
+              if (natW > 0 && natH > 0 && boxW > 40) {
+                const natAsp = natW / natH;
+                const aspectH = Math.round((boxW * natH) / natW);
+                focus = natAsp <= 1.15 ? '50% 10%' : '50% 14%';
+                const maxSafe = Math.max(aspectH, Math.round(aspectH * (allowGrowth ? 1.32 : 1.24)));
+                resH = Math.max(Math.min(82, Math.round(targetH)), Math.min(Math.round(targetH), maxSafe));
+                const renderedAsp = boxW / Math.max(1, resH);
+                if (renderedAsp > natAsp * 1.26) {
+                  const safeW = Math.max(Math.round(boxW * 0.42), Math.min(boxW, Math.round(resH * natAsp * 1.26)));
+                  if (safeW < boxW - 6) {
+                    resW = safeW + 'px';
+                    center = true;
+                  }
+                }
               }
-            });
-            document.querySelectorAll('[data-server-story-body="true"]').forEach((el) => {
-              let lh = parseFloat(el.style.lineHeight || '1.34');
-              for (let i = 0; i < 6; i++) {
-                if (el.scrollHeight <= el.clientHeight + 1 && el.scrollWidth <= el.clientWidth + 1) break;
-                lh = Math.max(1.20, Math.round((lh - 0.02) * 100) / 100);
-                el.style.lineHeight = String(lh);
+              imgEl.style.width = resW;
+              imgEl.style.maxWidth = '100%';
+              imgEl.style.marginLeft = center ? 'auto' : '0';
+              imgEl.style.marginRight = center ? 'auto' : '0';
+              imgEl.style.height = resH + 'px';
+              imgEl.style.maxHeight = resH + 'px';
+              imgEl.style.objectFit = 'cover';
+              imgEl.style.objectPosition = focus;
+            };
+
+            const fitHeadlineLines = (rootEl) => {
+              const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
+              for (const sp of spans) {
+                const boxEl = sp.parentElement;
+                if (!boxEl) continue;
+                const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
+                sp.style.transform = 'scaleX(1)';
+                sp.style.fontSize = basePx + 'px';
+                const boxW = boxEl.clientWidth;
+                const natW = sp.scrollWidth || sp.offsetWidth;
+                if (boxW <= 24 || natW <= 5) continue;
+                const safeMaxW = Math.max(36, boxW - 10);
+                let finalPx = basePx;
+                const isSingle = sp.dataset.singleLine === 'true';
+                const isBottomMain = sp.dataset.bottomMain === 'true';
+                if (natW < safeMaxW * 0.94 && (isSingle || isBottomMain)) {
+                  const maxGrow = isSingle ? 1.18 : 1.08;
+                  const grow = Math.min(maxGrow, (safeMaxW * 0.96) / natW);
+                  finalPx = Math.round(basePx * grow * 10) / 10;
+                  sp.style.fontSize = finalPx + 'px';
+                }
+                let curW = sp.scrollWidth || sp.offsetWidth;
+                if (curW > safeMaxW) {
+                  finalPx = Math.max(11, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
+                  sp.style.fontSize = finalPx + 'px';
+                  curW = sp.scrollWidth || sp.offsetWidth;
+                  while (curW > safeMaxW && finalPx > 11) {
+                    finalPx = Math.max(11, Math.round((finalPx - 0.5) * 10) / 10);
+                    sp.style.fontSize = finalPx + 'px';
+                    curW = sp.scrollWidth || sp.offsetWidth;
+                  }
+                }
+                if (curW > safeMaxW && curW > 5) {
+                  const sx = Math.max(0.72, Math.min(1.0, Math.floor((safeMaxW / curW) * 1000) / 1000));
+                  sp.style.transform = 'scaleX(' + sx + ')';
+                }
+                sp.dataset.fittedSize = String(finalPx);
+                sp.dataset.boxW = String(boxW);
               }
-            });
+            };
+
+            const tryCompactHeadlines = (rootEl, fitsFn, floorPx) => {
+              const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
+              if (spans.length === 0) return false;
+              const orig = spans.map((sp) => ({
+                sp,
+                px: parseFloat(sp.dataset.fittedSize || sp.style.fontSize || '18'),
+                tr: sp.style.transform || '',
+              }));
+              for (let delta = -1.5; delta >= -7.5; delta -= 1.5) {
+                for (const item of orig) {
+                  const nextPx = Math.max(floorPx, Math.round((item.px + delta) * 10) / 10);
+                  item.sp.style.fontSize = nextPx + 'px';
+                  const boxW = parseFloat(item.sp.dataset.boxW || String(item.sp.parentElement?.clientWidth || 0));
+                  const safeMaxW = Math.max(36, boxW - 10);
+                  item.sp.style.transform = 'scaleX(1)';
+                  if (boxW > 24) {
+                    const nw = item.sp.scrollWidth || item.sp.offsetWidth;
+                    if (nw > safeMaxW && nw > 5) {
+                      item.sp.style.transform = 'scaleX(' + Math.max(0.72, Math.min(1.0, safeMaxW / nw)) + ')';
+                    }
+                  }
+                }
+                if (fitsFn()) return true;
+              }
+              for (const item of orig) {
+                item.sp.style.fontSize = item.px + 'px';
+                item.sp.style.transform = item.tr;
+              }
+              return false;
+            };
+
+            const tryGrowHeadlines = (rootEl, fitsFn, remPxFn) => {
+              const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
+              if (spans.length === 0 || remPxFn() <= 20) return;
+              const applyDelta = (delta) => {
+                let okW = true;
+                for (const sp of spans) {
+                  const basePx = parseFloat(sp.dataset.fittedSize || sp.style.fontSize || '18');
+                  const boxW = parseFloat(sp.dataset.boxW || String(sp.parentElement?.clientWidth || 0));
+                  const safeMaxW = Math.max(36, boxW - 10);
+                  const nextPx = Math.round((basePx + delta) * 10) / 10;
+                  sp.style.transform = 'scaleX(1)';
+                  sp.style.fontSize = nextPx + 'px';
+                  if (boxW > 24) {
+                    const nw = sp.scrollWidth || sp.offsetWidth;
+                    if (nw > safeMaxW) okW = false;
+                  }
+                }
+                return okW;
+              };
+              let best = 0;
+              for (let d = 1.5; d <= 9.0; d += 1.5) {
+                if (applyDelta(d) && fitsFn()) {
+                  best = d;
+                  if (remPxFn() <= 16) break;
+                } else {
+                  applyDelta(best);
+                  break;
+                }
+              }
+            };
+
+            const escHtmlDom = (str) =>
+              String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;');
+
+            const blocks = Array.from(document.querySelectorAll('[data-server-block-root="true"]'));
+            for (const rootEl of blocks) {
+              fitHeadlineLines(rootEl);
+
+              const tz = rootEl.querySelector('[data-server-twozone="true"]');
+              if (tz) {
+                const payloadTag = tz.querySelector('[data-tz-payload="true"]');
+                const imgEl = tz.querySelector('[data-server-photo="true"]');
+                const underEl = tz.querySelector('[data-tz-under="true"]');
+                const sideEl = tz.querySelector('[data-tz-side-col="true"]');
+                if (payloadTag && underEl && sideEl) {
+                  let payload = null;
+                  try {
+                    payload = JSON.parse(payloadTag.textContent || '{}');
+                  } catch {}
+                  if (payload && Array.isArray(payload.words) && payload.words.length > 0) {
+                    const isRight = Boolean(payload.isRight);
+                    const firstEl = isRight ? sideEl : underEl;
+                    const secondEl = isRight ? underEl : sideEl;
+                    const firstLead = (payload.bulletsHtml || '') + (payload.datelineHtml || '');
+
+                    const setSplitWords = (k) => {
+                      const w1 = payload.words.slice(0, k).join(' ');
+                      const w2 = payload.words.slice(k).join(' ');
+                      firstEl.innerHTML = firstLead + escHtmlDom(w1);
+                      secondEl.innerHTML = escHtmlDom(w2);
+                    };
+
+                    const findBestSplit = () => {
+                      let lo = 0;
+                      let hi = payload.words.length;
+                      let bestK = 0;
+                      while (lo <= hi) {
+                        const mid = (lo + hi) >> 1;
+                        setSplitWords(mid);
+                        const fFits = firstEl.scrollHeight <= firstEl.clientHeight + 1 && firstEl.scrollWidth <= firstEl.clientWidth + 1;
+                        if (fFits) {
+                          bestK = mid;
+                          lo = mid + 1;
+                        } else {
+                          hi = mid - 1;
+                        }
+                      }
+                      setSplitWords(bestK);
+                    };
+
+                    const tzFitsCleanly = () => {
+                      findBestSplit();
+                      return (
+                        firstEl.scrollHeight <= firstEl.clientHeight + 1 &&
+                        secondEl.scrollHeight <= secondEl.clientHeight + 1 &&
+                        firstEl.scrollWidth <= firstEl.clientWidth + 1 &&
+                        secondEl.scrollWidth <= secondEl.clientWidth + 1
+                      );
+                    };
+
+                    if (imgEl) {
+                      const baseH = parseFloat(imgEl.style.height || '180');
+                      const minH = parseFloat(imgEl.dataset.minPhotoH || '100');
+                      const maxH = parseFloat(imgEl.dataset.maxPhotoH || '380');
+                      applySafePhotoSize(imgEl, baseH, false);
+
+                      if (!tzFitsCleanly()) {
+                        let curH = parseFloat(imgEl.style.height || String(baseH));
+                        let fixed = false;
+                        while (curH > minH) {
+                          curH = Math.max(minH, curH - 12);
+                          applySafePhotoSize(imgEl, curH, false);
+                          if (tzFitsCleanly()) {
+                            fixed = true;
+                            break;
+                          }
+                        }
+                        if (!fixed) fixed = tryCompactHeadlines(rootEl, tzFitsCleanly, 14);
+                        if (!fixed) {
+                          let lh = parseFloat(tz.dataset.bodyLh || '1.38');
+                          for (let s = 0; s < 5; s++) {
+                            lh = Math.max(1.24, Math.round((lh - 0.02) * 100) / 100);
+                            underEl.style.lineHeight = String(lh);
+                            sideEl.style.lineHeight = String(lh);
+                            if (tzFitsCleanly()) break;
+                          }
+                        }
+                      } else {
+                        // Measure unused trailing slack in secondEl and grow photo cleanly to absorb it
+                        let curH = parseFloat(imgEl.style.height || String(baseH));
+                        const range = document.createRange();
+                        const getSecondSlack = () => {
+                          if (secondEl.childNodes.length === 0) return secondEl.clientHeight;
+                          range.selectNodeContents(secondEl);
+                          const rects = range.getClientRects();
+                          if (!rects || rects.length === 0) return secondEl.clientHeight;
+                          let maxBottom = 0;
+                          for (const r of rects) {
+                            if (r.height > 0 && r.bottom > maxBottom) maxBottom = r.bottom;
+                          }
+                          return secondEl.getBoundingClientRect().bottom - maxBottom;
+                        };
+                        if (getSecondSlack() > 28) {
+                          let bestH = curH;
+                          for (let tryH = curH + 14; tryH <= maxH; tryH += 14) {
+                            applySafePhotoSize(imgEl, tryH, true);
+                            if (tzFitsCleanly() && underEl.clientHeight >= 54) {
+                              bestH = tryH;
+                              if (getSecondSlack() <= 18) break;
+                            } else {
+                              applySafePhotoSize(imgEl, bestH, true);
+                              tzFitsCleanly();
+                              break;
+                            }
+                          }
+                        }
+                      }
+                    } else {
+                      tzFitsCleanly();
+                    }
+                  }
+                }
+                continue;
+              }
+
+              const bodyEl = rootEl.querySelector('[data-server-story-body="true"]');
+              if (!bodyEl) continue;
+              const imgEl = rootEl.querySelector('[data-server-photo="true"]');
+              const bodyFits = () => bodyEl.scrollHeight <= bodyEl.clientHeight + 1 && bodyEl.scrollWidth <= bodyEl.clientWidth + 1;
+
+              if (imgEl) {
+                const startH = parseFloat(imgEl.style.height || '150');
+                const minH = parseFloat(imgEl.dataset.minPhotoH || '84');
+                const maxH = parseFloat(imgEl.dataset.maxPhotoH || '340');
+                applySafePhotoSize(imgEl, startH, false);
+
+                if (!bodyFits()) {
+                  let curH = parseFloat(imgEl.style.height || String(startH));
+                  let fixed = false;
+                  while (curH > minH) {
+                    curH = Math.max(minH, curH - 10);
+                    applySafePhotoSize(imgEl, curH, false);
+                    if (bodyFits()) {
+                      fixed = true;
+                      break;
+                    }
+                  }
+                  if (!fixed) fixed = tryCompactHeadlines(rootEl, bodyFits, 14);
+                  if (!fixed) {
+                    let lh = parseFloat(bodyEl.style.lineHeight || '1.38');
+                    for (let i = 0; i < 6; i++) {
+                      if (bodyFits()) break;
+                      lh = Math.max(1.22, Math.round((lh - 0.02) * 100) / 100);
+                      bodyEl.style.lineHeight = String(lh);
+                    }
+                  }
+                } else {
+                  const getSlackPx = () => {
+                    const colCount = parseInt(bodyEl.style.columnCount || '1', 10) || 1;
+                    if (colCount > 1) {
+                      bodyEl.style.columnFill = 'balance';
+                      if (!bodyFits()) bodyEl.style.columnFill = 'auto';
+                    }
+                    const range = document.createRange();
+                    range.selectNodeContents(bodyEl);
+                    const rects = range.getClientRects();
+                    if (!rects || rects.length === 0) return bodyEl.clientHeight;
+                    let maxBottom = 0;
+                    for (const r of rects) {
+                      if (r.height > 0 && r.bottom > maxBottom) maxBottom = r.bottom;
+                    }
+                    return bodyEl.getBoundingClientRect().bottom - maxBottom;
+                  };
+                  if (getSlackPx() > 28) {
+                    let bestH = parseFloat(imgEl.style.height || String(startH));
+                    for (let tryH = bestH + 12; tryH <= maxH; tryH += 12) {
+                      applySafePhotoSize(imgEl, tryH, true);
+                      if (bodyFits() && bodyEl.clientHeight >= 56) {
+                        bestH = tryH;
+                        if (getSlackPx() <= 18) break;
+                      } else {
+                        applySafePhotoSize(imgEl, bestH, true);
+                        break;
+                      }
+                    }
+                  }
+                }
+              } else {
+                if (!bodyFits()) {
+                  const fixedHl = tryCompactHeadlines(rootEl, bodyFits, 14);
+                  if (!fixedHl) {
+                    let lh = parseFloat(bodyEl.style.lineHeight || '1.38');
+                    for (let i = 0; i < 6; i++) {
+                      if (bodyFits()) break;
+                      lh = Math.max(1.22, Math.round((lh - 0.02) * 100) / 100);
+                      bodyEl.style.lineHeight = String(lh);
+                    }
+                  }
+                } else {
+                  const getSlackPx = () => {
+                    const colCount = parseInt(bodyEl.style.columnCount || '1', 10) || 1;
+                    if (colCount > 1) {
+                      bodyEl.style.columnFill = 'balance';
+                      if (!bodyFits()) bodyEl.style.columnFill = 'auto';
+                    }
+                    const range = document.createRange();
+                    range.selectNodeContents(bodyEl);
+                    const rects = range.getClientRects();
+                    if (!rects || rects.length === 0) return bodyEl.clientHeight;
+                    let maxBottom = 0;
+                    for (const r of rects) {
+                      if (r.height > 0 && r.bottom > maxBottom) maxBottom = r.bottom;
+                    }
+                    return bodyEl.getBoundingClientRect().bottom - maxBottom;
+                  };
+                  tryGrowHeadlines(rootEl, bodyFits, getSlackPx);
+                }
+              }
+            }
           });
           const pdfUint8 = await page.pdf({
             printBackground: true,

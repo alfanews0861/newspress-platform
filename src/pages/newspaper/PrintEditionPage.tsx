@@ -54,6 +54,7 @@ import {
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
 import { UsageMeteringService } from '../../services/usageMeteringService';
 import { readLocalString, writeLocalString } from '../../utils/localStore';
+import { enrichPagePlacementTypography } from '../../utils/newspaperTypographyEngine';
 
 interface GeneratedPdfDocument {
   cacheKey: string;
@@ -521,7 +522,7 @@ export const PrintEditionPage: React.FC = () => {
           seen.add(s.articleId);
           combined.push(s);
         }
-        if (combined.length >= 65) break;
+        if (combined.length >= 90) break;
       }
 
       // Hydrate any Tier 3 wire stories whose full article body isn't cached yet
@@ -532,7 +533,7 @@ export const PrintEditionPage: React.FC = () => {
             s.articleId.startsWith('free_wire_') &&
             (s.bodyContent || '').trim().length < 220
         )
-        .slice(0, 45);
+        .slice(0, 60);
 
       if (toHydrate.length > 0) {
         await Promise.allSettled(
@@ -768,7 +769,7 @@ export const PrintEditionPage: React.FC = () => {
           return trimmed;
         };
 
-        const preparedPages = (planned.pages || []).map((pg) => ({
+        const rawPreparedPages = (planned.pages || []).map((pg) => ({
           ...pg,
           blocks: (pg.blocks || []).map((b) => ({
             ...b,
@@ -779,6 +780,12 @@ export const PrintEditionPage: React.FC = () => {
             imageUrl: resolveRemoteImageUrl(ad.imageUrl),
           })),
         }));
+
+        const preparedPages = enrichPagePlacementTypography(
+          rawPreparedPages,
+          targetGrid,
+          brand.language || 'en'
+        );
 
         if (preparedPages.length === 0) {
           throw new Error('Unable to compose print edition pages: no eligible stories available.');
@@ -817,11 +824,18 @@ export const PrintEditionPage: React.FC = () => {
           editionId: targetEdition.editionId,
           brandName: brand.name || 'Daily Press Dispatch',
           brandLanguage: brand.language || 'en',
+          brandMasthead: brand.masthead || undefined,
+          brandColors: brand.colors || undefined,
+          editionsList: brand.editionsList || undefined,
+          rniNumber: brand.imprint?.rniNumber || undefined,
+          paperFormat: targetTemplate.format || brand.paperSize || 'broadsheet',
           editionDate: dateIso,
           widthMm,
           heightMm,
           pageWidthPx: targetGrid.pageWidth,
           pageHeightPx: targetGrid.pageHeight,
+          gridMargins: targetGrid.margins,
+          gridContentWidth: targetGrid.contentWidth,
           targetPageCount: brand.pageCount || 4,
           pages: preparedPages,
           smartCropFocusMap: {},

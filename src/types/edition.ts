@@ -357,6 +357,45 @@ export interface ArticlePlacement {
   pullQuote?: string;
   continuedOnPage?: number;
   continuedFromPage?: number;
+  headlineLines?: string[];
+  headlineLineSizes?: number[];
+  headlineLineHeights?: string[];
+  headlineLineScaleX?: number[];
+  headlineVariant?: 'classic_editorial' | 'two_tone_ink' | 'top_double_rule' | 'left_accent_rule' | 'diamond_divider' | 'underline_focus' | 'framed_banner';
+  subheadlineVariant?: 'crimson_ink_deck' | 'navy_pointer_deck' | 'hairline_framed_deck' | 'left_rule_deck' | 'soft_tinted_deck';
+  headlineFontFamily?: string;
+  bodyFontFamily?: string;
+  headlineBaseInk?: string;
+  headlineContrastInk?: string;
+  categoryAccentHex?: string;
+  categoryTintHex?: string;
+  bodyLineHeight?: number;
+  effectiveInternalCols?: number;
+  effectivePhotoPlacement?: 'top' | 'left' | 'right' | 'middle' | 'none';
+  specialBlockStyle?: {
+    templateId: string;
+    backgroundColor: string;
+    gradientBackground?: string;
+    borderTop?: string;
+    borderBottom?: string;
+    borderLeft?: string;
+    borderRight?: string;
+    border?: string;
+    boxShadow?: string;
+    topAccentBarColor?: string;
+    cornerOrnamentColor?: string;
+    headlineColor: string;
+    subheadlineColor: string;
+    accentRuleColor: string;
+    columnRuleColor: string;
+  };
+  datelineText?: string;
+  localizedLabels?: {
+    continuedFrom?: string;
+    continuedOn?: string;
+    remainingPart?: string;
+    pageWord?: string;
+  };
   editorOverride?: {
     pageId?: string;
     columnStart?: number;
@@ -471,6 +510,11 @@ export interface NewspaperPage {
   fillerPlacements?: FillerPlacement[];
   occupiedArea?: number; // Percentage 0 - 100
   diagnostics?: PageDiagnostics;
+  scriptCode?: string;
+  localizedPageLabels?: {
+    pageWord?: string;
+    dailyEdition?: string;
+  };
   status: 'draft' | 'auto_planned' | 'editor_modified' | 'approved' | 'locked' | 'layout_complete';
 }
 

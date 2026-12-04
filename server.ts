@@ -17,6 +17,7 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PagePlanningEngine } from './src/services/pagePlanningEngine';
 import { GridCalculationService } from './src/services/gridCalculationService';
+import { enrichPagePlacementTypography } from './src/utils/newspaperTypographyEngine';
 import { compileEditionPagesToPdfBuffer } from './src/services/serverEditionPdfCompiler';
 import { razorpayServerGateway } from './src/services/payment/razorpayServerGateway';
 import { PaymentWebhookService } from './src/services/paymentWebhookService';
@@ -1219,6 +1220,15 @@ ${newsText.slice(0, 10000)}`;
       const brandLanguage = String(body.brandLanguage || 'en').slice(0, 16);
       const editionDate = String(body.editionDate || edition?.editionDate || dateKey).slice(0, 32);
       const imprintText = String(body.imprintText || '').slice(0, 320);
+
+      // Ensure all blocks carry Page Designer typography, two-tone splits, special boxes & localized labels
+      const needsTypographyEnrichment = pages.some((p: any) =>
+        Array.isArray(p?.blocks) && p.blocks.some((b: any) => !Array.isArray(b?.headlineLines))
+      );
+      if (needsTypographyEnrichment && calculatedGrid) {
+        pages = enrichPagePlacementTypography(pages, calculatedGrid, brandLanguage);
+      }
+
       const storyCount = pages.reduce((sum: number, p: any) => sum + (Array.isArray(p.blocks) ? p.blocks.length : 0), 0);
 
       let pdfBase64 = '';
@@ -1237,6 +1247,14 @@ ${newsText.slice(0, 10000)}`;
             body: JSON.stringify({
               editionId,
               brandName,
+              brandLanguage,
+              brandMasthead: body.brandMasthead,
+              brandColors: body.brandColors,
+              editionsList: body.editionsList,
+              rniNumber: body.rniNumber,
+              paperFormat: body.paperFormat,
+              gridMargins: body.gridMargins || calculatedGrid?.margins,
+              gridContentWidth: body.gridContentWidth || calculatedGrid?.contentWidth,
               editionDate,
               widthMm,
               heightMm,
@@ -1267,6 +1285,12 @@ ${newsText.slice(0, 10000)}`;
           editionId,
           brandName,
           brandLanguage,
+          brandMasthead: body.brandMasthead,
+          brandColors: body.brandColors,
+          editionsList: body.editionsList,
+          rniNumber: body.rniNumber,
+          paperFormat: body.paperFormat,
+          gridMargins: body.gridMargins || calculatedGrid?.margins,
           editionDate,
           widthMm,
           heightMm,
