@@ -136,9 +136,52 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
       setTimeout(() => inputRef.current?.focus(), 120);
     };
 
+    const handleToggleEvent = (e: Event) => {
+      const custom = e as CustomEvent<{ prompt?: string; voiceMode?: boolean }>;
+      setIsOpen((prev) => {
+        const next = !prev;
+        if (next) {
+          setIsVoiceChatMode(custom.detail?.voiceMode !== false);
+          if (custom.detail?.prompt) {
+            setInputValue(custom.detail.prompt);
+          }
+          setTimeout(() => inputRef.current?.focus(), 120);
+        } else {
+          if (audioRef.current) {
+            audioRef.current.pause();
+            audioRef.current.currentTime = 0;
+            audioRef.current = null;
+          }
+          setSpeakingMsgId(null);
+          if (recognitionRef.current) {
+            try {
+              recognitionRef.current.onend = null;
+              recognitionRef.current.stop();
+            } catch {
+              // Ignore stop error
+            }
+            recognitionRef.current = null;
+          }
+          setIsListening(false);
+          setLiveTranscript('');
+        }
+        return next;
+      });
+    };
+
     window.addEventListener('newspress_open_help_chat', handleOpenEvent);
-    return () => window.removeEventListener('newspress_open_help_chat', handleOpenEvent);
+    window.addEventListener('newspress_toggle_help_chat', handleToggleEvent);
+    return () => {
+      window.removeEventListener('newspress_open_help_chat', handleOpenEvent);
+      window.removeEventListener('newspress_toggle_help_chat', handleToggleEvent);
+    };
   }, []);
+
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('newspress_help_chat_state', { detail: { isOpen } })
+    );
+  }, [isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -402,9 +445,9 @@ export const HelpChatWidget: React.FC<HelpChatWidgetProps> = ({
 
   return (
     <>
-      {/* Persistent Floating Voice Chat Launcher */}
+      {/* Persistent Floating Voice Chat Launcher (Desktop; on mobile it lives in the bottom footer) */}
       {!isOpen && (
-        <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40">
+        <div className="hidden lg:block fixed bottom-6 right-6 z-40">
           <button
             type="button"
             onClick={() => {

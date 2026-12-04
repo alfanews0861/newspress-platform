@@ -2,10 +2,10 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  *
- * NewsPress Client-Side Razorpay & UPI Checkout Helper
- * Loads Razorpay Checkout.js on demand, creates server-signed orders,
- * prioritizes UPI (GPay, PhonePe, Paytm, BHIM, QR, VPA), and verifies
- * payment signatures on the backend before unlocking entitlements.
+ * NewsPress Client-Side Razorpay Standard Web Checkout & UPI Helper
+ * Loads Razorpay Checkout.js, creates server-signed orders via /api/create-order,
+ * supports UPI (GPay, PhonePe, Paytm, BHIM), cards, netbanking & wallets,
+ * and verifies HMAC-SHA256 payment signatures via /api/verify-payment.
  */
 
 export interface RazorpayClientConfig {
@@ -20,6 +20,7 @@ export interface RazorpayClientConfig {
 export interface RazorpayCheckoutRequest {
   amountInr: number;
   currency?: string;
+  receipt?: string;
   tenantId: string;
   purpose: 'MARKETPLACE_PURCHASE' | 'SUBSCRIPTION_UPGRADE' | 'GENERAL';
   description: string;
@@ -42,6 +43,7 @@ export interface RazorpayCheckoutSuccess {
   mode: 'live' | 'test' | 'sandbox';
   orderId: string;
   paymentId: string;
+  signature?: string;
   method?: string;
   vpa?: string | null;
   amountPaise?: number;
@@ -70,8 +72,15 @@ export function loadRazorpayCheckoutScript(): Promise<void> {
   scriptLoadPromise = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector('script[src="https://checkout.razorpay.com/v1/checkout.js"]');
     if (existing) {
+      if (window.Razorpay) {
+        resolve();
+        return;
+      }
       existing.addEventListener('load', () => resolve());
-      existing.addEventListener('error', () => reject(new Error('Failed to load Razorpay Checkout SDK.')));
+      existing.addEventListener('error', () => {
+        scriptLoadPromise = null;
+        reject(new Error('Failed to load Razorpay Checkout SDK.'));
+      });
       return;
     }
 
@@ -90,15 +99,20 @@ export function loadRazorpayCheckoutScript(): Promise<void> {
 }
 
 export async function fetchRazorpayConfig(): Promise<RazorpayClientConfig> {
+  const publicEnvKey = (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim() || null;
   try {
     const res = await fetch('/api/payments/razorpay/config');
     if (!res.ok) throw new Error('Config unavailable');
-    return await res.json();
+    const data = await res.json();
+    return {
+      ...data,
+      keyId: data.keyId || publicEnvKey,
+    };
   } catch {
     return {
-      configured: false,
-      mode: 'sandbox',
-      keyId: null,
+      configured: Boolean(publicEnvKey),
+      mode: publicEnvKey ? (publicEnvKey.startsWith('rzp_live_') ? 'live' : 'test') : 'sandbox',
+      keyId: publicEnvKey,
       upiEnabled: true,
       upiFlow: 'both',
       supportedMethods: ['upi', 'card', 'netbanking', 'wallet'],
@@ -109,12 +123,18 @@ export async function fetchRazorpayConfig(): Promise<RazorpayClientConfig> {
 export async function openRazorpayCheckout(
   req: RazorpayCheckoutRequest
 ): Promise<RazorpayCheckoutSuccess> {
-  const orderRes = await fetch('/api/payments/razorpay/create-order', {
+  const amountPaise = Math.round(Number(req.amountInr) * 100);
+  if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+    throw new Error('Minimum payment amount is ₹1 (100 paise).');
+  }
+
+  const orderRes = await fetch('/api/create-order', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      amountInr: req.amountInr,
+      amount: amountPaise,
       currency: req.currency || 'INR',
+      receipt: req.receipt || `rcpt_${Date.now()}`,
       tenantId: req.tenantId,
       purpose: req.purpose,
       notes: req.notes,
@@ -127,32 +147,17 @@ export async function openRazorpayCheckout(
     throw new Error(orderData?.error || 'Unable to initialize Razorpay payment order.');
   }
 
-  // Sandbox fallback when RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not yet set in .env
-  if (orderData.mode === 'sandbox' || !orderData.keyId) {
-    const sbxPaymentId = `pay_sbx_${Date.now()}`;
-    const verifyRes = await fetch('/api/payments/razorpay/verify-payment', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        razorpay_order_id: orderData.orderId,
-        razorpay_payment_id: sbxPaymentId,
-        razorpay_signature: 'sandbox',
-      }),
-    });
-    const verifyData = await verifyRes.json();
-    if (!verifyRes.ok || !verifyData.verified) {
-      throw new Error(verifyData?.error || 'Sandbox payment verification failed.');
-    }
-    return {
-      verified: true,
-      mode: 'sandbox',
-      orderId: orderData.orderId,
-      paymentId: sbxPaymentId,
-      method: 'upi',
-      vpa: req.upiVpa || 'sandbox@upi',
-      amountPaise: orderData.amountPaise,
-      currency: orderData.currency,
-    };
+  const publicKeyId =
+    orderData.key_id ||
+    orderData.keyId ||
+    (import.meta.env.VITE_RAZORPAY_KEY_ID || '').trim() ||
+    null;
+  const resolvedOrderId = orderData.order_id || orderData.orderId;
+  const resolvedAmountPaise = Number(orderData.amount ?? orderData.amountPaise ?? amountPaise);
+  const resolvedCurrency = orderData.currency || req.currency || 'INR';
+
+  if (!publicKeyId || !resolvedOrderId) {
+    throw new Error('Razorpay public key or order ID is missing.');
   }
 
   await loadRazorpayCheckoutScript();
@@ -177,12 +182,12 @@ export async function openRazorpayCheckout(
     };
 
     const options: Record<string, any> = {
-      key: orderData.keyId,
-      amount: orderData.amountPaise,
-      currency: orderData.currency || 'INR',
+      key: publicKeyId,
+      amount: resolvedAmountPaise,
+      currency: resolvedCurrency,
       name: 'NewsPress Platform',
       description: req.description,
-      order_id: orderData.orderId,
+      order_id: resolvedOrderId,
       prefill: {
         name: req.customerName || 'Publisher Admin',
         email: req.customerEmail || '',
@@ -198,7 +203,7 @@ export async function openRazorpayCheckout(
       theme: {
         color: '#2563eb',
       },
-      config: orderData.upiEnabled
+      config: orderData.upiEnabled !== false
         ? {
             display: {
               blocks: {
@@ -226,7 +231,7 @@ export async function openRazorpayCheckout(
         razorpay_signature: string;
       }) => {
         try {
-          const verifyRes = await fetch('/api/payments/razorpay/verify-payment', {
+          const verifyRes = await fetch('/api/verify-payment', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -242,13 +247,14 @@ export async function openRazorpayCheckout(
           settled = true;
           resolve({
             verified: true,
-            mode: verifyData.mode || orderData.mode,
+            mode: verifyData.mode || orderData.mode || 'test',
             orderId: verifyData.orderId || response.razorpay_order_id,
             paymentId: verifyData.paymentId || response.razorpay_payment_id,
+            signature: response.razorpay_signature,
             method: verifyData.method,
             vpa: verifyData.vpa,
-            amountPaise: verifyData.amountPaise,
-            currency: verifyData.currency,
+            amountPaise: verifyData.amountPaise ?? resolvedAmountPaise,
+            currency: verifyData.currency || resolvedCurrency,
           });
         } catch (err: any) {
           settled = true;

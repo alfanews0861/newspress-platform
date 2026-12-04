@@ -8,32 +8,41 @@ import {
   LayoutDashboard,
   Newspaper,
   ShoppingBag,
-  Menu,
   Plus,
   X,
   FilePenLine,
   Youtube,
   ChevronRight,
 } from 'lucide-react';
+import { HelpAgentIcon } from '../help/HelpAgentIcon';
 
 export interface MobileBottomNavProps {
   currentPath: string;
   onNavigate: (path: string) => void;
-  onOpenMenu: () => void;
+  onOpenMenu?: () => void;
   onQuickNewStory?: () => void;
 }
 
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
   currentPath,
   onNavigate,
-  onOpenMenu,
   onQuickNewStory,
 }) => {
   const [isCreateMenuOpen, setIsCreateMenuOpen] = useState(false);
+  const [isHelpChatOpen, setIsHelpChatOpen] = useState(false);
 
   useEffect(() => {
     setIsCreateMenuOpen(false);
   }, [currentPath]);
+
+  useEffect(() => {
+    const handleHelpState = (e: Event) => {
+      const custom = e as CustomEvent<{ isOpen?: boolean }>;
+      setIsHelpChatOpen(Boolean(custom.detail?.isOpen));
+    };
+    window.addEventListener('newspress_help_chat_state', handleHelpState);
+    return () => window.removeEventListener('newspress_help_chat_state', handleHelpState);
+  }, []);
 
   useEffect(() => {
     if (!isCreateMenuOpen) return;
@@ -46,6 +55,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
   const isDashboardActive =
     currentPath === '/dashboard' || currentPath === '/overview';
+  const isHelpActive = isHelpChatOpen || currentPath.startsWith('/help');
   const isStoriesActive = currentPath.startsWith('/newsroom/news');
   const isMarketplaceActive =
     currentPath.startsWith('/marketplace') &&
@@ -219,12 +229,22 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
             type="button"
             onClick={() => {
               setIsCreateMenuOpen(false);
-              onOpenMenu();
+              window.dispatchEvent(
+                new CustomEvent('newspress_toggle_help_chat', { detail: { voiceMode: true } })
+              );
             }}
-            className="min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer text-[#1f1f1f] hover:text-black"
+            aria-label="Open Help and Voice Chat"
+            aria-expanded={isHelpChatOpen}
+            className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+              isHelpActive
+                ? 'text-[#1a73e8]'
+                : 'text-[#1f1f1f] hover:text-black'
+            }`}
           >
-            <Menu className="w-5 h-5" strokeWidth={1.85} />
-            <span className="text-[11px] leading-none font-semibold">More</span>
+            <HelpAgentIcon className="w-5 h-5" />
+            <span className={`text-[11px] leading-none whitespace-nowrap ${isHelpActive ? 'font-bold' : 'font-semibold'}`}>
+              Voice Help
+            </span>
           </button>
         </div>
       </nav>

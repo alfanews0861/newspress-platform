@@ -82,6 +82,20 @@ export const PublisherBillingPage: React.FC = () => {
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [gatewayConfig, setGatewayConfig] = useState<RazorpayClientConfig | null>(null);
 
+  // Quick Razorpay Checkout state
+  const [quickAmountInr, setQuickAmountInr] = useState<string>('499');
+  const [quickDescription, setQuickDescription] = useState<string>('Workspace Wallet Top-Up');
+  const [quickCheckoutLoading, setQuickCheckoutLoading] = useState(false);
+  const [quickCheckoutError, setQuickCheckoutError] = useState<string | null>(null);
+  const [quickCheckoutReceipt, setQuickCheckoutReceipt] = useState<{
+    orderId: string;
+    paymentId: string;
+    amountInr: number;
+    amountPaise: number;
+    method?: string;
+    currency: string;
+  } | null>(null);
+
   // 4 Core Usage Meters
   const [editionUsage, setEditionUsage] = useState<UsageMeterSummary>({ used: 0, limit: 2, remaining: 2, isLifetimeCap: true });
   const [videoUsage, setVideoUsage] = useState<UsageMeterSummary>({ used: 0, limit: 2, remaining: 2, isLifetimeCap: true });
@@ -318,6 +332,73 @@ export const PublisherBillingPage: React.FC = () => {
       setActionError(err.message || 'Failed to purchase add-on pack.');
     } finally {
       setProcessingPayment(false);
+    }
+  };
+
+  const handleQuickRazorpayCheckout = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentTenant || !subscription) return;
+
+    const parsedInr = Number(quickAmountInr);
+    const amountPaise = Math.round(parsedInr * 100);
+    if (!Number.isFinite(parsedInr) || amountPaise < 100) {
+      setQuickCheckoutError('Minimum payment amount is ₹1 (100 paise).');
+      return;
+    }
+
+    setQuickCheckoutLoading(true);
+    setQuickCheckoutError(null);
+    setQuickCheckoutReceipt(null);
+
+    try {
+      const desc = quickDescription.trim() || 'Workspace Wallet Top-Up';
+      const result = await openRazorpayCheckout({
+        amountInr: parsedInr,
+        currency: 'INR',
+        tenantId: currentTenant.tenantId,
+        purpose: 'GENERAL',
+        description: desc,
+        customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
+        customerEmail: user?.email || undefined,
+        preferUpi: true,
+        notes: {
+          source: 'quick_checkout',
+          tenantId: currentTenant.tenantId,
+        },
+      });
+
+      const now = new Date();
+      const periodEnd = new Date(now.getTime() + 30 * 86400 * 1000);
+      const subtotalInr = Number((parsedInr / 1.18).toFixed(2));
+      const invoice = InvoiceService.createInvoice({
+        tenantId: currentTenant.tenantId,
+        subscriptionId: subscription.subscriptionId,
+        provider: 'RAZORPAY',
+        planId: subscription.planId,
+        planName: desc,
+        amount: subtotalInr,
+        currency: result.currency || 'INR',
+        billingPeriodStart: now.toISOString(),
+        billingPeriodEnd: periodEnd.toISOString(),
+      });
+      InvoiceService.markInvoicePaid(currentTenant.tenantId, invoice.invoiceId, now.toISOString());
+
+      setQuickCheckoutReceipt({
+        orderId: result.orderId,
+        paymentId: result.paymentId,
+        amountInr: parsedInr,
+        amountPaise: result.amountPaise ?? amountPaise,
+        method: result.method,
+        currency: result.currency || 'INR',
+      });
+      setActionSuccess(
+        `Payment verified and invoice ${invoice.invoiceNumber} recorded. Payment ID: ${result.paymentId}`
+      );
+      loadBillingData();
+    } catch (err: any) {
+      setQuickCheckoutError(err?.message || 'Razorpay checkout did not complete.');
+    } finally {
+      setQuickCheckoutLoading(false);
     }
   };
 
@@ -878,6 +959,133 @@ export const PublisherBillingPage: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {/* Direct Razorpay Standard Checkout */}
+      <Card className="p-6 space-y-5 border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-4">
+          <div>
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+              <Wallet className="w-5 h-5 text-[#1a73e8] dark:text-blue-400 shrink-0" />
+              <span>Quick Checkout &amp; Wallet Payment</span>
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Pay any custom amount (minimum ₹1 / 100 paise) via UPI, Card, Netbanking, or Wallet with instant signature verification.
+            </p>
+          </div>
+          {gatewayConfig && (
+            <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+              {gatewayConfig.mode === 'live' ? 'Live Gateway' : 'Razorpay Test Mode'} · {gatewayConfig.keyId || 'Configured'}
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={handleQuickRazorpayCheckout} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+          <div className="md:col-span-4 space-y-1.5">
+            <label htmlFor="quick-razorpay-amount" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Amount (INR)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                id="quick-razorpay-amount"
+                type="number"
+                min="1"
+                step="1"
+                value={quickAmountInr}
+                onChange={(e) => {
+                  setQuickAmountInr(e.target.value);
+                  setQuickCheckoutError(null);
+                }}
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
+                placeholder="499"
+                required
+              />
+              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                {Number.isFinite(Number(quickAmountInr)) && Number(quickAmountInr) > 0
+                  ? `${Math.round(Number(quickAmountInr) * 100).toLocaleString('en-IN')} paise`
+                  : '0 paise'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 pt-1">
+              {[1, 499, 999].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => {
+                    setQuickAmountInr(String(preset));
+                    setQuickCheckoutError(null);
+                  }}
+                  className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                    Number(quickAmountInr) === preset
+                      ? 'bg-[#1a73e8] text-white border-[#1a73e8]'
+                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                  }`}
+                >
+                  ₹{preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="md:col-span-5 space-y-1.5">
+            <label htmlFor="quick-razorpay-desc" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              Payment Description
+            </label>
+            <input
+              id="quick-razorpay-desc"
+              type="text"
+              maxLength={80}
+              value={quickDescription}
+              onChange={(e) => setQuickDescription(e.target.value)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
+              placeholder="Workspace Wallet Top-Up"
+            />
+          </div>
+
+          <div className="md:col-span-3 flex justify-end">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={quickCheckoutLoading}
+              className="w-full justify-center whitespace-nowrap shrink-0"
+            >
+              {quickCheckoutLoading ? 'Opening Checkout...' : 'Pay with Razorpay'}
+            </Button>
+          </div>
+        </form>
+
+        {quickCheckoutError && (
+          <div className="p-3.5 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-xs rounded-xl flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{quickCheckoutError}</span>
+          </div>
+        )}
+
+        {quickCheckoutReceipt && (
+          <div className="p-4 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs space-y-2">
+            <div className="flex items-center gap-2 font-semibold text-emerald-800 dark:text-emerald-200">
+              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>Signature Verified &amp; Payment Captured</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1 font-mono tabular-nums text-slate-700 dark:text-slate-200">
+              <div>
+                <span className="block font-sans text-[11px] text-slate-500 dark:text-slate-400">Order ID</span>
+                <span>{quickCheckoutReceipt.orderId}</span>
+              </div>
+              <div>
+                <span className="block font-sans text-[11px] text-slate-500 dark:text-slate-400">Payment ID</span>
+                <span>{quickCheckoutReceipt.paymentId}</span>
+              </div>
+              <div>
+                <span className="block font-sans text-[11px] text-slate-500 dark:text-slate-400">Verified Amount</span>
+                <span>
+                  ₹{quickCheckoutReceipt.amountInr.toLocaleString('en-IN')} ({quickCheckoutReceipt.amountPaise.toLocaleString('en-IN')} paise)
+                  {quickCheckoutReceipt.method ? ` · ${quickCheckoutReceipt.method.toUpperCase()}` : ''}
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+      </Card>
 
       {/* Invoices & Billing History */}
       <Card className="p-6 space-y-4 border border-slate-200 dark:border-slate-800">

@@ -6,7 +6,7 @@
  */
 
 import crypto from 'node:crypto';
-import { razorpayServerGateway } from '../services/payment/razorpayServerGateway';
+import { razorpayServerGateway, RazorpayGatewayError } from '../services/payment/razorpayServerGateway';
 import { PaymentWebhookService } from '../services/paymentWebhookService';
 import { SubscriptionEntitlementService } from '../services/subscriptionEntitlementService';
 import { InvoiceService } from '../services/invoiceService';
@@ -82,7 +82,7 @@ async function runRazorpayGatewayTests() {
       razorpay_payment_id: 'pay_real_456',
       razorpay_signature: '0000000000000000000000000000000000000000000000000000000000000000',
     });
-    assert(badSigVerify.verified === false, 'Invalid HMAC signature must be rejected.');
+    assert(badSigVerify.verified === false && badSigVerify.statusCode === 400, 'Invalid HMAC signature must be rejected with 400.');
     console.log('✓ Test 5 Passed: Invalid payment HMAC signature rejected.');
 
     // 6. Live mode fail-closed webhook check when webhook secret missing
@@ -142,8 +142,41 @@ async function runRazorpayGatewayTests() {
     assert(dupRes.success === true && dupRes.duplicate === true, 'Duplicate webhook must be idempotent.');
     console.log('✓ Test 7 Passed: Real HMAC webhook verification, nested UPI payload & idempotency.');
 
+    // 8. Standard order minimum paise validation (< 100 paise -> 400)
+    let stdMinErr: any = null;
+    try {
+      await razorpayServerGateway.createStandardOrder({ amount: 99, currency: 'INR' });
+    } catch (err) {
+      stdMinErr = err;
+    }
+    assert(stdMinErr instanceof RazorpayGatewayError && stdMinErr.statusCode === 400, 'Standard order < 100 paise must fail with 400.');
+    console.log('✓ Test 8 Passed: Standard order minimum 100 paise validation.');
+
+    // 9. Standard order missing credentials -> 401
+    delete process.env.RAZORPAY_KEY_ID;
+    delete process.env.RAZORPAY_KEY_SECRET;
+    let stdAuthErr: any = null;
+    try {
+      await razorpayServerGateway.createStandardOrder({ amount: 50000, currency: 'INR' });
+    } catch (err) {
+      stdAuthErr = err;
+    }
+    assert(stdAuthErr instanceof RazorpayGatewayError && stdAuthErr.statusCode === 401, 'Standard order without credentials must fail with 401.');
+    console.log('✓ Test 9 Passed: Standard order auth check returns 401 when credentials missing.');
+
+    // 10. Missing signature fields rejected with 400
+    process.env.RAZORPAY_KEY_ID = 'rzp_test_1234567890';
+    process.env.RAZORPAY_KEY_SECRET = 'test_secret_abc';
+    const missingSig = await razorpayServerGateway.verifyPayment({
+      razorpay_order_id: 'order_abc',
+      razorpay_payment_id: 'pay_xyz',
+      razorpay_signature: '',
+    });
+    assert(missingSig.verified === false && missingSig.statusCode === 400, 'Missing signature must fail with 400.');
+    console.log('✓ Test 10 Passed: Missing signature rejected with 400.');
+
     console.log('====================================================');
-    console.log('ALL 7/7 RAZORPAY & UPI GATEWAY TESTS PASSED!');
+    console.log('ALL 10/10 RAZORPAY & UPI GATEWAY TESTS PASSED!');
     console.log('====================================================');
   } finally {
     if (origKeyId !== undefined) process.env.RAZORPAY_KEY_ID = origKeyId;

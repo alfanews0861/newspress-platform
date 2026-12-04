@@ -105,7 +105,6 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
       <MobileBottomNav
         currentPath={currentPath}
         onNavigate={onNavigate}
-        onOpenMenu={() => setIsMobileMenuOpen(true)}
         onQuickNewStory={() => onNavigate('/newsroom/compose')}
       />
 

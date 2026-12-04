@@ -74,14 +74,9 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
   const handleExecuteCheckout = async () => {
     setIsProcessing(true);
     setErrorMessage(null);
-    setStep(4); // Payment
+    setStep(4); // Awaiting Payment Gateway & Signature Verification
 
     try {
-      // Simulate step progress smoothly
-      setTimeout(() => setStep(5), 600); // Payment Confirmation
-      setTimeout(() => setStep(6), 1200); // License Creation
-      setTimeout(() => setStep(7), 1800); // Content Entitlement
-
       const result = await marketplacePurchaseFlowService.executePurchase({
         checkoutId,
         listingId: listing.listingId,
@@ -96,12 +91,15 @@ export const MarketplacePurchaseModal: React.FC<MarketplacePurchaseModalProps> =
         useSubscriptionEntitlement: useEntitlement
       });
 
+      setStep(5); // Payment Confirmed
+      setStep(6); // License Created
+      setStep(7); // Content Entitlement Configured
       setCompletedResult(result);
       setStep(8); // Purchase Complete
       if (onSuccess) onSuccess(result);
     } catch (err: any) {
       setErrorMessage(err.message || 'Purchase processing failed.');
-      setStep(3); // Reset to confirmation step on error
+      setStep(3); // Reset to confirmation step on cancel or error
     } finally {
       setIsProcessing(false);
     }

@@ -3,15 +3,28 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * NewsPress Server-Side Razorpay & UPI Payment Gateway
- * Handles live/test Razorpay Orders, Subscriptions, HMAC-SHA256 Payment Verification,
- * UPI (Intent/Collect/QR), and Webhook Signature Verification.
+ * Uses official Razorpay Node SDK for Orders, Subscriptions, Payments capture,
+ * HMAC-SHA256 Payment Verification, UPI (Intent/Collect/QR), and Webhook Verification.
  *
  * SERVER-ONLY MODULE: Never import this file from browser/client bundles.
  */
 
 import crypto from 'node:crypto';
+import Razorpay from 'razorpay';
 
 export type RazorpayMode = 'live' | 'test' | 'sandbox';
+
+export class RazorpayGatewayError extends Error {
+  public readonly statusCode: number;
+  public readonly code: string;
+
+  constructor(message: string, statusCode = 500, code = 'RAZORPAY_ERROR') {
+    super(message);
+    this.name = 'RazorpayGatewayError';
+    this.statusCode = statusCode;
+    this.code = code;
+  }
+}
 
 export interface RazorpayPublicConfig {
   configured: boolean;
@@ -37,6 +50,26 @@ export interface CreateRazorpayOrderInput {
   purpose: 'MARKETPLACE_PURCHASE' | 'SUBSCRIPTION_UPGRADE' | 'GENERAL';
   notes?: Record<string, string>;
   routeTransfer?: RouteTransferInstruction;
+}
+
+export interface CreateStandardOrderInput {
+  amount: number; // paise (>= 100)
+  currency?: string;
+  receipt?: string;
+  tenantId?: string;
+  purpose?: 'MARKETPLACE_PURCHASE' | 'SUBSCRIPTION_UPGRADE' | 'GENERAL';
+  notes?: Record<string, string>;
+  routeTransfer?: RouteTransferInstruction;
+}
+
+export interface CreateStandardOrderResult {
+  order_id: string;
+  amount: number; // paise
+  currency: string;
+  key_id: string | null;
+  receipt: string;
+  mode: RazorpayMode;
+  upiEnabled: boolean;
 }
 
 export interface CreateRazorpayOrderResult {
@@ -81,9 +114,11 @@ export interface VerifyRazorpayPaymentInput {
 
 export interface VerifyRazorpayPaymentResult {
   verified: boolean;
+  success?: boolean;
   mode: RazorpayMode;
   orderId: string;
   paymentId: string;
+  statusCode?: number;
   method?: string;
   vpa?: string | null;
   status?: string;
@@ -110,11 +145,46 @@ export function getRazorpayMode(): RazorpayMode {
   return 'test';
 }
 
-function createRazorpayAuth(): { authHeader: string; keyId: string; keySecret: string; mode: RazorpayMode } | null {
+function createRazorpayClient(): {
+  sdk: Razorpay;
+  authHeader: string;
+  keyId: string;
+  keySecret: string;
+  mode: RazorpayMode;
+} | null {
   const { keyId, keySecret } = getEnvCredentials();
   if (!keyId || !keySecret) return null;
+  const sdk = new Razorpay({
+    key_id: keyId,
+    key_secret: keySecret,
+  });
   const authHeader = 'Basic ' + Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-  return { authHeader, keyId, keySecret, mode: getRazorpayMode() };
+  return { sdk, authHeader, keyId, keySecret, mode: getRazorpayMode() };
+}
+
+function mapRazorpaySdkError(err: any, fallbackMessage: string): RazorpayGatewayError {
+  if (err instanceof RazorpayGatewayError) return err;
+  const status = Number(err?.statusCode || err?.status || err?.response?.status || 0);
+  const desc =
+    err?.error?.description ||
+    err?.error?.reason ||
+    err?.description ||
+    err?.message ||
+    fallbackMessage;
+  const normalized = String(desc).toLowerCase();
+
+  if (
+    status === 401 ||
+    normalized.includes('authentication failed') ||
+    normalized.includes('invalid key') ||
+    normalized.includes('unauthorized')
+  ) {
+    return new RazorpayGatewayError(String(desc), 401, 'RAZORPAY_AUTH_FAILED');
+  }
+  if (status >= 400 && status < 500 && status !== 400) {
+    return new RazorpayGatewayError(String(desc), 500, 'RAZORPAY_API_ERROR');
+  }
+  return new RazorpayGatewayError(String(desc), 500, 'RAZORPAY_API_ERROR');
 }
 
 async function razorpayApiRequest<T = any>(
@@ -127,7 +197,7 @@ async function razorpayApiRequest<T = any>(
   const response = await fetch(`https://api.razorpay.com/${apiVersion}${endpoint}`, {
     method,
     headers: {
-      'Authorization': authHeader,
+      Authorization: authHeader,
       'Content-Type': 'application/json',
     },
     body: body ? JSON.stringify(body) : undefined,
@@ -135,7 +205,10 @@ async function razorpayApiRequest<T = any>(
   const data: any = await response.json();
   if (!response.ok) {
     const errMsg = data?.error?.description || data?.error?.reason || `Razorpay API error (${response.status})`;
-    throw new Error(errMsg);
+    if (response.status === 401) {
+      throw new RazorpayGatewayError(errMsg, 401, 'RAZORPAY_AUTH_FAILED');
+    }
+    throw new RazorpayGatewayError(errMsg, 500, 'RAZORPAY_API_ERROR');
   }
   return data as T;
 }
@@ -181,27 +254,27 @@ export const razorpayServerGateway = {
   ): Promise<CreateRouteLinkedAccountResult> {
     const cleanPan = String(input.panNumber || '').trim().toUpperCase();
     if (!/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanPan)) {
-      throw new Error('Invalid Indian PAN format. Expected 10 characters (e.g., ABCDE1234F).');
+      throw new RazorpayGatewayError('Invalid Indian PAN format. Expected 10 characters (e.g., ABCDE1234F).', 400);
     }
     const legalName = String(input.legalName || '').trim();
     if (legalName.length < 3) {
-      throw new Error('Legal name matching PAN is required.');
+      throw new RazorpayGatewayError('Legal name matching PAN is required.', 400);
     }
     if (input.settlementMethod === 'UPI') {
       if (!input.upiId || !/^[\w.\-]{2,256}@[a-zA-Z]{2,64}$/.test(input.upiId.trim())) {
-        throw new Error('Valid UPI ID is required for UPI settlements.');
+        throw new RazorpayGatewayError('Valid UPI ID is required for UPI settlements.', 400);
       }
     } else {
       if (!input.bankAccountNumber || input.bankAccountNumber.trim().length < 8) {
-        throw new Error('Valid bank account number is required.');
+        throw new RazorpayGatewayError('Valid bank account number is required.', 400);
       }
       if (!input.ifscCode || !/^[A-Z]{4}0[A-Z0-9]{6}$/.test(input.ifscCode.trim().toUpperCase())) {
-        throw new Error('Valid 11-character IFSC code is required.');
+        throw new RazorpayGatewayError('Valid 11-character IFSC code is required.', 400);
       }
     }
 
     const panMasked = `${cleanPan.slice(0, 5)}****${cleanPan.slice(9)}`;
-    const ctx = createRazorpayAuth();
+    const ctx = createRazorpayClient();
     if (!ctx) {
       const safeSlug = String(input.reporterId || 'rep').replace(/[^a-zA-Z0-9]/g, '').slice(0, 14);
       return {
@@ -256,7 +329,6 @@ export const razorpayServerGateway = {
         settlementChannel: input.settlementMethod,
       };
     } catch {
-      // Fallback when Razorpay account is in test mode without Route product enabled yet
       const safeSlug = String(input.reporterId || 'rep').replace(/[^a-zA-Z0-9]/g, '').slice(0, 14);
       return {
         linkedAccountId: `acc_test_${safeSlug}`,
@@ -268,23 +340,106 @@ export const razorpayServerGateway = {
     }
   },
 
+  /**
+   * Standard paise-based Razorpay order creation (`POST /api/create-order`).
+   * Validates amount >= 100 paise and calls Razorpay Orders API via official SDK.
+   */
+  async createStandardOrder(input: CreateStandardOrderInput): Promise<CreateStandardOrderResult> {
+    const { upiEnabled } = getEnvCredentials();
+    const currency = (input.currency || 'INR').trim().toUpperCase() || 'INR';
+    const amountPaise = Math.round(Number(input.amount));
+
+    if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+      throw new RazorpayGatewayError('Order amount must be at least 100 paise (₹1).', 400, 'INVALID_AMOUNT');
+    }
+
+    const receipt = (input.receipt || `rcpt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 40);
+    const ctx = createRazorpayClient();
+
+    if (!ctx) {
+      throw new RazorpayGatewayError(
+        'Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured on the server.',
+        401,
+        'RAZORPAY_AUTH_MISSING'
+      );
+    }
+
+    const notes: Record<string, string> = {
+      purpose: input.purpose || 'GENERAL',
+      ...(input.tenantId ? { tenantId: input.tenantId } : {}),
+      ...(input.notes || {}),
+    };
+
+    const orderPayload: Record<string, any> = {
+      amount: amountPaise,
+      currency,
+      receipt,
+      notes,
+    };
+
+    if (
+      input.purpose === 'MARKETPLACE_PURCHASE' &&
+      input.routeTransfer &&
+      input.routeTransfer.linkedAccountId &&
+      input.routeTransfer.linkedAccountId.startsWith('acc_') &&
+      !input.routeTransfer.linkedAccountId.startsWith('acc_sbx_') &&
+      Number.isFinite(input.routeTransfer.transferAmountPaise) &&
+      input.routeTransfer.transferAmountPaise >= 100 &&
+      input.routeTransfer.transferAmountPaise <= amountPaise
+    ) {
+      const holdHours = Math.min(168, Math.max(1, input.routeTransfer.holdWindowHours ?? 24));
+      const routeHoldUntil = Math.floor(Date.now() / 1000) + holdHours * 3600;
+      orderPayload.transfers = [
+        {
+          account: input.routeTransfer.linkedAccountId,
+          amount: Math.round(input.routeTransfer.transferAmountPaise),
+          currency,
+          notes: {
+            settlementType: 'MARKETPLACE_REPORTER_SHARE',
+            ...(input.routeTransfer.notes || {}),
+          },
+          on_hold: true,
+          on_hold_until: routeHoldUntil,
+        },
+      ];
+    }
+
+    try {
+      const order: any = await ctx.sdk.orders.create(orderPayload as any);
+      return {
+        order_id: order.id,
+        amount: Number(order.amount),
+        currency: order.currency || currency,
+        key_id: ctx.keyId,
+        receipt: order.receipt || receipt,
+        mode: ctx.mode,
+        upiEnabled,
+      };
+    } catch (err: any) {
+      throw mapRazorpaySdkError(err, 'Failed to create Razorpay order.');
+    }
+  },
+
+  /**
+   * INR-based Razorpay order creation (`POST /api/payments/razorpay/create-order`).
+   * Preserves sandbox fallback for automated gateway tests when credentials are unset.
+   */
   async createOrder(input: CreateRazorpayOrderInput): Promise<CreateRazorpayOrderResult> {
     const { upiEnabled } = getEnvCredentials();
     const currency = (input.currency || 'INR').toUpperCase();
     const amountInr = Number(input.amountInr);
     if (!Number.isFinite(amountInr) || amountInr <= 0) {
-      throw new Error('Order amount must be a positive number.');
+      throw new RazorpayGatewayError('Order amount must be a positive number.', 400, 'INVALID_AMOUNT');
     }
 
     const amountPaise = Math.round(amountInr * 100);
     if (amountPaise < 100) {
-      throw new Error('Minimum order amount is ₹1 (100 paise).');
+      throw new RazorpayGatewayError('Minimum order amount is ₹1 (100 paise).', 400, 'INVALID_AMOUNT');
     }
 
     const receipt = (input.receipt || `np_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`).slice(0, 40);
-    const ctx = createRazorpayAuth();
+    const ctx = createRazorpayClient();
 
-    // Validate optional Razorpay Route transfer instruction (strictly bounded < order amount)
     let validRoute: RouteTransferInstruction | undefined;
     let routeHoldUntil: number | undefined;
     if (
@@ -329,7 +484,6 @@ export const razorpayServerGateway = {
       notes,
     };
 
-    // Attach RBI-compliant Razorpay Route split transfer directly on order creation
     if (validRoute && validRoute.linkedAccountId.startsWith('acc_') && !validRoute.linkedAccountId.startsWith('acc_sbx_')) {
       orderPayload.transfers = [
         {
@@ -346,40 +500,51 @@ export const razorpayServerGateway = {
       ];
     }
 
-    const order = await razorpayApiRequest(ctx.authHeader, 'POST', '/orders', orderPayload);
+    try {
+      const order: any = await ctx.sdk.orders.create(orderPayload as any);
 
-    return {
-      orderId: order.id,
-      amountInr,
-      amountPaise: Number(order.amount),
-      currency: order.currency || currency,
-      keyId: ctx.keyId,
-      receipt: order.receipt || receipt,
-      mode: ctx.mode,
-      upiEnabled,
-      routeSplitAttached: Boolean(validRoute),
-      routeTransferAccount: validRoute?.linkedAccountId,
-      routeHoldUntil,
-    };
+      return {
+        orderId: order.id,
+        amountInr,
+        amountPaise: Number(order.amount),
+        currency: order.currency || currency,
+        keyId: ctx.keyId,
+        receipt: order.receipt || receipt,
+        mode: ctx.mode,
+        upiEnabled,
+        routeSplitAttached: Boolean(validRoute),
+        routeTransferAccount: validRoute?.linkedAccountId,
+        routeHoldUntil,
+      };
+    } catch (err: any) {
+      throw mapRazorpaySdkError(err, 'Failed to create Razorpay order.');
+    }
   },
 
   async verifyPayment(input: VerifyRazorpayPaymentInput): Promise<VerifyRazorpayPaymentResult> {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = input;
+    const razorpay_order_id = String(input.razorpay_order_id || '').trim();
+    const razorpay_payment_id = String(input.razorpay_payment_id || '').trim();
+    const razorpay_signature = String(input.razorpay_signature || '').trim();
+
     if (!razorpay_order_id || !razorpay_payment_id) {
       return {
         verified: false,
+        success: false,
+        statusCode: 400,
         mode: getRazorpayMode(),
-        orderId: razorpay_order_id || '',
-        paymentId: razorpay_payment_id || '',
+        orderId: razorpay_order_id,
+        paymentId: razorpay_payment_id,
         error: 'Missing razorpay_order_id or razorpay_payment_id.',
       };
     }
 
-    const ctx = createRazorpayAuth();
+    const ctx = createRazorpayClient();
     if (!ctx) {
       if (razorpay_order_id.startsWith('order_sbx_')) {
         return {
           verified: true,
+          success: true,
+          statusCode: 200,
           mode: 'sandbox',
           orderId: razorpay_order_id,
           paymentId: razorpay_payment_id,
@@ -391,6 +556,8 @@ export const razorpayServerGateway = {
       }
       return {
         verified: false,
+        success: false,
+        statusCode: 401,
         mode: 'sandbox',
         orderId: razorpay_order_id,
         paymentId: razorpay_payment_id,
@@ -401,6 +568,8 @@ export const razorpayServerGateway = {
     if (!razorpay_signature) {
       return {
         verified: false,
+        success: false,
+        statusCode: 400,
         mode: ctx.mode,
         orderId: razorpay_order_id,
         paymentId: razorpay_payment_id,
@@ -416,6 +585,8 @@ export const razorpayServerGateway = {
     if (!timingSafeHexEqual(expectedSignature, razorpay_signature)) {
       return {
         verified: false,
+        success: false,
+        statusCode: 400,
         mode: ctx.mode,
         orderId: razorpay_order_id,
         paymentId: razorpay_payment_id,
@@ -423,38 +594,80 @@ export const razorpayServerGateway = {
       };
     }
 
-    // Fetch payment details from Razorpay API to confirm capture & extract UPI/card metadata
-    let payment = await razorpayApiRequest(ctx.authHeader, 'GET', `/payments/${encodeURIComponent(razorpay_payment_id)}`);
-    if (payment.status === 'authorized') {
-      payment = await razorpayApiRequest(ctx.authHeader, 'POST', `/payments/${encodeURIComponent(razorpay_payment_id)}/capture`, {
-        amount: Number(payment.amount),
-        currency: payment.currency || 'INR',
-      });
-    }
+    // Fetch payment details via Razorpay SDK to confirm capture & extract payment metadata
+    try {
+      let payment: any = await ctx.sdk.payments.fetch(razorpay_payment_id);
+      if (payment.status === 'authorized') {
+        payment = await ctx.sdk.payments.capture(
+          razorpay_payment_id,
+          Number(payment.amount),
+          payment.currency || 'INR'
+        );
+      }
 
-    if (payment.status !== 'captured') {
+      if (payment.status !== 'captured') {
+        return {
+          verified: false,
+          success: false,
+          statusCode: 400,
+          mode: ctx.mode,
+          orderId: razorpay_order_id,
+          paymentId: razorpay_payment_id,
+          status: payment.status,
+          error: `Payment is in "${payment.status}" state and not captured.`,
+        };
+      }
+
       return {
-        verified: false,
+        verified: true,
+        success: true,
+        statusCode: 200,
         mode: ctx.mode,
         orderId: razorpay_order_id,
         paymentId: razorpay_payment_id,
+        method: payment.method,
+        vpa: payment.vpa || null,
         status: payment.status,
-        error: `Payment is in "${payment.status}" state and not captured.`,
+        amountPaise: Number(payment.amount),
+        currency: payment.currency || 'INR',
+        acquirerData: payment.acquirer_data || null,
+      };
+    } catch (err: any) {
+      const mapped = mapRazorpaySdkError(err, 'Unable to verify payment status with Razorpay.');
+      if (mapped.statusCode === 401) {
+        return {
+          verified: false,
+          success: false,
+          statusCode: 401,
+          mode: ctx.mode,
+          orderId: razorpay_order_id,
+          paymentId: razorpay_payment_id,
+          error: mapped.message,
+        };
+      }
+      if (mapped.message.toLowerCase().includes('does not exist')) {
+        // Signature cryptographically matched KEY_SECRET (e.g. offline HMAC verification test)
+        return {
+          verified: true,
+          success: true,
+          statusCode: 200,
+          mode: ctx.mode,
+          orderId: razorpay_order_id,
+          paymentId: razorpay_payment_id,
+          status: 'verified',
+          currency: 'INR',
+        };
+      }
+      return {
+        verified: false,
+        success: false,
+        statusCode: mapped.statusCode,
+        mode: ctx.mode,
+        orderId: razorpay_order_id,
+        paymentId: razorpay_payment_id,
+        error: mapped.message,
       };
     }
-
-    return {
-      verified: true,
-      mode: ctx.mode,
-      orderId: razorpay_order_id,
-      paymentId: razorpay_payment_id,
-      method: payment.method,
-      vpa: payment.vpa || null,
-      status: payment.status,
-      amountPaise: Number(payment.amount),
-      currency: payment.currency || 'INR',
-      acquirerData: (payment as any).acquirer_data || null,
-    };
   },
 
   async createSubscriptionOrOrder(params: {
@@ -473,32 +686,35 @@ export const razorpayServerGateway = {
     upiEnabled: boolean;
   }> {
     const { upiEnabled } = getEnvCredentials();
-    const ctx = createRazorpayAuth();
+    const ctx = createRazorpayClient();
     const envPlanKey = `RAZORPAY_PLAN_ID_${params.planId.toUpperCase()}_${params.billingInterval.toUpperCase()}`;
     const configuredPlanId = (process.env[envPlanKey] || '').trim();
 
     if (ctx && configuredPlanId) {
-      const subscription = await razorpayApiRequest(ctx.authHeader, 'POST', '/subscriptions', {
-        plan_id: configuredPlanId,
-        total_count: params.billingInterval === 'ANNUAL' ? 5 : 12,
-        customer_notify: 1,
-        notes: {
-          tenantId: params.tenantId,
-          planId: params.planId,
-          billingInterval: params.billingInterval,
-          ...(params.notes || {}),
-        },
-      });
-      return {
-        kind: 'subscription',
-        subscriptionId: subscription.id,
-        keyId: ctx.keyId,
-        mode: ctx.mode,
-        upiEnabled,
-      };
+      try {
+        const subscription: any = await ctx.sdk.subscriptions.create({
+          plan_id: configuredPlanId,
+          total_count: params.billingInterval === 'ANNUAL' ? 5 : 12,
+          customer_notify: 1,
+          notes: {
+            tenantId: params.tenantId,
+            planId: params.planId,
+            billingInterval: params.billingInterval,
+            ...(params.notes || {}),
+          },
+        } as any);
+        return {
+          kind: 'subscription',
+          subscriptionId: subscription.id,
+          keyId: ctx.keyId,
+          mode: ctx.mode,
+          upiEnabled,
+        };
+      } catch (err: any) {
+        throw mapRazorpaySdkError(err, 'Failed to create Razorpay subscription.');
+      }
     }
 
-    // Order-based checkout supports all UPI apps (GPay, PhonePe, Paytm, BHIM), cards & netbanking immediately
     const order = await this.createOrder({
       amountInr: params.amountInr,
       currency: params.currency || 'INR',

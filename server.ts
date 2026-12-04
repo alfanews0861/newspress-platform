@@ -19,7 +19,7 @@ import { PagePlanningEngine } from './src/services/pagePlanningEngine';
 import { GridCalculationService } from './src/services/gridCalculationService';
 import { enrichPagePlacementTypography } from './src/utils/newspaperTypographyEngine';
 import { compileEditionPagesToPdfBuffer } from './src/services/serverEditionPdfCompiler';
-import { razorpayServerGateway } from './src/services/payment/razorpayServerGateway';
+import { razorpayServerGateway, RazorpayGatewayError } from './src/services/payment/razorpayServerGateway';
 import { PaymentWebhookService } from './src/services/paymentWebhookService';
 import { buildKnowledgeBasePrompt } from './src/services/helpKnowledgeService';
 
@@ -305,9 +305,93 @@ async function createApp() {
     })
   );
 
-  // 0a. Razorpay Payment Gateway & UPI Endpoints
+  // 0a. Razorpay Standard Web Checkout & UPI Endpoints
   app.get('/api/payments/razorpay/config', (_req: Request, res: Response) => {
     return res.json(razorpayServerGateway.getPublicConfig());
+  });
+
+  // Standard Razorpay Order Creation (amount in paise >= 100)
+  app.post('/api/create-order', async (req: Request, res: Response) => {
+    try {
+      const rawAmount = req.body?.amount;
+      const amount = Number(rawAmount);
+      if (!Number.isFinite(amount) || Math.round(amount) < 100) {
+        return res.status(400).json({ error: 'Minimum order amount is 100 paise (₹1).' });
+      }
+
+      const currency = typeof req.body?.currency === 'string' ? req.body.currency : 'INR';
+      const receipt = typeof req.body?.receipt === 'string' ? req.body.receipt : undefined;
+      const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : undefined;
+      const purpose =
+        req.body?.purpose === 'MARKETPLACE_PURCHASE' || req.body?.purpose === 'SUBSCRIPTION_UPGRADE'
+          ? req.body.purpose
+          : 'GENERAL';
+      const notes =
+        req.body?.notes && typeof req.body.notes === 'object' ? req.body.notes : undefined;
+      const rawRoute = req.body?.routeTransfer;
+      const routeTransfer =
+        rawRoute &&
+        typeof rawRoute === 'object' &&
+        typeof rawRoute.linkedAccountId === 'string' &&
+        Number.isFinite(Number(rawRoute.transferAmountPaise))
+          ? {
+              linkedAccountId: String(rawRoute.linkedAccountId).trim().slice(0, 64),
+              transferAmountPaise: Math.round(Number(rawRoute.transferAmountPaise)),
+              holdWindowHours: Number(rawRoute.holdWindowHours) || 24,
+              notes: rawRoute.notes && typeof rawRoute.notes === 'object' ? rawRoute.notes : undefined,
+            }
+          : undefined;
+
+      const order = await razorpayServerGateway.createStandardOrder({
+        amount: Math.round(amount),
+        currency,
+        receipt,
+        tenantId,
+        purpose,
+        notes,
+        routeTransfer,
+      });
+      return res.json(order);
+    } catch (err: any) {
+      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
+      return res.status(statusCode).json({ error: err?.message || 'Failed to create Razorpay order' });
+    }
+  });
+
+  // Standard Razorpay Payment Signature Verification (HMAC-SHA256)
+  app.post('/api/verify-payment', async (req: Request, res: Response) => {
+    try {
+      const razorpay_order_id = typeof req.body?.razorpay_order_id === 'string' ? req.body.razorpay_order_id.trim() : '';
+      const razorpay_payment_id = typeof req.body?.razorpay_payment_id === 'string' ? req.body.razorpay_payment_id.trim() : '';
+      const razorpay_signature = typeof req.body?.razorpay_signature === 'string' ? req.body.razorpay_signature.trim() : '';
+
+      if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+        return res.status(400).json({
+          success: false,
+          verified: false,
+          error: 'Missing required fields: razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.',
+        });
+      }
+
+      const result = await razorpayServerGateway.verifyPayment({
+        razorpay_order_id,
+        razorpay_payment_id,
+        razorpay_signature,
+      });
+
+      if (!result.verified) {
+        const statusCode = result.statusCode === 401 ? 401 : result.statusCode === 500 ? 500 : 400;
+        return res.status(statusCode).json(result);
+      }
+      return res.json(result);
+    } catch (err: any) {
+      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
+      return res.status(statusCode).json({
+        success: false,
+        verified: false,
+        error: err?.message || 'Payment verification failed',
+      });
+    }
   });
 
   app.post('/api/payments/razorpay/create-order', async (req: Request, res: Response) => {
@@ -347,7 +431,8 @@ async function createApp() {
       });
       return res.json(order);
     } catch (err: any) {
-      return res.status(400).json({ error: err?.message || 'Failed to create Razorpay order' });
+      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
+      return res.status(statusCode).json({ error: err?.message || 'Failed to create Razorpay order' });
     }
   });
 
@@ -367,23 +452,42 @@ async function createApp() {
       });
       return res.json(result);
     } catch (err: any) {
-      return res.status(400).json({ error: err?.message || 'Unable to onboard settlement account.' });
+      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 400;
+      return res.status(statusCode).json({ error: err?.message || 'Unable to onboard settlement account.' });
     }
   });
 
   app.post('/api/payments/razorpay/verify-payment', async (req: Request, res: Response) => {
     try {
+      const razorpay_order_id = String(req.body?.razorpay_order_id || '').trim();
+      const razorpay_payment_id = String(req.body?.razorpay_payment_id || '').trim();
+      const razorpay_signature = String(req.body?.razorpay_signature || '').trim();
+
+      if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+        return res.status(400).json({
+          success: false,
+          verified: false,
+          error: 'Missing required payment verification fields.',
+        });
+      }
+
       const result = await razorpayServerGateway.verifyPayment({
-        razorpay_order_id: String(req.body?.razorpay_order_id || ''),
-        razorpay_payment_id: String(req.body?.razorpay_payment_id || ''),
-        razorpay_signature: String(req.body?.razorpay_signature || ''),
+        razorpay_order_id,
+        razorpay_payment_id,
+        razorpay_signature,
       });
       if (!result.verified) {
-        return res.status(400).json(result);
+        const statusCode = result.statusCode === 401 ? 401 : result.statusCode === 500 ? 500 : 400;
+        return res.status(statusCode).json(result);
       }
       return res.json(result);
     } catch (err: any) {
-      return res.status(500).json({ verified: false, error: err?.message || 'Payment verification failed' });
+      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
+      return res.status(statusCode).json({
+        success: false,
+        verified: false,
+        error: err?.message || 'Payment verification failed',
+      });
     }
   });
 
