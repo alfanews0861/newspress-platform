@@ -14,219 +14,251 @@ import { getCurrentPath, navigateTo } from '../utils/navigation';
 import { updateSEO } from '../utils/seo';
 import { AffiliateService } from '../services/affiliateService';
 
+// Retry wrapper for lazy-loaded chunks so transient network errors or stale deployment manifests recover cleanly
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    try {
+      return await factory();
+    } catch (firstErr) {
+      // Retry once after short delay for transient network blips
+      await new Promise((r) => setTimeout(r, 250));
+      try {
+        return await factory();
+      } catch (secondErr) {
+        if (typeof window !== 'undefined') {
+          try {
+            const key = 'youpress_chunk_retry_ts';
+            const last = Number(window.sessionStorage.getItem(key) || '0');
+            if (!Number.isFinite(last) || Date.now() - last > 30_000) {
+              window.sessionStorage.setItem(key, String(Date.now()));
+              window.location.reload();
+              return new Promise<{ default: T }>(() => {});
+            }
+          } catch {
+            // Fall through to error boundary if sessionStorage unavailable
+          }
+        }
+        throw secondErr instanceof Error ? secondErr : firstErr;
+      }
+    }
+  });
+}
+
 // Lazy-load workspace, auth, and heavy studio/print pages so public landing & policy pages load instantaneously
-const DashboardLayout = lazy(() =>
+const DashboardLayout = lazyWithRetry(() =>
   import('../layouts/DashboardLayout').then((m) => ({ default: m.DashboardLayout }))
 );
-const DashboardPage = lazy(() =>
+const DashboardPage = lazyWithRetry(() =>
   import('../pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
 );
-const NewsPage = lazy(() =>
+const NewsPage = lazyWithRetry(() =>
   import('../pages/newsroom/NewsPage').then((m) => ({ default: m.NewsPage }))
 );
-const SubmissionsPage = lazy(() =>
+const SubmissionsPage = lazyWithRetry(() =>
   import('../pages/newsroom/SubmissionsPage').then((m) => ({ default: m.SubmissionsPage }))
 );
-const ReportersPage = lazy(() =>
+const ReportersPage = lazyWithRetry(() =>
   import('../pages/newsroom/ReportersPage').then((m) => ({ default: m.ReportersPage }))
 );
-const EditorialQueuePage = lazy(() =>
+const EditorialQueuePage = lazyWithRetry(() =>
   import('../pages/newsroom/EditorialQueuePage').then((m) => ({ default: m.EditorialQueuePage }))
 );
-const YouTubeNewsStudioPage = lazy(() =>
+const YouTubeNewsStudioPage = lazyWithRetry(() =>
   import('../pages/newsroom/YouTubeNewsStudioPage').then((m) => ({ default: m.YouTubeNewsStudioPage }))
 );
-const QuickStoryComposerPage = lazy(() =>
+const QuickStoryComposerPage = lazyWithRetry(() =>
   import('../pages/newsroom/QuickStoryComposerPage').then((m) => ({ default: m.QuickStoryComposerPage }))
 );
-const EditionsPage = lazy(() =>
+const EditionsPage = lazyWithRetry(() =>
   import('../pages/newspaper/EditionsPage').then((m) => ({ default: m.EditionsPage }))
 );
-const EditionCalendarPage = lazy(() =>
+const EditionCalendarPage = lazyWithRetry(() =>
   import('../pages/newspaper/EditionCalendarPage').then((m) => ({ default: m.EditionCalendarPage }))
 );
-const EditionPlanningPage = lazy(() =>
+const EditionPlanningPage = lazyWithRetry(() =>
   import('../pages/newspaper/EditionPlanningPage').then((m) => ({ default: m.EditionPlanningPage }))
 );
-const FrontPagePlannerPage = lazy(() =>
+const FrontPagePlannerPage = lazyWithRetry(() =>
   import('../pages/newspaper/FrontPagePlannerPage').then((m) => ({ default: m.FrontPagePlannerPage }))
 );
-const EditionReadinessPage = lazy(() =>
+const EditionReadinessPage = lazyWithRetry(() =>
   import('../pages/newspaper/EditionReadinessPage').then((m) => ({ default: m.EditionReadinessPage }))
 );
-const EditionReviewPage = lazy(() =>
+const EditionReviewPage = lazyWithRetry(() =>
   import('../pages/newspaper/EditionReviewPage').then((m) => ({ default: m.EditionReviewPage }))
 );
-const PrintEditionPage = lazy(() =>
+const PrintEditionPage = lazyWithRetry(() =>
   import('../pages/newspaper/PrintEditionPage').then((m) => ({ default: m.PrintEditionPage }))
 );
-const TemplatesPage = lazy(() =>
+const TemplatesPage = lazyWithRetry(() =>
   import('../pages/newspaper/TemplatesPage').then((m) => ({ default: m.TemplatesPage }))
 );
-const MarketplaceHomePage = lazy(() =>
+const MarketplaceHomePage = lazyWithRetry(() =>
   import('../pages/marketplace/MarketplaceHomePage').then((m) => ({ default: m.MarketplaceHomePage }))
 );
-const MarketplaceSearchPage = lazy(() =>
+const MarketplaceSearchPage = lazyWithRetry(() =>
   import('../pages/marketplace/MarketplaceSearchPage').then((m) => ({ default: m.MarketplaceSearchPage }))
 );
-const MarketplaceStoryDetailPage = lazy(() =>
+const MarketplaceStoryDetailPage = lazyWithRetry(() =>
   import('../pages/marketplace/MarketplaceStoryDetailPage').then((m) => ({ default: m.MarketplaceStoryDetailPage }))
 );
-const PurchaseConfirmationPage = lazy(() =>
+const PurchaseConfirmationPage = lazyWithRetry(() =>
   import('../pages/marketplace/PurchaseConfirmationPage').then((m) => ({ default: m.PurchaseConfirmationPage }))
 );
-const LicensedContentWorkspacePage = lazy(() =>
+const LicensedContentWorkspacePage = lazyWithRetry(() =>
   import('../pages/marketplace/LicensedContentWorkspacePage').then((m) => ({ default: m.LicensedContentWorkspacePage }))
 );
-const MarketplacePurchaseHistoryPage = lazy(() =>
+const MarketplacePurchaseHistoryPage = lazyWithRetry(() =>
   import('../pages/marketplace/MarketplacePurchaseHistoryPage').then((m) => ({ default: m.MarketplacePurchaseHistoryPage }))
 );
-const LicenseDetailPage = lazy(() =>
+const LicenseDetailPage = lazyWithRetry(() =>
   import('../pages/marketplace/LicenseDetailPage').then((m) => ({ default: m.LicenseDetailPage }))
 );
-const MarketplaceAdminPage = lazy(() =>
+const MarketplaceAdminPage = lazyWithRetry(() =>
   import('../pages/marketplace/MarketplaceAdminPage').then((m) => ({ default: m.MarketplaceAdminPage }))
 );
-const MarketplaceAnalyticsDashboard = lazy(() =>
+const MarketplaceAnalyticsDashboard = lazyWithRetry(() =>
   import('../pages/marketplace/MarketplaceAnalyticsDashboard').then((m) => ({ default: m.MarketplaceAnalyticsDashboard }))
 );
-const MyListingsPage = lazy(() =>
+const MyListingsPage = lazyWithRetry(() =>
   import('../pages/marketplace/MyListingsPage').then((m) => ({ default: m.MyListingsPage }))
 );
-const FinalizedEditionsPage = lazy(() =>
+const FinalizedEditionsPage = lazyWithRetry(() =>
   import('../pages/production/FinalizedEditionsPage').then((m) => ({ default: m.FinalizedEditionsPage }))
 );
-const ProductionQueuePage = lazy(() =>
+const ProductionQueuePage = lazyWithRetry(() =>
   import('../pages/production/ProductionQueuePage').then((m) => ({ default: m.ProductionQueuePage }))
 );
-const DownloadsPage = lazy(() =>
+const DownloadsPage = lazyWithRetry(() =>
   import('../pages/production/DownloadsPage').then((m) => ({ default: m.DownloadsPage }))
 );
-const ProductionOperationsDashboard = lazy(() =>
+const ProductionOperationsDashboard = lazyWithRetry(() =>
   import('../pages/production/ProductionOperationsDashboard').then((m) => ({ default: m.ProductionOperationsDashboard }))
 );
-const EditionProductionDetailPage = lazy(() =>
+const EditionProductionDetailPage = lazyWithRetry(() =>
   import('../pages/production/EditionProductionDetailPage').then((m) => ({ default: m.EditionProductionDetailPage }))
 );
-const VendorManagementPage = lazy(() =>
+const VendorManagementPage = lazyWithRetry(() =>
   import('../pages/production/VendorManagementPage').then((m) => ({ default: m.VendorManagementPage }))
 );
-const RegionManagementPage = lazy(() =>
+const RegionManagementPage = lazyWithRetry(() =>
   import('../pages/production/RegionManagementPage').then((m) => ({ default: m.RegionManagementPage }))
 );
-const WalletPage = lazy(() =>
+const WalletPage = lazyWithRetry(() =>
   import('../pages/finance/WalletPage').then((m) => ({ default: m.WalletPage }))
 );
-const TransactionsPage = lazy(() =>
+const TransactionsPage = lazyWithRetry(() =>
   import('../pages/finance/TransactionsPage').then((m) => ({ default: m.TransactionsPage }))
 );
-const ReporterEarningsPage = lazy(() =>
+const ReporterEarningsPage = lazyWithRetry(() =>
   import('../pages/finance/ReporterEarningsPage').then((m) => ({ default: m.ReporterEarningsPage }))
 );
-const PayoutsPage = lazy(() =>
+const PayoutsPage = lazyWithRetry(() =>
   import('../pages/finance/PayoutsPage').then((m) => ({ default: m.PayoutsPage }))
 );
-const AnalyticsPage = lazy(() =>
+const AnalyticsPage = lazyWithRetry(() =>
   import('../pages/analytics/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage }))
 );
-const ExecutiveIntelligenceDashboard = lazy(() =>
+const ExecutiveIntelligenceDashboard = lazyWithRetry(() =>
   import('../pages/analytics/ExecutiveIntelligenceDashboard').then((m) => ({ default: m.ExecutiveIntelligenceDashboard }))
 );
-const MISReportBuilderPage = lazy(() =>
+const MISReportBuilderPage = lazyWithRetry(() =>
   import('../pages/analytics/MISReportBuilderPage').then((m) => ({ default: m.MISReportBuilderPage }))
 );
-const PublisherBillingPage = lazy(() =>
+const PublisherBillingPage = lazyWithRetry(() =>
   import('../pages/finance/PublisherBillingPage').then((m) => ({ default: m.PublisherBillingPage }))
 );
-const BillingAdminPage = lazy(() =>
+const BillingAdminPage = lazyWithRetry(() =>
   import('../pages/admin/BillingAdminPage').then((m) => ({ default: m.BillingAdminPage }))
 );
-const AffiliateProgramPage = lazy(() =>
+const AffiliateProgramPage = lazyWithRetry(() =>
   import('../pages/affiliate/AffiliateProgramPage').then((m) => ({ default: m.AffiliateProgramPage }))
 );
-const SettingsPage = lazy(() =>
+const SettingsPage = lazyWithRetry(() =>
   import('../pages/settings/SettingsPage').then((m) => ({ default: m.SettingsPage }))
 );
-const LoginPage = lazy(() =>
+const LoginPage = lazyWithRetry(() =>
   import('../pages/auth/LoginPage').then((m) => ({ default: m.LoginPage }))
 );
-const StaffManagementPage = lazy(() =>
+const StaffManagementPage = lazyWithRetry(() =>
   import('../pages/newsroom/StaffManagementPage').then((m) => ({ default: m.StaffManagementPage }))
 );
-const MobileOperationsPage = lazy(() =>
+const MobileOperationsPage = lazyWithRetry(() =>
   import('../pages/mobile/MobileOperationsPage').then((m) => ({ default: m.MobileOperationsPage }))
 );
-const ReporterProfilePage = lazy(() =>
+const ReporterProfilePage = lazyWithRetry(() =>
   import('../pages/newsroom/ReporterProfilePage').then((m) => ({ default: m.ReporterProfilePage }))
 );
-const BeatManagementPage = lazy(() =>
+const BeatManagementPage = lazyWithRetry(() =>
   import('../pages/newsroom/BeatManagementPage').then((m) => ({ default: m.BeatManagementPage }))
 );
-const DeskManagementPage = lazy(() =>
+const DeskManagementPage = lazyWithRetry(() =>
   import('../pages/newsroom/DeskManagementPage').then((m) => ({ default: m.DeskManagementPage }))
 );
-const AssignmentManagementPage = lazy(() =>
+const AssignmentManagementPage = lazyWithRetry(() =>
   import('../pages/newsroom/AssignmentManagementPage').then((m) => ({ default: m.AssignmentManagementPage }))
 );
-const NewsroomDeskPage = lazy(() =>
+const NewsroomDeskPage = lazyWithRetry(() =>
   import('../pages/newsroom/NewsroomDeskPage').then((m) => ({ default: m.NewsroomDeskPage }))
 );
-const ReporterDashboardPage = lazy(() =>
+const ReporterDashboardPage = lazyWithRetry(() =>
   import('../pages/newsroom/ReporterDashboardPage').then((m) => ({ default: m.ReporterDashboardPage }))
 );
-const ReporterInvitationPage = lazy(() =>
+const ReporterInvitationPage = lazyWithRetry(() =>
   import('../pages/newsroom/ReporterInvitationPage').then((m) => ({ default: m.ReporterInvitationPage }))
 );
-const DeveloperAppsPage = lazy(() =>
+const DeveloperAppsPage = lazyWithRetry(() =>
   import('../pages/developer/DeveloperAppsPage').then((m) => ({ default: m.DeveloperAppsPage }))
 );
-const ApiKeysPage = lazy(() =>
+const ApiKeysPage = lazyWithRetry(() =>
   import('../pages/developer/ApiKeysPage').then((m) => ({ default: m.ApiKeysPage }))
 );
-const WebhooksPage = lazy(() =>
+const WebhooksPage = lazyWithRetry(() =>
   import('../pages/developer/WebhooksPage').then((m) => ({ default: m.WebhooksPage }))
 );
-const WebhookDeliveriesPage = lazy(() =>
+const WebhookDeliveriesPage = lazyWithRetry(() =>
   import('../pages/developer/WebhookDeliveriesPage').then((m) => ({ default: m.WebhookDeliveriesPage }))
 );
-const ApiUsagePage = lazy(() =>
+const ApiUsagePage = lazyWithRetry(() =>
   import('../pages/developer/ApiUsagePage').then((m) => ({ default: m.ApiUsagePage }))
 );
-const ApiDocumentationPage = lazy(() =>
+const ApiDocumentationPage = lazyWithRetry(() =>
   import('../pages/developer/ApiDocumentationPage').then((m) => ({ default: m.ApiDocumentationPage }))
 );
-const ReliabilitySecurityOperationsPage = lazy(() =>
+const ReliabilitySecurityOperationsPage = lazyWithRetry(() =>
   import('../pages/operations/ReliabilitySecurityOperationsPage').then((m) => ({
     default: m.ReliabilitySecurityOperationsPage,
   }))
 );
-const PlatformSuperAdminPage = lazy(() =>
+const PlatformSuperAdminPage = lazyWithRetry(() =>
   import('../pages/admin/PlatformSuperAdminPage').then((m) => ({ default: m.PlatformSuperAdminPage }))
 );
-const SupportOperationsPage = lazy(() =>
+const SupportOperationsPage = lazyWithRetry(() =>
   import('../pages/admin/SupportOperationsPage').then((m) => ({ default: m.SupportOperationsPage }))
 );
-const LaunchReadinessDashboardPage = lazy(() =>
+const LaunchReadinessDashboardPage = lazyWithRetry(() =>
   import('../pages/admin/LaunchReadinessDashboardPage').then((m) => ({ default: m.LaunchReadinessDashboardPage }))
 );
-const CustomerHandoverDocumentationPage = lazy(() =>
+const CustomerHandoverDocumentationPage = lazyWithRetry(() =>
   import('../pages/admin/CustomerHandoverDocumentationPage').then((m) => ({
     default: m.CustomerHandoverDocumentationPage,
   }))
 );
-const WireFeedsAdminPage = lazy(() =>
+const WireFeedsAdminPage = lazyWithRetry(() =>
   import('../pages/admin/WireFeedsAdminPage').then((m) => ({ default: m.WireFeedsAdminPage }))
 );
-const HelpCenterPage = lazy(() =>
+const HelpCenterPage = lazyWithRetry(() =>
   import('../pages/help/HelpCenterPage').then((m) => ({ default: m.HelpCenterPage }))
 );
-const UserPortalPage = lazy(() =>
+const UserPortalPage = lazyWithRetry(() =>
   import('../pages/user/UserPortalPage').then((m) => ({ default: m.UserPortalPage }))
 );
-const NotificationsPage = lazy(() =>
+const NotificationsPage = lazyWithRetry(() =>
   import('../pages/communication/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
 );
-const InternalMessagesPage = lazy(() =>
+const InternalMessagesPage = lazyWithRetry(() =>
   import('../pages/communication/InternalMessagesPage').then((m) => ({
     default: m.InternalMessagesPage,
   }))

@@ -119,8 +119,8 @@ export const DEFAULT_PLAN_CONFIGS: Record<PublishingPlanId, PlanRecord> = {
       isLifetimeCap: true,
     },
     features: {
-      aiTier: 'LIGHT',
-      generativeAiAllowed: true,
+      aiTier: 'NONE',
+      generativeAiAllowed: false,
       marketplaceAccess: false,
       newspaperGeneration: true,
       printPdfGeneration: true,

@@ -50,7 +50,11 @@ export const AISummaryModal: React.FC<AISummaryModalProps> = ({ isOpen, onClose,
       if (res.success && res.summaryOptions) {
         setSummaries(res.summaryOptions);
       } else {
-        setError(res.error || 'Failed to generate summary.');
+        const cleanErr = (res.error || 'Failed to generate summary.')
+          .replace(/Generative AI editorial desk/gi, 'Editorial Desk')
+          .replace(/\bGenerative AI\b/gi, 'Editorial Desk')
+          .replace(/\bAI operation\b/gi, 'editorial desk operation');
+        setError(cleanErr);
       }
     } catch (err: any) {
       setError(err.message || 'Error generating summary.');

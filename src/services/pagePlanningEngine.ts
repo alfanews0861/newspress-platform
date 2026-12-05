@@ -3136,13 +3136,20 @@ export class PagePlanningEngine {
               aboveMatch.entry.priority.hasImage &&
               !aboveMatch.continuedFromPage &&
               addedH >= 80;
-            const maxAboveExtend = isInterDeckHole
-              ? Math.max(250, Math.round(aboveMatch.height * 0.70))
-              : canPromotePhoto
-              ? Math.max(230, Math.round(aboveMatch.height * 0.65))
-              : aboveMatch.imgPlacement !== 'none'
-              ? Math.min(220, Math.round(aboveMatch.height * 0.50))
-              : Math.min(165, Math.round(aboveMatch.height * 0.40));
+            const maxContinuationAdd =
+              aboveMatch.continuedFromPage && aboveMatch.imgPlacement === 'none'
+                ? Math.max(0, 360 - aboveMatch.height)
+                : Infinity;
+            const maxAboveExtend = Math.min(
+              maxContinuationAdd,
+              isInterDeckHole
+                ? Math.max(250, Math.round(aboveMatch.height * 0.70))
+                : canPromotePhoto
+                ? Math.max(230, Math.round(aboveMatch.height * 0.65))
+                : aboveMatch.imgPlacement !== 'none'
+                ? Math.min(220, Math.round(aboveMatch.height * 0.50))
+                : Math.min(185, Math.max(150, Math.round(aboveMatch.height * 0.48)))
+            );
             if (addedH <= maxAboveExtend) {
               const testRect = {
                 x: aboveMatch.x,
@@ -3196,7 +3203,14 @@ export class PagePlanningEngine {
           }
         }
         const availGap = Math.round(limitY - curBottom);
-        const maxResidualSeal = d.imgPlacement !== 'none' || (d.entry.priority.hasImage && !d.continuedFromPage) ? 240 : 140;
+        const maxContResidual =
+          d.continuedFromPage && d.imgPlacement === 'none'
+            ? Math.max(0, 360 - d.height)
+            : Infinity;
+        const maxResidualSeal = Math.min(
+          maxContResidual,
+          d.imgPlacement !== 'none' || (d.entry.priority.hasImage && !d.continuedFromPage) ? 240 : 185
+        );
         if (availGap >= 6 && availGap <= maxResidualSeal) {
           const parentAbove = state.pageDrafts.find(
             (p) =>

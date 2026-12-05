@@ -245,17 +245,68 @@ export class EditionPersistenceService {
       };
     }
 
-    const effectiveBrand =
+    const nowIso = new Date().toISOString();
+    const effectiveBrand: NewspaperBrand =
       brand ||
       brandManagementService.getBrandById(edition.brandId) ||
-      brandManagementService.getActiveBrand();
-
-    if (!effectiveBrand) {
-      return {
-        success: false,
-        errors: ['No newspaper publication brand configured for this edition.'],
+      brandManagementService.getActiveBrand() || {
+        brandId: edition.brandId || `brand-${edition.tenantId}`,
+        tenantId: edition.tenantId,
+        name: edition.brandName || 'Regional Daily',
+        code: (edition.brandName || 'RD').slice(0, 2).toUpperCase(),
+        tagline: 'Trusted Local & National Journalism',
+        frequency: 'daily',
+        paperSize: template.format || 'broadsheet',
+        pageCount: edition.pageCount || 8,
+        masthead: {
+          title: (edition.brandName || 'Regional Daily').toUpperCase(),
+          fontFamily: template.defaultTypography?.headlineFont || 'Cinzel, serif',
+          fontSizePt: 42,
+          style: 'classic_blackletter',
+          showDate: true,
+          showEditionNumber: true,
+          showPrice: true,
+          priceText: '₹5.00',
+        },
+        language: 'en',
+        defaultFonts: {
+          headlineFont: template.defaultTypography?.headlineFont || 'Newsreader, serif',
+          bodyFont: template.defaultTypography?.bodyFont || 'Inter, sans-serif',
+          accentFont: template.defaultTypography?.accentFont || 'Cinzel, serif',
+          mastheadFont: 'Cinzel, serif',
+        },
+        colors: {
+          primary: '#0f172a',
+          secondary: '#334155',
+          defaultText: '#020617',
+          pageBackground: '#ffffff',
+          accent: '#1a73e8',
+        },
+        defaultColumnCount: template.columnCount || 6,
+        defaultMargins: template.pageMarginsMm || { top: 14, bottom: 14, left: 14, right: 14 },
+        defaultGutters: template.columnGutterMm || 4,
+        defaultTypographyScale: {
+          leadHeadline: 36,
+          secondaryLeadHeadline: 24,
+          featureHeadline: 20,
+          standardHeadline: 16,
+          briefHeadline: 13,
+          subheadline: 14,
+          body: 10,
+          briefBody: 8.5,
+          caption: 8,
+          byline: 9,
+        },
+        headerFooterRules: {
+          showHeader: true,
+          showFooter: true,
+          headerRuleStyle: 'solid',
+          footerRuleStyle: 'thin',
+          pageNumberFormat: 'PAGE {n}',
+        },
+        createdAt: edition.createdAt || nowIso,
+        updatedAt: nowIso,
       };
-    }
 
     const pages = _inMemoryPages.get(editionId) || edition.pages || [];
 

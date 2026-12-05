@@ -79,7 +79,11 @@ export const SideBySideEditorModal: React.FC<SideBySideEditorModalProps> = ({
         setEditedLead(data.suggestedLeadParagraph || article.leadParagraph);
         setEditedBody(data.suggestedBodyContent || article.bodyContent);
       } else {
-        setError(res.error || 'Failed to generate copy edit.');
+        const cleanErr = (res.error || 'Failed to generate copy edit.')
+          .replace(/Generative AI editorial desk/gi, 'Editorial Desk')
+          .replace(/\bGenerative AI\b/gi, 'Editorial Desk')
+          .replace(/\bAI operation\b/gi, 'editorial desk operation');
+        setError(cleanErr);
       }
     } catch (err: any) {
       setError(err.message || 'Error running editorial assistant.');

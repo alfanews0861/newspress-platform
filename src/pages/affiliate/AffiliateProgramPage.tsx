@@ -124,13 +124,13 @@ export const AffiliateProgramPage: React.FC = () => {
   }
 
   const handleDownloadQrPng = () => {
-    if (!qrCodeDataUrl) return;
+    if (!qrCodeDataUrl || !document.body) return;
     const link = document.createElement('a');
     link.href = qrCodeDataUrl;
     link.download = `youpress-referral-qr-${partner.referralCode.toLowerCase()}.png`;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
   };
 
   const handleCopyLink = () => {

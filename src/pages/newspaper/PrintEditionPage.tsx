@@ -1173,13 +1173,13 @@ export const PrintEditionPage: React.FC = () => {
   };
 
   const handleDownloadPdf = () => {
-    if (!pdfDoc?.blobUrl) return;
+    if (!pdfDoc?.blobUrl || !document.body) return;
     const link = document.createElement('a');
     link.href = pdfDoc.blobUrl;
     link.download = pdfDoc.fileName;
     document.body.appendChild(link);
     link.click();
-    document.body.removeChild(link);
+    link.remove();
   };
 
   // List of other PDFs already generated in this session so quota-capped users can still view/download them

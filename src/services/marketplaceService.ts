@@ -98,6 +98,9 @@ class MarketplaceService {
     }
 
     this.hydrateFromStorage();
+    if (this.listings.size === 0 && this.wallets.size === 0) {
+      this.seedInitialData();
+    }
   }
 
   private persistState() {

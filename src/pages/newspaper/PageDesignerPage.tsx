@@ -3089,13 +3089,17 @@ export const PageDesignerPage: React.FC = () => {
 
     document.documentElement.setAttribute('data-print-format', paperFormat);
 
-    let styleEl = document.getElementById('newspaper-dynamic-print-page-style') as HTMLStyleElement;
+    let styleEl = document.getElementById('newspaper-dynamic-print-page-style') as HTMLStyleElement | null;
     if (!styleEl) {
-      styleEl = document.createElement('style');
-      styleEl.id = 'newspaper-dynamic-print-page-style';
-      document.head.appendChild(styleEl);
+      const head = document.head || document.getElementsByTagName('head')[0];
+      if (head) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'newspaper-dynamic-print-page-style';
+        head.appendChild(styleEl);
+      }
     }
-    styleEl.textContent = `
+    if (styleEl) {
+      styleEl.textContent = `
       @page {
         size: ${widthMm}mm ${heightMm}mm;
         margin: 0mm !important;
@@ -3155,6 +3159,7 @@ export const PageDesignerPage: React.FC = () => {
         }
       }
     `;
+    }
     return { activeBrand, paperFormat, widthMm, heightMm };
   }, [selectedBrand]);
 

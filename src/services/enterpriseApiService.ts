@@ -21,7 +21,7 @@ import { webhookDispatcherService } from './webhookDispatcherService';
 import { OpenApiSpecService } from './openapiSpecService';
 
 // Existing domain service imports
-import { TenantService } from './tenantService';
+import { TenantService, createDefaultWorkspaceTenant } from './tenantService';
 import { NewsroomStaffService } from './newsroomStaffService';
 import { newsSubmissionService } from './newsSubmissionService';
 import { NewsAssignmentService } from './newsAssignmentService';
@@ -373,7 +373,15 @@ export class EnterpriseApiService {
 
     // --- MODULE: IDENTITY & TENANT ---
     if (routePattern === '/api/v1/tenant' && method === 'GET') {
-      const tenant = await TenantService.getTenantById(principal.tenantId);
+      let tenant;
+      try {
+        tenant = await TenantService.getTenantById(principal.tenantId);
+      } catch {
+        tenant = createDefaultWorkspaceTenant(
+          principal.tenantId,
+          principal.appName || principal.tenantId
+        );
+      }
       if (!tenant) {
         return this.errorResponse(404, 'RESOURCE_NOT_FOUND', 'Tenant not found', requestId, extraHeaders);
       }

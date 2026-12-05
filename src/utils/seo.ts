@@ -262,58 +262,78 @@ export const ROUTE_SEO_MAP: Record<string, RouteSEOMetadata> = {
 export function updateSEO(path: string): void {
   if (typeof document === 'undefined') return;
 
-  // Normalize path (strip query or hash for lookup)
-  const normalizedPath = path.split('?')[0].split('#')[0] || '/';
-  const meta = ROUTE_SEO_MAP[normalizedPath] || {
-    title: `${normalizedPath.replace(/^\//, '').replace(/\//g, ' • ').replace(/-/g, ' ')} | YouPress`,
-    description: 'YouPress (youpress.in) — Newspaper production, editorial newsroom, reporter marketplace, and broadcast publishing platform.',
-  };
+  try {
+    // Normalize path (strip query or hash for lookup)
+    const normalizedPath = path.split('?')[0].split('#')[0] || '/';
+    const meta = ROUTE_SEO_MAP[normalizedPath] || {
+      title: `${normalizedPath.replace(/^\//, '').replace(/\//g, ' • ').replace(/-/g, ' ')} | YouPress`,
+      description: 'YouPress (youpress.in) — Newspaper production, editorial newsroom, reporter marketplace, and broadcast publishing platform.',
+    };
 
-  // 1. Update Document Title
-  document.title = meta.title;
+    // 1. Update Document Title
+    document.title = meta.title;
 
-  // 2. Helper to set or create meta tags
-  const setMetaTag = (attributeName: string, attributeValue: string, content: string) => {
-    let tag = document.querySelector(`meta[${attributeName}="${attributeValue}"]`);
-    if (!tag) {
-      tag = document.createElement('meta');
-      tag.setAttribute(attributeName, attributeValue);
-      document.head.appendChild(tag);
+    const head = document.head || document.getElementsByTagName('head')[0];
+    if (!head) return;
+
+    const escapeAttrVal = (val: string) =>
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(val)
+        : val.replace(/["\\]/g, '\\$&');
+
+    // 2. Helper to set or create meta tags
+    const setMetaTag = (attributeName: string, attributeValue: string, content: string) => {
+      try {
+        let tag = document.querySelector(`meta[${attributeName}="${escapeAttrVal(attributeValue)}"]`);
+        if (!tag) {
+          tag = document.createElement('meta');
+          tag.setAttribute(attributeName, attributeValue);
+          head.appendChild(tag);
+        }
+        tag.setAttribute('content', content);
+      } catch {
+        // Ignore non-fatal DOM head update issues
+      }
+    };
+
+    // 3. Helper to set or create link tags (e.g. canonical)
+    const setLinkTag = (rel: string, href: string) => {
+      try {
+        let link = document.querySelector(`link[rel="${escapeAttrVal(rel)}"]`) as HTMLLinkElement | null;
+        if (!link) {
+          link = document.createElement('link');
+          link.setAttribute('rel', rel);
+          head.appendChild(link);
+        }
+        link.setAttribute('href', href);
+      } catch {
+        // Ignore non-fatal DOM link update issues
+      }
+    };
+
+    const currentUrl = typeof window !== 'undefined' ? `${window.location.origin}${path}` : path;
+
+    // Standard Meta Tags
+    setMetaTag('name', 'description', meta.description);
+    if (meta.keywords) {
+      setMetaTag('name', 'keywords', meta.keywords);
     }
-    tag.setAttribute('content', content);
-  };
 
-  // 3. Helper to set or create link tags (e.g. canonical)
-  const setLinkTag = (rel: string, href: string) => {
-    let link = document.querySelector(`link[rel="${rel}"]`) as HTMLLinkElement | null;
-    if (!link) {
-      link = document.createElement('link');
-      link.setAttribute('rel', rel);
-      document.head.appendChild(link);
-    }
-    link.setAttribute('href', href);
-  };
+    // Canonical Link
+    setLinkTag('canonical', currentUrl);
 
-  const currentUrl = typeof window !== 'undefined' ? `${window.location.origin}${path}` : path;
+    // OpenGraph Tags for Social Sharing & Search Engine Previews
+    setMetaTag('property', 'og:title', meta.title);
+    setMetaTag('property', 'og:description', meta.description);
+    setMetaTag('property', 'og:url', currentUrl);
+    setMetaTag('property', 'og:type', meta.ogType || 'website');
+    setMetaTag('property', 'og:site_name', 'YouPress');
 
-  // Standard Meta Tags
-  setMetaTag('name', 'description', meta.description);
-  if (meta.keywords) {
-    setMetaTag('name', 'keywords', meta.keywords);
+    // Twitter Card Tags
+    setMetaTag('name', 'twitter:title', meta.title);
+    setMetaTag('name', 'twitter:description', meta.description);
+    setMetaTag('name', 'twitter:url', currentUrl);
+  } catch {
+    // Non-fatal metadata update
   }
-
-  // Canonical Link
-  setLinkTag('canonical', currentUrl);
-
-  // OpenGraph Tags for Social Sharing & Search Engine Previews
-  setMetaTag('property', 'og:title', meta.title);
-  setMetaTag('property', 'og:description', meta.description);
-  setMetaTag('property', 'og:url', currentUrl);
-  setMetaTag('property', 'og:type', meta.ogType || 'website');
-  setMetaTag('property', 'og:site_name', 'YouPress');
-
-  // Twitter Card Tags
-  setMetaTag('name', 'twitter:title', meta.title);
-  setMetaTag('name', 'twitter:description', meta.description);
-  setMetaTag('name', 'twitter:url', currentUrl);
 }

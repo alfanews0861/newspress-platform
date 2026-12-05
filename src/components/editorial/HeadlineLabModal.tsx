@@ -67,7 +67,11 @@ export const HeadlineLabModal: React.FC<HeadlineLabModalProps> = ({
           setCustomHeadline(res.headlineOptions[0].headline);
         }
       } else {
-        setError(res.error || 'Failed to generate headlines.');
+        const cleanErr = (res.error || 'Failed to generate headlines.')
+          .replace(/Generative AI editorial desk/gi, 'Editorial Desk')
+          .replace(/\bGenerative AI\b/gi, 'Editorial Desk')
+          .replace(/\bAI operation\b/gi, 'editorial desk operation');
+        setError(cleanErr);
       }
     } catch (err: any) {
       setError(err.message || 'Error executing Headline Lab.');

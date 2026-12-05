@@ -51,6 +51,7 @@ import { eventGroupService } from './eventGroupService';
 import { auditService } from './auditService';
 import { canArticleEnterMarketplace, validateStatusTransition } from './newsLifecycle';
 import { hasLocalStorage, readLocalJson, writeLocalJson } from '../utils/localStore';
+import { MOCK_NEWS_ARTICLES } from './mockDataService';
 
 const NEWSROOM_STORAGE_KEY = 'youpress_newsroom_state_v2';
 
@@ -1061,6 +1062,16 @@ export class NewsSubmissionService {
 
     // Fallback: Any other fresh top headlines from real newsroom articles
     for (const art of articles) {
+      const cleanHeadline = (art.headline || art.title || '').trim();
+      if (cleanHeadline && !seen.has(cleanHeadline)) {
+        seen.add(cleanHeadline);
+        headlines.push(cleanHeadline);
+        if (headlines.length >= count) return headlines;
+      }
+    }
+
+    // Final Fallback: Curated broadcast news feed headlines when local newsroom store is empty
+    for (const art of MOCK_NEWS_ARTICLES) {
       const cleanHeadline = (art.headline || art.title || '').trim();
       if (cleanHeadline && !seen.has(cleanHeadline)) {
         seen.add(cleanHeadline);

@@ -146,7 +146,7 @@ export class EditorialPlanService {
     if (!features.generativeAiAllowed || monthlyOperationsLimit === 0) {
       return {
         allowed: false,
-        reason: 'Editorial desk operations are not enabled on this plan. Switch to Pay As You Go or Newsroom Pro.',
+        reason: 'Basic plan does not permit Generative AI editorial desk operations. Switch to Pay As You Go or Newsroom Pro.',
         entitlement,
       };
     }
@@ -157,8 +157,8 @@ export class EditorialPlanService {
         allowed: false,
         reason:
           planId === 'BASIC'
-            ? `Free Trial allowance of ${monthlyOperationsLimit} editorial desk operations reached. Upgrade to Pay As You Go (₹499) or Newsroom Pro.`
-            : `Monthly editorial desk limit of ${monthlyOperationsLimit} operations reached. Add an Extra Editorial Desk Pack (₹799) or upgrade your plan.`,
+            ? `Monthly AI operation limit of ${monthlyOperationsLimit} reached for Free Trial. Upgrade to Pay As You Go (₹499) or Newsroom Pro.`
+            : `Monthly AI operation limit of ${monthlyOperationsLimit} reached. Add an Extra Editorial Desk Pack (₹799) or upgrade your plan.`,
         entitlement,
       };
     }
@@ -167,7 +167,7 @@ export class EditorialPlanService {
     if (requestedTier === 'ADVANCED' && entitlement.allowedModelTier !== 'ADVANCED') {
       return {
         allowed: false,
-        reason: 'Advanced restructuring and optical photo diagnostics require Media House Max or Pay As You Go.',
+        reason: 'Advanced model tier restructuring and optical photo diagnostics require Media House Max or Pay As You Go.',
         entitlement,
       };
     }

@@ -92,7 +92,13 @@ export function loadRazorpayCheckoutScript(): Promise<void> {
       scriptLoadPromise = null;
       reject(new Error('Failed to load Razorpay Checkout SDK. Please check your internet connection.'));
     };
-    document.head.appendChild(script);
+    const targetParent = document.head || document.body;
+    if (!targetParent) {
+      scriptLoadPromise = null;
+      reject(new Error('Document container unavailable for Razorpay Checkout SDK.'));
+      return;
+    }
+    targetParent.appendChild(script);
   });
 
   return scriptLoadPromise;

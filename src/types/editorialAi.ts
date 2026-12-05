@@ -41,8 +41,8 @@ export interface PlanFeatureConfig {
 
 export const PUBLISHING_PLAN_CONFIGS: Record<PublishingPlanId, PlanFeatureConfig> = {
   BASIC: {
-    generativeAiAllowed: true,
-    allowedModelTier: 'LIGHT',
+    generativeAiAllowed: false,
+    allowedModelTier: 'NONE',
     monthlyOperationsLimit: 20, // Strict one-time Free Trial cap (20 editorial desk ops)
     headlineAssistant: true,
     advancedHeadlineHierarchy: false,
