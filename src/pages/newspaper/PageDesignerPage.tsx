@@ -4032,8 +4032,9 @@ export const PageDesignerPage: React.FC = () => {
                   case 'floating_kicker_frame':
                     return {
                       ...baseGeo,
-                      border: specialTemplate.border || '1px solid #64748b',
-                      padding: '10px 9px 6px 9px',
+                      border: specialTemplate.border || '1px solid #cbd5e1',
+                      borderLeft: `3.5px solid ${specialTemplate.accentRuleColor || '#4c1d95'}`,
+                      padding: '7px 10px 6px 11px',
                     };
                   default:
                     return {
@@ -4113,24 +4114,6 @@ export const PageDesignerPage: React.FC = () => {
                 );
               })()}
 
-              {isSpecialBlock && specialTemplate && boxVariant === 'floating_kicker_frame' && (
-                <div className="w-full flex items-center justify-center -mt-[14px] mb-1 shrink-0 select-none pointer-events-none z-10">
-                  <span
-                    className="px-2 py-0.5 text-[8.5px] tracking-wide uppercase bg-white"
-                    style={{
-                      color: specialTemplate.accentRuleColor || '#4c1d95',
-                      border: `1px solid ${specialTemplate.accentRuleColor || '#4c1d95'}`,
-                      fontFamily: bodyFontFamily,
-                    }}
-                  >
-                    {getLocalizedCategoryLabel(
-                      getCategoryColorTheme(block.category, blockIndex + pageToRender.pageNumber),
-                      block.category,
-                      blockScript
-                    )}
-                  </span>
-                </div>
-              )}
 
               {/* Lock Indicator - only visible when specifically selected in editor */}
               {isInteractive && block.locked && isSelected && (

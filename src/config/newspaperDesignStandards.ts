@@ -196,9 +196,9 @@ export const NEWSPAPER_DESIGN_RULES = {
   /** Automatically split oversized front-page stories across Page 1 + Page 2 continuation */
   autoSplitFrontPageContinuation: true,
   /** Split threshold (characters of authentic body text) for Page 1 stories */
-  frontPageSplitThresholdChars: 1350,
+  frontPageSplitThresholdChars: 2200,
   /** Approximate characters kept on Page 1 before clean sentence-boundary jump */
-  frontPageKeepChars: 780,
+  frontPageKeepChars: 1500,
   /** Maximum percentage of stories per page allowed to use heavy colored highlight/card backgrounds */
   maxSpecialBoxSharePercent: 20,
   /** Strictly filter wire/marketplace feed by publication language unless brand is mixed */

@@ -242,7 +242,7 @@ export function measureStoryNaturalHeightPx(params: {
   const headlineUnits = Math.max(4, headline.length * unitPerChar);
   const lineCapUnits = Math.max(6.5, (widthPx - 18) / headlineSizePt);
   const headlineLines = Math.min(columnSpan === 1 ? 3 : 2, Math.max(1, Math.ceil(headlineUnits / lineCapUnits)));
-  const headlineH = Math.round(headlineLines * headlineSizePt * (isIndic ? 1.24 : 1.16) + 16);
+  const headlineH = Math.round(headlineLines * headlineSizePt * (isIndic ? 1.22 : 1.15) + 10);
 
   const subheadH = subheadline
     ? Math.min(
@@ -270,10 +270,11 @@ export function measureStoryNaturalHeightPx(params: {
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Calibrated justified + hyphenated line estimate so boxes hug true copy height without bottom voids
-  const charsPerLine = Math.max(12, Math.floor(innerColW / (isIndic ? 4.02 : 4.78)));
-  const wrapSlack = isIndic ? 1.05 : 1.04;
-  const linePx = isIndic ? 13.8 : 12.8;
+  // Calibrated justified + hyphenated line estimate for condensed Telugu Mallanna (~45% combining marks)
+  // so allocated boxes hug true Chromium rendered copy height without leaving bottom whitespace voids
+  const charsPerLine = Math.max(12, Math.floor(innerColW / (isIndic ? 3.28 : 4.65)));
+  const wrapSlack = isIndic ? 1.02 : 1.03;
+  const linePx = isIndic ? 13.4 : 12.6;
   const totalBodyLines = Math.max(4, Math.ceil((effectiveBodyLen / charsPerLine) * wrapSlack));
   // Hard minimum 4 readable body lines per column so headline-only strips can NEVER form
   const minBodyClearanceH = Math.ceil(4 * linePx) + 6;
@@ -334,24 +335,24 @@ export function measureStoryNaturalHeightPx(params: {
       const photoZoneH = imgH + captionH + bulletsH + 6;
       const photoEquivLines = Math.ceil(photoZoneH / linePx) * underPhotoCols;
       const totalRows = Math.ceil((totalBodyLines + photoEquivLines) / internalCols);
-      // Guarantee >= 4 full lines (~60px) under left/side photos so 1-line orphan strips NEVER appear beneath photos
-      const underFloor = internalCols >= 6 && imgPlacement === 'right' ? 12 : Math.max(60, Math.ceil(4 * linePx) + 6);
-      bodyAndMediaH = Math.max(photoZoneH + underFloor, totalRows * linePx + 10);
+      // Guarantee >= 5 full lines (~68px) under left/side photos so 1-2 line orphan strips NEVER appear beneath photos
+      const underFloor = internalCols >= 6 && imgPlacement === 'right' ? 14 : Math.max(66, Math.ceil(5 * linePx) + 4);
+      bodyAndMediaH = Math.max(photoZoneH + underFloor, totalRows * linePx + 8);
 
       const minPhotoZoneH = minPhotoH + captionH + bulletsH + 6;
       const minPhotoEquivLines = Math.ceil(minPhotoZoneH / linePx) * underPhotoCols;
       const minTotalRows = Math.ceil((totalBodyLines + minPhotoEquivLines) / internalCols);
-      const minUnderFloor = internalCols >= 6 && imgPlacement === 'right' ? 10 : Math.max(58, Math.ceil(4 * linePx) + 4);
-      minBodyAndMediaH = Math.max(minPhotoZoneH + minUnderFloor, minTotalRows * linePx + 8);
+      const minUnderFloor = internalCols >= 6 && imgPlacement === 'right' ? 12 : Math.max(62, Math.ceil(4 * linePx) + 8);
+      minBodyAndMediaH = Math.max(minPhotoZoneH + minUnderFloor, minTotalRows * linePx + 6);
     }
   } else {
     const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 8);
-    minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 6);
+    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 6);
+    minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 4);
   }
 
-  const totalH = Math.round(14 + headlineH + subheadH + bodyAndMediaH);
-  const rawMinH = Math.round(12 + headlineH + subheadH + minBodyAndMediaH);
+  const totalH = Math.round(10 + headlineH + subheadH + bodyAndMediaH);
+  const rawMinH = Math.round(8 + headlineH + subheadH + minBodyAndMediaH);
   const minFloor = internalCols === 1 ? 108 : 118;
   const maxCap = internalCols >= 4 ? 940 : 780;
   const naturalHeight = Math.max(minFloor, Math.min(maxCap, totalH));
@@ -404,20 +405,46 @@ const TOPIC_STOPWORDS = new Set([
   'సీఎం', 'డిప్యూటీ', 'మంత్రి', 'ఎమ్మెల్యే', 'ఎంపీ', 'ప్రధాని', 'కేంద్ర', 'రాష్ట్ర',
 ]);
 
+function stripIndicCombiningMarks(token: string): string {
+  return token.replace(/\p{M}+/gu, '');
+}
+
 function extractHeadlineTopicTokens(story: NewsArticle): string[] {
-  const normalized = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 120)}`
+  // CRITICAL: include \p{M} (Unicode Combining Marks) so Telugu/Indic vowel matras, virama (్),
+  // and anusvara (ం) stay attached to their base consonants instead of shattering words.
+  const normalized = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 140)}`
     .toLowerCase()
+    .normalize('NFC')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ');
   const raw = normalized
     .split(/\s+/)
     .map((t) => t.trim())
-    .filter((t) => t.length >= 3 && !TOPIC_STOPWORDS.has(t));
+    .filter((t) => {
+      if (!t || TOPIC_STOPWORDS.has(t)) return false;
+      const baseLen = stripIndicCombiningMarks(t).length;
+      return (t.length >= 3 && baseLen >= 2) || /^\d{2,}$/.test(t);
+    });
   return Array.from(new Set(raw));
 }
 
 function topicTokensFuzzyMatch(a: string, b: string): boolean {
   if (a === b) return true;
+  const isIndicA = /[\u0900-\u0D7F]/.test(a);
+  const isIndicB = /[\u0900-\u0D7F]/.test(b);
+  if (isIndicA && isIndicB) {
+    const baseA = stripIndicCombiningMarks(a);
+    const baseB = stripIndicCombiningMarks(b);
+    const minBase = Math.min(baseA.length, baseB.length);
+    if (minBase >= 3) {
+      if (baseA === baseB) return true;
+      // Handle Indic case/inflection suffixes (e.g. కోడ్ vs కోడ్‌పై, జగన్ vs జగన్‌కు, గంభీర్ vs గంభీర్‌పై)
+      if (a.startsWith(b) || b.startsWith(a)) return true;
+      if (baseA.startsWith(baseB) || baseB.startsWith(baseA)) return true;
+      if (minBase >= 4 && baseA.slice(0, 4) === baseB.slice(0, 4)) return true;
+    }
+    return false;
+  }
   const minL = Math.min(a.length, b.length);
   if (minL < 5) return false;
   const prefixLen = minL >= 6 ? 5 : minL;
@@ -431,7 +458,10 @@ function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boole
   for (const ta of tokensA) {
     if (tokensB.some((tb) => topicTokensFuzzyMatch(ta, tb))) {
       shared++;
-      if (ta.length >= 5) longShared++;
+      const baseLen = stripIndicCombiningMarks(ta).length;
+      if (ta.length >= 5 || (/[\u0900-\u0D7F]/.test(ta) && baseLen >= 3)) {
+        longShared++;
+      }
     }
   }
   if (shared < 2) return false;
@@ -440,9 +470,9 @@ function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boole
   const approxUnion = Math.max(1, tokensA.length + tokensB.length - shared);
   const jaccard = shared / approxUnion;
   return (
-    jaccard >= 0.36 ||
-    (shared >= 3 && overlapRatio >= 0.45) ||
-    (longShared >= 2 && overlapRatio >= 0.30)
+    jaccard >= 0.30 ||
+    (shared >= 3 && overlapRatio >= 0.36) ||
+    (longShared >= 2 && overlapRatio >= 0.25)
   );
 }
 

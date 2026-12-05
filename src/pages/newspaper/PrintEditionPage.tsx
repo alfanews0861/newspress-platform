@@ -869,9 +869,15 @@ export const PrintEditionPage: React.FC = () => {
           });
         }, 450);
 
+        const resolvedBrandTitle = (brand.name || 'Daily Press Dispatch').trim();
+        const rawMastheadTitle = String((brand.masthead as any)?.title || '').trim();
         const safeMasthead = brand.masthead
           ? {
               ...brand.masthead,
+              title:
+                rawMastheadTitle.length >= 3 || resolvedBrandTitle.length < 3
+                  ? rawMastheadTitle || resolvedBrandTitle
+                  : resolvedBrandTitle,
               logoUrl: sanitizePdfPayloadImageUrl((brand.masthead as any).logoUrl, 120000),
             }
           : undefined;

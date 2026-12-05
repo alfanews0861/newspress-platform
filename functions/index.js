@@ -3730,7 +3730,14 @@ function buildServerPrintHtml({
       const sectionAccent =
         pNum === 2 ? '#b91c1c' : pNum === 3 ? '#1d4ed8' : pNum === 4 ? '#047857' : pNum === 5 || pNum === 6 ? '#4338ca' : pNum === 7 ? '#0e7490' : '#be185d';
 
-      const safeTitle = String(brandMasthead?.title || brandName || 'Daily Press Dispatch').trim();
+      const rawMastTitle = String(brandMasthead?.title || '').trim();
+      const rawBrandName = String(brandName || '').trim();
+      const safeTitle =
+        rawMastTitle.length >= 3
+          ? rawMastTitle
+          : rawBrandName.length >= 3
+          ? rawBrandName
+          : rawMastTitle || rawBrandName || 'Daily Press Dispatch';
       const titleColor = brandColors?.primary && brandColors.primary !== '#0f172a' ? brandColors.primary : isPageIndic ? '#0369a1' : '#0f172a';
       const mastheadFont = brandMasthead?.fontFamily || folioFont;
       const editionCenterStr =
@@ -3887,7 +3894,7 @@ function buildServerPrintHtml({
                 case 'top_bottom_heavy_rules':
                   return `${basePos}${bg}border-top:${escapeHtml(sp.borderTop || '2.5px solid #0f766e')};border-bottom:${escapeHtml(sp.borderBottom || '1.5px solid #0f766e')};${hasRightNeighbor ? 'border-right:1px solid #e2e8f0;' : ''}padding:7px 9px;`;
                 case 'floating_kicker_frame':
-                  return `${basePos}${bg}border:${escapeHtml(sp.border || '1px solid #64748b')};padding:10px 9px 6px 9px;`;
+                  return `${basePos}${bg}border:${escapeHtml(sp.border || '1px solid #cbd5e1')};border-left:3.5px solid ${escapeHtml(sp.accentRuleColor || '#4c1d95')};padding:7px 10px 6px 11px;`;
                 default:
                   return `${basePos}${bg}${sp.border ? `border:${escapeHtml(sp.border)};` : ''}padding:7px 9px;`;
               }
@@ -3911,13 +3918,6 @@ function buildServerPrintHtml({
                 <div style="position:absolute;top:3px;right:3px;width:14px;height:14px;border-top:2px solid ${brClr};border-right:2px solid ${brClr};pointer-events:none;"></div>
                 <div style="position:absolute;bottom:3px;left:3px;width:14px;height:14px;border-bottom:2px solid ${brClr};border-left:2px solid ${brClr};pointer-events:none;"></div>
                 <div style="position:absolute;bottom:3px;right:3px;width:14px;height:14px;border-bottom:2px solid ${brClr};border-right:2px solid ${brClr};pointer-events:none;"></div>`;
-            }
-            if (boxVariant === 'floating_kicker_frame') {
-              const kClr = escapeHtml(sp.accentRuleColor || '#4c1d95');
-              const kickerLabel = String(b.categoryLabel || b.category || (blockScript === 'te' ? 'ప్రత్యేక కథనం' : 'SPECIAL FEATURE')).trim();
-              return `<div style="width:100%;display:flex;align-items:center;justify-content:center;margin-top:-13px;margin-bottom:4px;flex-shrink:0;position:relative;z-index:5;">
-                <span style="padding:1px 8px;font-size:8.5px;letter-spacing:0.04em;text-transform:uppercase;background:#ffffff;color:${kClr};border:1px solid ${kClr};font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(kickerLabel)}</span>
-              </div>`;
             }
             return '';
           })();
@@ -4029,6 +4029,16 @@ function buildServerPrintHtml({
           const rawFocus = String(smartCropFocusMap[b.imageUrl || ''] || '50% 14%');
           const focus = /^[0-9.%\s]+$/.test(rawFocus) ? rawFocus : '50% 14%';
           const hasImg = Boolean(imgUrl) && imgPlace !== 'none';
+          // Suppress foreign-script captions (e.g., Tamil/Kannada wire captions inside a Telugu edition)
+          const safeImageCaption = (() => {
+            const cap = String(b.imageCaption || '').trim();
+            if (!cap) return '';
+            const capScript = detectServerScript(cap, 'en');
+            if (blockScript !== 'en' && capScript !== 'en' && capScript !== blockScript) {
+              return '';
+            }
+            return cap;
+          })();
           const useTwoZone =
             hasImg &&
             cols >= 3 &&
@@ -4069,9 +4079,9 @@ function buildServerPrintHtml({
             const sideColWExpr = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 12}px)`;
 
             const photoColBlock = `<div data-tz-photo-col="true" style="width:${photoColWExpr};display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;">
-              <figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#f8fafc;flex-shrink:0;overflow:hidden;">
+              <figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#ffffff;flex-shrink:0;overflow:hidden;">
                 <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
-                ${b.imageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(b.imageCaption)}</figcaption>` : ''}
+                ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
               </figure>
               <div data-tz-under="true" style="flex:1;min-height:0;column-count:${photoCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:justify;font-weight:400;overflow:hidden;">
                 ${!isRight ? bulletsHtml : ''}${!isRight ? datelineSpan : ''}${escapeHtml(isRight ? secondZoneText : firstZoneText)}
@@ -4090,15 +4100,15 @@ function buildServerPrintHtml({
             </div>`;
           } else {
             const minPhotoH = cols === 1 ? 82 : cols === 2 ? 104 : 124;
-            const maxPhotoH = Math.min(480, Math.max(minPhotoH + 30, Math.round(bh * 0.58)));
+            const maxPhotoH = Math.min(500, Math.max(minPhotoH + 34, Math.round(bh * 0.62)));
             const startPhotoH = b.imageHeight
-              ? Math.round(clampNum(b.imageHeight, minPhotoH, maxPhotoH, Math.round(bh * 0.42)))
-              : Math.round(clampNum(bh * 0.42, minPhotoH, maxPhotoH, 160));
+              ? Math.round(clampNum(b.imageHeight, minPhotoH, maxPhotoH, Math.round(bh * 0.44)))
+              : Math.round(clampNum(bh * 0.44, minPhotoH, maxPhotoH, 165));
 
             const topImgHtml = hasImg
-              ? `<figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#f8fafc;flex-shrink:0;overflow:hidden;">
+              ? `<figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#ffffff;flex-shrink:0;overflow:hidden;">
                    <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
-                   ${b.imageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(b.imageCaption)}</figcaption>` : ''}
+                   ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
                  </figure>`
               : '';
 
@@ -4288,7 +4298,7 @@ exports.renderEditionPdf = onRequest(
 
         const hash = crypto
           .createHash('sha256')
-          .update(JSON.stringify({ rendererVersion: 'v4-72dpi-mag6', editionId: safeEditionId, editionDate, brandName, pages }))
+          .update(JSON.stringify({ rendererVersion: 'v6-72dpi-clean', editionId: safeEditionId, editionDate, brandName, pages }))
           .digest('hex')
           .slice(0, 16);
         const storagePath = `rendered-editions/${safeEditionId}/${hash}.pdf`;
@@ -4430,12 +4440,14 @@ exports.renderEditionPdf = onRequest(
                 const natAsp = natW / natH;
                 const aspectH = Math.round((boxW * natH) / natW);
                 focus = natAsp <= 1.15 ? '50% 10%' : '50% 14%';
-                const maxSafe = Math.max(aspectH, Math.round(aspectH * (allowGrowth ? 1.48 : 1.28)));
+                // Allow slightly higher photo growth when absorbing trailing whitespace
+                const maxSafe = Math.max(aspectH, Math.round(aspectH * (allowGrowth ? 1.62 : 1.32)));
                 resH = Math.max(Math.min(82, Math.round(targetH)), Math.min(Math.round(targetH), maxSafe));
                 const renderedAsp = boxW / Math.max(1, resH);
-                if (renderedAsp > natAsp * 1.28) {
-                  const safeW = Math.max(Math.round(boxW * 0.42), Math.min(boxW, Math.round(resH * natAsp * 1.26)));
-                  if (safeW < boxW - 6) {
+                // Only narrow portrait photos when aspect distortion is severe (>1.48x), eliminating grey sidebars
+                if (renderedAsp > natAsp * 1.48) {
+                  const safeW = Math.max(Math.round(boxW * 0.52), Math.min(boxW, Math.round(resH * natAsp * 1.44)));
+                  if (safeW < boxW - 8) {
                     resW = safeW + 'px';
                     center = true;
                   }
@@ -4451,18 +4463,22 @@ exports.renderEditionPdf = onRequest(
               imgEl.style.objectPosition = focus;
             };
 
+            const measureSpanNaturalW = (sp) =>
+              Math.max(sp.scrollWidth || 0, sp.offsetWidth || 0, Math.ceil(sp.getBoundingClientRect().width || 0));
+
             const fitHeadlineLines = (rootEl) => {
               const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
+              const rootSafeW = Math.max(40, (rootEl.clientWidth || 0) - 18);
               for (const sp of spans) {
                 const boxEl = sp.parentElement;
                 if (!boxEl) continue;
                 const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
                 sp.style.transform = 'scaleX(1)';
                 sp.style.fontSize = basePx + 'px';
-                const boxW = boxEl.clientWidth;
-                const natW = sp.scrollWidth || sp.offsetWidth;
+                const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
+                const natW = measureSpanNaturalW(sp);
                 if (boxW <= 24 || natW <= 5) continue;
-                const safeMaxW = Math.max(36, boxW - 10);
+                const safeMaxW = Math.max(36, boxW - 14);
                 let finalPx = basePx;
                 const isSingle = sp.dataset.singleLine === 'true';
                 const isBottomMain = sp.dataset.bottomMain === 'true';
@@ -4472,22 +4488,23 @@ exports.renderEditionPdf = onRequest(
                   finalPx = Math.round(basePx * grow * 10) / 10;
                   sp.style.fontSize = finalPx + 'px';
                 }
-                let curW = sp.scrollWidth || sp.offsetWidth;
+                let curW = measureSpanNaturalW(sp);
                 if (curW > safeMaxW) {
                   finalPx = Math.max(11, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
                   sp.style.fontSize = finalPx + 'px';
-                  curW = sp.scrollWidth || sp.offsetWidth;
+                  curW = measureSpanNaturalW(sp);
                   while (curW > safeMaxW && finalPx > 11) {
                     finalPx = Math.max(11, Math.round((finalPx - 0.5) * 10) / 10);
                     sp.style.fontSize = finalPx + 'px';
-                    curW = sp.scrollWidth || sp.offsetWidth;
+                    curW = measureSpanNaturalW(sp);
                   }
                 }
                 if (curW > safeMaxW && curW > 5) {
-                  const sx = Math.max(0.72, Math.min(1.0, Math.floor((safeMaxW / curW) * 1000) / 1000));
+                  const sx = Math.max(0.70, Math.min(1.0, Math.floor((safeMaxW / curW) * 1000) / 1000));
                   sp.style.transform = 'scaleX(' + sx + ')';
                 }
                 sp.dataset.fittedSize = String(finalPx);
+                sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
                 sp.dataset.boxW = String(boxW);
               }
             };
@@ -4498,19 +4515,19 @@ exports.renderEditionPdf = onRequest(
               const orig = spans.map((sp) => ({
                 sp,
                 px: parseFloat(sp.dataset.fittedSize || sp.style.fontSize || '18'),
-                tr: sp.style.transform || '',
+                tr: sp.dataset.fittedTransform || sp.style.transform || 'scaleX(1)',
               }));
               for (let delta = -1.5; delta >= -7.5; delta -= 1.5) {
                 for (const item of orig) {
                   const nextPx = Math.max(floorPx, Math.round((item.px + delta) * 10) / 10);
                   item.sp.style.fontSize = nextPx + 'px';
                   const boxW = parseFloat(item.sp.dataset.boxW || String(item.sp.parentElement?.clientWidth || 0));
-                  const safeMaxW = Math.max(36, boxW - 10);
+                  const safeMaxW = Math.max(36, boxW - 14);
                   item.sp.style.transform = 'scaleX(1)';
                   if (boxW > 24) {
-                    const nw = item.sp.scrollWidth || item.sp.offsetWidth;
+                    const nw = measureSpanNaturalW(item.sp);
                     if (nw > safeMaxW && nw > 5) {
-                      item.sp.style.transform = 'scaleX(' + Math.max(0.72, Math.min(1.0, safeMaxW / nw)) + ')';
+                      item.sp.style.transform = 'scaleX(' + Math.max(0.70, Math.min(1.0, safeMaxW / nw)) + ')';
                     }
                   }
                 }
@@ -4526,17 +4543,33 @@ exports.renderEditionPdf = onRequest(
             const tryGrowHeadlines = (rootEl, fitsFn, remPxFn) => {
               const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
               if (spans.length === 0 || remPxFn() <= 20) return;
+              const orig = spans.map((sp) => ({
+                sp,
+                px: parseFloat(sp.dataset.fittedSize || sp.style.fontSize || '18'),
+                tr: sp.dataset.fittedTransform || sp.style.transform || 'scaleX(1)',
+                boxW: parseFloat(sp.dataset.boxW || String(sp.parentElement?.clientWidth || 0)),
+              }));
+              // Never grow headlines that already required horizontal scaleX compression
+              if (orig.some((o) => o.tr && o.tr !== 'scaleX(1)')) return;
+              const restoreOrig = () => {
+                for (const o of orig) {
+                  o.sp.style.fontSize = o.px + 'px';
+                  o.sp.style.transform = o.tr || 'scaleX(1)';
+                }
+              };
               const applyDelta = (delta) => {
+                if (delta <= 0) {
+                  restoreOrig();
+                  return true;
+                }
                 let okW = true;
-                for (const sp of spans) {
-                  const basePx = parseFloat(sp.dataset.fittedSize || sp.style.fontSize || '18');
-                  const boxW = parseFloat(sp.dataset.boxW || String(sp.parentElement?.clientWidth || 0));
-                  const safeMaxW = Math.max(36, boxW - 10);
-                  const nextPx = Math.round((basePx + delta) * 10) / 10;
-                  sp.style.transform = 'scaleX(1)';
-                  sp.style.fontSize = nextPx + 'px';
-                  if (boxW > 24) {
-                    const nw = sp.scrollWidth || sp.offsetWidth;
+                for (const o of orig) {
+                  const safeMaxW = Math.max(36, o.boxW - 14);
+                  const nextPx = Math.round((o.px + delta) * 10) / 10;
+                  o.sp.style.transform = 'scaleX(1)';
+                  o.sp.style.fontSize = nextPx + 'px';
+                  if (o.boxW > 24) {
+                    const nw = measureSpanNaturalW(o.sp);
                     if (nw > safeMaxW) okW = false;
                   }
                 }
@@ -4660,11 +4693,12 @@ exports.renderEditionPdf = onRequest(
                         };
                         if (getSecondSlack() > 14) {
                           let bestH = curH;
+                          // Guarantee >= 66px (~5 solid lines) under photo so 1-2 line orphan strips never form
                           for (let tryH = curH + 10; tryH <= maxH; tryH += 10) {
                             applySafePhotoSize(imgEl, tryH, true);
-                            if (tzFitsCleanly() && underEl.clientHeight >= 46) {
+                            if (tzFitsCleanly() && underEl.clientHeight >= 66) {
                               bestH = tryH;
-                              if (getSecondSlack() <= 10) break;
+                              if (getSecondSlack() <= 12) break;
                             } else {
                               applySafePhotoSize(imgEl, bestH, true);
                               tzFitsCleanly();
@@ -4674,6 +4708,40 @@ exports.renderEditionPdf = onRequest(
                         }
                         if (getSecondSlack() > 24) {
                           tryGrowHeadlines(rootEl, tzFitsCleanly, getSecondSlack);
+                        }
+                        // Gentle leading + slight body font expansion to eliminate residual bottom voids
+                        if (getSecondSlack() > 30) {
+                          let lh = parseFloat(underEl.style.lineHeight || tz.dataset.bodyLh || '1.40');
+                          while (lh < 1.54 && getSecondSlack() > 16) {
+                            const nextLh = Math.round((lh + 0.02) * 100) / 100;
+                            underEl.style.lineHeight = String(nextLh);
+                            sideEl.style.lineHeight = String(nextLh);
+                            if (tzFitsCleanly()) {
+                              lh = nextLh;
+                            } else {
+                              underEl.style.lineHeight = String(lh);
+                              sideEl.style.lineHeight = String(lh);
+                              tzFitsCleanly();
+                              break;
+                            }
+                          }
+                        }
+                        if (getSecondSlack() > 56) {
+                          let fs = parseFloat(underEl.style.fontSize || '10');
+                          const maxFs = Math.min(11.0, fs + 0.9);
+                          while (fs + 0.3 <= maxFs && getSecondSlack() > 24) {
+                            const nextFs = Math.round((fs + 0.3) * 10) / 10;
+                            underEl.style.fontSize = nextFs + 'px';
+                            sideEl.style.fontSize = nextFs + 'px';
+                            if (tzFitsCleanly()) {
+                              fs = nextFs;
+                            } else {
+                              underEl.style.fontSize = fs + 'px';
+                              sideEl.style.fontSize = fs + 'px';
+                              tzFitsCleanly();
+                              break;
+                            }
+                          }
                         }
                       }
                     } else {
@@ -4688,6 +4756,40 @@ exports.renderEditionPdf = onRequest(
               if (!bodyEl) continue;
               const imgEl = rootEl.querySelector('[data-server-photo="true"]');
               const bodyFits = () => bodyEl.scrollHeight <= bodyEl.clientHeight + 1 && bodyEl.scrollWidth <= bodyEl.clientWidth + 1;
+              const relaxBodyWhitespace = (getSlackFn) => {
+                if (getSlackFn() > 28) {
+                  let lh = parseFloat(bodyEl.style.lineHeight || '1.40');
+                  while (lh < 1.56 && getSlackFn() > 16) {
+                    const nextLh = Math.round((lh + 0.02) * 100) / 100;
+                    bodyEl.style.lineHeight = String(nextLh);
+                    if (bodyFits()) {
+                      lh = nextLh;
+                    } else {
+                      bodyEl.style.lineHeight = String(lh);
+                      break;
+                    }
+                  }
+                }
+                if (getSlackFn() > 56) {
+                  let fs = parseFloat(bodyEl.style.fontSize || '10');
+                  const maxFs = Math.min(11.1, fs + 1.0);
+                  while (fs + 0.3 <= maxFs && getSlackFn() > 22) {
+                    const nextFs = Math.round((fs + 0.3) * 10) / 10;
+                    bodyEl.style.fontSize = nextFs + 'px';
+                    if (bodyFits()) {
+                      fs = nextFs;
+                    } else {
+                      bodyEl.style.fontSize = fs + 'px';
+                      break;
+                    }
+                  }
+                }
+                const colCount = parseInt(bodyEl.style.columnCount || '1', 10) || 1;
+                if (colCount > 1) {
+                  bodyEl.style.columnFill = 'balance';
+                  if (!bodyFits()) bodyEl.style.columnFill = 'auto';
+                }
+              };
 
               if (imgEl) {
                 const startH = parseFloat(imgEl.style.height || '150');
@@ -4736,7 +4838,7 @@ exports.renderEditionPdf = onRequest(
                     let bestH = parseFloat(imgEl.style.height || String(startH));
                     for (let tryH = bestH + 10; tryH <= maxH; tryH += 10) {
                       applySafePhotoSize(imgEl, tryH, true);
-                      if (bodyFits() && bodyEl.clientHeight >= 48) {
+                      if (bodyFits() && bodyEl.clientHeight >= 56) {
                         bestH = tryH;
                         if (getSlackPx() <= 10) break;
                       } else {
@@ -4748,6 +4850,7 @@ exports.renderEditionPdf = onRequest(
                   if (getSlackPx() > 24) {
                     tryGrowHeadlines(rootEl, bodyFits, getSlackPx);
                   }
+                  relaxBodyWhitespace(getSlackPx);
                 }
               } else {
                 if (!bodyFits()) {
@@ -4778,6 +4881,7 @@ exports.renderEditionPdf = onRequest(
                     return bodyEl.getBoundingClientRect().bottom - maxBottom;
                   };
                   tryGrowHeadlines(rootEl, bodyFits, getSlackPx);
+                  relaxBodyWhitespace(getSlackPx);
                 }
               }
             }

@@ -773,24 +773,13 @@ export async function compileEditionPagesToPdfBuffer(
               break;
             }
             case 'floating_kicker_frame': {
-              // 1pt hairline perimeter inset slightly at top so centered floating kicker breaks the top rule
-              const topLineY = by + 5.5 * sy;
-              doc.rect(bx + 0.8, topLineY, bw - 1.6, bh - 6.3 * sy)
-                .lineWidth(0.8)
-                .strokeColor(extractHex(special.border, '#64748b'))
+              // Clean structural editorial box: 1pt perimeter border + bold left accent stripe (no stray category badge)
+              doc.rect(bx + 0.6, by + 0.6, bw - 1.2, bh - 1.2)
+                .lineWidth(0.75)
+                .strokeColor(extractHex(special.border, '#cbd5e1'))
                 .stroke();
-              const fkText = cleanPdfText(b.category || 'FEATURE').toUpperCase();
-              const fkW = Math.min(bw * 0.65, Math.max(48 * sx, fkText.length * 5.2 * sx + 12 * sx));
-              const fkH = 10.5 * sy;
-              const fkX = bx + (bw - fkW) / 2;
-              const fkY = topLineY - fkH / 2;
-              doc.rect(fkX, fkY, fkW, fkH).fillAndStroke('#ffffff', special.accentRuleColor || '#4c1d95');
-              doc.font(fontBundle.body).fillColor(special.accentRuleColor || '#4c1d95').fontSize(scaleFont(7.2)).text(
-                fkText,
-                fkX + 3 * sx,
-                fkY + 1.6 * sy,
-                { width: fkW - 6 * sx, align: 'center', lineBreak: false, ellipsis: true }
-              );
+              doc.rect(bx + 0.6, by + 0.6, 3.2 * sx, bh - 1.2)
+                .fill(special.accentRuleColor || '#4c1d95');
               break;
             }
             default: {
@@ -821,9 +810,7 @@ export async function compileEditionPagesToPdfBuffer(
         }
 
         let cursorY = by + (
-          boxVariant === 'floating_kicker_frame'
-            ? 12.5
-            : boxVariant === 'inverted_header_banner'
+          boxVariant === 'inverted_header_banner'
             ? 0
             : special
             ? 7.5
