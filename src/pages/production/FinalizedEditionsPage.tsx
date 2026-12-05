@@ -226,11 +226,11 @@ export const FinalizedEditionsPage: React.FC = () => {
                         )}
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-3">
-                        <span>Publication Date: <strong className="text-slate-700 dark:text-slate-200">{ed.publicationDate}</strong></span>
+                        <span>Publication Date: <strong className="text-slate-700 dark:text-slate-200">{(() => { const m = String(ed.publicationDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ed.publicationDate; })()}</strong></span>
                         <span>•</span>
                         <span>Pages: <strong className="text-slate-700 dark:text-slate-200">{ed.totalPages || ed.pageCount || 2}</strong></span>
                         <span>•</span>
-                        <span>Finalized At: <strong className="text-slate-700 dark:text-slate-200">{ed.finalizedAt ? new Date(ed.finalizedAt).toLocaleTimeString() : 'N/A'}</strong></span>
+                        <span>Finalized At: <strong className="text-slate-700 dark:text-slate-200">{ed.finalizedAt ? new Date(ed.finalizedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'N/A'}</strong></span>
                       </div>
                     </div>
 

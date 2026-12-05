@@ -395,7 +395,7 @@ export class EditionPersistenceService {
         format: (template.pageSize?.toLowerCase() as any) || 'broadsheet',
         colorMode: edition.pressSpecs?.colorMode || 'cmyk',
         bleedMm: edition.pressSpecs?.bleedMm || 3.5,
-        dpi: edition.pressSpecs?.dpi || 300,
+        dpi: edition.pressSpecs?.dpi || 72,
         safeAreaMarginMm: template.pageMarginsMm?.top || 14,
       },
       checksum,

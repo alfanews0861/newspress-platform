@@ -270,13 +270,13 @@ export function measureStoryNaturalHeightPx(params: {
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Conservative justified + hyphenated line estimate so authentic copy NEVER clips silently
-  const charsPerLine = Math.max(11, Math.floor(innerColW / (isIndic ? 4.22 : 4.95)));
-  const wrapSlack = isIndic ? 1.10 : 1.08;
-  const linePx = isIndic ? 14.2 : 13.0;
+  // Calibrated justified + hyphenated line estimate so boxes hug true copy height without bottom voids
+  const charsPerLine = Math.max(12, Math.floor(innerColW / (isIndic ? 4.02 : 4.78)));
+  const wrapSlack = isIndic ? 1.05 : 1.04;
+  const linePx = isIndic ? 13.8 : 12.8;
   const totalBodyLines = Math.max(4, Math.ceil((effectiveBodyLen / charsPerLine) * wrapSlack));
   // Hard minimum 4 readable body lines per column so headline-only strips can NEVER form
-  const minBodyClearanceH = Math.ceil(4 * linePx) + 8;
+  const minBodyClearanceH = Math.ceil(4 * linePx) + 6;
 
   let bodyAndMediaH = 0;
   let minBodyAndMediaH = 0;
@@ -290,31 +290,31 @@ export function measureStoryNaturalHeightPx(params: {
       (internalCols >= 3 && imgPlacement !== 'top' && bodyLen >= 620);
     if (!isTwoZoneWrap) {
       // Top panoramic banner or 1-2 col top photo with unified multi-column text below.
-      // Cap photo height strictly to balanced editorial proportions so short stories never show tall photos + bottom voids.
+      // Generous editorial photo sizing absorbs vertical space cleanly and boosts visual presence.
       const imgH =
         bodyLen < 260
           ? internalCols === 1
-            ? 94
-            : internalCols === 2
-            ? 116
-            : 138
-          : bodyLen < 520
-          ? internalCols === 1
-            ? 108
+            ? 110
             : internalCols === 2
             ? 136
-            : 158
+            : 162
+          : bodyLen < 520
+          ? internalCols === 1
+            ? 126
+            : internalCols === 2
+            ? 156
+            : 184
           : internalCols === 1
-          ? 124
+          ? 142
           : internalCols === 2
-          ? 152
-          : 178;
-      minPhotoH = internalCols === 1 ? 84 : internalCols === 2 ? 104 : 122;
+          ? 176
+          : 204;
+      minPhotoH = internalCols === 1 ? 88 : internalCols === 2 ? 110 : 128;
       recommendedPhotoH = imgH;
-      const captionH = internalCols === 1 ? 24 : 20;
+      const captionH = internalCols === 1 ? 22 : 18;
       const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx + 14;
-      minBodyAndMediaH = minPhotoH + captionH + bulletsH + linesPerCol * linePx + 12;
+      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx + 10;
+      minBodyAndMediaH = minPhotoH + captionH + bulletsH + linesPerCol * linePx + 8;
     } else {
       const underPhotoCols =
         internalCols >= 8 && bodyLen < 1250
@@ -326,34 +326,34 @@ export function measureStoryNaturalHeightPx(params: {
           : internalCols === 4
           ? 2
           : 1;
-      const imgH = internalCols >= 6 ? 176 : internalCols === 5 ? 196 : internalCols === 4 ? 176 : 156;
-      minPhotoH = internalCols >= 6 ? 128 : internalCols === 5 ? 142 : internalCols === 4 ? 126 : 112;
+      const imgH = internalCols >= 6 ? 204 : internalCols === 5 ? 220 : internalCols === 4 ? 198 : 176;
+      minPhotoH = internalCols >= 6 ? 132 : internalCols === 5 ? 148 : internalCols === 4 ? 132 : 118;
       recommendedPhotoH = imgH;
-      const captionH = 22;
+      const captionH = 20;
 
-      const photoZoneH = imgH + captionH + bulletsH + 8;
+      const photoZoneH = imgH + captionH + bulletsH + 6;
       const photoEquivLines = Math.ceil(photoZoneH / linePx) * underPhotoCols;
       const totalRows = Math.ceil((totalBodyLines + photoEquivLines) / internalCols);
-      // Guarantee >= 4 full lines (~64px) under left/side photos so 1-line orphan strips NEVER appear beneath photos
-      const underFloor = internalCols >= 6 && imgPlacement === 'right' ? 14 : Math.max(66, Math.ceil(4 * linePx) + 8);
-      bodyAndMediaH = Math.max(photoZoneH + underFloor, totalRows * linePx + 14);
+      // Guarantee >= 4 full lines (~60px) under left/side photos so 1-line orphan strips NEVER appear beneath photos
+      const underFloor = internalCols >= 6 && imgPlacement === 'right' ? 12 : Math.max(60, Math.ceil(4 * linePx) + 6);
+      bodyAndMediaH = Math.max(photoZoneH + underFloor, totalRows * linePx + 10);
 
-      const minPhotoZoneH = minPhotoH + captionH + bulletsH + 8;
+      const minPhotoZoneH = minPhotoH + captionH + bulletsH + 6;
       const minPhotoEquivLines = Math.ceil(minPhotoZoneH / linePx) * underPhotoCols;
       const minTotalRows = Math.ceil((totalBodyLines + minPhotoEquivLines) / internalCols);
-      const minUnderFloor = internalCols >= 6 && imgPlacement === 'right' ? 10 : Math.max(62, Math.ceil(4 * linePx) + 4);
-      minBodyAndMediaH = Math.max(minPhotoZoneH + minUnderFloor, minTotalRows * linePx + 12);
+      const minUnderFloor = internalCols >= 6 && imgPlacement === 'right' ? 10 : Math.max(58, Math.ceil(4 * linePx) + 4);
+      minBodyAndMediaH = Math.max(minPhotoZoneH + minUnderFloor, minTotalRows * linePx + 8);
     }
   } else {
     const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 12);
-    minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 10);
+    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 8);
+    minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 6);
   }
 
-  const totalH = Math.round(22 + headlineH + subheadH + bodyAndMediaH);
-  const rawMinH = Math.round(20 + headlineH + subheadH + minBodyAndMediaH);
-  const minFloor = internalCols === 1 ? 114 : 124;
-  const maxCap = internalCols >= 4 ? 980 : 820;
+  const totalH = Math.round(14 + headlineH + subheadH + bodyAndMediaH);
+  const rawMinH = Math.round(12 + headlineH + subheadH + minBodyAndMediaH);
+  const minFloor = internalCols === 1 ? 108 : 118;
+  const maxCap = internalCols >= 4 ? 940 : 780;
   const naturalHeight = Math.max(minFloor, Math.min(maxCap, totalH));
   const minRequiredHeight = Math.max(minFloor, Math.min(naturalHeight, rawMinH));
 
@@ -367,98 +367,32 @@ export function measureStoryNaturalHeightPx(params: {
 }
 
 /**
- * Maximum healthy broadsheet column span allowed for a story based on its authentic text volume
- * and role — prevents short/medium stories or continuations from stretching into 8-column strips.
+ * Maximum healthy broadsheet column span allowed for a story based on its authentic text volume,
+ * role, and page number — strictly prevents single stories or continuations from stretching
+ * across 7–8 columns (especially on the final page).
  */
 function getMaxHealthyColumnSpan(
   entry: BatchItem,
   role: StoryLayoutRole,
-  gridColumns: number
+  gridColumns: number,
+  isLastPage = false
 ): number {
   const len = `${entry.story.leadParagraph || ''} ${entry.story.bodyContent || ''}`.trim().length;
   if (entry.continuedFromPage) {
     return Math.min(gridColumns, len >= 750 ? 4 : len >= 420 ? 3 : 2);
   }
+  const hardPageCap = isLastPage ? Math.min(gridColumns, 5) : Math.min(gridColumns, 6);
   if (role === 'LEAD') {
-    return Math.min(gridColumns, len >= 700 ? 6 : 5);
+    return Math.min(hardPageCap, len >= 700 ? 6 : 5);
   }
-  if (len < 360) return Math.min(gridColumns, 3);
-  if (len < 680) return Math.min(gridColumns, 4);
-  if (len < 1100) return Math.min(gridColumns, 5);
-  return Math.min(gridColumns, 6);
+  if (len < 360) return Math.min(hardPageCap, 3);
+  if (len < 680) return Math.min(hardPageCap, 4);
+  if (len < 1100) return Math.min(hardPageCap, 4);
+  return Math.min(hardPageCap, 5);
 }
 
 function resolveTargetPageIndexForStory(story: NewsArticle, totalPages: number): number {
-  if (totalPages <= 1) return 0;
-  const cat = `${story.category || ''} ${(story.tags || []).join(' ')} ${(story as any).printPageSection || ''}`.toLowerCase();
-  const headlineText = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 140)}`.toLowerCase();
-  const hint = typeof (story as any).targetPageHint === 'number' ? (story as any).targetPageHint : 0;
-
-  if (story.isBreaking || /front|a1|lead|ముఖ్యాంశ/.test(cat)) return 0;
-
-  // Check explicit category first, then strong headline/lead beat cues so mislabeled wire stories land in the right section
-  if (
-    /sport|cinema|entertain|cricket|movie|film|క్రీడ|సినిమా|వినోద/.test(cat) ||
-    /క్రికెట్|టెస్టు|ఐపీఎల్|బుమ్రా|రోహిత్\s*శర్మ|కోహ్లీ|కివీస్|ట్రైలర్|పాట\s*విడుదల|సినిమా|నటుడు|హీరోయిన్|దర్శకుడు|bumrah|rohit\s*sharma|ipl\s*20|trailer|cinema/.test(
-      headlineText
-    )
-  ) {
-    return totalPages >= 8 ? 7 : Math.min(3, totalPages - 1);
-  }
-
-  if (
-    /crime|law|court|police|నేర|కోర్టు/.test(cat) ||
-    /చోరీ|అపహరణ|హత్య|ఆత్మహత్య|కాల్పు|హనీట్రాప్|అక్రమ\s*రవాణా|పోలీసుల\s*నిఘా|గంజాయి|డ్రగ్స్|arrest|murder|theft/.test(
-      headlineText
-    )
-  ) {
-    return totalPages >= 8 ? 5 : Math.min(2, totalPages - 1);
-  }
-
-  if (
-    /business|econom|market|finance|agricult|farm|వ్యాపార|ఆర్థిక|వ్యవసాయ/.test(cat) ||
-    /పెట్టుబడుల|ఈ-వేలం|రియల్\s*ఎస్టేట్|బ్యాంక్|ఆర్థిక|వ్యాపార|వ్యవసాయ|రైతు|ఓవర్సీస్\s*ఎంప్లాయ్|మార్కెట్|రూ\.\s*[0-9,]+\s*కోట్ల/.test(
-      headlineText
-    )
-  ) {
-    return totalPages >= 8 ? 4 : Math.min(3, totalPages - 1);
-  }
-
-  if (
-    /tech|science|cultur|devotion|health|educat|విద్య|ఆరోగ్య|వైద్య|ఆధ్యాత్మిక|టెక్నాలజీ/.test(cat) ||
-    /ఇన్‌స్టాగ్రామ్|ఇన్‌స్టా\s*ఫర్\s*టీవీ|యాప్|దీపోత్సవ|ఆసుపత్రి|వైద్య|విశ్వవిద్యాలయ|పాఠశాల|విద్యార్థి|టెక్నాలజీ|శాస్త్ర/.test(
-      headlineText
-    )
-  ) {
-    return totalPages >= 8 ? 6 : Math.min(2, totalPages - 1);
-  }
-
-  if (
-    /district|mandal|rural|village|జిల్లా|గ్రామ|మండల|పంచాయతీ|సర్పంచ్/.test(cat) ||
-    /జిల్లాలో|మండలం|పంచాయతీ|సర్పంచ్|ఏకగ్రీవ|కార్పొరేషన్\s*ఎన్నిక|బ్యాలెట్|వార్డు/.test(headlineText)
-  ) {
-    return totalPages >= 8 ? 3 : Math.min(2, totalPages - 1);
-  }
-
-  if (/region|state|local|metro|రాష్ట్రీయ|ప్రాంతీయ/.test(cat)) {
-    return Math.min(2, totalPages - 1);
-  }
-
-  if (
-    /politic|govern|national|parliament|assembly|రాజకీయ|జాతీ/.test(cat) ||
-    /రాష్ట్రపతి\s*పాలన|డీలిమిటేషన్|లోక్‌సభ|పార్లమెంట్|అసెంబ్లీ|బీజేపీ|బీఆర్ఎస్|వైఎస్సార్సీపీ|టీడీపీ|జనసేన|కాంగ్రెస్|ప్రధాని\s*మోదీ|కేటీఆర్/.test(
-      headlineText
-    )
-  ) {
-    return Math.min(1, totalPages - 1);
-  }
-
-  if (/హైదరాబాద్|అమరావతి|తెలంగాణ|ఏపీలో|ఇందిరమ్మ/.test(headlineText)) {
-    return Math.min(2, totalPages - 1);
-  }
-
-  if (hint >= 1 && hint <= totalPages) return hint - 1;
-  return Math.min(3, totalPages - 1);
+  return EditionContentEligibilityService.classifyBroadsheetSection(story, totalPages).targetPageIndex;
 }
 
 const TOPIC_STOPWORDS = new Set([
@@ -469,7 +403,7 @@ const TOPIC_STOPWORDS = new Set([
 ]);
 
 function extractHeadlineTopicTokens(story: NewsArticle): string[] {
-  const raw = `${story.headline || ''}`
+  const raw = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 90)}`
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .split(/\s+/)
@@ -486,15 +420,16 @@ function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boole
     if (setB.has(t)) shared++;
   }
   if (shared < 2) return false;
+  const minLen = Math.min(tokensA.length, tokensB.length);
+  const overlapRatio = shared / Math.max(1, minLen);
   const unionSize = new Set([...tokensA, ...tokensB]).size;
   const jaccard = shared / Math.max(1, unionSize);
-  return jaccard >= 0.52 || (shared >= 3 && jaccard >= 0.38);
+  return jaccard >= 0.44 || (shared >= 3 && overlapRatio >= 0.55) || (shared >= 4 && jaccard >= 0.32);
 }
 
 /**
- * Separates over-clustered stories on the exact same topic/subject so an edition doesn't
- * stack 3 near-identical reports on the same player, match, or political quote together.
- * Excess stories are kept in `deferred` as a last-resort reserve if pages still need content.
+ * Deduplicates near-identical news events across the edition so two feeds covering the exact
+ * same headline/quote/event never appear twice in one edition (excess items stay in reserve).
  */
 function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
   primary: ScoredStoryEntry[];
@@ -508,7 +443,8 @@ function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
     const tokens = extractHeadlineTopicTokens(entry.story);
     const matchedCluster = clusters.find((c) => areStoriesSameTopicCluster(c.tokens, tokens));
     if (matchedCluster) {
-      if (matchedCluster.count >= 2) {
+      // Suppress duplicate/near-identical coverage of the same event immediately into deferred reserve
+      if (matchedCluster.count >= 1) {
         deferred.push(entry);
         continue;
       }
@@ -939,15 +875,12 @@ export class PagePlanningEngine {
       const wordCount = story.wordCount || 800;
 
       const fullBodyLen = `${story.leadParagraph || ''} ${story.bodyContent || ''}`.trim().length;
-      const headlineAndLead = `${story.headline || ''} ${story.leadParagraph || ''} ${story.category || ''}`;
-      const isMajorLeaderOrPolicy =
-        /మోదీ|modi|చంద్రబాబు|chandrababu|రేవంత్|revanth|పవన్|pawan|జగన్|jagan|కేసీఆర్|kcr|కేటీఆర్|ktr|కేబినెట్|cabinet|సుప్రీంకోర్టు|supreme court|హైకోర్టు|high court|పార్లమెంట్|parliament|అసెంబ్లీ|assembly|బడ్జెట్|budget|పథకం|scheme|విధానం|policy/i.test(
-          headlineAndLead
-        );
+      const evalPol = EditionContentEligibilityService.evaluateLeaderAndPoliticalPriority(story);
+      const beatInfo = EditionContentEligibilityService.classifyBroadsheetSection(story, totalPages);
 
       let score: number;
       if (tier === 3) {
-        // Tier 3 (Free App News): strictly ranked by score (newsScore + publicInterestScore + quality signals)
+        // Tier 3 (Free App News): ranked by score + Leader Stature Hierarchy + Political Priority
         score = EditionContentEligibilityService.computeFreeNewsScore(story);
         if (pOverride?.publisherPriority) score += pOverride.publisherPriority * 10;
         if (pOverride?.editorOverridePriority) score += pOverride.editorOverridePriority * 25;
@@ -955,12 +888,13 @@ export class PagePlanningEngine {
         score = editorialPriority * 15;
         score += typeof (story as any).newsScore === 'number' ? (story as any).newsScore * 4 : 200;
         score += typeof (story as any).publicInterestScore === 'number' ? (story as any).publicInterestScore * 2 : 100;
+        score += evalPol.leaderBonus + evalPol.politicalBonus;
         if (isBreaking) score += 220;
-        if (isMajorLeaderOrPolicy) score += 180;
+        else if (evalPol.isBreakingCandidate) score += 120;
         if (fullBodyLen >= 900) score += 140;
         else if (fullBodyLen >= 500) score += 80;
         else if (fullBodyLen < 240) score -= 120;
-        if (hasImage) score += 40;
+        if (hasImage) score += 45;
         if (story.category === 'Front Page (A1)' || story.category === 'ముఖ్యాంశాలు') score += 120;
         if (pOverride?.publisherPriority) score += pOverride.publisherPriority * 10;
         if (pOverride?.editorOverridePriority) score += pOverride.editorOverridePriority * 25;
@@ -968,7 +902,7 @@ export class PagePlanningEngine {
 
       const priority: StoryLayoutPriority = {
         editorialPriority,
-        breakingStatus: isBreaking,
+        breakingStatus: isBreaking || evalPol.isBreakingCandidate,
         articleType: story.category || 'General News',
         freshnessHours: 2,
         section: story.printPageSection || 'Front Page',
@@ -979,6 +913,10 @@ export class PagePlanningEngine {
         calculatedScore: score,
         publicationTier: tier,
         storyOrigin,
+        leaderRank: evalPol.leaderRank,
+        matchedLeaderName: evalPol.matchedLeaderName,
+        editorialSection: beatInfo.sectionKey,
+        isBreakingCandidate: isBreaking || evalPol.isBreakingCandidate,
       };
 
       return { story, priority, score, tier, storyOrigin };
@@ -1340,22 +1278,35 @@ export class PagePlanningEngine {
       return colW * m.naturalHeight;
     };
 
-    // Never defer Tier 1 (User/Owner) or Tier 2 (Marketplace Purchased) for topic diversity.
-    // Enforce topic diversity ONLY on Tier 3 (Free App News), keeping deferred Tier 3 in reserve.
+    // Deduplicate near-identical wire/duplicate stories across the edition:
+    // Keep mandatory Tier 1/2 stories intact, suppress Tier 3 duplicates of Tier 1/2 or other Tier 3 items.
     const mandatoryPool = availablePool.filter((e) => e.tier <= 2);
     const tier3RawPool = availablePool.filter((e) => e.tier === 3);
-    const { primary: diverseTier3, deferred: deferredTopicPool } = partitionByTopicDiversity(tier3RawPool);
+    const mandatoryTokens = mandatoryPool.map((e) => extractHeadlineTopicTokens(e.story));
+    const tier3NonDupOfMandatory: ScoredStoryEntry[] = [];
+    const tier3DupReserve: ScoredStoryEntry[] = [];
+    for (const entry of tier3RawPool) {
+      const tok = extractHeadlineTopicTokens(entry.story);
+      if (mandatoryTokens.some((mt) => areStoriesSameTopicCluster(mt, tok))) {
+        tier3DupReserve.push(entry);
+      } else {
+        tier3NonDupOfMandatory.push(entry);
+      }
+    }
+    const { primary: diverseTier3, deferred: deferredTopicPool } = partitionByTopicDiversity(tier3NonDupOfMandatory);
+    const allDeferredDups = [...deferredTopicPool, ...tier3DupReserve];
     const primaryPool: ScoredStoryEntry[] = [
       ...mandatoryPool,
-      ...(diverseTier3.length >= totalPages ? diverseTier3 : [...diverseTier3, ...deferredTopicPool]),
+      ...(diverseTier3.length >= totalPages ? diverseTier3 : [...diverseTier3, ...allDeferredDups]),
     ];
     const reserveFromTopics: ScoredStoryEntry[] =
-      diverseTier3.length >= totalPages ? deferredTopicPool : [];
+      diverseTier3.length >= totalPages ? allDeferredDups : [];
 
-    // Category-to-Page Routing + Strict Tier Priority + Area-Budgeted Distribution
+    // Category-to-Page Routing + Leader Stature Front Page Mix + Sparse Section State/Regional Fallback
     const pageStoryBatches: BatchItem[][] = Array.from({ length: totalPages }, () => []);
     const pageBatchEstArea: number[] = Array.from({ length: totalPages }, () => 0);
     const assignedIds = new Set<string>();
+    const nativeAssignedPageMap = new Map<string, number>();
 
     const footerBottomMargin = Math.max(16, grid.margins.bottom - 10);
     const footerHeight = 20;
@@ -1376,9 +1327,17 @@ export class PagePlanningEngine {
       return Math.max(grid.contentWidth * 400, (grid.contentWidth * (eY - sY) - adArea) * 0.96);
     });
 
-    const assignToPage = (pIdx: number, entry: ScoredStoryEntry, frontPriority: boolean = false) => {
+    const assignToPage = (
+      pIdx: number,
+      entry: ScoredStoryEntry,
+      frontPriority = false,
+      isNativeSection = false
+    ) => {
       if (assignedIds.has(entry.story.articleId)) return false;
       assignedIds.add(entry.story.articleId);
+      if (isNativeSection) {
+        nativeAssignedPageMap.set(entry.story.articleId, pIdx);
+      }
       if (frontPriority) {
         pageStoryBatches[pIdx].unshift({ ...entry });
       } else {
@@ -1405,68 +1364,114 @@ export class PagePlanningEngine {
       return bestPageIdx;
     };
 
-    // 1. Place all Tier 1 (User/Owner) and Tier 2 (Marketplace Purchased) first so they claim Front Page & Section Leads
-    const overflowEntries: ScoredStoryEntry[] = [];
-    const tier1Entries = primaryPool.filter((e) => e.tier === 1);
-    const tier2Entries = primaryPool.filter((e) => e.tier === 2);
-    const tier3Entries = primaryPool.filter((e) => e.tier === 3);
+    // =========================================================================
+    // STAGE 1: FRONT PAGE (Page 1) ALLOCATOR
+    // Top Leader Stature Hierarchy (PM -> CM -> DCM/Ex-CM/Union -> Ministers)
+    // + 1–2 Reserved Front Page Slots for High-Impact Breaking / Public-Interest News
+    // =========================================================================
+    const frontPageTargetCount =
+      primaryPool.length <= totalPages
+        ? 1
+        : primaryPool.length >= totalPages * 5 && grid.columnCount >= 8
+        ? 8
+        : Math.min(5, Math.max(2, primaryPool.length - (totalPages - 1)));
 
-    // Ensure at least the top Tier 1 user/owner story leads Page 1 (Front Page)
-    if (tier1Entries.length > 0) {
-      const topLeadIdx = tier1Entries.findIndex((e) => resolveTargetPageIndexForStory(e.story, totalPages) === 0);
-      const leadEntry = topLeadIdx !== -1 ? tier1Entries[topLeadIdx] : tier1Entries[0];
-      assignToPage(0, leadEntry, true);
+    const frontLeaderUsageCount = new Map<string, number>();
+
+    // Helper: sort candidates by Tier first, then Leader Stature Rank (1 best -> 5), then Score descending
+    const sortByLeaderHierarchy = (a: ScoredStoryEntry, b: ScoredStoryEntry) => {
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      const rA = a.priority.leaderRank && a.priority.leaderRank > 0 ? a.priority.leaderRank : 99;
+      const rB = b.priority.leaderRank && b.priority.leaderRank > 0 ? b.priority.leaderRank : 99;
+      if (rA !== rB) return rA - rB;
+      return b.score - a.score;
+    };
+
+    // 1A. Reserve 1–2 Front Page slots for top non-leader Breaking / Major Public-Interest stories
+    const breakingSlotQuota = frontPageTargetCount >= 6 ? 2 : frontPageTargetCount >= 3 ? 1 : 0;
+    const breakingCandidates = primaryPool
+      .filter((e) => e.priority.isBreakingCandidate && (!e.priority.leaderRank || e.priority.leaderRank === 0))
+      .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
+
+    const pickedBreakingForFront: ScoredStoryEntry[] = [];
+    for (const bc of breakingCandidates) {
+      if (pickedBreakingForFront.length >= breakingSlotQuota) break;
+      pickedBreakingForFront.push(bc);
     }
 
-    for (const entry of [...tier1Entries, ...tier2Entries]) {
-      if (assignedIds.has(entry.story.articleId)) continue;
-      const targetIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
-      const underArea = pageBatchEstArea[targetIdx] < pageUsableAreaBudget[targetIdx];
-      if (pageStoryBatches[targetIdx].length < maxPerPage && (underArea || pageStoryBatches[targetIdx].length < 4)) {
-        assignToPage(targetIdx, entry);
-      } else {
-        const spillIdx = pickSparsestPageIdx(targetIdx, true);
-        if (spillIdx !== -1) {
-          assignToPage(spillIdx, entry);
+    // 1B. Select Top Leader-Ranked Political Stories for Front Page (max 2 per single leader on P1 for diversity)
+    const leaderSlotsTarget = Math.max(1, frontPageTargetCount - pickedBreakingForFront.length);
+    const leaderCandidates = primaryPool
+      .filter((e) => (e.priority.leaderRank || 0) >= 1 && !pickedBreakingForFront.some((b) => b.story.articleId === e.story.articleId))
+      .sort(sortByLeaderHierarchy);
+
+    for (const entry of leaderCandidates) {
+      if (pageStoryBatches[0].length >= leaderSlotsTarget) break;
+      if (pageBatchEstArea[0] >= pageUsableAreaBudget[0] * 1.12 && pageStoryBatches[0].length >= 5) break;
+      const leaderKey = entry.priority.matchedLeaderName || 'other';
+      const usedForLeader = frontLeaderUsageCount.get(leaderKey) || 0;
+      if (usedForLeader >= 2 && leaderCandidates.length > leaderSlotsTarget) continue;
+      if (assignToPage(0, entry, false, true)) {
+        frontLeaderUsageCount.set(leaderKey, usedForLeader + 1);
+      }
+    }
+
+    // 1C. Place the 1–2 reserved Breaking / Public-Interest stories onto Front Page
+    for (const bc of pickedBreakingForFront) {
+      if (pageStoryBatches[0].length < maxPerPage) {
+        assignToPage(0, bc, false, true);
+      }
+    }
+
+    // =========================================================================
+    // STAGE 2: NATIVE CATEGORY ROUTING FOR ALL INNER & SPECIALTY PAGES (Pages 2–8)
+    // Native category matches ALWAYS claim the top/lead slots on their dedicated page!
+    // =========================================================================
+    const overflowEntries: ScoredStoryEntry[] = [];
+    const tier1And2Unassigned = primaryPool.filter((e) => e.tier <= 2 && !assignedIds.has(e.story.articleId));
+    const tier3Unassigned = primaryPool.filter((e) => e.tier === 3 && !assignedIds.has(e.story.articleId));
+
+    const routeNativeBatch = (entries: ScoredStoryEntry[], isMandatory: boolean) => {
+      for (const entry of entries) {
+        if (assignedIds.has(entry.story.articleId)) continue;
+        const beat = EditionContentEligibilityService.classifyBroadsheetSection(entry.story, totalPages);
+        const targetIdx = beat.targetPageIndex;
+        const underArea = pageBatchEstArea[targetIdx] < pageUsableAreaBudget[targetIdx] * 1.05;
+        if (pageStoryBatches[targetIdx].length < maxPerPage && (underArea || pageStoryBatches[targetIdx].length < 4)) {
+          assignToPage(targetIdx, entry, false, beat.isNativeMatch);
+        } else if (
+          targetIdx === 0 &&
+          totalPages >= 2 &&
+          pageStoryBatches[1].length < maxPerPage &&
+          pageBatchEstArea[1] < pageUsableAreaBudget[1] * 1.05
+        ) {
+          assignToPage(1, entry, false, true);
+        } else if (isMandatory) {
+          const spillIdx = pickSparsestPageIdx(targetIdx, true);
+          if (spillIdx !== -1) {
+            assignToPage(spillIdx, entry, false, false);
+          } else {
+            overflowEntries.push(entry);
+          }
         } else {
           overflowEntries.push(entry);
         }
       }
-    }
+    };
 
-    // 2. Assign Tier 3 (Free App News, strictly score-sorted) into remaining area budget
-    for (const entry of tier3Entries) {
-      const targetIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
-      const underArea = pageBatchEstArea[targetIdx] < pageUsableAreaBudget[targetIdx];
-      if (pageStoryBatches[targetIdx].length < maxPerPage && (underArea || pageStoryBatches[targetIdx].length < 4)) {
-        assignToPage(targetIdx, entry);
-      } else if (
-        targetIdx === 0 &&
-        totalPages >= 2 &&
-        pageStoryBatches[1].length < maxPerPage &&
-        pageBatchEstArea[1] < pageUsableAreaBudget[1]
-      ) {
-        assignToPage(1, entry);
-      } else {
-        overflowEntries.push(entry);
-      }
-    }
+    routeNativeBatch(tier1And2Unassigned, true);
+    routeNativeBatch(tier3Unassigned, false);
 
-    // Ensure Page 1 has lead & top stories without stealing Tier 1/2 preference or leaving inner pages empty
-    const minFrontPageStories =
-      primaryPool.length <= totalPages
-        ? 1
-        : primaryPool.length >= totalPages * 5 && grid.columnCount >= 8
-        ? 7
-        : Math.min(4, Math.max(1, primaryPool.length - (totalPages - 1)));
-    if (pageStoryBatches[0].length < minFrontPageStories) {
-      const needed = minFrontPageStories - pageStoryBatches[0].length;
+    // Ensure Page 1 meets minimum healthy front-page count (promoting highest-scoring Political/Breaking stories first)
+    if (pageStoryBatches[0].length < Math.min(frontPageTargetCount, 6)) {
+      const needed = Math.min(frontPageTargetCount, 6) - pageStoryBatches[0].length;
       const promotable = primaryPool
         .filter((e) => !pageStoryBatches[0].some((f) => f.story.articleId === e.story.articleId))
         .filter((e) => {
           const tIdx = resolveTargetPageIndexForStory(e.story, totalPages);
-          return tIdx === 0 || pageStoryBatches[tIdx].length > 3 || primaryPool.length <= totalPages * 2;
+          return tIdx <= 2 || pageStoryBatches[tIdx].length > 3 || primaryPool.length <= totalPages * 2;
         })
+        .sort(sortByLeaderHierarchy)
         .slice(0, needed);
       for (const entry of promotable) {
         for (let pIdx = 1; pIdx < totalPages; pIdx++) {
@@ -1478,28 +1483,90 @@ export class PagePlanningEngine {
           }
         }
         assignedIds.add(entry.story.articleId);
+        nativeAssignedPageMap.set(entry.story.articleId, 0);
         pageStoryBatches[0].push({ ...entry });
         pageBatchEstArea[0] += estimateStoryAreaPx(entry);
       }
     }
 
-    // Re-sort every page batch strictly by Tier 1 -> Tier 2 -> Tier 3, then Score descending
-    for (let pIdx = 0; pIdx < totalPages; pIdx++) {
-      pageStoryBatches[pIdx].sort((a, b) => {
-        if (a.tier !== b.tier) return a.tier - b.tier;
-        return b.score - a.score;
-      });
+    // =========================================================================
+    // STAGE 3: SPARSE CATEGORY PAGE FALLBACK -> RELEVANT STATE / REGIONAL NEWS
+    // When Business (P5), Crime (P6), Edu/Health/Tech (P7), or Sports/Cinema (P8)
+    // has insufficient native stories, supplement remaining space with relevant
+    // State/Regional news from overflow BEFORE touching generic overflow!
+    // =========================================================================
+    const isStateRegionalFallbackEligible = (e: ScoredStoryEntry) => {
+      const sec = e.priority.editorialSection;
+      return sec === 'state_regional' || sec === 'districts' || sec === 'politics';
+    };
+
+    // Sort overflow so State/Regional stories are picked first for sparse specialty pages
+    const stateRegionalOverflow: ScoredStoryEntry[] = [];
+    const otherOverflow: ScoredStoryEntry[] = [];
+    for (const entry of overflowEntries) {
+      if (isStateRegionalFallbackEligible(entry)) {
+        stateRegionalOverflow.push(entry);
+      } else {
+        otherOverflow.push(entry);
+      }
     }
 
-    // Spill category overflow onto pages with lowest estimated area fill ratio
+    // First supplement sparse specialty pages (Pages 4..8) with State/Regional overflow
     const remainingOverflow: ScoredStoryEntry[] = [];
-    for (const entry of overflowEntries) {
+    for (const entry of stateRegionalOverflow) {
+      let sparseTarget = -1;
+      let lowestFill = 0.92;
+      for (let pIdx = 2; pIdx < totalPages; pIdx++) {
+        if (pageStoryBatches[pIdx].length >= maxPerPage) continue;
+        const fill = pageBatchEstArea[pIdx] / Math.max(1, pageUsableAreaBudget[pIdx]);
+        if (fill < lowestFill) {
+          lowestFill = fill;
+          sparseTarget = pIdx;
+        }
+      }
+      if (sparseTarget !== -1) {
+        assignToPage(sparseTarget, entry, false, false);
+      } else {
+        const bestPageIdx = pickSparsestPageIdx(resolveTargetPageIndexForStory(entry.story, totalPages), entry.tier <= 2);
+        if (bestPageIdx !== -1) {
+          assignToPage(bestPageIdx, entry, false, false);
+        } else {
+          remainingOverflow.push(entry);
+        }
+      }
+    }
+
+    for (const entry of otherOverflow) {
       const preferredIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
       const bestPageIdx = pickSparsestPageIdx(preferredIdx, entry.tier <= 2);
       if (bestPageIdx !== -1) {
-        assignToPage(bestPageIdx, entry);
+        assignToPage(bestPageIdx, entry, false, false);
       } else {
         remainingOverflow.push(entry);
+      }
+    }
+
+    // Re-sort every page batch:
+    // - Page 1: Tier -> Leader Stature Rank (PM -> CM -> DCM/Ex-CM -> Ministers) -> Breaking -> Score
+    // - Pages 2–8: Native-category stories FIRST (so Sports/Cinema leads Page 8, Business leads Page 5!),
+    //   then Tier -> Score descending!
+    for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+      if (pIdx === 0) {
+        pageStoryBatches[0].sort((a, b) => {
+          if (a.tier !== b.tier) return a.tier - b.tier;
+          const rA = a.priority.leaderRank && a.priority.leaderRank > 0 ? a.priority.leaderRank : 99;
+          const rB = b.priority.leaderRank && b.priority.leaderRank > 0 ? b.priority.leaderRank : 99;
+          if (rA !== rB) return rA - rB;
+          return b.score - a.score;
+        });
+      } else {
+        pageStoryBatches[pIdx].sort((a, b) => {
+          const nativeA = nativeAssignedPageMap.get(a.story.articleId) === pIdx ? 0 : 1;
+          const nativeB = nativeAssignedPageMap.get(b.story.articleId) === pIdx ? 0 : 1;
+          if (nativeA !== nativeB) return nativeA - nativeB;
+          if (a.tier !== b.tier) return a.tier - b.tier;
+          return b.score - a.score;
+        });
       }
     }
 
@@ -2124,7 +2191,12 @@ export class PagePlanningEngine {
                       if (leftover <= 0) break;
                       const maxHealthy = Math.max(
                         Math.ceil(grid.columnCount / tracks.length),
-                        getMaxHealthyColumnSpan(tracks[item.idx].items[0].entry, tracks[item.idx].items[0].role, grid.columnCount)
+                        getMaxHealthyColumnSpan(
+                          tracks[item.idx].items[0].entry,
+                          tracks[item.idx].items[0].role,
+                          grid.columnCount,
+                          page.pageNumber === totalPages
+                        )
                       );
                       if (spans[item.idx] < maxHealthy) {
                         spans[item.idx] += 1;
@@ -2133,12 +2205,16 @@ export class PagePlanningEngine {
                       }
                     }
                     if (!gave) {
-                      // Evenly distribute any residual column so zero hole remains
+                      // Evenly distribute any residual column while strictly keeping continuations <= 4 cols
                       for (const item of priorityOrder) {
                         if (leftover <= 0) break;
-                        spans[item.idx] += 1;
-                        leftover -= 1;
+                        const capHard = tracks[item.idx].items[0].continuedFromPage ? 4 : Math.min(grid.columnCount, 5);
+                        if (spans[item.idx] < capHard) {
+                          spans[item.idx] += 1;
+                          leftover -= 1;
+                        }
                       }
+                      break;
                     }
                   }
                   const ranges: { start: number; end: number }[] = [];
@@ -2162,14 +2238,16 @@ export class PagePlanningEngine {
 
             const draft = tr.items[0];
             if (!redistributedRanges) {
-              // Strictly cap horizontal span based on story length & continuation status so short stories
-              // and continuations NEVER stretch across all 8 columns into shallow headline-only or 1-col strips!
-              const noUnusedLeftInPool = candidatePool.every((s) => usedOnPage.has(s.story.articleId));
+              // Strictly cap horizontal span based on story length, continuation status, and last-page ban on 7-8 col strips!
+              const isLastPg = page.pageNumber === totalPages;
+              const healthyCap = getMaxHealthyColumnSpan(draft.entry, draft.role, grid.columnCount, isLastPg);
               const maxSpanAllowed = Math.max(
                 tr.group.columnSpan,
-                noUnusedLeftInPool && tracks.length === 1 && !draft.continuedFromPage && storyTextLen(draft.entry) >= 360
-                  ? Math.min(grid.columnCount, Math.max(6, getMaxHealthyColumnSpan(draft.entry, draft.role, grid.columnCount)))
-                  : getMaxHealthyColumnSpan(draft.entry, draft.role, grid.columnCount)
+                draft.continuedFromPage
+                  ? Math.min(4, healthyCap)
+                  : isLastPg
+                  ? Math.min(5, healthyCap)
+                  : Math.min(6, healthyCap)
               );
 
               // Expand left into uncovered unobstructed columns up to healthy span cap
@@ -2367,12 +2445,12 @@ export class PagePlanningEngine {
                 finalItemH = Math.max(it.minRequiredHeight, Math.round(state.curY + trackFinalH) - it.y);
                 // Guard against exceeding track's physical ceiling
                 finalItemH = Math.min(finalItemH, Math.max(it.minRequiredHeight, Math.round(tr.maxTrackY) - it.y));
-                // Never over-stretch a text-only item (e.g. a short Page 2 continuation stub) into a cavernous
-                // empty box: cap its height near its natural copy height so Pass C3 fills the space below with
-                // a reserve story or compact editorial brief instead of leaving a 200px blank void!
+                // Never over-stretch a text-only item into a cavernous empty box:
+                // cap tightly near its natural copy height so Pass C3 fills the space below with
+                // a reserve brief or crisp short story instead of leaving whitespace voids!
                 if (it.imgPlacement === 'none') {
-                  const maxHealthyTextH = Math.max(it.minRequiredHeight + 24, Math.round(it.naturalBaseH * 1.22));
-                  if (finalItemH - maxHealthyTextH >= 105) {
+                  const maxHealthyTextH = Math.max(it.minRequiredHeight + 14, Math.round(it.naturalBaseH * 1.12));
+                  if (finalItemH - maxHealthyTextH >= 72) {
                     finalItemH = maxHealthyTextH;
                   }
                 }
@@ -2387,12 +2465,12 @@ export class PagePlanningEngine {
                 const bounds = getPhotoHeightBounds(it.columnSpan);
                 const maxForBox =
                   it.imgPlacement === 'left' || it.imgPlacement === 'right'
-                    ? Math.min(bounds.maxH, Math.round(finalItemH * 0.56))
-                    : Math.min(bounds.maxH, Math.round(finalItemH * 0.46));
+                    ? Math.min(Math.round(bounds.maxH * 1.25), Math.round(finalItemH * 0.64))
+                    : Math.min(Math.round(bounds.maxH * 1.25), Math.round(finalItemH * 0.58));
                 const baseHint = it.imageHeightHint || bounds.defaultH;
                 it.imageHeightHint = Math.max(
                   baseHint,
-                  Math.min(maxForBox, Math.round(baseHint + gained * 0.62))
+                  Math.min(maxForBox, Math.round(baseHint + gained * 0.78))
                 );
               }
               pageDrafts.push(it);
@@ -2656,12 +2734,11 @@ export class PagePlanningEngine {
         const hasUnusedReserve =
           globalReserveQueue.some((e) => !globalUsedStoryIds.has(e.story.articleId)) ||
           availablePool.some((e) => !globalUsedStoryIds.has(e.story.articleId));
-        // Keep stretch tight (1.18x/1.14x) whenever reserve briefs exist to fill space;
-        // when the entire edition's story pool is exhausted, permit up to 1.34x/1.22x so pages reach the bottom margin
-        // cleanly without leaving > 1-inch empty footers (photo heights remain strictly capped <= 265px).
+        // Keep stretch tight whenever reserve briefs exist so leftover pockets get filled with real briefs;
+        // when photo stories stretch, expand photos aggressively to eliminate bottom whitespace.
         const maxScaleCap = hasUnusedReserve
-          ? hasPhotoDrafts ? 1.18 : 1.14
-          : hasPhotoDrafts ? 1.34 : 1.22;
+          ? hasPhotoDrafts ? 1.12 : 1.08
+          : hasPhotoDrafts ? 1.24 : 1.14;
         const effectiveScaleY = Math.min(rawScaleY, maxScaleCap);
         const canScaleUniformly =
           state.fillerPlacements.length === 0 &&
@@ -2690,12 +2767,12 @@ export class PagePlanningEngine {
               const bounds = getPhotoHeightBounds(d.columnSpan);
               const maxForBox =
                 d.imgPlacement === 'left' || d.imgPlacement === 'right'
-                  ? Math.min(bounds.maxH, Math.round(nextH * 0.56))
-                  : Math.min(bounds.maxH, Math.round(nextH * 0.46));
+                  ? Math.min(Math.round(bounds.maxH * 1.25), Math.round(nextH * 0.64))
+                  : Math.min(Math.round(bounds.maxH * 1.25), Math.round(nextH * 0.58));
               const baseH = d.imageHeightHint || bounds.defaultH;
               d.imageHeightHint = Math.max(
                 baseH,
-                Math.min(maxForBox, Math.round(baseH + (nextH - oldH) * 0.60))
+                Math.min(maxForBox, Math.round(baseH + (nextH - oldH) * 0.78))
               );
             }
             if (
@@ -2739,21 +2816,21 @@ export class PagePlanningEngine {
           globalReserveQueue.some((e) => !globalUsedStoryIds.has(e.story.articleId)) ||
           availablePool.some((e) => !globalUsedStoryIds.has(e.story.articleId));
         const maxComfortableExtend = d.imgPlacement !== 'none'
-          ? Math.max(115, Math.round(d.height * 0.34))
-          : Math.max(75, Math.round(d.height * 0.24));
+          ? Math.max(125, Math.round(d.height * 0.36))
+          : Math.max(54, Math.round(d.height * 0.16));
         const canAbsorbExhaustedGap =
-          !editionHasUnusedStories && !d.continuedFromPage && availGap > maxComfortableExtend && availGap <= 380;
+          !editionHasUnusedStories && !d.continuedFromPage && availGap > maxComfortableExtend && availGap <= 340;
 
         const scalePhotoForGap = (draft: DynamicPlacedDraft, addedPx: number) => {
           const bounds = getPhotoHeightBounds(draft.columnSpan);
           const maxForBox =
             draft.imgPlacement === 'left' || draft.imgPlacement === 'right'
-              ? Math.min(bounds.maxH, Math.round(draft.height * 0.56))
-              : Math.min(bounds.maxH, Math.round(draft.height * 0.46));
+              ? Math.min(Math.round(bounds.maxH * 1.25), Math.round(draft.height * 0.64))
+              : Math.min(Math.round(bounds.maxH * 1.25), Math.round(draft.height * 0.58));
           const baseH = draft.imageHeightHint || bounds.defaultH;
           draft.imageHeightHint = Math.max(
             baseH,
-            Math.min(maxForBox, Math.round(baseH + addedPx * 0.62))
+            Math.min(maxForBox, Math.round(baseH + addedPx * 0.80))
           );
         };
 
@@ -2917,12 +2994,14 @@ export class PagePlanningEngine {
               return storyTextLen(a) - storyTextLen(b);
             });
 
+            // ALWAYS split wide pockets (>= 5 cols) into balanced multi-story sub-slots
+            // so a single story or continuation can NEVER stretch across 7–8 columns!
             const pocketSubSlots: { colStart: number; colSpan: number }[] = [];
-            if ((pocket.colSpan >= 5 || (pocket.colSpan === 4 && pocketH >= 135)) && allUnusedStories.length >= 2) {
+            if (pocket.colSpan >= 5 || (pocket.colSpan === 4 && pocketH >= 135 && allUnusedStories.length >= 2)) {
               let cCur = pocket.colStart;
               let remC = pocket.colSpan;
               while (remC > 0) {
-                const take = remC >= 7 ? 3 : remC === 6 ? 3 : remC === 5 ? 3 : remC === 4 ? 2 : remC;
+                const take = remC === 8 ? 4 : remC === 7 ? 4 : remC === 6 ? 3 : remC === 5 ? 3 : remC === 4 ? 2 : remC;
                 pocketSubSlots.push({ colStart: cCur, colSpan: take });
                 cCur += take;
                 remC -= take;
@@ -2941,8 +3020,17 @@ export class PagePlanningEngine {
               let slotFilled = false;
 
               for (const cand of remainingForSlot) {
+                // Respect healthy column span cap for continuations & short briefs inside pockets
+                const maxAllowedForCand = getMaxHealthyColumnSpan(
+                  cand,
+                  roleForPocket,
+                  grid.columnCount,
+                  state.page.pageNumber === totalPages
+                );
+                if (subSlot.colSpan > Math.max(4, maxAllowedForCand)) continue;
+
                 const tryImgList: ArticlePlacement['imagePlacement'][] =
-                  cand.priority.hasImage && pocketH >= 195
+                  cand.priority.hasImage && pocketH >= 185
                     ? [subSlot.colSpan >= 3 && storyTextLen(cand) >= 620 && pocketH >= 310 ? 'left' : 'top', 'none']
                     : ['none'];
 
@@ -2963,8 +3051,8 @@ export class PagePlanningEngine {
                       const bounds = getPhotoHeightBounds(subSlot.colSpan);
                       const maxForBox =
                         tryImg === 'left' || tryImg === 'right'
-                          ? Math.min(bounds.maxH, Math.round(pocketH * 0.56))
-                          : Math.min(bounds.maxH, Math.round(pocketH * 0.46));
+                          ? Math.min(Math.round(bounds.maxH * 1.25), Math.round(pocketH * 0.64))
+                          : Math.min(Math.round(bounds.maxH * 1.25), Math.round(pocketH * 0.58));
                       state.usedOnPage.add(cand.story.articleId);
                       globalUsedStoryIds.add(cand.story.articleId);
                       state.pageDrafts.push({
@@ -2983,7 +3071,7 @@ export class PagePlanningEngine {
                         imgPlacement: tryImg,
                         imageHeightHint:
                           tryImg !== 'none'
-                            ? Math.min(maxForBox, Math.round(m.recommendedPhotoH + extraH * 0.58))
+                            ? Math.min(maxForBox, Math.round(m.recommendedPhotoH + extraH * 0.76))
                             : undefined,
                         showBullets: false,
                       });
@@ -3078,28 +3166,24 @@ export class PagePlanningEngine {
           }
           if (filledByStory) continue;
 
-          // Option 1.5: Horizontal Neighbor Expansion
-          const sideNeighborHealthy = state.pageDrafts.find(
-            (d) =>
+          // Option 1.5: Horizontal Neighbor Expansion (Strictly obeys healthy column-span ceiling;
+          // NEVER merges a continuation or last-page story into a 7- or 8-column full-width strip!)
+          const isLastPgPocket = state.page.pageNumber === totalPages;
+          const sideNeighborHealthy = state.pageDrafts.find((d) => {
+            const mergedSpan = d.columnSpan + pocket.colSpan;
+            const healthyLimit = getMaxHealthyColumnSpan(d.entry, d.role, grid.columnCount, isLastPgPocket);
+            if (d.continuedFromPage && mergedSpan > 4) return false;
+            if (mergedSpan >= 7 || (isLastPgPocket && mergedSpan > 5)) return false;
+            return (
               Math.abs(d.y - pocket.top) <= 12 &&
               Math.abs(d.y + d.height - pocket.bot) <= 16 &&
               (d.columnStart + d.columnSpan === pocket.colStart ||
                 pocket.colStart + pocket.colSpan === d.columnStart) &&
-              d.columnSpan + pocket.colSpan <= getMaxHealthyColumnSpan(d.entry, d.role, grid.columnCount)
-          );
-          const sideNeighborFallback =
-            !sideNeighborHealthy && pocketH >= 90
-              ? state.pageDrafts.find(
-                  (d) =>
-                    Math.abs(d.y - pocket.top) <= 12 &&
-                    Math.abs(d.y + d.height - pocket.bot) <= 16 &&
-                    (d.columnStart + d.columnSpan === pocket.colStart ||
-                      pocket.colStart + pocket.colSpan === d.columnStart) &&
-                    d.height >= 120
-                )
-              : undefined;
-          const sideNeighbor = sideNeighborHealthy || sideNeighborFallback;
-          if (sideNeighbor) {
+              mergedSpan <= healthyLimit
+            );
+          });
+          if (sideNeighborHealthy) {
+            const sideNeighbor = sideNeighborHealthy;
             const mergedStart = Math.min(sideNeighbor.columnStart, pocket.colStart);
             const mergedSpan = sideNeighbor.columnSpan + pocket.colSpan;
             const mergedBounds = calculateBroadsheetFlushXBounds(grid, mergedStart, mergedSpan);
@@ -3114,7 +3198,7 @@ export class PagePlanningEngine {
               sideNeighbor.columnSpan = mergedSpan;
               sideNeighbor.x = mergedBounds.x;
               sideNeighbor.width = mergedBounds.width;
-              if (mergedSpan >= 6 && sideNeighbor.imgPlacement !== 'none') {
+              if (mergedSpan >= 5 && sideNeighbor.imgPlacement !== 'none') {
                 sideNeighbor.imgPlacement = 'right';
               }
               continue;

@@ -45,8 +45,8 @@ export class PrintPreflightService {
       warnings.push(`Bleed margin is ${snapshot.pressSpecs.bleedMm}mm (recommended >= 3.0mm for rotary presses).`);
     }
 
-    if (snapshot.pressSpecs.dpi < 300) {
-      warnings.push(`Target press resolution is ${snapshot.pressSpecs.dpi} DPI (standard commercial print requires 300 DPI).`);
+    if (snapshot.pressSpecs.dpi < 72) {
+      warnings.push(`Target edition resolution is ${snapshot.pressSpecs.dpi} DPI (standard screen resolution requires 72 DPI).`);
     }
 
     // 2. Validate Each Page

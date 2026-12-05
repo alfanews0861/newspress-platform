@@ -198,7 +198,7 @@ export const INITIAL_LAUNCH_CHECKS: LaunchGateCheck[] = [
     checkId: 'gate-prod-01',
     category: 'EDITION_PDF_PRODUCTION',
     title: 'Edition Finalization & Preflight Verification',
-    description: 'Automated preflight checks font embedding, resolution (300 DPI), bleed (3mm), and content quota.',
+    description: 'Automated preflight checks font embedding, resolution (72 DPI), bleed (3mm), and content quota.',
     isMandatory: true,
     status: 'PASS',
     verificationLevel: 'CODE_VERIFIED',

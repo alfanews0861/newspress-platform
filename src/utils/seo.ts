@@ -160,7 +160,7 @@ export const ROUTE_SEO_MAP: Record<string, RouteSEOMetadata> = {
   },
   '/production/downloads': {
     title: 'Print-Ready Vector PDF & Plate Downloads | YouPress',
-    description: 'Download CMYK 300DPI press-ready PDF/X-1a files, separation plates, and digital web epaper editions.',
+    description: 'Download CMYK 72 DPI broadsheet PDF files, separation plates, and digital web epaper editions.',
   },
   '/production/vendors': {
     title: 'Certified Print Press Vendors Directory | YouPress',

@@ -110,6 +110,7 @@ import {
   getBlockSubheadlineVariant,
   getDynamicPhotoPlacement,
   allocatePageSpecialBlocks,
+  resolveSingleTopAccentBlockId,
   getUniqueCompleteStorySentences,
   getRealStorySentences,
   getCategoryColorTheme,
@@ -562,7 +563,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
       colEl.style.fontSize = `${baseFontSizePx}px`;
       colEl.style.columnFill = 'auto';
       colEl.style.columnCount = String(enforcedInitialCols);
-      colEl.style.columnRule = enforcedInitialCols >= 2 ? '1px solid #cbd5e1' : 'none';
+      // Zero internal vertical column lines inside a single story block (dividers exist strictly between separate stories)
+      colEl.style.columnRule = 'none';
 
       if (colEl.clientWidth <= 10) {
         textSpan.textContent = hyphenatedSentences.join(' ');
@@ -643,11 +645,11 @@ const FittedSingleZoneMultiColStory: React.FC<{
 
         const blockH = blockRoot?.offsetHeight || colEl.clientHeight + startPhotoH;
         const capBounds = getPhotoHeightBounds(enforcedInitialCols);
-        // Keep photo strictly balanced (<= 48% of block height and within natural aspect ratio bounds)
-        // so tall photos never squeeze text or distort portraits
+        // Enlarge photo cleanly within natural aspect-ratio bounds to eliminate bottom whitespace
+        // while always preserving >= 4 readable lines of story copy beneath
         const maxPhotoH = Math.min(
-          Math.round(capBounds.maxH * 1.05),
-          Math.max(startPhotoH, Math.round(blockH * 0.48))
+          Math.round(capBounds.maxH * 1.35),
+          Math.max(startPhotoH, Math.round(blockH * 0.64))
         );
 
         let bestPhotoH = startPhotoH;
@@ -695,13 +697,13 @@ const FittedSingleZoneMultiColStory: React.FC<{
         if (!photoImg && activeCols > minColsForWidth && getRemainingSpacePx() > 105) {
           for (let tryCols = activeCols - 1; tryCols >= minColsForWidth; tryCols--) {
             colEl.style.columnCount = String(tryCols);
-            colEl.style.columnRule = tryCols >= 2 ? '1px solid #cbd5e1' : 'none';
+            colEl.style.columnRule = 'none';
             if (fitsCleanly()) {
               activeCols = tryCols;
               if (getRemainingSpacePx() <= 90) break;
             } else {
               colEl.style.columnCount = String(activeCols);
-              colEl.style.columnRule = activeCols >= 2 ? '1px solid #cbd5e1' : 'none';
+              colEl.style.columnRule = 'none';
               break;
             }
           }
@@ -828,7 +830,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
           inset: 0,
           columnCount,
           columnGap,
-          columnRule: columnCount >= 2 ? '1px solid #cbd5e1' : 'none',
+          columnRule: 'none',
           columnFill: 'auto',
           // Print-grade justified paragraphs with akshara-aware soft hyphenation (no wide word-river gaps)
           textAlign: 'justify',
@@ -1616,7 +1618,7 @@ const FittedTwoZonePhotoStory: React.FC<{
           inset: 0,
           columnCount: firstColCount,
           columnGap: `${gapPx}px`,
-          columnRule: firstColCount >= 2 ? '1px solid #cbd5e1' : 'none',
+          columnRule: 'none',
           columnFill: 'auto',
           textAlign: 'justify',
           textAlignLast: 'left',
@@ -1646,7 +1648,7 @@ const FittedTwoZonePhotoStory: React.FC<{
           inset: 0,
           columnCount: secondColCount,
           columnGap: `${gapPx}px`,
-          columnRule: secondColCount >= 2 ? '1px solid #cbd5e1' : 'none',
+          columnRule: 'none',
           columnFill: 'auto',
           textAlign: 'justify',
           textAlignLast: 'left',
@@ -1704,10 +1706,8 @@ const FittedTwoZonePhotoStory: React.FC<{
       }}
     >
       {isPhotoRight ? sideColumnGroup : photoColumnGroup}
-      {/* Exact 13px inter-group gutter with centered 1px vertical rule matching CSS columnRule */}
-      <div className="shrink-0 flex justify-center h-full" style={{ width: `${gapPx}px` }}>
-        <div className="w-[1px] h-full bg-[#cbd5e1]" />
-      </div>
+      {/* Clean 13px whitespace gutter between zones inside the same story (zero internal vertical rule) */}
+      <div className="shrink-0 h-full" style={{ width: `${gapPx}px` }} />
       {isPhotoRight ? photoColumnGroup : sideColumnGroup}
       {pinnedBadge}
     </div>
@@ -3309,12 +3309,12 @@ export const PageDesignerPage: React.FC = () => {
       );
       setEdition(res.edition);
       setIsDirty(false);
-      setLastSavedTime(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      setLastSavedTime(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }));
       UserPortalService.recordGeneratedPaper({
         editionId: res.edition.editionId,
         brandId: selectedBrand.brandId,
         frequency: selectedBrand.frequency || 'daily',
-        editionTitle: `${selectedBrand.name || 'Newspaper'} — ${editionIsoDateValue}`,
+        editionTitle: `${selectedBrand.name || 'Newspaper'} — ${(() => { const m = String(editionIsoDateValue || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : editionIsoDateValue; })()}`,
         editionDate: editionIsoDateValue,
         language: (selectedBrand.language || 'en').toUpperCase(),
         pageCount: pages.length,
@@ -3835,13 +3835,22 @@ export const PageDesignerPage: React.FC = () => {
         })()}
 
         {/* 2. PLACED STORY BLOCKS (Broadsheet Multi-Column Architecture - Dynamic Variations & Pan-Indic Typography) */}
-        {(pageToRender.blocks || []).map((block, blockIndex) => {
+        {(() => {
+          const pageBlocksList = pageToRender.blocks || [];
+          const singleTopAccentBlockId = resolveSingleTopAccentBlockId(pageBlocksList, pageSpecialBlocksMap);
+          return pageBlocksList.map((block, blockIndex) => {
           const isSelected = isInteractive && block.placementId === selectedBlockId;
           const isLead = block.layoutRole === 'LEAD';
           const isCartoon = block.styleVariant === 'pocket_cartoon';
           const isContinuationBlock = Boolean(block.continuedFromPage);
           const specialTemplate = pageSpecialBlocksMap.get(block.placementId);
           const isSpecialBlock = Boolean(specialTemplate) && !isContinuationBlock;
+          const allowTopMaroonAccent =
+            !isSpecialBlock &&
+            !isContinuationBlock &&
+            (typeof block.showTopAccentRule === 'boolean'
+              ? block.showTopAccentRule
+              : block.placementId === singleTopAccentBlockId);
 
           // Normalize legacy cached Page 1 coordinates cleanly without shifting planned blocks into lower rows
           const effectiveBlockY =
@@ -3968,29 +3977,72 @@ export const PageDesignerPage: React.FC = () => {
             );
           }
 
-          // Compute block container borders & background (Special 15-20% blocks vs Continuation blocks vs Standard white blocks)
+          // Compute block container borders & background across 6 structurally distinct modern magazine box archetypes
           const hasRightNeighbor = block.x + block.width < grid.pageWidth - grid.margins.right - 2;
           const hasBottomNeighbor = effectiveBlockY + effectiveBlockHeight < grid.pageHeight - grid.margins.bottom - 10;
+          const boxVariant = specialTemplate?.boxVariant || 'soft_editorial_card';
 
           const blockContainerStyle: React.CSSProperties = isSpecialBlock && specialTemplate
-            ? {
-                top: `${effectiveBlockY}px`,
-                left: `${block.x}px`,
-                width: `${block.width}px`,
-                height: `${effectiveBlockHeight}px`,
-                backgroundColor: specialTemplate.backgroundColor,
-                backgroundImage: specialTemplate.gradientBackground,
-                border: specialTemplate.border,
-                borderTop: specialTemplate.borderTop || specialTemplate.border,
-                borderBottom: specialTemplate.borderBottom || specialTemplate.border,
-                borderLeft: specialTemplate.borderLeft || specialTemplate.border,
-                borderRight: specialTemplate.borderRight || specialTemplate.border,
-                boxShadow: specialTemplate.boxShadow,
-                padding: '6px 9px',
-                boxSizing: 'border-box',
-                fontWeight: 400,
-                fontSynthesis: 'none',
-              }
+            ? (() => {
+                const baseGeo: React.CSSProperties = {
+                  top: `${effectiveBlockY}px`,
+                  left: `${block.x}px`,
+                  width: `${block.width}px`,
+                  height: `${effectiveBlockHeight}px`,
+                  backgroundColor: specialTemplate.backgroundColor,
+                  boxSizing: 'border-box',
+                  fontWeight: 400,
+                  fontSynthesis: 'none',
+                };
+                switch (boxVariant) {
+                  case 'inverted_header_banner':
+                    return {
+                      ...baseGeo,
+                      border: specialTemplate.border || '1px solid #cbd5e1',
+                      padding: '0 9px 6px 9px',
+                    };
+                  case 'soft_editorial_card':
+                    return {
+                      ...baseGeo,
+                      borderRight: hasRightNeighbor ? '1px solid #e2e8f0' : undefined,
+                      borderBottom: specialTemplate.borderBottom || '1.5px solid #94a3b8',
+                      padding: '8px 10px',
+                    };
+                  case 'double_oxford_frame':
+                    return {
+                      ...baseGeo,
+                      border: specialTemplate.border || '1px solid #334155',
+                      padding: '9px 11px',
+                    };
+                  case 'corner_bracket_feature':
+                    return {
+                      ...baseGeo,
+                      borderRight: hasRightNeighbor ? '1px solid #e2e8f0' : undefined,
+                      borderBottom: hasBottomNeighbor ? '1px solid #e2e8f0' : undefined,
+                      padding: '9px 11px',
+                    };
+                  case 'top_bottom_heavy_rules':
+                    return {
+                      ...baseGeo,
+                      borderTop: specialTemplate.borderTop || '2.5px solid #0f766e',
+                      borderBottom: specialTemplate.borderBottom || '1.5px solid #0f766e',
+                      borderRight: hasRightNeighbor ? '1px solid #e2e8f0' : undefined,
+                      padding: '7px 9px',
+                    };
+                  case 'floating_kicker_frame':
+                    return {
+                      ...baseGeo,
+                      border: specialTemplate.border || '1px solid #64748b',
+                      padding: '10px 9px 6px 9px',
+                    };
+                  default:
+                    return {
+                      ...baseGeo,
+                      border: specialTemplate.border,
+                      padding: '7px 9px',
+                    };
+                }
+              })()
             : isContinuationBlock
             ? {
                 top: `${effectiveBlockY}px`,
@@ -3998,9 +4050,9 @@ export const PageDesignerPage: React.FC = () => {
                 width: `${block.width}px`,
                 height: `${effectiveBlockHeight}px`,
                 backgroundColor: '#fafafa',
-                borderTop: '2px solid #991b1b',
+                borderTop: '1px solid #64748b',
                 borderRight: hasRightNeighbor ? '1px solid #cbd5e1' : undefined,
-                borderBottom: hasBottomNeighbor ? '1.5px solid #64748b' : undefined,
+                borderBottom: hasBottomNeighbor ? '1px solid #94a3b8' : undefined,
                 padding: '5px 8px',
                 boxSizing: 'border-box',
                 fontWeight: 400,
@@ -4041,23 +4093,42 @@ export const PageDesignerPage: React.FC = () => {
               } ${isIndicScript ? 'font-telugu newspaper-telugu-content' : ''}`}
               style={blockContainerStyle}
             >
-              {/* Subtle Top Ornamental Accent Bar for Special Blocks (never overlaps headline text) */}
-              {isSpecialBlock && specialTemplate && (
-                <div className="w-full flex items-center justify-center gap-1.5 mb-0.5 shrink-0 select-none pointer-events-none">
+              {/* Structural Frame Overlays for Modern Magazine Box Archetypes */}
+              {isSpecialBlock && specialTemplate && boxVariant === 'double_oxford_frame' && (
+                <div
+                  className="absolute inset-[4px] pointer-events-none"
+                  style={{ border: `0.75px solid ${specialTemplate.innerBorderColor || '#94a3b8'}` }}
+                />
+              )}
+
+              {isSpecialBlock && specialTemplate && boxVariant === 'corner_bracket_feature' && (() => {
+                const bracketColor = specialTemplate.cornerOrnamentColor || '#1e3a8a';
+                return (
+                  <>
+                    <div className="absolute top-[3px] left-[3px] w-[14px] h-[14px] pointer-events-none" style={{ borderTop: `2px solid ${bracketColor}`, borderLeft: `2px solid ${bracketColor}` }} />
+                    <div className="absolute top-[3px] right-[3px] w-[14px] h-[14px] pointer-events-none" style={{ borderTop: `2px solid ${bracketColor}`, borderRight: `2px solid ${bracketColor}` }} />
+                    <div className="absolute bottom-[3px] left-[3px] w-[14px] h-[14px] pointer-events-none" style={{ borderBottom: `2px solid ${bracketColor}`, borderLeft: `2px solid ${bracketColor}` }} />
+                    <div className="absolute bottom-[3px] right-[3px] w-[14px] h-[14px] pointer-events-none" style={{ borderBottom: `2px solid ${bracketColor}`, borderRight: `2px solid ${bracketColor}` }} />
+                  </>
+                );
+              })()}
+
+              {isSpecialBlock && specialTemplate && boxVariant === 'floating_kicker_frame' && (
+                <div className="w-full flex items-center justify-center -mt-[14px] mb-1 shrink-0 select-none pointer-events-none z-10">
                   <span
-                    className="h-[1px] flex-1 opacity-55"
-                    style={{ backgroundColor: specialTemplate.accentRuleColor }}
-                  />
-                  <span
-                    className="text-[7px] leading-none"
-                    style={{ color: specialTemplate.cornerOrnamentColor || specialTemplate.accentRuleColor }}
+                    className="px-2 py-0.5 text-[8.5px] tracking-wide uppercase bg-white"
+                    style={{
+                      color: specialTemplate.accentRuleColor || '#4c1d95',
+                      border: `1px solid ${specialTemplate.accentRuleColor || '#4c1d95'}`,
+                      fontFamily: bodyFontFamily,
+                    }}
                   >
-                    ❖
+                    {getLocalizedCategoryLabel(
+                      getCategoryColorTheme(block.category, blockIndex + pageToRender.pageNumber),
+                      block.category,
+                      blockScript
+                    )}
                   </span>
-                  <span
-                    className="h-[1px] flex-1 opacity-55"
-                    style={{ backgroundColor: specialTemplate.accentRuleColor }}
-                  />
                 </div>
               )}
 
@@ -4316,19 +4387,24 @@ export const PageDesignerPage: React.FC = () => {
                     maxLines: effectiveColumnCount === 1 ? 3 : 2,
                   });
 
+                  const isInvertedBannerBox =
+                    isSpecialBlock && specialTemplate && boxVariant === 'inverted_header_banner';
+
                   // Varied editorial ink palette
                   const editorialInks = ['#0f172a', '#881337', '#1e3a8a', '#0f172a', '#064e3b', '#7c2d12'];
-                  const baseInk =
-                    isSpecialBlock && specialTemplate
-                      ? specialTemplate.headlineColor
-                      : isLead
-                      ? '#0f172a'
-                      : editorialInks[(blockIndex + pageToRender.pageNumber) % editorialInks.length];
+                  const baseInk = isInvertedBannerBox
+                    ? specialTemplate.headerBannerInk || '#ffffff'
+                    : isSpecialBlock && specialTemplate
+                    ? specialTemplate.headlineColor
+                    : isLead
+                    ? '#0f172a'
+                    : editorialInks[(blockIndex + pageToRender.pageNumber) % editorialInks.length];
 
-                  const contrastInk =
-                    baseInk === '#881337' || baseInk === '#b91c1c' || baseInk === '#7c2d12'
-                      ? '#0f172a'
-                      : '#b91c1c';
+                  const contrastInk = isInvertedBannerBox
+                    ? '#fcd34d'
+                    : baseInk === '#881337' || baseInk === '#b91c1c' || baseInk === '#7c2d12'
+                    ? '#0f172a'
+                    : '#b91c1c';
 
                   const colonLineIdx = balanced.lines.findIndex((l) => /[:?!]/.test(l));
 
@@ -4356,17 +4432,22 @@ export const PageDesignerPage: React.FC = () => {
                   return (
                     <div
                       data-story-headline="true"
-                      className={`mb-1 shrink-0 w-full ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
-                      style={{
-                        borderTop:
-                          headlineDesignVariant === 'top_double_rule'
-                            ? `3px double ${categoryTheme.accentHex}`
-                            : !isSpecialBlock && (isLead || effectiveColumnCount >= 2)
-                            ? `2px solid ${categoryTheme.accentHex}`
-                            : undefined,
-                        paddingTop: headlineDesignVariant === 'top_double_rule' || (!isSpecialBlock && (isLead || effectiveColumnCount >= 2)) ? '3px' : '1px',
-                        paddingBottom: '2px',
-                      }}
+                      className={`mb-1 shrink-0 ${
+                        isInvertedBannerBox ? '-mx-[9px] px-2.5 py-1.5 mb-1.5' : 'w-full'
+                      } ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
+                      style={
+                        isInvertedBannerBox
+                          ? {
+                              backgroundColor: specialTemplate.headerBannerBg || '#1e293b',
+                              borderBottom: `2px solid ${specialTemplate.accentRuleColor || '#b45309'}`,
+                            }
+                          : {
+                              // Strictly at most 1 maroon top accent line per page (Lead/anchor story only)
+                              borderTop: allowTopMaroonAccent ? '2.5px solid #8b1d24' : undefined,
+                              paddingTop: allowTopMaroonAccent ? '4px' : '1px',
+                              paddingBottom: '2px',
+                            }
+                      }
                     >
                       <h2
                         className={`font-normal w-full ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
@@ -4641,16 +4722,16 @@ export const PageDesignerPage: React.FC = () => {
                 const useTopHeroBanner = hasImage && !useTwoZonePhotoWrap && effectiveColumnCount >= 2;
                 const useInColumnFloatPhoto = hasImage && !useTwoZonePhotoWrap && !useTopHeroBanner;
                 const spanPhotoBounds = getPhotoHeightBounds(effectiveColumnCount);
-                const maxSafePhotoRoom = Math.max(84, effectiveBlockHeight - 110);
+                const maxSafePhotoRoom = Math.max(92, effectiveBlockHeight - 98);
                 const rawBannerPhotoH = block.imageHeight
-                  ? Math.min(maxSafePhotoRoom, Math.round(spanPhotoBounds.maxH * 1.15), Math.max(88, block.imageHeight))
+                  ? Math.min(maxSafePhotoRoom, Math.round(spanPhotoBounds.maxH * 1.30), Math.max(96, block.imageHeight))
                   : isLead
-                  ? Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(spanPhotoBounds.defaultH, Math.round(effectiveBlockHeight * 0.46)))
-                  : Math.min(maxSafePhotoRoom, spanPhotoBounds.maxH, Math.max(Math.min(spanPhotoBounds.minH, maxSafePhotoRoom), Math.round(effectiveBlockHeight * 0.42)));
+                  ? Math.min(maxSafePhotoRoom, Math.round(spanPhotoBounds.maxH * 1.25), Math.max(spanPhotoBounds.defaultH, Math.round(effectiveBlockHeight * 0.54)))
+                  : Math.min(maxSafePhotoRoom, Math.round(spanPhotoBounds.maxH * 1.25), Math.max(Math.min(spanPhotoBounds.minH, maxSafePhotoRoom), Math.round(effectiveBlockHeight * 0.50)));
                 const bannerPhotoH = rawBannerPhotoH;
                 const inColPhotoH = block.imageHeight
-                  ? Math.min(maxSafePhotoRoom, 240, Math.max(86, block.imageHeight))
-                  : Math.min(maxSafePhotoRoom, 210, Math.max(86, Math.round(effectiveBlockHeight * 0.40)));
+                  ? Math.min(maxSafePhotoRoom, 270, Math.max(94, block.imageHeight))
+                  : Math.min(maxSafePhotoRoom, 240, Math.max(94, Math.round(effectiveBlockHeight * 0.48)));
 
                 const inColPhotoFigure = useInColumnFloatPhoto ? (
                   <figure
@@ -4858,7 +4939,8 @@ export const PageDesignerPage: React.FC = () => {
               })()}
             </div>
           );
-        })}
+          });
+        })()}
 
         {/* 3. REALISTIC PRINT ADVERTISEMENTS (Half-Page, Quarter-Page & Column-Centimeter Display Ads) */}
         {(pageToRender.adPlacements || []).map((ad) => {
@@ -5306,7 +5388,7 @@ export const PageDesignerPage: React.FC = () => {
             </span>
             <span>•</span>
             <span className="font-normal" style={{ letterSpacing: 'normal' }}>
-              {edition.editionDate || edition.publicationDate || new Date().toISOString().slice(0, 10)}
+              {(() => { const raw = edition.editionDate || edition.publicationDate || new Date().toISOString().slice(0, 10); const m = String(raw).match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : raw; })()}
             </span>
           </div>
         </div>
@@ -5408,12 +5490,20 @@ export const PageDesignerPage: React.FC = () => {
             <span className="inline-flex items-center px-2 py-1 rounded-md text-[11px] font-semibold uppercase tracking-wide bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 whitespace-nowrap">
               {editionFrequencyLabel}
             </span>
-            <label className="flex items-center space-x-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-md whitespace-nowrap cursor-pointer">
+            <label className="relative flex items-center space-x-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2.5 py-1 rounded-md whitespace-nowrap cursor-pointer">
               <Calendar className="w-3.5 h-3.5 text-red-600 shrink-0" />
+              <span className="tabular-nums select-none">
+                {(() => { const m = String(editionIsoDateValue || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : editionIsoDateValue; })()}
+              </span>
               <input
                 type="date"
                 aria-label="Edition Date"
                 value={editionIsoDateValue}
+                onClick={(e) => {
+                  try {
+                    (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                  } catch {}
+                }}
                 onChange={(e) => {
                   const nextDate = e.target.value;
                   if (!nextDate) return;
@@ -5442,7 +5532,7 @@ export const PageDesignerPage: React.FC = () => {
                   setPages(updatedPlan.pages);
                   pushHistoryState(updatedPlan.pages);
                 }}
-                className="bg-transparent text-xs font-medium text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               />
             </label>
             <div className="hidden xl:flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums whitespace-nowrap pl-1">

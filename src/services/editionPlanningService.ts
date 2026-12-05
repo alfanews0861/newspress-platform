@@ -115,7 +115,7 @@ export class EditionPlanningService {
         format: 'broadsheet',
         colorMode: 'cmyk',
         bleedMm: 3,
-        dpi: 300,
+        dpi: 72,
       },
       createdBy: dto.createdBy,
       createdAt: now,

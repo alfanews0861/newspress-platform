@@ -275,7 +275,7 @@ export const ApiKeysPage: React.FC = () => {
                       </td>
 
                       <td className="px-6 py-4 text-xs text-slate-400">
-                        {key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleString() : 'Never'}
+                        {key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : 'Never'}
                       </td>
 
                       <td className="px-6 py-4">

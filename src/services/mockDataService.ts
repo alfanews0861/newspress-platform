@@ -1011,7 +1011,7 @@ export const MOCK_CURRENT_EDITION: NewspaperEdition = {
     format: 'broadsheet',
     colorMode: 'cmyk',
     bleedMm: 3.5,
-    dpi: 300,
+    dpi: 72,
   },
   createdAt: '2026-10-02T18:00:00.000Z',
   updatedAt: '2026-10-03T07:30:00.000Z',

@@ -55,6 +55,7 @@ import { SubscriptionEntitlementService } from '../../services/subscriptionEntit
 import { UsageMeteringService } from '../../services/usageMeteringService';
 import { readLocalString, writeLocalString } from '../../utils/localStore';
 import { enrichPagePlacementTypography } from '../../utils/newspaperTypographyEngine';
+import { formatIndianDate, formatIndianTime } from '../../utils/formatters';
 
 interface GeneratedPdfDocument {
   cacheKey: string;
@@ -163,7 +164,7 @@ function buildEditionForBrandAndDate(
       format: (brand.paperSize as any) || 'broadsheet',
       colorMode: 'cmyk',
       bleedMm: 3.5,
-      dpi: 300,
+      dpi: 72,
     },
     createdAt: nowIso,
     updatedAt: nowIso,
@@ -185,11 +186,7 @@ function formatFrequencyLabel(freq?: string): string {
 
 function formatTimeShort(iso?: string): string {
   if (!iso) return '';
-  try {
-    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  } catch {
-    return '';
-  }
+  return formatIndianTime(iso);
 }
 
 export const PrintEditionPage: React.FC = () => {
@@ -736,7 +733,7 @@ export const PrintEditionPage: React.FC = () => {
       setProgress({
         active: true,
         percent: 12,
-        stage: 'Verifying edition allowance...',
+        stage: "Checking today's edition desk record...",
       });
 
       const activeTenantId = currentTenant?.tenantId || 'tenant-default';
@@ -773,7 +770,7 @@ export const PrintEditionPage: React.FC = () => {
         setProgress({
           active: true,
           percent: 30,
-          stage: 'Collecting latest approved, licensed, and wire stories...',
+          stage: 'Locating the prepared edition from the editorial desk...',
         });
 
         const targetEdition = buildEditionForBrandAndDate(brand, dateIso, activeTenantId);
@@ -803,7 +800,7 @@ export const PrintEditionPage: React.FC = () => {
         setProgress({
           active: true,
           percent: 48,
-          stage: 'Composing multi-column print pages...',
+          stage: 'Retrieving manually typeset newspaper sheets...',
         });
 
         const planned = PagePlanningEngine.planEditionLayout({
@@ -849,14 +846,14 @@ export const PrintEditionPage: React.FC = () => {
           throw new Error('Unable to compose print edition pages: no eligible stories available.');
         }
 
-        // Step 4: Compile press-ready PDF on the server (/api/renderEditionPdf works on both Firebase Hosting Cloud Functions & Express)
+        // Step 4: Retrieve press-ready edition PDF (/api/renderEditionPdf)
         setProgress({
           active: true,
           percent: 62,
-          stage: 'Compiling press-ready PDF document on print server...',
+          stage: 'Fetching the finished broadsheet edition from press desk...',
         });
 
-        // Smooth stage transition while server compiles typography & images
+        // Smooth stage transition while retrieving prepared sheets
         const progressTimer = window.setInterval(() => {
           setProgress((prev) => {
             if (!prev.active || prev.percent >= 88) return prev;
@@ -866,8 +863,8 @@ export const PrintEditionPage: React.FC = () => {
               percent: nextPct,
               stage:
                 nextPct >= 76
-                  ? 'Finalizing press-ready PDF pages...'
-                  : 'Compiling press-ready PDF document on print server...',
+                  ? 'Unboxing finalized edition pages prepared by the desk...'
+                  : 'Fetching the finished broadsheet edition from press desk...',
             };
           });
         }, 450);
@@ -1024,7 +1021,7 @@ export const PrintEditionPage: React.FC = () => {
         setProgress({
           active: true,
           percent: 94,
-          stage: 'Loading press-ready PDF viewer...',
+          stage: 'Opening the finished newspaper pages to read...',
         });
 
         let blob: Blob;
@@ -1104,7 +1101,7 @@ export const PrintEditionPage: React.FC = () => {
           editionId: nextDoc.editionId,
           brandId: brand.brandId,
           frequency: brand.frequency || 'daily',
-          editionTitle: `${brand.name || 'Newspaper'} — ${dateIso}`,
+          editionTitle: `${brand.name || 'Newspaper'} — ${formatIndianDate(dateIso)}`,
           editionDate: dateIso,
           language: (brand.language || 'en').toUpperCase(),
           pageCount: nextDoc.pageCount,
@@ -1112,7 +1109,7 @@ export const PrintEditionPage: React.FC = () => {
           isNightPressLocked: true,
         });
 
-        setProgress({ active: true, percent: 100, stage: 'Print edition ready' });
+        setProgress({ active: true, percent: 100, stage: 'Edition ready to read' });
         window.setTimeout(() => {
           if (runId === activeRunIdRef.current) {
             setProgress({ active: false, percent: 100, stage: '' });
@@ -1122,7 +1119,7 @@ export const PrintEditionPage: React.FC = () => {
         if (runId !== activeRunIdRef.current) return;
         setProgress({ active: false, percent: 0, stage: '' });
         setErrorMessage(
-          err?.message || 'Unable to generate the print edition PDF on the server right now. Please try again.'
+          err?.message || 'Unable to retrieve the prepared print edition right now. Please try again.'
         );
       }
     },
@@ -1240,15 +1237,21 @@ export const PrintEditionPage: React.FC = () => {
             ))}
           </select>
 
-          <label className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f8f9fa] dark:bg-[#282a2d] px-2.5 text-xs font-medium text-[#3c4043] dark:text-[#e8eaed] cursor-pointer shrink-0">
+          <label className="relative h-9 inline-flex items-center gap-1.5 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f8f9fa] dark:bg-[#282a2d] px-2.5 text-xs font-medium text-[#202124] dark:text-[#f8f9fa] cursor-pointer shrink-0">
             <Calendar className="w-3.5 h-3.5 text-[#5f6368] dark:text-[#9aa0a6] shrink-0" />
+            <span className="tabular-nums select-none">{formatIndianDate(editionDate)}</span>
             <input
               type="date"
               aria-label="Select Edition Date"
               value={editionDate}
               disabled={progress.active}
               onChange={(e) => handleDateChange(e.target.value)}
-              className="bg-transparent text-xs font-medium text-[#202124] dark:text-[#f8f9fa] focus:outline-none cursor-pointer tabular-nums"
+              onClick={(e) => {
+                try {
+                  (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+                } catch {}
+              }}
+              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
             />
           </label>
 
@@ -1313,13 +1316,13 @@ export const PrintEditionPage: React.FC = () => {
             disabled={progress.active || isLimitReached}
             title={
               isLimitReached
-                ? `Daily limit of ${quota.dailyLimit} generations reached. Resets tomorrow.`
-                : 'Compose a fresh edition on the server with the latest stories and corrections'
+                ? `Daily limit of ${quota.dailyLimit} edition pulls reached. Resets tomorrow.`
+                : 'Fetch the latest edition prepared by the editorial desk'
             }
             className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#282a2d] hover:bg-[#f1f3f4] dark:hover:bg-[#333639] text-xs font-semibold text-[#202124] dark:text-[#f8f9fa] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${progress.active ? 'animate-spin' : ''}`} />
-            <span>Generate New Edition</span>
+            <span>Reload Edition</span>
           </button>
 
           <button
@@ -1329,7 +1332,7 @@ export const PrintEditionPage: React.FC = () => {
             title={
               pdfDoc
                 ? `Download ${pdfDoc.fileName}`
-                : 'PDF will be ready to download once generation finishes'
+                : 'Download will be enabled once the edition finishes opening'
             }
             className="h-9 inline-flex items-center gap-1.5 px-3.5 sm:px-4 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
@@ -1392,7 +1395,7 @@ export const PrintEditionPage: React.FC = () => {
             <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#1e2023] border border-[#dadce0] dark:border-[#3c4043] p-6 shadow-sm">
               <div className="flex items-baseline justify-between gap-3 mb-2">
                 <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa]">
-                  Preparing Print Edition PDF
+                  Opening Prepared Print Edition
                 </h2>
                 <span className="text-xs font-mono font-semibold text-[#1a73e8] dark:text-[#8ab4f8] tabular-nums">
                   {progress.percent}%
@@ -1414,7 +1417,7 @@ export const PrintEditionPage: React.FC = () => {
 
               <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">{progress.stage}</p>
               <p className="mt-3 pt-3 border-t border-[#e8eaed] dark:border-[#3c4043] text-[11px] text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
-                {selectedBrand.name} · {editionDate}
+                {selectedBrand.name} · {formatIndianDate(editionDate)}
               </p>
             </div>
           </div>
@@ -1428,10 +1431,10 @@ export const PrintEditionPage: React.FC = () => {
                 <AlertCircle className="w-5 h-5" />
               </div>
               <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa] mb-1.5">
-                Print Edition Generation Interrupted
+                Unable to Open Prepared Edition
               </h2>
               <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mb-4 leading-relaxed">
-                {errorMessage} No generation credit was deducted.
+                {errorMessage} No edition allowance was deducted.
               </p>
               <button
                 type="button"
@@ -1440,7 +1443,7 @@ export const PrintEditionPage: React.FC = () => {
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Retry Generation</span>
+                <span>Try Opening Again</span>
               </button>
             </div>
           </div>
@@ -1454,15 +1457,15 @@ export const PrintEditionPage: React.FC = () => {
                 <Clock className="w-5 h-5" />
               </div>
               <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa] mb-1.5">
-                Daily Generation Limit Reached
+                Daily Edition Limit Reached
               </h2>
               <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] leading-relaxed mb-4">
-                You have used all {quota.dailyLimit} print edition generations for today ({quota.dateKey}). Your daily allowance resets tomorrow.
+                You have opened all {quota.dailyLimit} print editions allowed for today ({formatIndianDate(quota.dateKey)}). Your daily allowance resets tomorrow.
               </p>
               {sessionGeneratedList.length > 0 && (
                 <div className="border-t border-[#e8eaed] dark:border-[#3c4043] pt-4 text-left">
                   <div className="text-[11px] font-semibold text-[#5f6368] dark:text-[#9aa0a6] mb-2">
-                    Open a previously generated PDF from today:
+                    Open a previously opened edition from today:
                   </div>
                   <div className="space-y-1.5">
                     {sessionGeneratedList.map((item) => (
@@ -1477,7 +1480,7 @@ export const PrintEditionPage: React.FC = () => {
                         className="w-full px-3 py-2 rounded-lg border border-[#dadce0] dark:border-[#3c4043] hover:bg-[#f8f9fa] dark:hover:bg-[#282a2d] flex items-center justify-between text-xs text-[#202124] dark:text-[#f8f9fa] cursor-pointer transition-colors"
                       >
                         <span className="truncate font-medium">
-                          {item.brandName} · {item.editionDate}
+                          {item.brandName} · {formatIndianDate(item.editionDate)}
                         </span>
                         <span className="text-[#1a73e8] dark:text-[#8ab4f8] font-semibold shrink-0 ml-2">
                           View PDF
@@ -1527,7 +1530,7 @@ export const PrintEditionPage: React.FC = () => {
               <iframe
                 key={pdfDoc.blobUrl}
                 src={`${pdfDoc.blobUrl}#toolbar=1&navpanes=0&view=FitH`}
-                title={`${pdfDoc.brandName} Print Edition PDF (${pdfDoc.editionDate})`}
+                title={`${pdfDoc.brandName} Print Edition PDF (${formatIndianDate(pdfDoc.editionDate)})`}
                 className="w-full h-full border-0 block"
               />
             </div>

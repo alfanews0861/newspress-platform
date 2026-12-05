@@ -131,7 +131,7 @@ export const EditionReadinessPage: React.FC<EditionReadinessPageProps> = ({ onNa
               <StatusBadge status={readiness.overallStatus} />
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-sans">
-              Evaluated: {new Date(readiness.evaluatedAt).toLocaleTimeString()} • {readiness.blockersCount} Blockers • {readiness.warningsCount} Warnings
+              Evaluated: {new Date(readiness.evaluatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })} • {readiness.blockersCount} Blockers • {readiness.warningsCount} Warnings
             </p>
           </div>
 

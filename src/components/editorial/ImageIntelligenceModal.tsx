@@ -123,7 +123,7 @@ export const ImageIntelligenceModal: React.FC<ImageIntelligenceModalProps> = ({
               { id: 'contrast', name: 'High-Contrast Press', desc: 'Boost midtone contrast for monochrome/CMYK' },
               { id: 'noiseReduction', name: 'Noise Denoising', desc: 'Reduce ISO digital grain' },
               { id: 'smartCrop', name: 'Headline Rule Crop', desc: 'Calculates rule of thirds focal center' },
-              { id: 'upscale', name: 'Print Super-Res', desc: 'Vector-guided optical upscale to 300 DPI' },
+              { id: 'upscale', name: 'Print Super-Res', desc: 'Vector-guided optical upscale to 72 DPI' },
             ].map((op) => (
               <div
                 key={op.id}

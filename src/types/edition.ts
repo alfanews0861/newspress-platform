@@ -84,7 +84,19 @@ export interface StoryLayoutPriority {
   calculatedScore: number;
   publicationTier?: 1 | 2 | 3;
   storyOrigin?: 'USER_OWNER' | 'MARKETPLACE_PURCHASED' | 'FREE_APP_NEWS';
+  leaderRank?: number;
+  matchedLeaderName?: string;
+  editorialSection?: string;
+  isBreakingCandidate?: boolean;
 }
+
+export type SpecialBoxVariant =
+  | 'inverted_header_banner'
+  | 'soft_editorial_card'
+  | 'double_oxford_frame'
+  | 'corner_bracket_feature'
+  | 'top_bottom_heavy_rules'
+  | 'floating_kicker_frame';
 
 export interface SectionStyle {
   name: string;
@@ -372,10 +384,15 @@ export interface ArticlePlacement {
   bodyLineHeight?: number;
   effectiveInternalCols?: number;
   effectivePhotoPlacement?: 'top' | 'left' | 'right' | 'middle' | 'none';
+  showTopAccentRule?: boolean;
   specialBlockStyle?: {
     templateId: string;
+    boxVariant?: SpecialBoxVariant;
     backgroundColor: string;
     gradientBackground?: string;
+    headerBannerBg?: string;
+    headerBannerInk?: string;
+    innerBorderColor?: string;
     borderTop?: string;
     borderBottom?: string;
     borderLeft?: string;

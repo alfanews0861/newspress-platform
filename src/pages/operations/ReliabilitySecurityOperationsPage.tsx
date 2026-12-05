@@ -173,7 +173,7 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
             SYSTEM {healthStatus.status}
           </Badge>
           <span className="text-xs text-slate-400 font-mono">
-            {new Date(healthStatus.timestamp).toLocaleTimeString()}
+            {new Date(healthStatus.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}
           </span>
         </div>
       </div>

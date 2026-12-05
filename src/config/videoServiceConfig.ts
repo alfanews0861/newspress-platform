@@ -13,6 +13,9 @@ export const VIDEO_SERVICE_REGION = 'asia-south1';
 export const DEFAULT_ASIA_SOUTH1_COMPOSE_URL =
   'https://youpress.in/api/composeVideo';
 
+export const DEFAULT_DIRECT_CLOUD_COMPOSE_URL =
+  'https://asia-south1-alfa-news-service-test-project.cloudfunctions.net/composeVideo';
+
 export const DEFAULT_PRODUCTION_ORIGIN = 'https://youpress.in';
 
 export const MAX_BROADCAST_CLIP_LONG_EDGE = 1920;
@@ -57,6 +60,19 @@ export function getComposeVideoBaseUrl(): string {
     return `${window.location.origin.replace(/\/+$/, '')}/api/composeVideo`;
   }
   return DEFAULT_ASIA_SOUTH1_COMPOSE_URL;
+}
+
+/**
+ * Resolves the direct Cloud Functions Gen 2 endpoint (900s timeout) for heavy
+ * synchronous video composition/publishing payloads, bypassing Firebase Hosting's
+ * 60-second proxy rewrite timeout that triggers HTTP 502 on longer renders.
+ */
+export function getDirectCloudComposeBaseUrl(): string {
+  const configured = (import.meta as any).env?.VITE_VIDEO_PROCESSOR_DIRECT_URL;
+  if (typeof configured === 'string' && configured.trim().length > 0) {
+    return configured.trim().replace(/\/+$/, '');
+  }
+  return DEFAULT_DIRECT_CLOUD_COMPOSE_URL;
 }
 
 /**

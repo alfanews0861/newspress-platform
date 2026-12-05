@@ -249,7 +249,7 @@ export const StaffManagementPage: React.FC = () => {
                 <div>
                   <span className="font-bold text-slate-200">{inv.email}</span>
                   <div className="text-slate-400 text-[11px] mt-0.5">
-                    Role: {inv.role} | Type: {inv.employmentType} | Expires: {new Date(inv.expiresAt).toLocaleDateString()}
+                    Role: {inv.role} | Type: {inv.employmentType} | Expires: {new Date(inv.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
                   </div>
                 </div>
                 <Badge

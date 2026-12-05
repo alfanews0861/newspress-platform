@@ -18,12 +18,74 @@ export function formatINR(rupees: number): string {
   return `₹${Number(rupees || 0).toLocaleString('en-IN')}`;
 }
 
-export function formatDate(isoString: string): string {
+export function formatIndianDate(input?: string | number | Date | null): string {
+  if (input === undefined || input === null || input === '') return '';
   try {
-    const d = new Date(isoString);
-    return new Intl.DateTimeFormat('en-US', {
+    if (typeof input === 'string') {
+      const trimmed = input.trim();
+      const isoDateMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (isoDateMatch) {
+        return `${isoDateMatch[3]}/${isoDateMatch[2]}/${isoDateMatch[1]}`;
+      }
+    }
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return String(input);
+    return new Intl.DateTimeFormat('en-IN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    }).format(d);
+  } catch {
+    return String(input);
+  }
+}
+
+export function formatIndianTime(input?: string | number | Date | null, withSeconds = false): string {
+  if (input === undefined || input === null || input === '') return '';
+  try {
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return String(input);
+    return new Intl.DateTimeFormat('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      ...(withSeconds ? { second: '2-digit' } : {}),
+      hour12: true,
+    }).format(d);
+  } catch {
+    return String(input);
+  }
+}
+
+export function formatIndianDateTime(input?: string | number | Date | null): string {
+  if (input === undefined || input === null || input === '') return '';
+  try {
+    const d = input instanceof Date ? input : new Date(input);
+    if (Number.isNaN(d.getTime())) return String(input);
+    return new Intl.DateTimeFormat('en-IN', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    }).format(d);
+  } catch {
+    return String(input);
+  }
+}
+
+export function formatDate(isoString: string): string {
+  if (!isoString) return '';
+  try {
+    const trimmed = typeof isoString === 'string' ? isoString.trim() : '';
+    const isoDateMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const d = isoDateMatch
+      ? new Date(Number(isoDateMatch[1]), Number(isoDateMatch[2]) - 1, Number(isoDateMatch[3]))
+      : new Date(isoString);
+    if (Number.isNaN(d.getTime())) return isoString;
+    return new Intl.DateTimeFormat('en-IN', {
+      day: '2-digit',
       month: 'short',
-      day: 'numeric',
       year: 'numeric',
     }).format(d);
   } catch {
@@ -32,13 +94,17 @@ export function formatDate(isoString: string): string {
 }
 
 export function formatDateTime(isoString: string): string {
+  if (!isoString) return '';
   try {
     const d = new Date(isoString);
-    return new Intl.DateTimeFormat('en-US', {
+    if (Number.isNaN(d.getTime())) return isoString;
+    return new Intl.DateTimeFormat('en-IN', {
+      day: '2-digit',
       month: 'short',
-      day: 'numeric',
+      year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
+      hour12: true,
     }).format(d);
   } catch {
     return isoString;
@@ -68,5 +134,5 @@ export function formatTimeLeft(isoDeadline: string): string {
 }
 
 export function formatNumber(num: number): string {
-  return new Intl.NumberFormat('en-US').format(num);
+  return new Intl.NumberFormat('en-IN').format(num);
 }

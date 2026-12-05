@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  * 
@@ -227,7 +227,7 @@ export const DeveloperAppsPage: React.FC = () => {
                       </button>
                     </div>
                     <span>•</span>
-                    <span>Created: {new Date(app.createdAt).toLocaleDateString()}</span>
+                    <span>Created: {new Date(app.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}</span>
                     <span>•</span>
                     <span>Tenant: {app.tenantId}</span>
                   </div>

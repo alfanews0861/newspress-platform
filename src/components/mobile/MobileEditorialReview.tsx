@@ -264,7 +264,7 @@ export const MobileEditorialReview: React.FC = () => {
                   {selectedArticle.category} • {selectedArticle.district || 'Metro'}
                 </span>
                 <h2 className="text-base font-bold text-slate-100">{selectedArticle.headline}</h2>
-                <p className="text-xs text-slate-400">Byline: {selectedArticle.byline} • Submitted: {new Date(selectedArticle.createdAt).toLocaleString()}</p>
+                <p className="text-xs text-slate-400">Byline: {selectedArticle.byline} • Submitted: {new Date(selectedArticle.createdAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</p>
               </div>
 
               {/* Originality Badge */}
@@ -301,7 +301,7 @@ export const MobileEditorialReview: React.FC = () => {
                     <div key={c.commentId} className="p-2.5 bg-slate-950 rounded-lg border border-slate-800/80 text-xs">
                       <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1">
                         <span className="font-bold text-slate-300">{(c as any).authorRole || c.authorName}</span>
-                        <span>{new Date(c.createdAt).toLocaleTimeString()}</span>
+                        <span>{new Date(c.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</span>
                       </div>
                       <p className="text-slate-200">{c.text || (c as any).content}</p>
                     </div>

@@ -424,9 +424,10 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
                       <span>Language: {job.language?.toUpperCase()}</span>
                       <span className="tabular-nums">
                         Queued:{' '}
-                        {new Date(job.createdAt).toLocaleTimeString([], {
+                        {new Date(job.createdAt).toLocaleTimeString('en-IN', {
                           hour: '2-digit',
                           minute: '2-digit',
+                          hour12: true,
                         })}
                       </span>
                     </div>
@@ -447,9 +448,10 @@ export const YouTubeQueueDrawer: React.FC<YouTubeQueueDrawerProps> = ({
                         </span>
                         <span className="font-mono font-bold text-neutral-800 dark:text-neutral-200 tabular-nums">
                           {isScheduledSlot && job.quotaWaitUntil
-                            ? `Auto at ${new Date(job.quotaWaitUntil).toLocaleTimeString([], {
+                            ? `Auto at ${new Date(job.quotaWaitUntil).toLocaleTimeString('en-IN', {
                                 hour: '2-digit',
                                 minute: '2-digit',
+                                hour12: true,
                               })}`
                             : `${job.progress}%`}
                         </span>

@@ -85,7 +85,7 @@ export const DownloadsPage: React.FC = () => {
           <div className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1">
             {readyJobs.length} Ready
           </div>
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">300 DPI vector broadsheet files</span>
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">72 DPI standard broadsheet files</span>
         </Card>
 
         <Card className="p-4">
@@ -141,7 +141,7 @@ export const DownloadsPage: React.FC = () => {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-slate-900 dark:text-slate-100 text-sm">
-                          {job.brandId} • Issue {job.editionDate}
+                          {job.brandId} • Issue {(() => { const m = String(job.editionDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : job.editionDate; })()}
                         </span>
                         <Badge variant="emerald" className="font-mono text-[10px]">
                           READY FOR PRESS
@@ -151,7 +151,7 @@ export const DownloadsPage: React.FC = () => {
                         </Badge>
                       </div>
                       <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-3">
-                        <span>Generated: <strong className="text-slate-700 dark:text-slate-200">{outputs.generatedAt ? new Date(outputs.generatedAt).toLocaleTimeString() : 'Just now'}</strong></span>
+                        <span>Generated: <strong className="text-slate-700 dark:text-slate-200">{outputs.generatedAt ? new Date(outputs.generatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Just now'}</strong></span>
                         <span>•</span>
                         <span>Pages: <strong className="text-slate-700 dark:text-slate-200">{outputs.pageCount || 2}</strong></span>
                         <span>•</span>

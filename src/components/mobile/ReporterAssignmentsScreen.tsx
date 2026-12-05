@@ -211,7 +211,7 @@ export const ReporterAssignmentsScreen: React.FC<ReporterAssignmentsScreenProps>
                 </div>
                 <div className="flex items-center space-x-1">
                   <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                  <span>Due: {new Date(item.deadline).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                  <span>Due: {new Date(item.deadline).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</span>
                 </div>
               </div>
 

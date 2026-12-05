@@ -333,7 +333,7 @@ export const SupportOperationsPage: React.FC = () => {
 
                     <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-[11px] mt-2 pt-2 border-t border-slate-100 dark:border-slate-800/40">
                       <span>{c.tenantName}</span>
-                      <span className="font-mono">{new Date(c.updatedAt).toLocaleDateString()}</span>
+                      <span className="font-mono">{new Date(c.updatedAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}</span>
                     </div>
 
                     {c.slaBreached && (
@@ -446,7 +446,7 @@ export const SupportOperationsPage: React.FC = () => {
                         )}
                       </div>
                       <span className="text-[10px] text-slate-400 dark:text-slate-500 font-mono">
-                        {new Date(m.createdAt).toLocaleTimeString()}
+                        {new Date(m.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}
                       </span>
                     </div>
                     <p className="whitespace-pre-wrap">{m.content}</p>

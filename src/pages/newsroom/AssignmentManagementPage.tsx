@@ -157,7 +157,7 @@ export const AssignmentManagementPage: React.FC = () => {
                     <span>•</span>
                     <span>Beat: {asg.beat}</span>
                     <span>•</span>
-                    <span>Deadline: {new Date(asg.deadline).toLocaleString()}</span>
+                    <span>Deadline: {new Date(asg.deadline).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</span>
                   </div>
                 </div>
 

@@ -203,7 +203,7 @@ export const NewsroomDeskPage: React.FC = () => {
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">{asg.brief}</p>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1">
-                    Deadline: {new Date(asg.deadline).toLocaleString()} | Status: {asg.status}
+                    Deadline: {new Date(asg.deadline).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })} | Status: {asg.status}
                   </div>
                 </div>
                 <Badge variant={asg.deadlineState === 'OVERDUE' ? 'rose' : 'emerald'}>

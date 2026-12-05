@@ -340,12 +340,17 @@ export const BroadcastHistoryPanel: React.FC<BroadcastHistoryPanelProps> = ({
                         {publishedDate ? (
                           <div>
                             <div className="font-medium">
-                              {publishedDate.toLocaleDateString()}
+                              {publishedDate.toLocaleDateString('en-IN', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                year: 'numeric',
+                              })}
                             </div>
                             <div className="text-[11px] text-neutral-400">
-                              {publishedDate.toLocaleTimeString([], {
+                              {publishedDate.toLocaleTimeString('en-IN', {
                                 hour: '2-digit',
                                 minute: '2-digit',
+                                hour12: true,
                               })}
                             </div>
                           </div>

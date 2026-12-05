@@ -385,7 +385,7 @@ export const MISReportBuilderPage: React.FC = () => {
                   <span className="text-slate-200 font-bold block">{s.reportName}</span>
                   <div className="flex justify-between text-slate-400 mt-1">
                     <span>Hash: {s.dataHash.substring(0, 16)}...</span>
-                    <span>{new Date(s.generationTimestamp).toLocaleDateString()}</span>
+                    <span>{new Date(s.generationTimestamp).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}</span>
                   </div>
                 </div>
               ))

@@ -49,7 +49,7 @@ export class StandardImageEnhancementProvider implements IImageEnhancementProvid
       outputUrl,
       width: 2400,
       height: 1600,
-      dpiEstimate: 300,
+      dpiEstimate: 72,
       safetyIntegrityVerified: true, // Confirmed no hallucinated elements or people altered
     };
   }

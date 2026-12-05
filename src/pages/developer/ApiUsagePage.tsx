@@ -202,7 +202,7 @@ export const ApiUsagePage: React.FC = () => {
                         {r.isBillable ? 'Billable Mutation' : 'Standard Read'}
                       </span>
                     </td>
-                    <td className="px-6 py-3.5 text-xs text-slate-500">{new Date(r.timestamp).toLocaleTimeString()}</td>
+                    <td className="px-6 py-3.5 text-xs text-slate-500">{new Date(r.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}</td>
                   </tr>
                 ))
               )}

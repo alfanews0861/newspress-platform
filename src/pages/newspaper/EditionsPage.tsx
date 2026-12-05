@@ -355,7 +355,7 @@ export const EditionsPage: React.FC = () => {
           format: (activeBrand.paperSize as any) || 'broadsheet',
           colorMode: 'cmyk',
           bleedMm: 3.5,
-          dpi: 300,
+          dpi: 72,
         },
         createdAt: now.toISOString(),
         updatedAt: now.toISOString(),

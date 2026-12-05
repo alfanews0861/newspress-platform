@@ -14,6 +14,7 @@ import path from 'node:path';
 import os from 'node:os';
 import PDFDocument from 'pdfkit';
 import type { NewspaperPage, ArticlePlacement, AdvertisementPlacement } from '../types/edition';
+import { resolveSingleTopAccentBlockId } from '../utils/newspaperTypographyEngine';
 
 const MM_TO_PT = 2.8346456693;
 const FONT_CACHE_DIR = path.join(os.tmpdir(), 'newspress-pdf-fonts-v2');
@@ -346,24 +347,6 @@ function pickHeadlineFontPath(bundle: ScriptFontBundle, hint: string | undefined
   return bundle.headlineVariants[Math.abs(index) % bundle.headlineVariants.length] || bundle.headlineDefault;
 }
 
-function drawVerticalColumnRules(
-  doc: PDFKit.PDFDocument,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  colCount: number,
-  colGap: number,
-  strokeHex = '#cbd5e1'
-) {
-  if (colCount < 2 || h <= 6) return;
-  const singleW = (w - colGap * (colCount - 1)) / colCount;
-  for (let c = 1; c < colCount; c++) {
-    const rx = x + c * singleW + (c - 0.5) * colGap;
-    doc.moveTo(rx, y).lineTo(rx, y + h).lineWidth(0.45).strokeColor(strokeHex).stroke();
-  }
-}
-
 function renderTwoToneHeadlineLine(
   doc: PDFKit.PDFDocument,
   line: string,
@@ -501,14 +484,32 @@ export async function compileEditionPagesToPdfBuffer(
     })
   );
 
+  const formatIndianEditionDate = (rawDate: string): string => {
+    const trimmed = String(rawDate || '').trim();
+    const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    try {
+      const d = new Date(trimmed);
+      if (!Number.isNaN(d.getTime())) {
+        return new Intl.DateTimeFormat('en-IN', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        }).format(d);
+      }
+    } catch {}
+    return trimmed;
+  };
+  const displayEditionDate = formatIndianEditionDate(params.editionDate);
+
   return new Promise<CompiledEditionPdfResult>((resolve, reject) => {
     const doc = new PDFDocument({
       autoFirstPage: false,
       compress: true,
       info: {
-        Title: `${params.brandName} — ${params.editionDate}`,
+        Title: `${params.brandName} — ${displayEditionDate}`,
         Author: params.brandName,
-        Subject: `Print Edition (${params.editionDate})`,
+        Subject: `Print Edition (${displayEditionDate})`,
         Creator: 'YouPress Print Edition Server',
       },
     });
@@ -621,7 +622,7 @@ export async function compileEditionPagesToPdfBuffer(
         const rniText = params.rniNumber ? `RNI: ${cleanPdfText(params.rniNumber)} · ` : '';
 
         doc.font(fontBundle.body).fillColor('#1e293b').fontSize(scaleFont(10.2))
-          .text(cleanPdfText(params.editionDate), marginX, metaRuleY + 4.5 * sy, {
+          .text(cleanPdfText(displayEditionDate), marginX, metaRuleY + 4.5 * sy, {
             width: contentW * 0.30,
             align: 'left',
             lineBreak: false,
@@ -664,7 +665,7 @@ export async function compileEditionPagesToPdfBuffer(
         );
 
         doc.font(fontBundle.body).fillColor('#1e293b').fontSize(scaleFont(10.5)).text(
-          `${cleanPdfText(params.editionDate)} · ${pageWord} ${pNum} / ${totalPages}`,
+          `${cleanPdfText(displayEditionDate)} · ${pageWord} ${pNum} / ${totalPages}`,
           marginX + contentW * 0.65,
           hdrTop + 11 * sy,
           { width: contentW * 0.35, align: 'right', lineBreak: false }
@@ -673,51 +674,163 @@ export async function compileEditionPagesToPdfBuffer(
 
       // 2. Story Blocks
       const pageBlocks = (page.blocks || []) as ArticlePlacement[];
+      const singleTopAccentBlockId = resolveSingleTopAccentBlockId(pageBlocks);
       for (let bIdx = 0; bIdx < pageBlocks.length; bIdx++) {
         const b = pageBlocks[bIdx];
         const bx = (b.x || 0) * sx;
         const by = (b.y || 0) * sy;
         const bw = Math.max(32, (b.width || 180) * sx);
         const bh = Math.max(42, (b.height || 140) * sy);
-        const pad = (b.specialBlockStyle ? 7 : 4.5) * sx;
+        const special = b.specialBlockStyle;
+        const boxVariant = special?.boxVariant || (special ? 'soft_editorial_card' : undefined);
+        const isInvertedBannerBox = Boolean(special && boxVariant === 'inverted_header_banner');
+        const pad = (special ? (boxVariant === 'double_oxford_frame' || boxVariant === 'corner_bracket_feature' ? 8.5 : 7) : 4.5) * sx;
 
         doc.save();
         doc.rect(bx, by, bw, bh).clip();
 
-        // Special Highlight Box Background & Frame OR Standard Editorial Rules
-        const special = b.specialBlockStyle;
+        // Special Modern Magazine Box Geometries OR Crisp Clean Editorial Rules
         const isLead = b.layoutRole === 'LEAD' || (b.columnSpan || 1) >= 4;
+        const allowTopMaroonAccent =
+          !special &&
+          !b.continuedFromPage &&
+          (typeof b.showTopAccentRule === 'boolean'
+            ? b.showTopAccentRule
+            : b.placementId === singleTopAccentBlockId);
+
         const topAccent =
-          special?.topAccentBarColor ||
           special?.accentRuleColor ||
+          special?.topAccentBarColor ||
           b.categoryAccentHex ||
-          (isLead ? '#991b1b' : '#334155');
+          '#8b1d24';
         const extractHex = (val: string | undefined, fb: string): string => {
           const m = String(val || '').match(/#[0-9a-fA-F]{3,8}/);
           return m ? m[0] : fb;
         };
 
+        const hasRightNeighbor = (b.x || 0) + (b.width || 0) < pxW - 22;
+        const hasBottomNeighbor = (b.y || 0) + (b.height || 0) < pxH - 28;
+
         if (special) {
-          doc.rect(bx, by, bw, bh).fill(special.backgroundColor || '#fef2f2');
-          const borderHex = extractHex(special.border || special.borderBottom || special.borderLeft, '#e2e8f0');
-          const topBorderHex = extractHex(special.borderTop, topAccent);
-          doc.rect(bx + 0.6, by + 0.6, bw - 1.2, bh - 1.2)
-            .lineWidth(0.85)
-            .strokeColor(borderHex)
-            .stroke();
-          doc.moveTo(bx + 1, by + 1.5).lineTo(bx + bw - 1, by + 1.5).lineWidth(2.4).strokeColor(topBorderHex).stroke();
-          if (special.cornerOrnamentColor) {
-            doc.moveTo(bx + pad, by + 4.4 * sy).lineTo(bx + bw - pad, by + 4.4 * sy)
-              .lineWidth(0.55).strokeColor(special.cornerOrnamentColor).stroke();
+          // Fill box background surface
+          doc.rect(bx, by, bw, bh).fill(special.backgroundColor || '#ffffff');
+
+          switch (boxVariant) {
+            case 'inverted_header_banner': {
+              doc.rect(bx + 0.5, by + 0.5, bw - 1, bh - 1)
+                .lineWidth(0.75)
+                .strokeColor(extractHex(special.border, '#cbd5e1'))
+                .stroke();
+              break;
+            }
+            case 'soft_editorial_card': {
+              // Borderless warm alabaster surface, open sides, clean bottom anchor hairline
+              doc.moveTo(bx + 1, by + bh - 0.8)
+                .lineTo(bx + bw - 1, by + bh - 0.8)
+                .lineWidth(1.2)
+                .strokeColor(extractHex(special.borderBottom, '#94a3b8'))
+                .stroke();
+              if (hasRightNeighbor) {
+                doc.moveTo(bx + bw - 0.4, by + 2).lineTo(bx + bw - 0.4, by + bh - 2)
+                  .lineWidth(0.45).strokeColor('#e2e8f0').stroke();
+              }
+              break;
+            }
+            case 'double_oxford_frame': {
+              // Outer 0.9pt dark slate frame + inset 0.45pt hairline offset by 3.2pt
+              doc.rect(bx + 0.6, by + 0.6, bw - 1.2, bh - 1.2)
+                .lineWidth(0.9)
+                .strokeColor(extractHex(special.border, '#334155'))
+                .stroke();
+              const inset = 3.2 * sx;
+              doc.rect(bx + inset, by + inset, bw - inset * 2, bh - inset * 2)
+                .lineWidth(0.45)
+                .strokeColor(special.innerBorderColor || '#94a3b8')
+                .stroke();
+              break;
+            }
+            case 'corner_bracket_feature': {
+              // Open white surface anchored strictly by 4 precision L-shaped corner brackets
+              const bCol = special.cornerOrnamentColor || '#1e3a8a';
+              const arm = Math.min(13 * sx, bw * 0.16, bh * 0.16);
+              const off = 2.5 * sx;
+              doc.lineWidth(1.5).strokeColor(bCol);
+              // Top-left
+              doc.moveTo(bx + off, by + off + arm).lineTo(bx + off, by + off).lineTo(bx + off + arm, by + off).stroke();
+              // Top-right
+              doc.moveTo(bx + bw - off - arm, by + off).lineTo(bx + bw - off, by + off).lineTo(bx + bw - off, by + off + arm).stroke();
+              // Bottom-left
+              doc.moveTo(bx + off, by + bh - off - arm).lineTo(bx + off, by + bh - off).lineTo(bx + off + arm, by + bh - off).stroke();
+              // Bottom-right
+              doc.moveTo(bx + bw - off - arm, by + bh - off).lineTo(bx + bw - off, by + bh - off).lineTo(bx + bw - off, by + bh - off - arm).stroke();
+              break;
+            }
+            case 'top_bottom_heavy_rules': {
+              // Open left/right sides with refined heavy upper & lower editorial anchor rules
+              const ruleCol = extractHex(special.borderTop, '#0f766e');
+              doc.moveTo(bx + 1, by + 1.2).lineTo(bx + bw - 1, by + 1.2).lineWidth(2.1).strokeColor(ruleCol).stroke();
+              doc.moveTo(bx + 1, by + bh - 1.0).lineTo(bx + bw - 1, by + bh - 1.0).lineWidth(1.25).strokeColor(ruleCol).stroke();
+              break;
+            }
+            case 'floating_kicker_frame': {
+              // 1pt hairline perimeter inset slightly at top so centered floating kicker breaks the top rule
+              const topLineY = by + 5.5 * sy;
+              doc.rect(bx + 0.8, topLineY, bw - 1.6, bh - 6.3 * sy)
+                .lineWidth(0.8)
+                .strokeColor(extractHex(special.border, '#64748b'))
+                .stroke();
+              const fkText = cleanPdfText(b.category || 'FEATURE').toUpperCase();
+              const fkW = Math.min(bw * 0.65, Math.max(48 * sx, fkText.length * 5.2 * sx + 12 * sx));
+              const fkH = 10.5 * sy;
+              const fkX = bx + (bw - fkW) / 2;
+              const fkY = topLineY - fkH / 2;
+              doc.rect(fkX, fkY, fkW, fkH).fillAndStroke('#ffffff', special.accentRuleColor || '#4c1d95');
+              doc.font(fontBundle.body).fillColor(special.accentRuleColor || '#4c1d95').fontSize(scaleFont(7.2)).text(
+                fkText,
+                fkX + 3 * sx,
+                fkY + 1.6 * sy,
+                { width: fkW - 6 * sx, align: 'center', lineBreak: false, ellipsis: true }
+              );
+              break;
+            }
+            default: {
+              doc.rect(bx + 0.6, by + 0.6, bw - 1.2, bh - 1.2)
+                .lineWidth(0.8)
+                .strokeColor(extractHex(special.border, '#cbd5e1'))
+                .stroke();
+            }
           }
         } else {
-          doc.moveTo(bx + pad, by + 1).lineTo(bx + bw - pad, by + 1)
-            .lineWidth(isLead ? 2.0 : 1.05).strokeColor(topAccent).stroke();
-          doc.moveTo(bx + pad, by + bh - 0.5).lineTo(bx + bw - pad, by + bh - 0.5)
-            .lineWidth(0.5).strokeColor('#cbd5e1').stroke();
+          // Standard editorial block: strictly 1 maroon top accent line per page (Lead only)
+          if (allowTopMaroonAccent) {
+            doc.moveTo(bx + pad, by + 1.2).lineTo(bx + bw - pad, by + 1.2)
+              .lineWidth(2.2).strokeColor('#8b1d24').stroke();
+          } else if (b.continuedFromPage) {
+            doc.moveTo(bx + pad, by + 0.8).lineTo(bx + bw - pad, by + 0.8)
+              .lineWidth(0.9).strokeColor('#64748b').stroke();
+          }
+          // Subtle inter-story outer boundary dividers (strictly BETWEEN separate blocks, never inside a story)
+          if (hasRightNeighbor) {
+            doc.moveTo(bx + bw - 0.35, by + 2).lineTo(bx + bw - 0.35, by + bh - 2)
+              .lineWidth(0.45).strokeColor('#cbd5e1').stroke();
+          }
+          if (hasBottomNeighbor) {
+            doc.moveTo(bx + pad, by + bh - 0.45).lineTo(bx + bw - pad, by + bh - 0.45)
+              .lineWidth(0.5).strokeColor('#cbd5e1').stroke();
+          }
         }
 
-        let cursorY = by + (special ? 7 : 4.5) * sy;
+        let cursorY = by + (
+          boxVariant === 'floating_kicker_frame'
+            ? 12.5
+            : boxVariant === 'inverted_header_banner'
+            ? 0
+            : special
+            ? 7.5
+            : allowTopMaroonAccent
+            ? 5.5
+            : 4.0
+        ) * sy;
         const innerX = bx + pad;
         const innerW = Math.max(20, bw - pad * 2);
         const cols = Math.max(1, Math.min(8, b.effectiveInternalCols || b.columnSpan || 1));
@@ -727,9 +840,9 @@ export async function compileEditionPagesToPdfBuffer(
         if (b.continuedFromPage) {
           const contText = cleanPdfText(b.localizedLabels?.continuedFrom || `Continued from Page ${b.continuedFromPage}`);
           const barH = 14 * sy;
-          doc.rect(innerX, cursorY, innerW, barH).fill('#eff6ff');
-          doc.rect(innerX, cursorY, 2.5 * sx, barH).fill('#1e3a8a');
-          doc.font(fontBundle.body).fillColor('#1e3a8a').fontSize(scaleFont(8.4)).text(
+          doc.rect(innerX, cursorY, innerW, barH).fill('#f8fafc');
+          doc.rect(innerX, cursorY, 2.2 * sx, barH).fill('#8b1d24');
+          doc.font(fontBundle.body).fillColor('#7f1d1d').fontSize(scaleFont(8.4)).text(
             contText,
             innerX + 6 * sx,
             cursorY + 2.5 * sy,
@@ -738,52 +851,42 @@ export async function compileEditionPagesToPdfBuffer(
           cursorY += barH + 3.5 * sy;
         }
 
-        // Category kicker / Variant Header Ornament
+        // Varied Headline Lines with Two-Tone Editorial Ink (and Inverted Dark Banner Strip when boxVariant === 'inverted_header_banner')
         const hlVariant = b.headlineVariant || 'classic_editorial';
-        if (b.category && (hlVariant === 'left_accent_rule' || hlVariant === 'framed_banner' || special)) {
-          const kickerText = cleanPdfText(b.category).toUpperCase();
-          if (kickerText) {
-            const kH = 11.5 * sy;
-            if (hlVariant === 'framed_banner' || special) {
-              const kW = Math.min(innerW * 0.65, Math.max(46 * sx, kickerText.length * 5.6 * sx));
-              doc.rect(innerX, cursorY, kW, kH).fill(topAccent);
-              doc.font(fontBundle.body).fillColor('#ffffff').fontSize(scaleFont(7.5)).text(
-                kickerText,
-                innerX + 4 * sx,
-                cursorY + 1.8 * sy,
-                { width: kW - 8 * sx, lineBreak: false, ellipsis: true }
-              );
-            } else {
-              doc.rect(innerX, cursorY + 1.5 * sy, 2.5 * sx, kH - 3 * sy).fill(topAccent);
-              doc.font(fontBundle.body).fillColor(topAccent).fontSize(scaleFont(8)).text(
-                kickerText,
-                innerX + 5.5 * sx,
-                cursorY + 1.2 * sy,
-                { width: innerW - 8 * sx, lineBreak: false, ellipsis: true }
-              );
-            }
-            cursorY += kH + 2 * sy;
-          }
-        }
-
-        if (hlVariant === 'top_double_rule') {
-          doc.moveTo(innerX, cursorY).lineTo(innerX + innerW, cursorY).lineWidth(1.2).strokeColor(topAccent).stroke();
-          doc.moveTo(innerX, cursorY + 2.4 * sy).lineTo(innerX + innerW, cursorY + 2.4 * sy).lineWidth(0.45).strokeColor('#64748b').stroke();
-          cursorY += 4.5 * sy;
-        }
-
-        // Varied Headline Lines with Two-Tone Editorial Ink
         const hlFontPath = pickHeadlineFontPath(fontBundle, b.headlineFontFamily, bIdx + pNum * 2);
         const hlAlign: 'left' | 'center' =
           colSpan >= 2 || hlVariant === 'diamond_divider' ? 'center' : 'left';
-        const baseInk = b.headlineBaseInk || special?.headlineColor || '#0f172a';
-        const contrastInk = b.headlineContrastInk || '#b91c1c';
+        const baseInk = isInvertedBannerBox
+          ? special?.headerBannerInk || '#ffffff'
+          : b.headlineBaseInk || special?.headlineColor || '#0f172a';
+        const contrastInk = isInvertedBannerBox
+          ? '#fcd34d'
+          : b.headlineContrastInk || '#b91c1c';
         const lines =
           Array.isArray(b.headlineLines) && b.headlineLines.length > 0
             ? b.headlineLines.map((l) => cleanPdfText(l)).filter(Boolean)
             : [cleanPdfText(b.articleTitle || 'News Report')];
 
         const maxTotalHlH = Math.max(26 * sy, bh * (bh < 130 * sy ? 0.42 : 0.34));
+
+        // Pre-fill full-bleed dark header banner background for inverted_header_banner boxes
+        if (isInvertedBannerBox) {
+          let estBannerH = 7 * sy;
+          for (let lIdx = 0; lIdx < lines.length; lIdx++) {
+            const rawLineSize =
+              b.headlineLineSizes?.[lIdx] ||
+              b.headlineSize ||
+              (colSpan >= 4 ? 28 : colSpan >= 3 ? 22 : colSpan === 2 ? 18 : 14.5);
+            const linePt = scaleFont(Math.max(10.5, Math.min(44, rawLineSize)));
+            estBannerH += linePt * 1.24 + 1 * sy;
+          }
+          const bannerH = Math.min(maxTotalHlH + 8 * sy, estBannerH);
+          doc.rect(bx + 0.5, by + 0.5, bw - 1, bannerH).fill(special?.headerBannerBg || '#1e293b');
+          doc.moveTo(bx + 0.5, by + bannerH).lineTo(bx + bw - 0.5, by + bannerH)
+            .lineWidth(1.6).strokeColor(special?.accentRuleColor || '#b45309').stroke();
+          cursorY = by + 3.5 * sy;
+        }
+
         const hlStartY = cursorY;
 
         for (let lIdx = 0; lIdx < lines.length; lIdx++) {
@@ -808,12 +911,14 @@ export async function compileEditionPagesToPdfBuffer(
           );
           cursorY += renderedH + 1 * sy;
         }
-        if (hlVariant === 'underline_focus' || hlVariant === 'diamond_divider') {
-          doc.moveTo(innerX + innerW * 0.25, cursorY + 1 * sy).lineTo(innerX + innerW * 0.75, cursorY + 1 * sy)
-            .lineWidth(0.75).strokeColor(topAccent).stroke();
+        if (isInvertedBannerBox) {
+          cursorY += 4.5 * sy;
+        } else if (hlVariant === 'diamond_divider' && !b.subheadline) {
+          doc.moveTo(innerX + innerW * 0.35, cursorY + 1 * sy).lineTo(innerX + innerW * 0.65, cursorY + 1 * sy)
+            .lineWidth(0.55).strokeColor('#cbd5e1').stroke();
           cursorY += 2.5 * sy;
         }
-        cursorY += 2.5 * sy;
+        cursorY += 2.2 * sy;
 
         // Subheadline Deck Variant
         const subText = cleanPdfText(b.subheadline);
@@ -943,7 +1048,7 @@ export async function compileEditionPagesToPdfBuffer(
             const sideZoneW = sideCols * singleColW + (sideCols - 1) * colGap;
 
             const minSafeH = Math.min(availH * 0.56, photoZoneW / (natRatio * 1.48));
-            const maxSafeH = Math.min(availH * 0.78, photoZoneW / (natRatio * 0.62));
+            const maxSafeH = Math.min(availH * 0.84, photoZoneW / (natRatio * 0.56));
             let photoH = Math.max(
               minSafeH,
               Math.min(maxSafeH, b.imageHeight ? b.imageHeight * sy : photoZoneW / natRatio)
@@ -984,86 +1089,93 @@ export async function compileEditionPagesToPdfBuffer(
             const bottomAvail = Math.max(0, availH - (photoH + capH + 4 * sy));
             const slack = bottomAvail - estBottomH;
 
-            // Absorb empty box bottom by expanding photo height cleanly inside aspect bounds
-            if (slack > 18 * sy && photoH < maxSafeH) {
-              const targetPhotoH = Math.min(maxSafeH, photoH + slack * 0.85);
-              if (targetPhotoH > photoH + 6 * sy) {
+            // Absorb empty box bottom aggressively by expanding photo height cleanly inside aspect bounds
+            if (slack > 10 * sy && photoH < maxSafeH) {
+              const targetPhotoH = Math.min(maxSafeH, photoH + slack * 0.92);
+              if (targetPhotoH > photoH + 4 * sy) {
                 photoH = targetPhotoH;
                 splitIdx = computeSplitIdx(photoH + capH);
                 bottomWords = words.slice(splitIdx).join(' ');
               }
             }
 
-            const sideWords = words.slice(0, splitIdx).join(' ');
-            const isLeftPhoto = photoPlacement === 'left';
-            const photoX = isLeftPhoto ? innerX : innerX + sideZoneW + colGap;
-            const sideX = isLeftPhoto ? innerX + photoZoneW + colGap : innerX;
+            // If 3-col side-wrap STILL leaves a large bottom void under the photo, promote cleanly to Mode B top panoramic banner
+            const postBottomH = bottomWords
+              ? doc.heightOfString(bottomWords, { width: fullSingleColW, lineGap }) / renderCols
+              : 0;
+            const postSlack = Math.max(0, availH - (photoH + capH + 4 * sy)) - postBottomH;
+            const shouldPromoteToTopBanner = renderCols === 3 && postSlack > 36 * sy;
 
-            try {
-              doc.save();
-              doc.rect(photoX, cursorY, photoZoneW, photoH).clip();
-              doc.image(photoBuf, photoX, cursorY, {
-                cover: [photoZoneW, photoH],
-                align: 'center',
-                valign: 'center',
-              });
-              doc.restore();
-              doc.rect(photoX, cursorY, photoZoneW, photoH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
+            if (!shouldPromoteToTopBanner) {
+              const sideWords = words.slice(0, splitIdx).join(' ');
+              const isLeftPhoto = photoPlacement === 'left';
+              const photoX = isLeftPhoto ? innerX : innerX + sideZoneW + colGap;
+              const sideX = isLeftPhoto ? innerX + photoZoneW + colGap : innerX;
 
-              if (caption) {
-                doc.font(fontBundle.body).fillColor('#334155').fontSize(capFontPt).text(
-                  caption,
-                  photoX + 2,
-                  cursorY + photoH + 1.5 * sy,
-                  { width: photoZoneW - 4, height: capH, ellipsis: true }
-                );
+              try {
+                doc.save();
+                doc.rect(photoX, cursorY, photoZoneW, photoH).clip();
+                doc.image(photoBuf, photoX, cursorY, {
+                  cover: [photoZoneW, photoH],
+                  align: 'center',
+                  valign: 'center',
+                });
+                doc.restore();
+                doc.rect(photoX, cursorY, photoZoneW, photoH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
+
+                if (caption) {
+                  doc.font(fontBundle.body).fillColor('#334155').fontSize(capFontPt).text(
+                    caption,
+                    photoX + 2,
+                    cursorY + photoH + 1.5 * sy,
+                    { width: photoZoneW - 4, height: capH, ellipsis: true }
+                  );
+                }
+
+                const sideZoneH = Math.min(availH, photoH + capH);
+                if (sideWords && sideZoneH > 14) {
+                  doc.font(fontBundle.body).fillColor('#111827').fontSize(bodyFontPt).text(
+                    sideWords,
+                    sideX,
+                    cursorY,
+                    {
+                      width: sideZoneW,
+                      height: sideZoneH,
+                      columns: sideCols,
+                      columnGap: colGap,
+                      align: 'justify',
+                      lineGap,
+                      ellipsis: !bottomWords,
+                    }
+                  );
+                }
+
+                const belowY = cursorY + sideZoneH + 4 * sy;
+                const belowH = Math.max(0, availH - sideZoneH - 4 * sy);
+                if (bottomWords && belowH > 14) {
+                  doc.font(fontBundle.body).fillColor('#111827').fontSize(bodyFontPt).text(
+                    bottomWords,
+                    innerX,
+                    belowY,
+                    {
+                      width: innerW,
+                      height: belowH,
+                      columns: renderCols,
+                      columnGap: colGap,
+                      align: 'justify',
+                      lineGap,
+                      ellipsis: true,
+                    }
+                  );
+                }
+                drawnTwoZone = true;
+              } catch {
+                drawnTwoZone = false;
               }
-
-              const sideZoneH = Math.min(availH, photoH + capH);
-              if (sideWords && sideZoneH > 14) {
-                doc.font(fontBundle.body).fillColor('#111827').fontSize(bodyFontPt).text(
-                  sideWords,
-                  sideX,
-                  cursorY,
-                  {
-                    width: sideZoneW,
-                    height: sideZoneH,
-                    columns: sideCols,
-                    columnGap: colGap,
-                    align: 'justify',
-                    lineGap,
-                    ellipsis: !bottomWords,
-                  }
-                );
-                drawVerticalColumnRules(doc, sideX, cursorY, sideZoneW, sideZoneH, sideCols, colGap);
-              }
-
-              const belowY = cursorY + sideZoneH + 4 * sy;
-              const belowH = Math.max(0, availH - sideZoneH - 4 * sy);
-              if (bottomWords && belowH > 14) {
-                doc.font(fontBundle.body).fillColor('#111827').fontSize(bodyFontPt).text(
-                  bottomWords,
-                  innerX,
-                  belowY,
-                  {
-                    width: innerW,
-                    height: belowH,
-                    columns: renderCols,
-                    columnGap: colGap,
-                    align: 'justify',
-                    lineGap,
-                    ellipsis: true,
-                  }
-                );
-                drawVerticalColumnRules(doc, innerX, belowY, innerW, belowH, renderCols, colGap);
-              }
-              drawnTwoZone = true;
-            } catch {
-              drawnTwoZone = false;
             }
           }
 
-          // Mode B / C: Top Photo with dynamic slack growth
+          // Mode B / C: Top Photo with aggressive aspect-safe slack growth to eliminate bottom whitespace
           if (!drawnTwoZone) {
             const photoW = innerW;
             doc.font(fontBundle.body).fontSize(bodyFontPt);
@@ -1071,16 +1183,16 @@ export async function compileEditionPagesToPdfBuffer(
             const estFullBodyH = fullBody
               ? doc.heightOfString(fullBody, { width: singleColW, lineGap }) / renderCols
               : 0;
-            const minReadableBodyH = fullBody ? Math.min(availH * 0.44, (bodyFontPt + lineGap) * 4.2) : 0;
+            const minReadableBodyH = fullBody ? Math.min(availH * 0.40, (bodyFontPt + lineGap) * 4.0) : 0;
             const maxSafeH = Math.min(
-              availH - minReadableBodyH - capH - 4 * sy,
-              photoW / (natRatio * 0.62)
+              availH - minReadableBodyH - capH - 3 * sy,
+              photoW / (natRatio * 0.54)
             );
-            const basePhotoH = b.imageHeight ? b.imageHeight * sy : Math.min(availH * 0.44, photoW / natRatio);
-            const spareH = Math.max(0, availH - estFullBodyH - capH - 6 * sy);
+            const basePhotoH = b.imageHeight ? b.imageHeight * sy : Math.min(availH * 0.48, photoW / natRatio);
+            const spareH = Math.max(0, availH - estFullBodyH - capH - 4 * sy);
             const photoH = Math.max(
-              40 * sy,
-              Math.min(Math.max(40 * sy, maxSafeH), Math.max(basePhotoH, spareH))
+              44 * sy,
+              Math.min(Math.max(44 * sy, maxSafeH), Math.max(basePhotoH, spareH * 0.94))
             );
 
             try {
@@ -1110,7 +1222,7 @@ export async function compileEditionPagesToPdfBuffer(
           }
         }
 
-        // Standard single-zone body text when Two-Zone L-wrap was not used
+        // Standard single-zone body text when Two-Zone L-wrap was not used (zero internal column rules)
         if (!drawnTwoZone) {
           const bodyAvailH = by + bh - cursorY - jumpReserveH;
           if (fullBody && bodyAvailH > 14) {
@@ -1128,7 +1240,6 @@ export async function compileEditionPagesToPdfBuffer(
                 ellipsis: true,
               }
             );
-            drawVerticalColumnRules(doc, innerX, cursorY, innerW, bodyAvailH, renderCols, colGap);
           }
         }
 
@@ -1258,7 +1369,7 @@ export async function compileEditionPagesToPdfBuffer(
           align: 'center',
           lineBreak: false,
         })
-        .text(cleanPdfText(params.editionDate), marginX + contentW * 0.65, footerTop + 4 * sy, {
+        .text(cleanPdfText(displayEditionDate), marginX + contentW * 0.65, footerTop + 4 * sy, {
           width: contentW * 0.35,
           align: 'right',
           lineBreak: false,

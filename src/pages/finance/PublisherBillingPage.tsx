@@ -581,8 +581,8 @@ export const PublisherBillingPage: React.FC = () => {
                 {isFreeTrialActive
                   ? isAdminUser
                     ? 'Platform Administrator account · Unlimited Free Trial across editions, YouTube bulletins, and editorial desk operations'
-                    : `Evaluation Window: ${new Date(subscription.currentPeriodStart).toLocaleDateString()} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString()} · Strict lifetime cap of 2 editions & 2 YouTube bulletins`
-                  : `Billing Cycle: ${new Date(subscription.currentPeriodStart).toLocaleDateString()} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString()}`}
+                    : `Evaluation Window: ${new Date(subscription.currentPeriodStart).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} · Strict lifetime cap of 2 editions & 2 YouTube bulletins`
+                  : `Billing Cycle: ${new Date(subscription.currentPeriodStart).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`}
               </p>
             </div>
 
@@ -604,7 +604,7 @@ export const PublisherBillingPage: React.FC = () => {
               {subscription.planId !== 'BASIC' &&
                 (subscription.cancelAtPeriodEnd ? (
                   <div className="text-left bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 p-3 rounded-xl text-xs text-amber-800 dark:text-amber-300">
-                    Cancels on {new Date(subscription.currentPeriodEnd).toLocaleDateString()}
+                    Cancels on {new Date(subscription.currentPeriodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
                   </div>
                 ) : (
                   <Button
@@ -625,7 +625,7 @@ export const PublisherBillingPage: React.FC = () => {
                 <span>
                   Your last payment failed. Your account is in a 7-day grace period ending on{' '}
                   {subscription.gracePeriodEnd
-                    ? new Date(subscription.gracePeriodEnd).toLocaleDateString()
+                    ? new Date(subscription.gracePeriodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })
                     : 'soon'}
                   . Please update your payment method to avoid service interruption.
                 </span>
@@ -687,7 +687,7 @@ export const PublisherBillingPage: React.FC = () => {
                   {g.reason.replace(/^ADDON_PACK:/, '')}
                 </span>
                 <span className="text-blue-700 dark:text-blue-400 font-mono tabular-nums shrink-0">
-                  Valid until {new Date(g.endsAt).toLocaleDateString()}
+                  Valid until {new Date(g.endsAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
                 </span>
               </div>
             ))}
@@ -1126,11 +1126,11 @@ export const PublisherBillingPage: React.FC = () => {
                       {inv.invoiceNumber}
                     </td>
                     <td className="p-3 tabular-nums">
-                      {new Date(inv.issuedAt).toLocaleDateString()}
+                      {new Date(inv.issuedAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
                     </td>
                     <td className="p-3 text-slate-500 dark:text-slate-400 tabular-nums">
-                      {new Date(inv.billingPeriodStart).toLocaleDateString()} –{' '}
-                      {new Date(inv.billingPeriodEnd).toLocaleDateString()}
+                      {new Date(inv.billingPeriodStart).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} –{' '}
+                      {new Date(inv.billingPeriodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
                     </td>
                     <td className="p-3 font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
                       ₹{inv.subtotal.toLocaleString('en-IN')}

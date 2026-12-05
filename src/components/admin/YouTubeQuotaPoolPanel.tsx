@@ -314,9 +314,10 @@ export const YouTubeQuotaPoolPanel: React.FC = () => {
           </div>
           <div className="text-base font-bold text-slate-900 dark:text-slate-100 mt-1.5 font-mono tabular-nums">
             {overview?.nextResetAtUtc
-              ? new Date(overview.nextResetAtUtc).toLocaleTimeString([], {
+              ? new Date(overview.nextResetAtUtc).toLocaleTimeString('en-IN', {
                   hour: '2-digit',
                   minute: '2-digit',
+                  hour12: true,
                 })
               : '13:30 IST'}
           </div>

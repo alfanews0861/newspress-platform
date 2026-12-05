@@ -1,4 +1,4 @@
-﻿/**
+/**
  * @license
  * SPDX-License-Identifier: Apache-2.0
  * 
@@ -194,7 +194,7 @@ export const LaunchReadinessDashboardPage: React.FC = () => {
           </div>
 
           <div className="text-right text-xs font-mono text-slate-500 dark:text-slate-400">
-            <div>Evaluated: {new Date(decision.evaluatedAt).toLocaleTimeString()}</div>
+            <div>Evaluated: {new Date(decision.evaluatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}</div>
             <div className="mt-1 text-slate-400 dark:text-slate-500">16 Mandatory Categories</div>
           </div>
         </div>
@@ -440,7 +440,7 @@ export const LaunchReadinessDashboardPage: React.FC = () => {
               <div>
                 <span className="text-slate-500 dark:text-slate-400">Last Verified:</span>
                 <div className="text-slate-900 dark:text-slate-200 font-mono mt-0.5">
-                  {new Date(selectedCheck.lastCheckedAt).toLocaleString()}
+                  {new Date(selectedCheck.lastCheckedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}
                 </div>
               </div>
             </div>

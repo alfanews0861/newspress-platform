@@ -130,7 +130,7 @@ export const AnalyticsDataQualityPage: React.FC = () => {
                   </div>
                   <p className="text-slate-300 mt-1">{f.description}</p>
                   <span className="text-[10px] font-mono text-slate-400 block mt-1">
-                    Detected: {new Date(f.detectedAt).toLocaleString()}
+                    Detected: {new Date(f.detectedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}
                   </span>
                 </div>
 

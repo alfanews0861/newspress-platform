@@ -184,7 +184,7 @@ export const WebhookDeliveriesPage: React.FC = () => {
                     </td>
 
                     <td className="px-6 py-4 text-xs text-slate-400">
-                      {new Date(del.requestTimestamp).toLocaleTimeString()}
+                      {new Date(del.requestTimestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}
                     </td>
 
                     <td className="px-6 py-4 text-right">

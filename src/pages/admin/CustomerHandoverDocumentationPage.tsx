@@ -198,7 +198,7 @@ export const CustomerHandoverDocumentationPage: React.FC = () => {
                 </p>
                 <div className="p-3 bg-slate-950 rounded border border-slate-800 text-slate-300 space-y-2">
                   <div className="font-semibold text-amber-400">Preflight Validation Checklist:</div>
-                  <p>• Resolution: Minimum 300 DPI for press plates.</p>
+                  <p>• Resolution: Standard 72 DPI screen resolution.</p>
                   <p>• Bleed & Slug: Standard 3mm bleed margin verified.</p>
                   <p>• Font Embedding: All headline and body fonts (Newsreader, Cinzel, Inter) validated.</p>
                   <p>• Finalization Seal: Generates immutable SHA-256 plate package hash.</p>

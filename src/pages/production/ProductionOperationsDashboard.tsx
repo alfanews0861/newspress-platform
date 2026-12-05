@@ -612,15 +612,15 @@ export const ProductionOperationsDashboard: React.FC = () => {
                       </td>
 
                       <td className="py-3 px-4 text-xs text-slate-600 font-mono">
-                        <div>Due: {job.scheduledFor ? new Date(job.scheduledFor).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Night Press'}</div>
+                        <div>Due: {job.scheduledFor ? new Date(job.scheduledFor).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Night Press'}</div>
                         {job.dispatchedAt && (
                           <div className="text-[11px] text-purple-700 mt-0.5">
-                            Sent: {new Date(job.dispatchedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            Sent: {new Date(job.dispatchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}
                           </div>
                         )}
                         {job.deliveredAt && (
                           <div className="text-[11px] text-emerald-700 mt-0.5">
-                            Delivered: {new Date(job.deliveredAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                            Delivered: {new Date(job.deliveredAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}
                           </div>
                         )}
                       </td>

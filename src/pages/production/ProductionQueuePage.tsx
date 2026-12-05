@@ -295,7 +295,7 @@ export const ProductionQueuePage: React.FC = () => {
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-slate-100 text-sm">
-                          {job.brandId} • Edition {job.editionDate}
+                          {job.brandId} • Edition {(() => { const m = String(job.editionDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : job.editionDate; })()}
                         </span>
                         <Badge
                           variant={
@@ -318,7 +318,7 @@ export const ProductionQueuePage: React.FC = () => {
                       <div className="text-xs text-slate-400 flex items-center gap-3">
                         <span>Job ID: <code className="text-slate-300">{job.productionJobId}</code></span>
                         <span>•</span>
-                        <span>Scheduled For: <strong className="text-slate-200">{new Date(job.scheduledFor).toLocaleTimeString()}</strong></span>
+                        <span>Scheduled For: <strong className="text-slate-200">{new Date(job.scheduledFor).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</strong></span>
                         {job.attemptCount > 0 && (
                           <>
                             <span>•</span>

@@ -459,16 +459,248 @@ export class EditionContentEligibilityService {
   }
 
   /**
-   * Computes deterministic score for Tier 3 free app news so highest-scoring free stories fill remaining space first.
+   * Evaluates political stature (Ranks 1–5), political/governance priority, and breaking news status
+   * across Telugu and English stories so front-page leadership hierarchy reflects authentic newsroom standards.
+   */
+  public static evaluateLeaderAndPoliticalPriority(article: NewsArticle): {
+    leaderRank: number; // 1 (PM/President/CJI) to 5 (MP/MLA), 0 = none
+    leaderBonus: number;
+    matchedLeaderName?: string;
+    isPolitical: boolean;
+    politicalBonus: number;
+    isBreakingCandidate: boolean;
+  } {
+    const headline = (article.headline || '').trim();
+    const lead = (article.leadParagraph || '').slice(0, 220);
+    const cat = `${article.category || ''} ${(article.tags || []).join(' ')} ${(article as any).printPageSection || ''}`;
+    const hlLower = headline.toLowerCase();
+    const combined = `${headline} ${lead}`.toLowerCase();
+    const fullSignals = `${combined} ${cat.toLowerCase()}`;
+
+    const rankRules: { rank: number; bonus: number; key: string; re: RegExp }[] = [
+      // Rank 1: PM, President, CJI
+      { rank: 1, bonus: 420, key: 'pm_modi', re: /నరేంద్ర\s*మోదీ|ప్రధాని\s*మోదీ|ప్రధాన\s*మంత్రి|ప్రధాని|narendra\s*modi|pm\s*modi|prime\s*minister/i },
+      { rank: 1, bonus: 410, key: 'president', re: /రాష్ట్రపతి\s*ద్రౌపది|ద్రౌపది\s*ముర్ము|రాష్ట్రపతి|president\s*murmu|president\s*of\s*india/i },
+      { rank: 1, bonus: 390, key: 'cji', re: /సుప్రీంకోర్టు\s*ప్రధాన\s*న్యాయమూర్తి|సీజేఐ|chief\s*justice\s*of\s*india|\bcji\b/i },
+
+      // Rank 2: Sitting Chief Ministers
+      { rank: 2, bonus: 365, key: 'cm_chandrababu', re: /సీఎం\s*చంద్రబాబు|చంద్రబాబు\s*నాయుడు|చంద్రబాబు|chandrababu\s*naidu|cm\s*chandrababu|chandrababu/i },
+      { rank: 2, bonus: 365, key: 'cm_revanth', re: /సీఎం\s*రేవంత్|రేవంత్\s*రెడ్డి|రేవంత్|revanth\s*reddy|cm\s*revanth/i },
+      { rank: 2, bonus: 350, key: 'sitting_cm', re: /ముఖ్యమంత్రి|chief\s*minister|cm\s*stalin|cm\s*yogi|cm\s*mamata|cm\s*siddaramaiah|cm\s*fadnavis|cm\s*nitish/i },
+
+      // Rank 3: Deputy CM, Former CMs / Party Chiefs / Opposition Leaders, Senior Union Ministers
+      { rank: 3, bonus: 315, key: 'dcm_pawan', re: /పవన్\s*కల్యాణ్|పవన్\s*కళ్యాణ్|డిప్యూటీ\s*సీఎం|ఉప\s*ముఖ్యమంత్రి|pawan\s*kalyan|deputy\s*cm|భట్టి\s*విక్రమార్క|bhatti\s*vikramarka/i },
+      { rank: 3, bonus: 310, key: 'ex_cm_jagan', re: /వైఎస్\s*జగన్|జగన్‌మోహన్\s*రెడ్డి|జగన్\s*మోహన్|జగన్|ys\s*jagan|jagan\s*mohan\s*reddy|\bjagan\b/i },
+      { rank: 3, bonus: 310, key: 'ex_cm_kcr', re: /కేసీఆర్|కల్వకుంట్ల\s*చంద్రశేఖర్|\bkcr\b/i },
+      { rank: 3, bonus: 295, key: 'union_cabinet', re: /అమిత్\s*షా|నిర్మలా\s*సీతారామన్|రాజ్‌నాథ్\s*సింగ్|నితిన్\s*గడ్కరీ|జైశంకర్|అశ్విని\s*వైష్ణవ్|కేంద్ర\s*మంత్రి|amit\s*shah|nirmala\s*sitharaman|rajnath\s*singh|gadkari|jaishankar|union\s*minister/i },
+
+      // Rank 4: Key State Cabinet Ministers & National Party Leadership
+      { rank: 4, bonus: 240, key: 'minister_lokesh', re: /నారా\s*లోకేశ్|నారా\s*లోకేష్|లోకేశ్|లోకేష్|nara\s*lokesh/i },
+      { rank: 4, bonus: 235, key: 'ktr_harish', re: /కేటీఆర్|హరీశ్\s*రావు|హరీష్\s*రావు|తారక\s*రామారావు|\bktr\b|harish\s*rao/i },
+      { rank: 4, bonus: 235, key: 'national_leader', re: /రాహుల్\s*గాంధీ|మల్లికార్జున\s*ఖర్గే|ఖర్గే|ప్రియాంక\s*గాంధీ|శరద్\s*పవార్|నడ్డా|rahul\s*gandhi|kharge|priyanka\s*gandhi|sharad\s*pawar|jp\s*nadda/i },
+      { rank: 4, bonus: 225, key: 'state_minister', re: /ఉత్తమ్\s*కుమార్|పొంగులేటి|కోమటిరెడ్డి|శ్రీధర్\s*బాబు|అచ్చెన్నాయుడు|పయ్యావుల|నారాయణ|రాష్ట్ర\s*మంత్రి|మంత్రులు|మంత్రి\s+/i },
+
+      // Rank 5: MPs, MLAs, MLCs, Senior Ex-Ministers
+      { rank: 5, bonus: 155, key: 'mp_mla', re: /ఎంపీ|ఎమ్మెల్యే|ఎమ్మెల్సీ|కవిత|వద్దిరాజు|బొత్స|పెద్దిరెడ్డి|లాలూ|తేజస్వి|ఒవైసీ|మాజీ\s*మంత్రి|\bmp\b|\bmla\b|\bmlc\b|owaisi|kavitha/i },
+    ];
+
+    let bestRank = 0;
+    let bestBonus = 0;
+    let matchedLeaderName: string | undefined;
+
+    // Prefer headline match strongly; if only in lead, apply 80% weight
+    for (const rule of rankRules) {
+      if (rule.re.test(hlLower)) {
+        bestRank = rule.rank;
+        bestBonus = rule.bonus;
+        matchedLeaderName = rule.key;
+        break;
+      }
+    }
+    if (bestRank === 0) {
+      for (const rule of rankRules) {
+        if (rule.re.test(combined)) {
+          bestRank = rule.rank;
+          bestBonus = Math.round(rule.bonus * 0.82);
+          matchedLeaderName = rule.key;
+          break;
+        }
+      }
+    }
+
+    const politicalRe =
+      /రాజకీయ|ప్రభుత్వం|కేబినెట్|అసెంబ్లీ|పార్లమెంట్|లోక్‌సభ|రాజ్యసభ|ఎన్నిక|బీజేపీ|టీడీపీ|వైఎస్సార్సీపీ|వైసీపీ|బీఆర్ఎస్|కాంగ్రెస్|జనసేన|కూటమి|ప్రతిపక్ష|విపక్ష|డీలిమిటేషన్|రాష్ట్రపతి\s*పాలన|politic|parliament|assembly|cabinet|election|governance|manifesto|opposition/i;
+    const isPolitical = bestRank > 0 || politicalRe.test(fullSignals);
+    const politicalBonus = isPolitical ? 120 : 0;
+
+    const breakingSignalRe =
+      /బ్రేకింగ్|సంచలన|తుపాను|వరదలు|భూకంపం|భారీ\s*ప్రమాదం|అగ్నిప్రమాదం|సుప్రీంకోర్టు\s*సంచలన|హైకోర్టు\s*కీలక|ఇస్రో|ఉగ్రదాడి|ఎన్కౌంటర్|రెపో\s*రేటు|భారీ\s*కుంభకోణం|breaking|cyclone|earthquake|major\s*accident|landmark\s*verdict|supreme\s*court|isro\s*launch/i;
+    const isBreakingCandidate =
+      Boolean(article.isBreaking) ||
+      article.category === 'Front Page (A1)' ||
+      article.category === 'ముఖ్యాంశాలు' ||
+      breakingSignalRe.test(hlLower);
+
+    return {
+      leaderRank: bestRank,
+      leaderBonus: bestBonus,
+      matchedLeaderName,
+      isPolitical,
+      politicalBonus,
+      isBreakingCandidate,
+    };
+  }
+
+  /**
+   * Multi-signal weighted category-to-page classifier for 8-page broadsheet editions:
+   * Page 1 (idx 0): Front Page (assigned separately by Leader Stature + 1-2 Breaking slots)
+   * Page 2 (idx 1): National & Political Affairs
+   * Page 3 (idx 2): State & Regional News
+   * Page 4 (idx 3): Districts, Civic & Rural
+   * Page 5 (idx 4): Business, Economy & Agriculture
+   * Page 6 (idx 5): Crime, Law & Justice
+   * Page 7 (idx 6): Education, Health, Science & Technology
+   * Page 8 (idx 7): Sports, Cinema & Culture
+   */
+  public static classifyBroadsheetSection(
+    story: NewsArticle,
+    totalPages: number
+  ): {
+    targetPageIndex: number;
+    sectionKey:
+      | 'front_breaking'
+      | 'politics'
+      | 'state_regional'
+      | 'districts'
+      | 'business_agri'
+      | 'crime_law'
+      | 'edu_health_tech'
+      | 'sports_cinema';
+    isNativeMatch: boolean;
+  } {
+    if (totalPages <= 1) {
+      return { targetPageIndex: 0, sectionKey: 'front_breaking', isNativeMatch: true };
+    }
+
+    const catText = `${story.category || ''} ${(story.tags || []).join(' ')} ${(story as any).printPageSection || ''}`.toLowerCase();
+    const hlText = (story.headline || '').toLowerCase();
+    const leadText = (story.leadParagraph || '').slice(0, 220).toLowerCase();
+    const evalPol = this.evaluateLeaderAndPoliticalPriority(story);
+
+    const scoreMatch = (catRe: RegExp, hlRe: RegExp, leadRe?: RegExp): number => {
+      let s = 0;
+      if (catRe.test(catText)) s += 45;
+      if (hlRe.test(hlText)) s += 60;
+      if ((leadRe || hlRe).test(leadText)) s += 20;
+      return s;
+    };
+
+    const sportsCinemaScore = scoreMatch(
+      /sport|cinema|entertain|cricket|movie|film|tollywood|bollywood|క్రీడ|సినిమా|వినోద|కళలు/,
+      /క్రికెట్|సయ్యద్\s*ముస్తాక్|ముస్తాక్\s*అలీ|వన్డే|టీ20|టీమ్\s*ఇండియా|టెస్టు\s*మ్యాచ్|ఐపీఎల్|బుమ్రా|రోహిత్\s*శర్మ|కోహ్లీ|గిల్|సూర్యకుమార్|బ్యాడ్మింటన్|సింధు|ఫుట్‌బాల్|ఒలింపిక్|కబడ్డీ|చెస్|సినిమా|రాజమౌళి|ప్రభాస్|మహేశ్\s*బాబు|అల్లు\s*అర్జున్|ఎన్టీఆర్|చిరంజీవి|బాలకృష్ణ|ట్రైలర్|టీజర్|పాట\s*విడుదల|బాక్సాఫీస్|హీరోయిన్|దర్శకుడు|నటుడు|ఓటీటీ|క్రీడ|sport|cricket|\bodi\b|\bt20\b|syed\s*mushtaq|bumrah|rohit\s*sharma|\bipl\b|cinema|movie|film|trailer|box\s*office|rajamouli/
+    );
+
+    const crimeLawScore = scoreMatch(
+      /crime|law|court|police|justice|నేర|కోర్టు|న్యాయ/,
+      /చోరీ|దొంగతనం|అపహరణ|హత్య|ఆత్మహత్య|కాల్పులు|హనీట్రాప్|అక్రమ\s*రవాణా|పోలీసుల\s*నిఘా|గంజాయి|డ్రగ్స్|సైబర్\s*క్రైమ్|సైబర్\s*మోసం|అరెస్ట్|అరెస్టు|రిమాండ్|ఎన్కౌంటర్|లైంగిక\s*దాడి|సుప్రీంకోర్టు|హైకోర్టు|కోర్టు\s*తీర్పు|బెయిల్|నేర|crime|murder|theft|arrest|drugs|cyber\s*crime|scam|fraud|court\s*verdict|bail/
+    );
+
+    const businessAgriScore = scoreMatch(
+      /business|econom|market|finance|agricult|farm|వ్యాపార|ఆర్థిక|వ్యవసాయ/,
+      /ఆర్బీఐ|రెపో\s*రేటు|జీఎస్టీ|సెన్సెక్స్|నిఫ్టీ|స్టాక్\s*మార్కెట్|బంగారం\s*ధర|వెండి\s*ధర|పెట్టుబడుల|ఈ-వేలం|రియల్\s*ఎస్టేట్|బ్యాంక్|ఆర్థిక\s*వృద్ధి|వ్యాపార|వ్యవసాయ|సోలార్|విద్యుత్\s*ప్రాజెక్ట్|ఎగుమతు|దిగుమతు|ద్రవ్యోల్బణం|రూపాయి\s*విలువ|ఓవర్సీస్\s*ఎంప్లాయ్|rbi|repo\s*rate|\bgst\b|sensex|nifty|economy|business|finance|stock\s*market|agriculture|solar|startup/
+    );
+
+    const eduHealthTechScore = scoreMatch(
+      /tech|science|health|educat|medical|devotion|cultur|విద్య|ఆరోగ్య|వైద్య|ఆధ్యాత్మిక|టెక్నాలజీ/,
+      /ఎగ్జామ్|ప్రిప్\s*కరో|విద్యార్థి|పరీక్షలు|పాఠశాల|కళాశాల|విశ్వవిద్యాలయ|యూనివర్సిటీ|స్కాలర్‌షిప్|వైద్య|ఆరోగ్య|ఆసుపత్రి|పిత్తాశయం|శస్త్రచికిత్స|డాక్టర్|వ్యాక్సిన్|క్యాన్సర్|ఓపెన్‌ఏఐ|చాట్‌జీపీటీ|ఇన్‌స్టాగ్రామ్|ఇన్‌స్టా\s*ఫర్\s*టీవీ|యాప్|స్మార్ట్‌ఫోన్|టెక్నాలజీ|శాస్త్ర|ఇస్రో|దీపోత్సవ|దేవాలయ|education|exam|student|university|health|hospital|surgery|doctor|medical|openai|chatgpt|tech|science|isro|smartphone/
+    );
+
+    const districtScore = scoreMatch(
+      /district|mandal|rural|village|civic|జిల్లా|గ్రామ|మండల|పంచాయతీ|సర్పంచ్/,
+      /జిల్లాలో|మండలం|పంచాయతీ|సర్పంచ్|ఏకగ్రీవ|కార్పొరేషన్\s*ఎన్నిక|బ్యాలెట్|వార్డు|కలెక్టర్|మున్సిపాలిటీ|తాగునీరు|వరంగల్|కరీంనగర్|ఖమ్మం|నిజామాబాద్|నల్గొండ|మహబూబ్‌నగర్|ఆదిలాబాద్|విజయవాడ|విశాఖ|గుంటూరు|తిరుపతి|నెల్లూరు|కర్నూలు|కడప|అనంతపురం|కాకినాడ|రాజమండ్రి|district|mandal|rural|panchayat|municipal|collector/
+    );
+
+    const stateRegionalScore = scoreMatch(
+      /region|state|local|metro|రాష్ట్రీయ|ప్రాంతీయ/,
+      /తెలంగాణ|ఆంధ్రప్రదేశ్|ఏపీలో|హైదరాబాద్|అమరావతి|సచివాలయం|ఇందిరమ్మ|రైతు\s*భరోసా|తల్లికి\s*వందనం|అన్నదాత\s*సుఖీభవ|రాష్ట్ర\s*ప్రభుత్వం|telangana|andhra\s*pradesh|hyderabad|amaravati/
+    );
+
+    const politicsNationalScore =
+      scoreMatch(
+        /politic|govern|national|parliament|assembly|రాజకీయ|జాతీ/,
+        /రాష్ట్రపతి\s*పాలన|డీలిమిటేషన్|లోక్‌సభ|రాజ్యసభ|పార్లమెంట్|అసెంబ్లీ|బీజేపీ|బీఆర్ఎస్|వైఎస్సార్సీపీ|వైసీపీ|టీడీపీ|జనసేన|కాంగ్రెస్|కూటమి|ప్రధాని\s*మోదీ|అమిత్\s*షా|రాహుల్\s*గాంధీ|చంద్రబాబు|రేవంత్|పవన్\s*కల్యాణ్|వైఎస్\s*జగన్|కేసీఆర్|కేటీఆర్|నారా\s*లోకేశ్|political|parliament|assembly|cabinet|election|delhi/
+      ) +
+      (evalPol.leaderRank > 0 ? 45 : 0);
+
+    // Political Disambiguation:
+    // A senior political leader's speech/attack mentioning "రైతు/కోట్ల" or "కేసు/దాడి" belongs in Politics/State,
+    // NOT misrouted into Business or Crime unless the headline is unmistakably non-political!
+    const adjBusiness =
+      evalPol.leaderRank > 0 && politicsNationalScore >= 60 && !/ఆర్బీఐ|రెపో\s*రేటు|సెన్సెక్స్|నిఫ్టీ|జీఎస్టీ|బంగారం\s*ధర/.test(hlText)
+        ? Math.round(businessAgriScore * 0.4)
+        : businessAgriScore;
+    const adjCrime =
+      evalPol.leaderRank > 0 && politicsNationalScore >= 60 && !/హత్య|చోరీ|దొంగతనం|గంజాయి|డ్రగ్స్|అపహరణ|హనీట్రాప్/.test(hlText)
+        ? Math.round(crimeLawScore * 0.4)
+        : crimeLawScore;
+
+    const candidates: {
+      sectionKey:
+        | 'politics'
+        | 'state_regional'
+        | 'districts'
+        | 'business_agri'
+        | 'crime_law'
+        | 'edu_health_tech'
+        | 'sports_cinema';
+      pageIndex: number;
+      score: number;
+    }[] = [
+      { sectionKey: 'sports_cinema', pageIndex: totalPages >= 8 ? 7 : Math.min(3, totalPages - 1), score: sportsCinemaScore },
+      { sectionKey: 'crime_law', pageIndex: totalPages >= 8 ? 5 : Math.min(2, totalPages - 1), score: adjCrime },
+      { sectionKey: 'business_agri', pageIndex: totalPages >= 8 ? 4 : Math.min(3, totalPages - 1), score: adjBusiness },
+      { sectionKey: 'edu_health_tech', pageIndex: totalPages >= 8 ? 6 : Math.min(2, totalPages - 1), score: eduHealthTechScore },
+      { sectionKey: 'districts', pageIndex: totalPages >= 8 ? 3 : Math.min(2, totalPages - 1), score: districtScore },
+      { sectionKey: 'politics', pageIndex: Math.min(1, totalPages - 1), score: politicsNationalScore },
+      { sectionKey: 'state_regional', pageIndex: Math.min(2, totalPages - 1), score: stateRegionalScore },
+    ];
+
+    candidates.sort((a, b) => b.score - a.score);
+    const top = candidates[0];
+    if (top && top.score >= 35) {
+      return { targetPageIndex: top.pageIndex, sectionKey: top.sectionKey, isNativeMatch: true };
+    }
+
+    const hint = typeof (story as any).targetPageHint === 'number' ? (story as any).targetPageHint : 0;
+    if (hint >= 2 && hint <= totalPages) {
+      return { targetPageIndex: hint - 1, sectionKey: 'state_regional', isNativeMatch: false };
+    }
+
+    // Neutral fallback routes to State & Regional (Page 3)
+    return { targetPageIndex: Math.min(2, totalPages - 1), sectionKey: 'state_regional', isNativeMatch: false };
+  }
+
+  /**
+   * Computes deterministic score for Tier 3 free app news so highest-scoring political,
+   * leader-stature, and breaking stories lead appropriately across the edition.
    */
   public static computeFreeNewsScore(article: NewsArticle): number {
     const newsScore = typeof article.newsScore === 'number' ? article.newsScore : 50;
     const publicInterest = typeof article.publicInterestScore === 'number' ? article.publicInterestScore : 50;
-    const breakingBonus = article.isBreaking ? 150 : 0;
+    const evalPol = this.evaluateLeaderAndPoliticalPriority(article);
+    const breakingBonus = article.isBreaking ? 190 : evalPol.isBreakingCandidate ? 120 : 0;
     const hasImg = Boolean(article.heroImageUrl || article.imageUrl || article.coverImageUrl || article.hasPhotography);
-    const imageBonus = hasImg ? 40 : 0;
+    const imageBonus = hasImg ? 45 : 0;
     const bodyLen = `${article.leadParagraph || ''} ${article.bodyContent || ''}`.trim().length;
     const lengthBonus = bodyLen >= 800 ? 60 : bodyLen >= 400 ? 30 : 0;
-    return newsScore * 10 + publicInterest * 4 + breakingBonus + imageBonus + lengthBonus;
+    return (
+      newsScore * 10 +
+      publicInterest * 4 +
+      evalPol.leaderBonus +
+      evalPol.politicalBonus +
+      breakingBonus +
+      imageBonus +
+      lengthBonus
+    );
   }
 }

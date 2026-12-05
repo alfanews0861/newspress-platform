@@ -1610,7 +1610,28 @@ OUTPUT STRICT JSON ONLY:
             console.log(`[composeVideo] Downloading ${prefix} from URL: ${urlStr.slice(0, 80)}...`);
             const vResp = await fetch(urlStr, { signal: AbortSignal.timeout(90000) });
             if (!vResp.ok) throw new Error(`HTTP ${vResp.status} when fetching ${prefix}`);
-            const vSavePath = path.join(tmpDir, `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp4`);
+            const contentType = (vResp.headers.get('content-type') || '').toLowerCase();
+            let ext = 'mp4';
+            if (contentType.includes('png')) ext = 'png';
+            else if (contentType.includes('jpeg') || contentType.includes('jpg')) ext = 'jpg';
+            else if (contentType.includes('wav')) ext = 'wav';
+            else if (contentType.includes('mpeg') || contentType.includes('mp3')) ext = 'mp3';
+            else if (contentType.includes('webm')) ext = 'webm';
+            else if (contentType.includes('quicktime')) ext = 'mov';
+            else if (prefix === 'voiceAudio') ext = 'mp3';
+            else if (prefix === 'youtubeThumbnail') ext = 'jpg';
+            else if (
+              prefix.includes('Overlay') ||
+              prefix.includes('Badge') ||
+              prefix.includes('Logo') ||
+              prefix.includes('Strap') ||
+              prefix.includes('Banner') ||
+              prefix.includes('Sprite') ||
+              prefix.includes('Strip')
+            ) {
+              ext = 'png';
+            }
+            const vSavePath = path.join(tmpDir, `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.${ext}`);
             const vBuf = Buffer.from(await vResp.arrayBuffer());
             fs.writeFileSync(vSavePath, vBuf);
             filesToClean.push(vSavePath);
@@ -1795,8 +1816,9 @@ OUTPUT STRICT JSON ONLY:
             const shortEdge = Math.min(vi.dims.width || 0, vi.dims.height || 0);
             if (vi.role && vi.role.startsWith('clip_') && (longEdge > 1920 || shortEdge > 1080)) {
               console.warn(`[composeVideo] Rejecting oversized clip [${vi.role}]: ${vi.dims.width}x${vi.dims.height} (>1080p)`);
-              cleanup();
-              return res.status(400).json({
+              cleanFiles(filesToClean);
+              await purgeTempStorageFiles().catch(() => {});
+              return activeRes.status(400).json({
                 error: 'RESOLUTION_EXCEEDS_1080P',
                 details: `Uploaded footage (${vi.dims.width}x${vi.dims.height}) exceeds the maximum supported Full HD 1080p limit (1920x1080 landscape or 1080x1920 vertical). Please upload 1080p or 720p footage.`,
               });
@@ -2727,41 +2749,66 @@ exports.processBroadcastQueueJob = onDocumentCreated(
       const fields = { ...(job.fields || {}), directPublish: 'true' };
       const assetUrls = job.assetUrls || {};
 
+      // Bypass Firebase Hosting (/api/composeVideo enforces a hard 60s proxy cap -> HTTP 502)
+      // and invoke the direct Gen 2 Cloud Function URL (timeoutSeconds: 900).
       const composeEndpoint =
         process.env.COMPOSE_VIDEO_URL ||
-        'https://youpress.in/api/composeVideo';
-      const resp = await fetch(composeEndpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...fields,
-          clipUrl_0: assetUrls.clipUrl_0 || fields.clipUrl_0,
-          clipUrl_1: assetUrls.clipUrl_1 || fields.clipUrl_1,
-          clipUrl_2: assetUrls.clipUrl_2 || fields.clipUrl_2,
-          mainVideoUrl: assetUrls.mainVideoUrl || fields.mainVideoUrl,
-          introVideoUrl: assetUrls.introVideoUrl || fields.introVideoUrl,
-          outroVideoUrl: assetUrls.outroVideoUrl || fields.outroVideoUrl,
-          voiceAudioUrl: assetUrls.voiceAudio,
-          youtubeThumbnailUrl: assetUrls.youtubeThumbnail,
-          watermarkLogoUrl: assetUrls.watermarkLogo || fields.watermarkLogoUrl,
-          locationBadgeUrl: assetUrls.locationBadge,
-          headlineStrapBgUrl: assetUrls.headlineStrapBg,
-          headlineCardsSpriteUrl: assetUrls.headlineCardsSprite,
-          headlineBadgeUrl: assetUrls.headlineBadge,
-          headlineBannerOverlayUrl: assetUrls.headlineBannerOverlay,
-          lowerThirdBannerUrl: assetUrls.lowerThirdBanner,
-          tickerStrapBgUrl: assetUrls.tickerStrapBg,
-          tickerTextStripUrl: assetUrls.tickerTextStrip,
-          tickerBadgeUrl: assetUrls.tickerBadge,
-          tickerOverlayUrl: assetUrls.tickerOverlay,
-          directPublish: 'true',
-        }),
-        signal: AbortSignal.timeout(660000),
+        'https://asia-south1-alfa-news-service-test-project.cloudfunctions.net/composeVideo';
+      const composePayload = JSON.stringify({
+        ...fields,
+        clipUrl_0: assetUrls.clipUrl_0 || fields.clipUrl_0,
+        clipUrl_1: assetUrls.clipUrl_1 || fields.clipUrl_1,
+        clipUrl_2: assetUrls.clipUrl_2 || fields.clipUrl_2,
+        clipUrl_3: assetUrls.clipUrl_3 || fields.clipUrl_3,
+        clipUrl_4: assetUrls.clipUrl_4 || fields.clipUrl_4,
+        mainVideoUrl: assetUrls.mainVideoUrl || fields.mainVideoUrl,
+        introVideoUrl: assetUrls.introVideoUrl || fields.introVideoUrl,
+        outroVideoUrl: assetUrls.outroVideoUrl || fields.outroVideoUrl,
+        voiceAudioUrl: assetUrls.voiceAudio,
+        youtubeThumbnailUrl: assetUrls.youtubeThumbnail,
+        watermarkLogoUrl: assetUrls.watermarkLogo || fields.watermarkLogoUrl,
+        locationBadgeUrl: assetUrls.locationBadge,
+        headlineStrapBgUrl: assetUrls.headlineStrapBg,
+        headlineCardsSpriteUrl: assetUrls.headlineCardsSprite,
+        headlineBadgeUrl: assetUrls.headlineBadge,
+        headlineBannerOverlayUrl: assetUrls.headlineBannerOverlay,
+        lowerThirdBannerUrl: assetUrls.lowerThirdBanner,
+        tickerStrapBgUrl: assetUrls.tickerStrapBg,
+        tickerTextStripUrl: assetUrls.tickerTextStrip,
+        tickerBadgeUrl: assetUrls.tickerBadge,
+        tickerOverlayUrl: assetUrls.tickerOverlay,
+        directPublish: 'true',
       });
 
-      const data = await resp.json().catch(() => ({}));
+      let resp;
+      let rawRespText = '';
+      let data = {};
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        resp = await fetch(composeEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: composePayload,
+          signal: AbortSignal.timeout(450000),
+        });
+        rawRespText = await resp.text().catch(() => '');
+        data = {};
+        try {
+          data = rawRespText ? JSON.parse(rawRespText) : {};
+        } catch {}
+
+        const isTransientGateway = resp.status === 502 || resp.status === 503 || resp.status === 504;
+        if (!isTransientGateway || attempt === 2) {
+          break;
+        }
+        console.warn(`[processBroadcastQueueJob] Transient HTTP ${resp.status} for ${jobId}, retrying once...`);
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+
       if (!resp.ok || data.status !== 'published' || !data.videoId) {
-        throw new Error(data.details || data.error || `Server broadcast failed (HTTP ${resp.status})`);
+        const fallbackText = rawRespText && !data.details && !data.error
+          ? `: ${rawRespText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)}`
+          : '';
+        throw new Error(data.details || data.error || `Server broadcast failed (HTTP ${resp.status})${fallbackText}`);
       }
 
       // Wait for YouTube SD processing to complete before marking job PUBLISHED
@@ -3544,6 +3591,22 @@ function buildServerPrintHtml({
   const marginR = Math.round(clampNum(gridMargins?.right, 16, 120, 36));
   const marginB = Math.round(clampNum(gridMargins?.bottom, 16, 120, 36));
   const contentW = Math.max(400, safePageW - marginL - marginR);
+  const displayEditionDate = (() => {
+    const trimmed = String(editionDate || '').trim();
+    const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    try {
+      const d = new Date(trimmed);
+      if (!Number.isNaN(d.getTime())) {
+        return new Intl.DateTimeFormat('en-IN', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+        }).format(d);
+      }
+    } catch {}
+    return trimmed;
+  })();
 
   const pagesHtml = (pages || [])
     .map((page, idx) => {
@@ -3612,7 +3675,7 @@ function buildServerPrintHtml({
                      <div style="display:flex;justify-content:space-between;"><span>Silver (1Kg):</span><span>₹96,200</span></div>
                    </div>
                    <div style="font-size:7.5px;color:#334155;border-top:1px solid #fcd34d;padding-top:2px;display:flex;justify-content:space-between;">
-                     <span>${escapeHtml(editionDate)}</span>
+                     <span>${escapeHtml(displayEditionDate)}</span>
                      <span style="color:#881337;">${escapeHtml(safeRni)}</span>
                    </div>
                  </div>
@@ -3624,7 +3687,7 @@ function buildServerPrintHtml({
                  </div>
                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#0f172a;">
                    <span style="color:#0369a1;">${escapeHtml(displayEdition)}</span>
-                   <span style="background:#fcd34d;color:#0f172a;padding:1px 8px;">${escapeHtml(editionDate)}</span>
+                   <span style="background:#fcd34d;color:#0f172a;padding:1px 8px;">${escapeHtml(displayEditionDate)}</span>
                    <span>${escapeHtml(labels.pageWord)}: <span style="color:#991b1b;">${totalP}</span></span>
                  </div>
                </div>
@@ -3637,7 +3700,7 @@ function buildServerPrintHtml({
                </div>
                <div style="background:${sectionAccent};color:#ffffff;font-family:${escapeHtml(folioFont)};font-size:12.5px;padding:2px 14px;font-weight:400;">✦ ${sectionLabel} ✦</div>
                <div style="display:flex;align-items:center;gap:8px;font-size:10px;color:#1e293b;">
-                 <span>${escapeHtml(editionDate)}</span>
+                 <span>${escapeHtml(displayEditionDate)}</span>
                  <span style="color:#94a3b8;">•</span>
                  <span style="background:#0f172a;color:#fcd34d;padding:2px 8px;">${escapeHtml(labels.pageWord)} ${pNum}</span>
                </div>
@@ -3947,7 +4010,7 @@ function buildServerPrintHtml({
       const footerHtml = `<div style="position:absolute;top:${footerTop}px;left:${marginL}px;width:${contentW}px;height:20px;border-top:1.5px solid #0f172a;display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#334155;">
         <span>${escapeHtml(safeTitle)}</span>
         <span>${escapeHtml(labels.pageWord)} ${pNum} / ${totalP}</span>
-        <span>${escapeHtml(editionDate)}</span>
+        <span>${escapeHtml(displayEditionDate)}</span>
       </div>`;
 
       return `<div class="sheet" style="position:relative;width:${safePageW}px;height:${safePageH}px;background:#fff;overflow:hidden;page-break-after:always;">

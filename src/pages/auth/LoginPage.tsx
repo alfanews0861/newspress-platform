@@ -103,7 +103,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
             <div className="p-6 space-y-2.5 text-xs text-[#5f6368] dark:text-[#bdc1c6]">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[#1e8e3e] shrink-0" />
-                <span>300 DPI print-ready broadsheet plates</span>
+                <span>72 DPI broadsheet e-paper editions</span>
               </div>
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-[#1a73e8] shrink-0" />

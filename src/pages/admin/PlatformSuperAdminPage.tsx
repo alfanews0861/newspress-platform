@@ -612,7 +612,7 @@ export const PlatformSuperAdminPage: React.FC = () => {
                     ) : (
                       history.map((h) => (
                         <tr key={h.entryId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                          <td className="py-2 px-3 text-slate-500 dark:text-slate-400">{new Date(h.timestamp).toLocaleTimeString()}</td>
+                          <td className="py-2 px-3 text-slate-500 dark:text-slate-400">{new Date(h.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</td>
                           <td className="py-2 px-3 text-blue-600 dark:text-blue-400 font-semibold">v{h.version}</td>
                           <td className="py-2 px-3 text-slate-700 dark:text-slate-300 font-sans">{h.adminEmail}</td>
                           <td className="py-2 px-3 text-slate-800 dark:text-slate-200">{h.settingKey}</td>

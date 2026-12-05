@@ -17,7 +17,7 @@
  *    top/side solid lines, and borders.
  */
 
-import { ArticlePlacement, NewspaperPage, PageGrid } from '../types/edition';
+import { ArticlePlacement, NewspaperPage, PageGrid, SpecialBoxVariant } from '../types/edition';
 import { getLockedBodyTypography } from '../config/newspaperDesignStandards';
 
 export type IndicScriptCode =
@@ -57,16 +57,18 @@ export type PhotoLayoutArchetype =
 
 export interface SpecialBlockTemplateStyle {
   templateId:
-    | 'royal_gold_crest'
-    | 'azure_editorial_ribbon'
-    | 'crimson_heritage_frame'
-    | 'emerald_spotlight_box'
-    | 'violet_parliament_card'
-    | 'terracotta_classic_box'
-    | 'teal_modern_chronicle'
-    | 'maroon_double_oxford';
+    | 'inverted_slate_banner'
+    | 'soft_alabaster_card'
+    | 'oxford_double_frame'
+    | 'corner_bracket_modern'
+    | 'magazine_rule_pullout'
+    | 'floating_kicker_box';
+  boxVariant: SpecialBoxVariant;
   backgroundColor: string;
   gradientBackground?: string;
+  headerBannerBg?: string;
+  headerBannerInk?: string;
+  innerBorderColor?: string;
   borderTop?: string;
   borderBottom?: string;
   borderLeft?: string;
@@ -81,124 +83,86 @@ export interface SpecialBlockTemplateStyle {
   columnRuleColor: string;
 }
 
+/**
+ * Six genuinely distinct modern magazine-style structural box archetypes.
+ * Each archetype differs in frame geometry, header architecture, and negative space
+ * (zero thick left sidebar stripes, zero identical color-swapped gradient boxes).
+ */
 export const SPECIAL_BLOCK_TEMPLATES: SpecialBlockTemplateStyle[] = [
   {
-    templateId: 'royal_gold_crest',
-    backgroundColor: '#fffbeb',
-    gradientBackground: 'linear-gradient(180deg, #fef3c7 0%, #fffbeb 28%, #ffffff 100%)',
-    border: '1.5px solid #d97706',
-    borderTop: '5px solid #b45309',
-    borderBottom: '2.5px solid #b45309',
-    boxShadow: 'inset 0 0 0 2px #fde68a',
-    topAccentBarColor: '#b45309',
-    cornerOrnamentColor: '#d97706',
-    headlineColor: '#78350f',
-    subheadlineColor: '#92400e',
-    accentRuleColor: '#d97706',
+    // 1. Inverted Dark Header Banner + crisp hairline white body
+    templateId: 'inverted_slate_banner',
+    boxVariant: 'inverted_header_banner',
+    backgroundColor: '#ffffff',
+    headerBannerBg: '#1e293b',
+    headerBannerInk: '#ffffff',
+    border: '1px solid #cbd5e1',
+    topAccentBarColor: '#1e293b',
+    headlineColor: '#ffffff',
+    subheadlineColor: '#334155',
+    accentRuleColor: '#b45309',
     columnRuleColor: 'transparent',
   },
   {
-    templateId: 'azure_editorial_ribbon',
-    backgroundColor: '#f0f9ff',
-    gradientBackground: 'linear-gradient(180deg, #e0f2fe 0%, #f0f9ff 32%, #ffffff 100%)',
-    border: '1.5px solid #0284c7',
-    borderTop: '5px solid #0369a1',
-    borderLeft: '4px solid #0284c7',
-    boxShadow: 'inset 0 0 0 1.5px #bae6fd',
-    topAccentBarColor: '#0369a1',
-    cornerOrnamentColor: '#0284c7',
-    headlineColor: '#0c4a6e',
-    subheadlineColor: '#0369a1',
-    accentRuleColor: '#0284c7',
+    // 2. Borderless Soft Editorial Card (warm alabaster surface, open sides, clean bottom anchor hairline)
+    templateId: 'soft_alabaster_card',
+    boxVariant: 'soft_editorial_card',
+    backgroundColor: '#f8f6f2',
+    borderBottom: '1.5px solid #94a3b8',
+    topAccentBarColor: '#8b1d24',
+    headlineColor: '#0f172a',
+    subheadlineColor: '#475569',
+    accentRuleColor: '#8b1d24',
     columnRuleColor: 'transparent',
   },
   {
-    templateId: 'crimson_heritage_frame',
-    backgroundColor: '#fff1f2',
-    gradientBackground: 'linear-gradient(180deg, #ffe4e6 0%, #fff1f2 30%, #fffdfd 100%)',
-    border: '3px double #be123c',
-    borderTop: '5px solid #9f1239',
-    boxShadow: 'inset 0 0 0 1px #fecdd3',
-    topAccentBarColor: '#9f1239',
-    cornerOrnamentColor: '#be123c',
-    headlineColor: '#881337',
-    subheadlineColor: '#9f1239',
-    accentRuleColor: '#e11d48',
+    // 3. Double Oxford Prestige Frame (ivory surface, crisp outer 1px + inner offset 0.5px frame)
+    templateId: 'oxford_double_frame',
+    boxVariant: 'double_oxford_frame',
+    backgroundColor: '#fffdf8',
+    border: '1px solid #334155',
+    innerBorderColor: '#94a3b8',
+    topAccentBarColor: '#7f1d1d',
+    headlineColor: '#7f1d1d',
+    subheadlineColor: '#475569',
+    accentRuleColor: '#8b1d24',
     columnRuleColor: 'transparent',
   },
   {
-    templateId: 'emerald_spotlight_box',
-    backgroundColor: '#ecfdf5',
-    gradientBackground: 'linear-gradient(180deg, #d1fae5 0%, #ecfdf5 30%, #ffffff 100%)',
-    border: '1.5px solid #059669',
-    borderTop: '5px solid #047857',
-    borderBottom: '2.5px solid #059669',
-    boxShadow: 'inset 0 0 0 1.5px #a7f3d0',
-    topAccentBarColor: '#047857',
-    cornerOrnamentColor: '#059669',
-    headlineColor: '#064e3b',
-    subheadlineColor: '#065f46',
-    accentRuleColor: '#059669',
+    // 4. Corner Bracket Feature (open white surface anchored by 4 precision L-shaped corner brackets)
+    templateId: 'corner_bracket_modern',
+    boxVariant: 'corner_bracket_feature',
+    backgroundColor: '#ffffff',
+    cornerOrnamentColor: '#1e3a8a',
+    topAccentBarColor: '#1e3a8a',
+    headlineColor: '#1e3a8a',
+    subheadlineColor: '#334155',
+    accentRuleColor: '#1e3a8a',
     columnRuleColor: 'transparent',
   },
   {
-    templateId: 'violet_parliament_card',
-    backgroundColor: '#f5f3ff',
-    gradientBackground: 'linear-gradient(180deg, #ede9fe 0%, #f5f3ff 32%, #ffffff 100%)',
-    border: '1.5px solid #7c3aed',
-    borderTop: '5px solid #5b21b6',
-    borderRight: '4px solid #6d28d9',
-    boxShadow: 'inset 0 0 0 1.5px #ddd6fe',
-    topAccentBarColor: '#5b21b6',
-    cornerOrnamentColor: '#7c3aed',
-    headlineColor: '#4c1d95',
-    subheadlineColor: '#5b21b6',
-    accentRuleColor: '#7c3aed',
-    columnRuleColor: 'transparent',
-  },
-  {
-    templateId: 'terracotta_classic_box',
-    backgroundColor: '#fff7ed',
-    gradientBackground: 'linear-gradient(180deg, #ffedd5 0%, #fff7ed 30%, #ffffff 100%)',
-    border: '1.5px solid #ea580c',
-    borderTop: '5px solid #c2410c',
-    borderBottom: '2.5px solid #ea580c',
-    boxShadow: 'inset 0 0 0 1.5px #fed7aa',
-    topAccentBarColor: '#c2410c',
-    cornerOrnamentColor: '#ea580c',
-    headlineColor: '#7c2d12',
-    subheadlineColor: '#9a3412',
-    accentRuleColor: '#ea580c',
-    columnRuleColor: 'transparent',
-  },
-  {
-    templateId: 'teal_modern_chronicle',
-    backgroundColor: '#f0fdfa',
-    gradientBackground: 'linear-gradient(180deg, #ccfbf1 0%, #f0fdfa 30%, #ffffff 100%)',
-    border: '1.5px solid #0d9488',
-    borderTop: '5px solid #115e59',
-    borderLeft: '3.5px solid #0d9488',
-    boxShadow: 'inset 0 0 0 1.5px #99f6e4',
-    topAccentBarColor: '#115e59',
-    cornerOrnamentColor: '#0d9488',
+    // 5. Top & Bottom Heavy Editorial Rules (open left/right sides on cool mist tint)
+    templateId: 'magazine_rule_pullout',
+    boxVariant: 'top_bottom_heavy_rules',
+    backgroundColor: '#f4f7f8',
+    borderTop: '2.5px solid #0f766e',
+    borderBottom: '1.5px solid #0f766e',
+    topAccentBarColor: '#0f766e',
     headlineColor: '#134e4a',
     subheadlineColor: '#0f766e',
-    accentRuleColor: '#0d9488',
+    accentRuleColor: '#0f766e',
     columnRuleColor: 'transparent',
   },
   {
-    templateId: 'maroon_double_oxford',
-    backgroundColor: '#fef2f2',
-    gradientBackground: 'linear-gradient(180deg, #fee2e2 0%, #fef2f2 28%, #ffffff 100%)',
-    border: '3px double #991b1b',
-    borderTop: '5px solid #7f1d1d',
-    borderBottom: '3px double #7f1d1d',
-    boxShadow: 'inset 0 0 0 1px #fecaca',
-    topAccentBarColor: '#7f1d1d',
-    cornerOrnamentColor: '#991b1b',
-    headlineColor: '#7f1d1d',
-    subheadlineColor: '#991b1b',
-    accentRuleColor: '#b91c1c',
+    // 6. Floating Kicker Frame (1px hairline perimeter with centered floating kicker breaking the top rule)
+    templateId: 'floating_kicker_box',
+    boxVariant: 'floating_kicker_frame',
+    backgroundColor: '#ffffff',
+    border: '1px solid #64748b',
+    topAccentBarColor: '#4c1d95',
+    headlineColor: '#1e293b',
+    subheadlineColor: '#4c1d95',
+    accentRuleColor: '#4c1d95',
     columnRuleColor: 'transparent',
   },
 ];
@@ -914,14 +878,14 @@ export function getBlockHeadlineDesignVariant(
   }
 
   // Broadsheet editorial restraint: never draw inline underlines beneath headlines
-  // so deep Indic vattulu & descenders never strike through the subheadline deck below.
+  // or repetitive colored top double-rules across ordinary stories.
   const variants: HeadlineDesignVariant[] = [
     'classic_editorial',
     'two_tone_ink',
     'left_accent_rule',
-    'top_double_rule',
     'classic_editorial',
     'diamond_divider',
+    'two_tone_ink',
   ];
   return variants[(blockIndex * 3 + pageNumber * 2) % variants.length];
 }
@@ -1044,14 +1008,23 @@ export function allocatePageSpecialBlocks(
     .reduce((s, b) => s + (b.width || 0) * (b.height || 0), 0);
   let accumulatedPercent = (cartoonArea / referencePageArea) * 100;
 
+  // Rotate across the 6 distinct magazine archetypes so adjacent pages and blocks on the same page
+  // never repeat the same structural box design.
   let templateRotationIdx = (page.pageNumber - 1) * 2;
+  const usedVariantsOnPage = new Set<string>();
 
   for (const cand of candidates) {
     if (result.size >= maxSpecialCount) break;
     if (accumulatedPercent + cand.pct <= maxAllowedPercent || (result.size === 0 && cand.pct <= 34)) {
-      const tpl =
-        SPECIAL_BLOCK_TEMPLATES[templateRotationIdx % SPECIAL_BLOCK_TEMPLATES.length];
+      let tpl = SPECIAL_BLOCK_TEMPLATES[templateRotationIdx % SPECIAL_BLOCK_TEMPLATES.length];
+      let guard = 0;
+      while (usedVariantsOnPage.has(tpl.boxVariant) && guard < SPECIAL_BLOCK_TEMPLATES.length) {
+        templateRotationIdx++;
+        tpl = SPECIAL_BLOCK_TEMPLATES[templateRotationIdx % SPECIAL_BLOCK_TEMPLATES.length];
+        guard++;
+      }
       result.set(cand.block.placementId, tpl);
+      usedVariantsOnPage.add(tpl.boxVariant);
       accumulatedPercent += cand.pct;
       templateRotationIdx++;
 
@@ -1071,6 +1044,33 @@ export function allocatePageSpecialBlocks(
   }
 
   return result;
+}
+
+/**
+ * Resolves the SINGLE block on a page allowed to display the signature maroon top accent line
+ * above its headline (strictly 1 per page: primary Lead or top-most widest non-special block).
+ */
+export function resolveSingleTopAccentBlockId(
+  blocks: ArticlePlacement[],
+  specialBlocksMap?: Map<string, SpecialBlockTemplateStyle>
+): string | null {
+  if (!Array.isArray(blocks) || blocks.length === 0) return null;
+  const eligible = blocks.filter((b) => {
+    if (b.styleVariant === 'pocket_cartoon') return false;
+    if (b.continuedFromPage) return false;
+    if (specialBlocksMap ? specialBlocksMap.has(b.placementId) : Boolean(b.specialBlockStyle)) return false;
+    return true;
+  });
+  if (eligible.length === 0) return null;
+  const explicitLead = eligible.find((b) => b.layoutRole === 'LEAD');
+  if (explicitLead) return explicitLead.placementId;
+  // Pick the highest-prominence upper block on the page (topmost + widest span)
+  const ranked = [...eligible].sort((a, b) => {
+    const spanDiff = (b.columnSpan || 1) - (a.columnSpan || 1);
+    if (spanDiff !== 0) return spanDiff;
+    return (a.y || 0) - (b.y || 0);
+  });
+  return ranked[0]?.placementId || null;
 }
 
 /**
@@ -1398,11 +1398,13 @@ export function enrichPagePlacementTypography(
         : detectIndicScript(pageSampleText, brandLanguage);
     const pageLabels = getLocalizedPrintLabels(pageScript);
     const pageSpecialBlocksMap = allocatePageSpecialBlocks(page, grid);
+    const singleTopAccentBlockId = resolveSingleTopAccentBlockId(blocks, pageSpecialBlocksMap);
 
     const enrichedBlocks: ArticlePlacement[] = blocks.map((block, blockIndex) => {
       if (block.styleVariant === 'pocket_cartoon') {
         return {
           ...block,
+          showTopAccentRule: false,
           headlineFontFamily: getHeadlineFontForScript(pageScript, 0),
           bodyFontFamily: getBodyFontForScript(pageScript),
         };
@@ -1597,6 +1599,7 @@ export function enrichPagePlacementTypography(
         headlineContrastInk: contrastInk,
         categoryAccentHex: categoryTheme.accentHex,
         categoryTintHex: categoryTheme.tintBgHex,
+        showTopAccentRule: !isContinuationBlock && !isSpecialBlock && block.placementId === singleTopAccentBlockId,
         specialBlockStyle: specialTemplate ? { ...specialTemplate } : undefined,
         datelineText,
         localizedLabels: {

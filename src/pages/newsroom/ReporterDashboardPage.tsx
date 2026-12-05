@@ -142,7 +142,7 @@ export const ReporterDashboardPage: React.FC = () => {
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 max-w-2xl">{asg.brief}</p>
                   <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-                    Deadline: {new Date(asg.deadline).toLocaleString()} | Location: {asg.location || 'Local'}
+                    Deadline: {new Date(asg.deadline).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })} | Location: {asg.location || 'Local'}
                   </div>
                 </div>
 
@@ -192,7 +192,7 @@ export const ReporterDashboardPage: React.FC = () => {
               <div>
                 <h4 className="font-bold text-slate-900 dark:text-slate-100 text-sm font-sans">{sub.headline}</h4>
                 <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 mt-1">
-                  Server Timestamp: {new Date(sub.createdAt).toLocaleString()} | Status: {sub.editorialStatus}
+                  Server Timestamp: {new Date(sub.createdAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })} | Status: {sub.editorialStatus}
                 </div>
               </div>
 
@@ -221,7 +221,7 @@ export const ReporterDashboardPage: React.FC = () => {
                   <span className="font-bold text-xs font-mono text-blue-700 dark:text-blue-400">
                     From: {c.authorName || 'Desk Editor'} ({c.commentType})
                   </span>
-                  <span className="text-[10px] font-mono text-slate-500">{new Date(c.createdAt).toLocaleString()}</span>
+                  <span className="text-[10px] font-mono text-slate-500">{new Date(c.createdAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</span>
                 </div>
                 <p className="text-xs text-slate-700 dark:text-slate-200">{c.text}</p>
               </div>

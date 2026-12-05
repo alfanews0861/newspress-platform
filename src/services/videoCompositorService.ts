@@ -13,7 +13,7 @@ import { storage } from './firebase';
 import { ref, uploadBytesResumable, getDownloadURL, getBlob } from 'firebase/storage';
 import { marketplaceService } from './marketplaceService';
 import { newsSubmissionService } from './newsSubmissionService';
-import { getComposeVideoBaseUrl } from '../config/videoServiceConfig';
+import { getComposeVideoBaseUrl, getDirectCloudComposeBaseUrl } from '../config/videoServiceConfig';
 
 export interface AdBannerConfig {
   enabled: boolean;
@@ -322,7 +322,7 @@ export class VideoCompositorService {
     history.push(now);
     attemptHistory.set(fileFingerprint, history);
 
-    const cloudServiceUrl = getComposeVideoBaseUrl();
+    const cloudServiceUrl = getDirectCloudComposeBaseUrl();
 
     if (cloudServiceUrl) {
       try {
@@ -671,7 +671,7 @@ export class VideoCompositorService {
       attemptHistory.set(fileFingerprint, history);
     }
 
-    const cloudServiceUrl = getComposeVideoBaseUrl();
+    const cloudServiceUrl = getDirectCloudComposeBaseUrl();
 
     onProgress?.(10, 'Preparing broadcast payload for Studio Mastering Server...');
 

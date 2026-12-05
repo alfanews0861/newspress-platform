@@ -126,7 +126,7 @@ export const MobileNewsEditor: React.FC<MobileNewsEditorProps> = ({
       };
 
       OfflineReportingStore.saveDraft(draft);
-      setLastSaved(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      setLastSaved(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }));
     }, 800);
 
     return () => clearTimeout(timer);

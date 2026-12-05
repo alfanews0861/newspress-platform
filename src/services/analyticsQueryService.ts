@@ -79,7 +79,7 @@ export class AnalyticsQueryService {
         if (customStart && customEnd) {
           startDate = new Date(customStart);
           endDate = new Date(customEnd);
-          label = `${startDate.toLocaleDateString()} – ${endDate.toLocaleDateString()}`;
+          label = `${startDate.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} – ${endDate.toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
         }
         break;
     }

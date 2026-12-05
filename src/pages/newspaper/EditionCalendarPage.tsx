@@ -177,7 +177,7 @@ export const EditionCalendarPage: React.FC<EditionCalendarPageProps> = ({ onNavi
                 <div className="space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-base font-bold font-sans text-slate-900 dark:text-slate-100">
-                      {edition.editionDate} — {edition.editionType} Edition
+                      {(() => { const m = String(edition.editionDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : edition.editionDate; })()} — {edition.editionType} Edition
                     </span>
                     <Badge variant="outline" size="sm">
                       {edition.editionCode}

@@ -69,7 +69,7 @@ export class ExclusivityValidationService {
         return {
           hasCollision: true,
           conflictingLock: lock,
-          reason: `Exclusive rights conflict: Story is currently licensed exclusively for "${lock.territory}" through ${new Date(lock.validUntil).toLocaleDateString()} (Lock ID: ${lock.lockId}).`
+          reason: `Exclusive rights conflict: Story is currently licensed exclusively for "${lock.territory}" through ${new Date(lock.validUntil).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} (Lock ID: ${lock.lockId}).`
         };
       }
     }

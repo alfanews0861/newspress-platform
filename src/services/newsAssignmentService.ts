@@ -161,7 +161,7 @@ export class NewsAssignmentService {
       userId: reporter.userId,
       type: 'ASSIGNMENT_CREATED',
       title: `New Assignment: ${input.title}`,
-      message: `Priority: ${input.priority}. Deadline: ${new Date(input.deadline).toLocaleString()}`,
+      message: `Priority: ${input.priority}. Deadline: ${new Date(input.deadline).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}`,
       metadata: { assignmentId, priority: input.priority },
     });
 

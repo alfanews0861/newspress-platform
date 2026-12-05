@@ -211,7 +211,7 @@ export const MobileAppShell: React.FC = () => {
           {/* Clock & Tenant */}
           <div className="flex items-center space-x-2">
             <span className="font-mono font-bold text-slate-200">
-              {new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+              {new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}
             </span>
             <span className="text-slate-500">|</span>
             <span className="text-amber-400 font-medium truncate max-w-[90px]">
@@ -340,7 +340,7 @@ export const MobileAppShell: React.FC = () => {
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-slate-100">{n.title}</span>
-                      <span className="text-[10px] text-slate-500">{new Date(n.receivedAt).toLocaleTimeString()}</span>
+                      <span className="text-[10px] text-slate-500">{new Date(n.receivedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</span>
                     </div>
                     <p className="text-[11px] leading-relaxed">{n.body}</p>
                     <div className="flex justify-between items-center pt-1 text-[10px] text-amber-400 font-mono">

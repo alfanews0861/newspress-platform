@@ -175,7 +175,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
               </div>
               <div>
                 <span className="text-slate-400 block uppercase font-semibold">Publication Date</span>
-                <span className="text-slate-800 font-medium">{activeJob?.editionDate || '2026-10-04'}</span>
+                <span className="text-slate-800 font-medium">{(() => { const raw = activeJob?.editionDate || '2026-10-04'; const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : raw; })()}</span>
               </div>
               <div>
                 <span className="text-slate-400 block uppercase font-semibold">Timezone</span>
@@ -281,8 +281,8 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
                     <div className="space-y-1 mt-1 font-mono">
                       <div>Status: <span className="font-bold text-slate-900 dark:text-white">{latestDispatch.dispatchStatus}</span></div>
                       <div className="text-slate-600 dark:text-slate-300">Ref No: {latestDispatch.vendorReferenceNumber || 'PENDING'}</div>
-                      <div className="text-slate-500 dark:text-slate-400">Dispatched: {latestDispatch.dispatchedAt ? new Date(latestDispatch.dispatchedAt).toLocaleTimeString() : 'N/A'}</div>
-                      <div className="text-slate-500 dark:text-slate-400">Acknowledged: {latestDispatch.acknowledgedAt ? new Date(latestDispatch.acknowledgedAt).toLocaleTimeString() : 'Awaiting Ack'}</div>
+                      <div className="text-slate-500 dark:text-slate-400">Dispatched: {latestDispatch.dispatchedAt ? new Date(latestDispatch.dispatchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'N/A'}</div>
+                      <div className="text-slate-500 dark:text-slate-400">Acknowledged: {latestDispatch.acknowledgedAt ? new Date(latestDispatch.acknowledgedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Awaiting Ack'}</div>
                     </div>
                   ) : (
                     <p className="text-slate-400 dark:text-slate-500 italic mt-1">Dispatch not yet transmitted to vendor</p>
@@ -350,7 +350,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
                 <div className="relative">
                   <div className="absolute -left-[31px] top-0.5 h-3 w-3 rounded-full bg-indigo-500 border-2 border-white dark:border-slate-900" />
                   <div className="font-semibold text-slate-900 dark:text-white">Production Approved</div>
-                  <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.approvedAt).toLocaleTimeString()}</div>
+                  <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.approvedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>
                 </div>
               )}
 
@@ -358,7 +358,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
                 <div className="relative">
                   <div className="absolute -left-[31px] top-0.5 h-3 w-3 rounded-full bg-purple-500 border-2 border-white dark:border-slate-900" />
                   <div className="font-semibold text-slate-900 dark:text-white">Vendor Dispatched</div>
-                  <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.dispatchedAt).toLocaleTimeString()}</div>
+                  <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.dispatchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>
                 </div>
               )}
 
@@ -374,7 +374,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
                 <div className="relative">
                   <div className="absolute -left-[31px] top-0.5 h-3 w-3 rounded-full bg-blue-600 border-2 border-white dark:border-slate-900" />
                   <div className="font-semibold text-slate-900 dark:text-white">Rotary Press Printing</div>
-                  <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.printedAt).toLocaleTimeString()}</div>
+                  <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.printedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>
                 </div>
               )}
 
@@ -382,7 +382,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
                 <div className="relative">
                   <div className="absolute -left-[31px] top-0.5 h-3 w-3 rounded-full bg-emerald-600 border-2 border-white dark:border-slate-900" />
                   <div className="font-semibold text-slate-900 dark:text-white">Delivered to Centers</div>
-                  <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.deliveredAt).toLocaleTimeString()}</div>
+                  <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.deliveredAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>
                 </div>
               )}
             </div>
