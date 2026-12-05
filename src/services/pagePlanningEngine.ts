@@ -396,40 +396,59 @@ function resolveTargetPageIndexForStory(story: NewsArticle, totalPages: number):
 }
 
 const TOPIC_STOPWORDS = new Set([
-  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'after', 'amid', 'news', 'report', 'update', 'dispatch',
-  'మరియు', 'నుంచి', 'నుండి', 'కోసం', 'మీద', 'ద్వారా', 'వద్ద', 'లో', 'పై', 'తో', 'కి', 'కు', 'గా', 'అని', 'ఉంది', 'చేశారు',
-  'వ్యాఖ్యలు', 'సంచలన', 'ప్రకటన', 'విడుదల', 'ఏర్పాట్లు', 'విషయాలు', 'జిల్లాలో', 'రాష్ట్రంలో', 'భారీ', 'కొత్త', 'సమీక్ష',
-  'నివేదిక', 'విశ్లేషణ', 'ప్రత్యేక', 'కథనం', 'వార్త', 'తెలుగు', 'సమాచారం', 'అధికారులు', 'ప్రభుత్వం',
+  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'over', 'after', 'amid', 'news', 'report', 'update', 'dispatch', 'state', 'india', 'govt', 'minister', 'chief', 'police', 'today', 'latest',
+  'మరియు', 'నుంచి', 'నుండి', 'కోసం', 'మీద', 'ద్వారా', 'వద్ద', 'లో', 'పై', 'తో', 'కి', 'కు', 'గా', 'అని', 'ఉంది', 'చేశారు', 'అన్నారు', 'తెలిపారు', 'వెల్లడించారు', 'పేర్కొన్నారు', 'మాట్లాడుతూ',
+  'వ్యాఖ్యలు', 'సంచలన', 'ప్రకటన', 'విడుదల', 'ఏర్పాట్లు', 'విషయాలు', 'జిల్లాలో', 'రాష్ట్రంలో', 'భారీ', 'కొత్త', 'సమీక్ష', 'ప్రభుత్వ', 'ప్రభుత్వం', 'అధికారులు', 'నాయకులు', 'మంత్రులు', 'పోలీసులు',
+  'నివేదిక', 'విశ్లేషణ', 'ప్రత్యేక', 'కథనం', 'వార్త', 'తెలుగు', 'సమాచారం', 'కేసు', 'ఘటన', 'ఆందోళన', 'సమావేశం', 'కార్యక్రమం', 'విమర్శలు', 'ఆరోపణలు', 'నిర్ణయం',
+  'తెలంగాణ', 'ఆంధ్రప్రదేశ్', 'హైదరాబాద్', 'విజయవాడ', 'అమరావతి', 'తిరుపతి', 'విశాఖపట్నం', 'విశాఖ', 'గుంటూరు', 'వరంగల్', 'కడప', 'నెల్లూరు', 'కర్నూలు', 'అనంతపురం',
+  'సీఎం', 'డిప్యూటీ', 'మంత్రి', 'ఎమ్మెల్యే', 'ఎంపీ', 'ప్రధాని', 'కేంద్ర', 'రాష్ట్ర',
 ]);
 
 function extractHeadlineTopicTokens(story: NewsArticle): string[] {
-  const raw = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 90)}`
+  const normalized = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 120)}`
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+  const raw = normalized
     .split(/\s+/)
     .map((t) => t.trim())
     .filter((t) => t.length >= 3 && !TOPIC_STOPWORDS.has(t));
   return Array.from(new Set(raw));
 }
 
+function topicTokensFuzzyMatch(a: string, b: string): boolean {
+  if (a === b) return true;
+  const minL = Math.min(a.length, b.length);
+  if (minL < 5) return false;
+  const prefixLen = minL >= 6 ? 5 : minL;
+  return a.slice(0, prefixLen) === b.slice(0, prefixLen);
+}
+
 function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boolean {
   if (tokensA.length === 0 || tokensB.length === 0) return false;
-  const setB = new Set(tokensB);
   let shared = 0;
-  for (const t of tokensA) {
-    if (setB.has(t)) shared++;
+  let longShared = 0;
+  for (const ta of tokensA) {
+    if (tokensB.some((tb) => topicTokensFuzzyMatch(ta, tb))) {
+      shared++;
+      if (ta.length >= 5) longShared++;
+    }
   }
   if (shared < 2) return false;
   const minLen = Math.min(tokensA.length, tokensB.length);
   const overlapRatio = shared / Math.max(1, minLen);
-  const unionSize = new Set([...tokensA, ...tokensB]).size;
-  const jaccard = shared / Math.max(1, unionSize);
-  return jaccard >= 0.44 || (shared >= 3 && overlapRatio >= 0.55) || (shared >= 4 && jaccard >= 0.32);
+  const approxUnion = Math.max(1, tokensA.length + tokensB.length - shared);
+  const jaccard = shared / approxUnion;
+  return (
+    jaccard >= 0.36 ||
+    (shared >= 3 && overlapRatio >= 0.45) ||
+    (longShared >= 2 && overlapRatio >= 0.30)
+  );
 }
 
 /**
  * Deduplicates near-identical news events across the edition so two feeds covering the exact
- * same headline/quote/event never appear twice in one edition (excess items stay in reserve).
+ * same headline/quote/event never appear twice in one edition.
  */
 function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
   primary: ScoredStoryEntry[];
@@ -443,7 +462,6 @@ function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
     const tokens = extractHeadlineTopicTokens(entry.story);
     const matchedCluster = clusters.find((c) => areStoriesSameTopicCluster(c.tokens, tokens));
     if (matchedCluster) {
-      // Suppress duplicate/near-identical coverage of the same event immediately into deferred reserve
       if (matchedCluster.count >= 1) {
         deferred.push(entry);
         continue;
@@ -1278,9 +1296,13 @@ export class PagePlanningEngine {
       return colW * m.naturalHeight;
     };
 
-    // Deduplicate near-identical wire/duplicate stories across the edition:
-    // Keep mandatory Tier 1/2 stories intact, suppress Tier 3 duplicates of Tier 1/2 or other Tier 3 items.
-    const mandatoryPool = availablePool.filter((e) => e.tier <= 2);
+    // Strictly deduplicate near-identical wire/duplicate stories across the edition:
+    // Keep mandatory Tier 1/2 stories intact, permanently suppress duplicate Tier 3 items
+    // so the same event NEVER repeats 2-3 times across Pages 6-8.
+    const { primary: dedupedMandatory, deferred: mandatoryDupReserve } = partitionByTopicDiversity(
+      availablePool.filter((e) => e.tier <= 2)
+    );
+    const mandatoryPool = dedupedMandatory;
     const tier3RawPool = availablePool.filter((e) => e.tier === 3);
     const mandatoryTokens = mandatoryPool.map((e) => extractHeadlineTopicTokens(e.story));
     const tier3NonDupOfMandatory: ScoredStoryEntry[] = [];
@@ -1294,13 +1316,16 @@ export class PagePlanningEngine {
       }
     }
     const { primary: diverseTier3, deferred: deferredTopicPool } = partitionByTopicDiversity(tier3NonDupOfMandatory);
-    const allDeferredDups = [...deferredTopicPool, ...tier3DupReserve];
-    const primaryPool: ScoredStoryEntry[] = [
-      ...mandatoryPool,
-      ...(diverseTier3.length >= totalPages ? diverseTier3 : [...diverseTier3, ...allDeferredDups]),
-    ];
-    const reserveFromTopics: ScoredStoryEntry[] =
-      diverseTier3.length >= totalPages ? allDeferredDups : [];
+    const allDeferredDups = [...mandatoryDupReserve, ...deferredTopicPool, ...tier3DupReserve];
+    const hasEnoughUniqueStories = mandatoryPool.length + diverseTier3.length >= totalPages;
+    const primaryPool: ScoredStoryEntry[] = hasEnoughUniqueStories
+      ? [...mandatoryPool, ...diverseTier3]
+      : [...mandatoryPool, ...diverseTier3, ...allDeferredDups];
+    // STRICT ZERO-DUPLICATE POLICY: never re-inject suppressed duplicate topics into reserve queues
+    const suppressedDuplicateIds = new Set<string>(
+      hasEnoughUniqueStories ? allDeferredDups.map((e) => e.story.articleId) : []
+    );
+    const reserveFromTopics: ScoredStoryEntry[] = [];
 
     // Category-to-Page Routing + Leader Stature Front Page Mix + Sparse Section State/Regional Fallback
     const pageStoryBatches: BatchItem[][] = Array.from({ length: totalPages }, () => []);
@@ -1714,6 +1739,28 @@ export class PagePlanningEngine {
 
     const pageStates: PageComposerState[] = [];
     const globalUsedStoryIds = new Set<string>(placedNewsIds);
+    const placedTopicTokenSets: string[][] = existingPlacements.map((p) =>
+      extractHeadlineTopicTokens({
+        articleId: p.newsId,
+        headline: p.articleTitle,
+        leadParagraph: p.leadParagraph || '',
+        bodyContent: p.bodyContent || '',
+      } as NewsArticle)
+    );
+    const isDuplicateTopicAlreadyPlaced = (item: BatchItem): boolean => {
+      if (item.continuedFromPage) return false;
+      if (suppressedDuplicateIds.has(item.story.articleId)) return true;
+      const toks = extractHeadlineTopicTokens(item.story);
+      if (toks.length < 2) return false;
+      return placedTopicTokenSets.some((existing) => areStoriesSameTopicCluster(existing, toks));
+    };
+    const recordPlacedStoryTopic = (item: BatchItem) => {
+      if (item.continuedFromPage) return;
+      const toks = extractHeadlineTopicTokens(item.story);
+      if (toks.length >= 2) {
+        placedTopicTokenSets.push(toks);
+      }
+    };
 
     const runDecksForPage = (
       state: PageComposerState,
@@ -1759,7 +1806,12 @@ export class PagePlanningEngine {
         imgPlace: ArticlePlacement['imagePlacement'];
         measured: ReturnType<typeof measureStoryNaturalHeightPx>;
       } | null => {
-        const candidatesLeft = candidatePool.filter((s) => !usedOnPage.has(s.story.articleId));
+        const candidatesLeft = candidatePool.filter(
+          (s) =>
+            !usedOnPage.has(s.story.articleId) &&
+            (s.continuedFromPage || !globalUsedStoryIds.has(s.story.articleId)) &&
+            !isDuplicateTopicAlreadyPlaced(s)
+        );
         if (candidatesLeft.length === 0) return null;
 
         let pool = candidatesLeft;
@@ -2074,7 +2126,9 @@ export class PagePlanningEngine {
 
         if (tracks.length === 0 && remainingPoolForPage.length > 0 && remY >= 135) {
           // Try the widest contiguous unblocked column run at state.curY (e.g., cols 1..6 beside a cols 7..8 ad)
-          // so a remaining story can anchor cleanly beside the ad instead of abandoning the band to filler boxes.
+          // STRICT BROADSHEET BAN ON 6–8 COLUMN RIBBON STORIES:
+          // Whenever an open run is >= 6 columns wide (e.g. 8 cols on Page 8), ALWAYS split into
+          // 2 balanced side-by-side groups (8->4+4, 7->4+3, 6->3+3) so no single story spans all 8 columns!
           let bestRunStart = -1;
           let bestRunLen = 0;
           let curStart = -1;
@@ -2096,42 +2150,55 @@ export class PagePlanningEngine {
             }
           }
           if (bestRunStart !== -1 && bestRunLen >= 3) {
-            const { x, width } = calculateBroadsheetFlushXBounds(grid, bestRunStart, bestRunLen);
-            const obsBelow = obstacleRects
-              .filter((r) => r.y > state.curY + 12 && r.x < x + width - 2 && r.x + r.width > x + 2)
-              .map((r) => r.y - 4);
-            const trackBottomLimit = Math.min(endY, ...obsBelow);
-            const trackAvailH = trackBottomLimit - state.curY;
-            if (trackAvailH >= 135) {
-              const wideGroup: ColumnGroupSpec = {
-                columnStart: bestRunStart,
-                columnSpan: bestRunLen,
-                roleHint: bestRunLen >= 4 ? 'FEATURE' : 'STANDARD',
+            const fallbackSubGroups: { start: number; span: number }[] = [];
+            if (bestRunLen >= 6) {
+              const firstSpan = Math.ceil(bestRunLen / 2);
+              const secondSpan = bestRunLen - firstSpan;
+              fallbackSubGroups.push({ start: bestRunStart, span: firstSpan });
+              fallbackSubGroups.push({ start: bestRunStart + firstSpan, span: secondSpan });
+            } else {
+              const cappedSpan = page.pageNumber === totalPages ? Math.min(5, bestRunLen) : bestRunLen;
+              fallbackSubGroups.push({ start: bestRunStart, span: cappedSpan });
+            }
+
+            for (const fg of fallbackSubGroups) {
+              const { x, width } = calculateBroadsheetFlushXBounds(grid, fg.start, fg.span);
+              const obsBelow = obstacleRects
+                .filter((r) => r.y > state.curY + 12 && r.x < x + width - 2 && r.x + r.width > x + 2)
+                .map((r) => r.y - 4);
+              const trackBottomLimit = Math.min(endY, ...obsBelow);
+              const trackAvailH = trackBottomLimit - state.curY;
+              if (trackAvailH < 135) continue;
+
+              const subGroup: ColumnGroupSpec = {
+                columnStart: fg.start,
+                columnSpan: fg.span,
+                roleHint: fg.span >= 4 ? 'FEATURE' : 'STANDARD',
                 preferPhoto: trackAvailH >= 200,
-                imgPlacement: bestRunLen >= 4 ? 'left' : 'top',
+                imgPlacement: fg.span >= 4 ? 'left' : 'top',
                 showBullets: false,
               };
-              const picked = pickFittingStoryForGroup(wideGroup, trackAvailH, width, wideGroup.roleHint || 'STANDARD');
+              const picked = pickFittingStoryForGroup(subGroup, trackAvailH, width, subGroup.roleHint || 'STANDARD');
               if (picked) {
                 const { entry, imgPlace, measured } = picked;
                 const jumpExtra = entry.continuedOnPage ? 18 : 0;
                 const minNeededH = measured.minRequiredHeight + jumpExtra;
                 const firstH = Math.min(trackAvailH, Math.max(minNeededH, measured.naturalHeight + jumpExtra));
                 tracks.push({
-                  group: wideGroup,
+                  group: subGroup,
                   items: [
                     {
                       entry,
                       placementIdOverride: entry.placementIdOverride,
-                      columnStart: wideGroup.columnStart,
-                      columnSpan: wideGroup.columnSpan,
+                      columnStart: subGroup.columnStart,
+                      columnSpan: subGroup.columnSpan,
                       x,
                       width,
                       y: state.curY,
                       height: firstH,
                       naturalBaseH: measured.naturalHeight + jumpExtra,
                       minRequiredHeight: minNeededH,
-                      role: wideGroup.roleHint || 'STANDARD',
+                      role: subGroup.roleHint || 'STANDARD',
                       headlineSizePt: measured.headlineSizePt,
                       imgPlacement: imgPlace,
                       imageHeightHint: measured.recommendedPhotoH,
@@ -2334,7 +2401,12 @@ export class PagePlanningEngine {
           const trackCapH = Math.min(deckTargetH, tr.maxTrackY - state.curY);
           while (tr.items.length < 3 && trackCapH - tr.totalH >= 132) {
             const subCandidates = candidatePool
-              .filter((s) => !usedOnPage.has(s.story.articleId))
+              .filter(
+                (s) =>
+                  !usedOnPage.has(s.story.articleId) &&
+                  (s.continuedFromPage || !globalUsedStoryIds.has(s.story.articleId)) &&
+                  !isDuplicateTopicAlreadyPlaced(s)
+              )
               .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
             if (subCandidates.length === 0) break;
 
@@ -2476,6 +2548,7 @@ export class PagePlanningEngine {
               pageDrafts.push(it);
               if (!it.continuedFromPage) {
                 globalUsedStoryIds.add(it.entry.story.articleId);
+                recordPlacedStoryTopic(it.entry);
               }
             }
           }
@@ -2572,12 +2645,18 @@ export class PagePlanningEngine {
 
     // M2: Guarantee Displacement — If ANY Tier 1 or Tier 2 story is STILL unplaced while a Tier 3 Free story occupies space,
     // displace the lowest-scored Tier 3 draft and place the mandatory story in its slot!
-    const stillUnplacedMandatory = availablePool
-      .filter((e) => e.tier <= 2 && !globalUsedStoryIds.has(e.story.articleId))
+    const stillUnplacedMandatory = primaryPool
+      .filter(
+        (e) =>
+          e.tier <= 2 &&
+          !globalUsedStoryIds.has(e.story.articleId) &&
+          !suppressedDuplicateIds.has(e.story.articleId) &&
+          !isDuplicateTopicAlreadyPlaced({ ...e })
+      )
       .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
 
     for (const mand of stillUnplacedMandatory) {
-      if (globalUsedStoryIds.has(mand.story.articleId)) continue;
+      if (globalUsedStoryIds.has(mand.story.articleId) || isDuplicateTopicAlreadyPlaced({ ...mand })) continue;
 
       const tier3Candidates: {
         state: PageComposerState;
@@ -2632,6 +2711,7 @@ export class PagePlanningEngine {
 
             globalUsedStoryIds.add(mand.story.articleId);
             state.usedOnPage.add(mand.story.articleId);
+            recordPlacedStoryTopic({ ...mand });
             if (!globalReserveQueue.some((g) => g.story.articleId === replacedTier3.story.articleId)) {
               globalReserveQueue.push({ ...replacedTier3 });
             }
@@ -2979,13 +3059,20 @@ export class PagePlanningEngine {
           let filledByStory = false;
           if (pocketH >= 88) {
             const allUnusedStories: BatchItem[] = [
-              ...globalReserveQueue.filter((e) => !globalUsedStoryIds.has(e.story.articleId) && !state.usedOnPage.has(e.story.articleId)),
-              ...availablePool
+              ...globalReserveQueue.filter(
+                (e) =>
+                  !globalUsedStoryIds.has(e.story.articleId) &&
+                  !state.usedOnPage.has(e.story.articleId) &&
+                  !isDuplicateTopicAlreadyPlaced(e)
+              ),
+              ...primaryPool
                 .filter(
                   (e) =>
                     !globalUsedStoryIds.has(e.story.articleId) &&
                     !state.usedOnPage.has(e.story.articleId) &&
-                    !globalReserveQueue.some((g) => g.story.articleId === e.story.articleId)
+                    !suppressedDuplicateIds.has(e.story.articleId) &&
+                    !globalReserveQueue.some((g) => g.story.articleId === e.story.articleId) &&
+                    !isDuplicateTopicAlreadyPlaced(e)
                 )
                 .map((e) => ({ ...e })),
             ].sort((a, b) => {
@@ -3055,6 +3142,7 @@ export class PagePlanningEngine {
                           : Math.min(Math.round(bounds.maxH * 1.25), Math.round(pocketH * 0.58));
                       state.usedOnPage.add(cand.story.articleId);
                       globalUsedStoryIds.add(cand.story.articleId);
+                      recordPlacedStoryTopic(cand);
                       state.pageDrafts.push({
                         entry: cand,
                         placementIdOverride: cand.placementIdOverride,
@@ -3134,6 +3222,7 @@ export class PagePlanningEngine {
                       }
                       state.usedOnPage.add(cand.story.articleId);
                       globalUsedStoryIds.add(cand.story.articleId);
+                      recordPlacedStoryTopic(cand);
                       state.pageDrafts.push({
                         entry: frontItem,
                         placementIdOverride: frontItem.placementIdOverride,
@@ -3227,12 +3316,14 @@ export class PagePlanningEngine {
             const maxAboveExtend = Math.min(
               maxContinuationAdd,
               isInterDeckHole
-                ? Math.max(250, Math.round(aboveMatch.height * 0.70))
+                ? aboveMatch.imgPlacement !== 'none' || canPromotePhoto
+                  ? Math.max(250, Math.round(aboveMatch.height * 0.70))
+                  : Math.min(82, Math.round(aboveMatch.height * 0.25))
                 : canPromotePhoto
-                ? Math.max(230, Math.round(aboveMatch.height * 0.65))
+                ? Math.max(240, Math.round(aboveMatch.height * 0.68))
                 : aboveMatch.imgPlacement !== 'none'
-                ? Math.min(220, Math.round(aboveMatch.height * 0.50))
-                : Math.min(185, Math.max(150, Math.round(aboveMatch.height * 0.48)))
+                ? Math.min(240, Math.round(aboveMatch.height * 0.56))
+                : Math.min(68, Math.round(aboveMatch.height * 0.22))
             );
             if (addedH <= maxAboveExtend) {
               const testRect = {
@@ -3246,16 +3337,16 @@ export class PagePlanningEngine {
                 const bounds = getPhotoHeightBounds(aboveMatch.columnSpan);
                 if (canPromotePhoto) {
                   aboveMatch.imgPlacement = 'top';
-                  aboveMatch.imageHeightHint = Math.min(bounds.maxH, Math.max(bounds.minH, Math.round(addedH * 0.85)));
+                  aboveMatch.imageHeightHint = Math.min(Math.round(bounds.maxH * 1.2), Math.max(bounds.minH, Math.round(addedH * 0.88)));
                 } else if (aboveMatch.imgPlacement !== 'none') {
                   const maxForBox =
                     aboveMatch.imgPlacement === 'left' || aboveMatch.imgPlacement === 'right'
-                      ? Math.min(bounds.maxH, Math.round(aboveMatch.height * 0.56))
-                      : Math.min(bounds.maxH, Math.round(aboveMatch.height * 0.46));
+                      ? Math.min(Math.round(bounds.maxH * 1.25), Math.round(aboveMatch.height * 0.64))
+                      : Math.min(Math.round(bounds.maxH * 1.25), Math.round(aboveMatch.height * 0.58));
                   const baseHint = aboveMatch.imageHeightHint || bounds.defaultH;
                   aboveMatch.imageHeightHint = Math.max(
                     baseHint,
-                    Math.min(maxForBox, Math.round(baseHint + addedH * 0.60))
+                    Math.min(maxForBox, Math.round(baseHint + addedH * 0.78))
                   );
                 }
                 continue;
@@ -3291,9 +3382,11 @@ export class PagePlanningEngine {
           d.continuedFromPage && d.imgPlacement === 'none'
             ? Math.max(0, 360 - d.height)
             : Infinity;
+        const canAbsorbWithPhoto =
+          d.imgPlacement !== 'none' || (d.entry.priority.hasImage && !d.continuedFromPage);
         const maxResidualSeal = Math.min(
           maxContResidual,
-          d.imgPlacement !== 'none' || (d.entry.priority.hasImage && !d.continuedFromPage) ? 240 : 185
+          canAbsorbWithPhoto ? 240 : Math.min(68, Math.round(d.height * 0.22))
         );
         if (availGap >= 6 && availGap <= maxResidualSeal) {
           const parentAbove = state.pageDrafts.find(
@@ -3313,19 +3406,19 @@ export class PagePlanningEngine {
               parentAbove.height += halfGap;
               if (parentAbove.imgPlacement !== 'none') {
                 const bnds = getPhotoHeightBounds(parentAbove.columnSpan);
-                const maxP = Math.min(bnds.maxH, Math.round(parentAbove.height * 0.48));
-                parentAbove.imageHeightHint = Math.max(parentAbove.imageHeightHint || bnds.defaultH, Math.min(maxP, Math.round((parentAbove.imageHeightHint || bnds.defaultH) + halfGap * 0.58)));
+                const maxP = Math.min(Math.round(bnds.maxH * 1.25), Math.round(parentAbove.height * 0.58));
+                parentAbove.imageHeightHint = Math.max(parentAbove.imageHeightHint || bnds.defaultH, Math.min(maxP, Math.round((parentAbove.imageHeightHint || bnds.defaultH) + halfGap * 0.74)));
               }
               d.y += halfGap;
               d.height += remGap;
               if (d.imgPlacement === 'none' && d.entry.priority.hasImage && !d.continuedFromPage && remGap >= 80) {
                 d.imgPlacement = 'top';
                 const bnds = getPhotoHeightBounds(d.columnSpan);
-                d.imageHeightHint = Math.min(bnds.maxH, Math.max(bnds.minH, Math.round(remGap * 0.85)));
+                d.imageHeightHint = Math.min(Math.round(bnds.maxH * 1.2), Math.max(bnds.minH, Math.round(remGap * 0.88)));
               } else if (d.imgPlacement !== 'none') {
                 const bnds = getPhotoHeightBounds(d.columnSpan);
-                const maxC = Math.min(bnds.maxH, Math.round(d.height * 0.48));
-                d.imageHeightHint = Math.max(d.imageHeightHint || bnds.defaultH, Math.min(maxC, Math.round((d.imageHeightHint || bnds.defaultH) + remGap * 0.58)));
+                const maxC = Math.min(Math.round(bnds.maxH * 1.25), Math.round(d.height * 0.58));
+                d.imageHeightHint = Math.max(d.imageHeightHint || bnds.defaultH, Math.min(maxC, Math.round((d.imageHeightHint || bnds.defaultH) + remGap * 0.74)));
               }
               continue;
             }
@@ -3336,14 +3429,14 @@ export class PagePlanningEngine {
             const bnds = getPhotoHeightBounds(d.columnSpan);
             if (d.imgPlacement === 'none' && d.entry.priority.hasImage && !d.continuedFromPage && availGap >= 80) {
               d.imgPlacement = 'top';
-              d.imageHeightHint = Math.min(bnds.maxH, Math.max(bnds.minH, Math.round(availGap * 0.82)));
+              d.imageHeightHint = Math.min(Math.round(bnds.maxH * 1.2), Math.max(bnds.minH, Math.round(availGap * 0.86)));
             } else if (d.imgPlacement !== 'none') {
               const maxForBox =
                 d.imgPlacement === 'left' || d.imgPlacement === 'right'
-                  ? Math.min(bnds.maxH, Math.round(d.height * 0.56))
-                  : Math.min(bnds.maxH, Math.round(d.height * 0.48));
+                  ? Math.min(Math.round(bnds.maxH * 1.25), Math.round(d.height * 0.64))
+                  : Math.min(Math.round(bnds.maxH * 1.25), Math.round(d.height * 0.58));
               const baseH = d.imageHeightHint || bnds.defaultH;
-              d.imageHeightHint = Math.max(baseH, Math.min(maxForBox, Math.round(baseH + availGap * 0.58)));
+              d.imageHeightHint = Math.max(baseH, Math.min(maxForBox, Math.round(baseH + availGap * 0.76)));
             }
           }
         }
