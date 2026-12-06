@@ -643,6 +643,9 @@ export const PrintEditionPage: React.FC = () => {
 
       for (const res of reservations) {
         if (!res || res.status === 'CANCELLED' || seenRes.has(res.reservationId)) continue;
+        // Only place real booked commercial advertisements that have an actual creative asset;
+        // unbooked slots are left open for authentic news stories instead of empty DISPLAY ADVERTISEMENT placeholders.
+        if (!res.imageUrl || !res.imageUrl.trim()) continue;
         seenRes.add(res.reservationId);
         const targetPNum = Math.max(1, Math.min(totalPages, res.pageNumber || 1));
         const pageId = `page-${targetEdition.editionId}-${targetPNum}`;
@@ -679,39 +682,6 @@ export const PrintEditionPage: React.FC = () => {
             priority: res.priority || 1,
           });
         }
-      }
-
-      if (collected.length === 0) {
-        const brandLang = (brand.language || 'en').toLowerCase().slice(0, 2);
-        const isTeluguBrand =
-          brandLang === 'te' ||
-          Boolean(brand.name?.includes('తెలుగు')) ||
-          Boolean(brand.name?.includes('ఆంధ్ర'));
-
-        (targetTemplate.advertisementZones || []).forEach((z, idx) => {
-          const rawSponsor = z.sponsor || 'Official Sponsor';
-          const safeSponsor =
-            !isTeluguBrand && /[\u0C00-\u0C7F]/.test(rawSponsor)
-              ? 'Commercial Sponsor'
-              : rawSponsor;
-          collected.push({
-            placementId: `ad-pl-${idx}`,
-            editionId: targetEdition.editionId,
-            pageId: `page-${targetEdition.editionId}-1`,
-            tenantId,
-            x: 0,
-            y: 0,
-            width: 0,
-            height: 0,
-            columnStart: z.columnStart,
-            columnSpan: z.columnSpan,
-            rowStart: z.rowStart,
-            rowSpan: z.rowSpan,
-            sponsorLabel: safeSponsor,
-            isLocked: true,
-            priority: 1,
-          });
-        });
       }
 
       return collected;

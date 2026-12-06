@@ -29,6 +29,8 @@ import {
   enrichPagePlacementTypography,
   getLocalizedPrintLabels,
   IndicScriptCode,
+  mergeLeadAndBodyWithoutDuplication,
+  sanitizeForeignScriptGlitches,
   splitIntoJournalisticSentences,
   splitStorySentencesForContinuation,
 } from '../utils/newspaperTypographyEngine';
@@ -97,6 +99,210 @@ const ARCHIVE_PHOTO_FALLBACK_SVG =
 
 function resolveArticleImage(story: NewsArticle): string | undefined {
   return story.heroImageUrl || (story as any).imageUrl || (story as any).coverImageUrl || undefined;
+}
+
+function normalizePhotoUrlKey(rawUrl?: string): string {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('data:image/svg+xml')) return '';
+  try {
+    const u = new URL(trimmed);
+    const cleanPath = `${u.hostname.toLowerCase()}${u.pathname.replace(/\/+$/, '')}`;
+    return cleanPath.length >= 12 ? cleanPath : trimmed.split('?')[0].toLowerCase();
+  } catch {
+    return trimmed.split('?')[0].trim().toLowerCase();
+  }
+}
+
+type EditorialSectionBucket =
+  | 'sports_cinema'
+  | 'business_agri'
+  | 'crime_law'
+  | 'edu_health_tech'
+  | 'national_world'
+  | 'state_politics'
+  | 'district_metro';
+
+function classifyBlockIntoDynamicBucket(block: ArticlePlacement): EditorialSectionBucket {
+  const cat = (block.category || '').toLowerCase();
+  const sample = `${block.articleTitle || ''} ${block.subheadline || ''} ${(block.leadParagraph || '').slice(0, 140)} ${(block.bodyContent || '').slice(0, 180)}`.toLowerCase();
+
+  if (
+    /sports|cricket|cinema|entertainment|movie|film|tollywood|bollywood/.test(cat) ||
+    /క్రికెట్|ఐపీఎల్|ట్రోఫీ|ఫైనల్|బ్యాటింగ్|బౌలింగ్|మ్యాచ్|క్రీడ|సినిమా|చిత్రం|దర్శకుడు|నటి|హీరో|కపిల్ శర్మ|రియాల్టీ షో|టాలీవుడ్|బాలీవుడ్|బాక్సాఫీస్|ipl|cricket|wicket|movie|cinema|actor|actress|film/.test(
+      sample
+    )
+  ) {
+    return 'sports_cinema';
+  }
+  if (
+    /business|economy|finance|market|agri|agriculture|farm/.test(cat) ||
+    /పెట్టుబడులు|సమ్మిట్|పరిశ్రమ|పాలసీ|వ్యాపారం|ఆర్థిక|మార్కెట్|బంగారం|వెండి|సెన్సెక్స్|నిఫ్టీ|బ్యాంక్|రైతు|పంట|రబీ|ఖరీఫ్|సాగు|వ్యవసాయం|ధాన్యం|మిర్చి|పత్తి|భూమి సర్వే|gdp|sensex|nifty|economy|business|farmer|crop|agriculture|investment/.test(
+      sample
+    )
+  ) {
+    return 'business_agri';
+  }
+  if (
+    /crime|law|court|legal|justice|police/.test(cat) ||
+    /హత్య|ఆత్మహత్య|బలవన్మరణం|దాడి|గ్యాంగ్\s?రేప్|అత్యాచారం|కిడ్నాప్|స్కాం|కుంభకోణం|దొంగనోట్లు|నకిలీ|హైకోర్టు|సుప్రీంకోర్టు|కోర్టు|తీర్పు|సస్పెన్షన్|వేధింపులు|ఉగ్రదాడి|పోలీసు|అరెస్ట్|రిమాండ్|చోరీ|దొంగతనం|murder|suicide|arrest|scam|court|verdict|crime|police|fraud/.test(
+      sample
+    )
+  ) {
+    return 'crime_law';
+  }
+  if (
+    /education|health|medical|tech|science|campus/.test(cat) ||
+    /విద్యార్థు|వర్సిటీ|యూనివర్సిటీ|పాఠశాల|కళాశాల|పరీక్ష|ఇంటర్|టెన్త్|డిగ్రీ|వైద్య|ఆసుపత్రి|క్యాన్సర్|ఆరోగ్య|ఆయుష్మాన్|చికిత్స|జన్యు|టెక్నాలజీ|సాంకేతిక|పోర్టల్|సైన్స్|ఇస్రో|student|school|university|exam|hospital|cancer|health|medical|technology|science/.test(
+      sample
+    )
+  ) {
+    return 'edu_health_tech';
+  }
+  if (
+    /national|international|world|global|foreign|defence/.test(cat) ||
+    /ప్రధాని|మోదీ|కేంద్రం|కేంద్ర\s?ప్రభుత్వం|పార్లమెంట్|లోక్‌సభ|రాజ్యసభ|అమెరికా|ట్రంప్|ఇజ్రాయెల్|గాజా|ఇరాన్|రష్యా|ఉక్రెయిన్|పాక్|పాకిస్థాన్|చైనా|యూపీ|తమిళనాడు|మహారాష్ట్ర|పంజాబ్|కర్ణాటక|బిహార్|దిల్లీ|ఢిల్లీ|మాయావతి|ఖర్గే|రాహుల్|అమిత్\s?షా|modi|parliament|trump|israel|gaza|iran|pakistan|delhi|national|world/.test(
+      sample
+    )
+  ) {
+    return 'national_world';
+  }
+  if (
+    /district|metro|local|city|civic|rural/.test(cat) ||
+    /జిల్లా|మండలం|గ్రామం|నగరం|హైడ్రా|చెరువు|ట్రాఫిక్|బస్సు|రైలు|మెట్రో|కార్పొరేటర్|సర్పంచ్|మున్సిపల్|పంచాయతీ|వరద|వర్షం|తాగునీరు|రోడ్డు|district|mandal|village|civic|traffic|municipal/.test(
+      sample
+    )
+  ) {
+    return 'district_metro';
+  }
+  return 'state_politics';
+}
+
+function getDynamicSectionLabelForBuckets(
+  primary: EditorialSectionBucket,
+  secondary: EditorialSectionBucket | null,
+  script: IndicScriptCode,
+  usedHeaders: Set<string>,
+  pageNumber: number
+): string {
+  const teMap: Record<EditorialSectionBucket, string[]> = {
+    national_world: ['జాతీయం & అంతర్జాతీయం', 'జాతీయం & రాజకీయం', 'దేశం - ప్రపంచం'],
+    state_politics: ['రాష్ట్రీయం & రాజకీయం', 'రాష్ట్ర వార్తలు', 'రాజకీయం & పాలన'],
+    district_metro: ['నగరం & జిల్లా వార్తలు', 'ప్రాంతీయం & జిల్లాలు', 'పట్టణం - గ్రామీణం'],
+    business_agri: ['వ్యాపారం, ఆర్థికం & వ్యవసాయం', 'ఆర్థికం & పరిశ్రమలు', 'వ్యవసాయం & వాణిజ్యం'],
+    crime_law: ['నేరాలు, చట్టం & న్యాయం', 'కోర్టులు & నేర వార్తలు', 'శాంతిభద్రతలు & చట్టం'],
+    edu_health_tech: ['విద్య, వైద్యం & టెక్నాలజీ', 'ఆరోగ్యం, విద్య & సైన్స్', 'విద్య & ప్రజాసేవలు'],
+    sports_cinema: ['క్రీడలు & సినిమా', 'వినోదం & క్రీడలు', 'కళలు, సినిమా & క్రీడలు'],
+  };
+  const hiMap: Record<EditorialSectionBucket, string[]> = {
+    national_world: ['देश व विदेश', 'राष्ट्रीय व राजनीति', 'देश - दुनिया'],
+    state_politics: ['राज्य व राजनीति', 'प्रदेश समाचार', 'राजनीति व शासन'],
+    district_metro: ['शहर व जिला समाचार', 'क्षेत्रीय व ग्रामीण', 'स्थानीय समाचार'],
+    business_agri: ['व्यापार, अर्थ व कृषि', 'अर्थव्यवस्था व उद्योग', 'कृषि व बाजार'],
+    crime_law: ['अपराध व कानून', 'अदालत व न्याय', 'कानून व्यवस्था'],
+    edu_health_tech: ['शिक्षा, स्वास्थ्य व तकनीक', 'स्वास्थ्य व विज्ञान', 'शिक्षा व जनसेवा'],
+    sports_cinema: ['खेल व मनोरंजन', 'सिनेमा व खेल', 'कला व खेल'],
+  };
+  const enMap: Record<EditorialSectionBucket, string[]> = {
+    national_world: ['National & World', 'National & Politics', 'India & Global'],
+    state_politics: ['State & Politics', 'State Affairs', 'Governance & Politics'],
+    district_metro: ['Metro & Districts', 'Regional & Civic', 'City & Districts'],
+    business_agri: ['Business, Economy & Agri', 'Economy & Industry', 'Markets & Agriculture'],
+    crime_law: ['Crime, Law & Justice', 'Courts & Investigations', 'Law & Order'],
+    edu_health_tech: ['Education, Health & Tech', 'Health & Science', 'Campus & Civic Care'],
+    sports_cinema: ['Sports & Cinema', 'Entertainment & Sports', 'Culture & Sports'],
+  };
+
+  const pairLabelsTe: Record<string, string> = {
+    'national_world+state_politics': 'జాతీయం & రాష్ట్రీయం',
+    'state_politics+national_world': 'రాష్ట్రీయం & జాతీయం',
+    'state_politics+district_metro': 'రాష్ట్రీయం & జిల్లా వార్తలు',
+    'district_metro+state_politics': 'నగరం, జిల్లాలు & రాష్ట్రీయం',
+    'state_politics+crime_law': 'రాష్ట్రీయం & నేర వార్తలు',
+    'crime_law+state_politics': 'నేరాలు, చట్టం & రాష్ట్రీయం',
+    'national_world+crime_law': 'జాతీయం & చట్టం - న్యాయం',
+    'business_agri+state_politics': 'వ్యాపారం, వ్యవసాయం & రాష్ట్రీయం',
+    'edu_health_tech+state_politics': 'విద్య, వైద్యం & రాష్ట్రీయం',
+    'edu_health_tech+national_world': 'విద్య, ఆరోగ్యం & జాతీయం',
+    'sports_cinema+national_world': 'క్రీడలు, సినిమా & జాతీయం',
+    'sports_cinema+state_politics': 'క్రీడలు, సినిమా & రాష్ట్రీయం',
+    'sports_cinema+edu_health_tech': 'క్రీడలు, సినిమా & జీవనశైలి',
+    'crime_law+district_metro': 'నేరాలు & జిల్లా వార్తలు',
+  };
+
+  if (script === 'te' && secondary && secondary !== primary) {
+    const comboKey = `${primary}+${secondary}`;
+    if (pairLabelsTe[comboKey] && !usedHeaders.has(pairLabelsTe[comboKey])) {
+      return pairLabelsTe[comboKey];
+    }
+  }
+
+  const catalog = script === 'te' ? teMap : script === 'hi' ? hiMap : enMap;
+  const options = catalog[primary] || [];
+  for (const opt of options) {
+    if (!usedHeaders.has(opt)) return opt;
+  }
+  if (secondary && secondary !== primary) {
+    const secOptions = catalog[secondary] || [];
+    for (const opt of secOptions) {
+      if (!usedHeaders.has(opt)) return opt;
+    }
+  }
+  return options[0] || getSectionNameForPage(pageNumber, script, 8);
+}
+
+function deriveDynamicSectionNameForPage(
+  page: NewspaperPage,
+  script: IndicScriptCode,
+  totalPages: number,
+  usedHeaders: Set<string>
+): string {
+  if (page.pageNumber === 1) {
+    return getSectionNameForPage(1, script, totalPages);
+  }
+  const primaryBlocks = (page.blocks || []).filter((b) => !b.continuedFromPage);
+  const blocksToInspect = primaryBlocks.length > 0 ? primaryBlocks : page.blocks || [];
+  if (blocksToInspect.length === 0) {
+    return getSectionNameForPage(page.pageNumber, script, totalPages);
+  }
+
+  const weights = new Map<EditorialSectionBucket, number>();
+  let totalWeight = 0;
+  for (const blk of blocksToInspect) {
+    const bucket = classifyBlockIntoDynamicBucket(blk);
+    const weight = Math.max(1, (blk.columnSpan || 1) * Math.max(120, blk.height || 200));
+    weights.set(bucket, (weights.get(bucket) || 0) + weight);
+    totalWeight += weight;
+  }
+
+  const ranked = Array.from(weights.entries()).sort((a, b) => b[1] - a[1]);
+  if (ranked.length === 0) {
+    return getSectionNameForPage(page.pageNumber, script, totalPages);
+  }
+
+  const [topBucket, topWeight] = ranked[0];
+  const topShare = topWeight / Math.max(1, totalWeight);
+  const second = ranked.length >= 2 && ranked[1][1] / Math.max(1, totalWeight) >= 0.24 ? ranked[1][0] : null;
+
+  // If a specialty bucket (sports/cinema, business/agri, crime, edu/health) has >= 42% weight even as #2,
+  // feature it alongside the dominant bucket so the page banner accurately reflects specialty stories too.
+  const specialtySet = new Set<EditorialSectionBucket>(['sports_cinema', 'business_agri', 'crime_law', 'edu_health_tech']);
+  let chosenPrimary = topBucket;
+  let chosenSecondary: EditorialSectionBucket | null = topShare < 0.68 ? second : null;
+  if (!specialtySet.has(topBucket) && second && specialtySet.has(second) && ranked[1][1] / Math.max(1, totalWeight) >= 0.38) {
+    chosenPrimary = second;
+    chosenSecondary = topBucket;
+  }
+
+  const resolved = getDynamicSectionLabelForBuckets(
+    chosenPrimary,
+    chosenSecondary,
+    script,
+    usedHeaders,
+    page.pageNumber
+  );
+  usedHeaders.add(resolved);
+  return resolved;
 }
 
 export function getSectionNameForPage(pageNumber: number, script: IndicScriptCode, totalPages: number = 8): string {
@@ -205,7 +411,9 @@ export function measureStoryNaturalHeightPx(params: {
   const { story, columnSpan, widthPx, role, imgPlacement, showBullets, pageNumber } = params;
   const headline = (story.headline || '').trim();
   const subheadline = (story.subheadline || '').trim();
-  const fullBody = `${story.leadParagraph || ''} ${story.bodyContent || ''}`.trim();
+  const scriptDetected = detectIndicScript(`${headline} ${story.leadParagraph || ''} ${story.bodyContent || ''}`);
+  const merged = mergeLeadAndBodyWithoutDuplication(story.leadParagraph, story.bodyContent, scriptDetected);
+  const fullBody = merged.mergedText;
   const isIndic = /[\u0900-\u0D7F]/.test(headline + fullBody);
 
   // Align headline estimate with computeVariedHeadlineSize() in newspaperTypographyEngine.ts
@@ -271,11 +479,11 @@ export function measureStoryNaturalHeightPx(params: {
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Calibrated justified + hyphenated line estimate for condensed Telugu Mallanna (~45% combining marks)
-  // so allocated boxes hug true Chromium rendered copy height without leaving bottom whitespace voids
-  const charsPerLine = Math.max(12, Math.floor(innerColW / (isIndic ? 3.28 : 4.65)));
-  const wrapSlack = isIndic ? 1.02 : 1.03;
-  const linePx = isIndic ? 13.4 : 12.6;
+  // Calibrated line estimate for Noto Sans Telugu / Noto Serif Telugu (slightly wider than condensed Mallanna)
+  // so allocated boxes accurately match Chromium rendered height and trigger clean sentence-boundary jumps instead of clipping
+  const charsPerLine = Math.max(10, Math.floor(innerColW / (isIndic ? 3.78 : 4.65)));
+  const wrapSlack = isIndic ? 1.08 : 1.03;
+  const linePx = isIndic ? 14.2 : 12.6;
   const totalBodyLines = Math.max(4, Math.ceil((effectiveBodyLen / charsPerLine) * wrapSlack));
   // Hard minimum 4 readable body lines per column so headline-only strips can NEVER form
   const minBodyClearanceH = Math.ceil(4 * linePx) + 6;
@@ -413,7 +621,7 @@ function stripIndicCombiningMarks(token: string): string {
 function extractHeadlineTopicTokens(story: NewsArticle): string[] {
   // CRITICAL: include \p{M} (Unicode Combining Marks) so Telugu/Indic vowel matras, virama (్),
   // and anusvara (ం) stay attached to their base consonants instead of shattering words.
-  const normalized = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 140)}`
+  const normalized = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 160)} ${(story.bodyContent || '').slice(0, 220)}`
     .toLowerCase()
     .normalize('NFC')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -456,12 +664,16 @@ function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boole
   if (tokensA.length === 0 || tokensB.length === 0) return false;
   let shared = 0;
   let longShared = 0;
+  let strongEntityShared = 0;
   for (const ta of tokensA) {
     if (tokensB.some((tb) => topicTokensFuzzyMatch(ta, tb))) {
       shared++;
       const baseLen = stripIndicCombiningMarks(ta).length;
       if (ta.length >= 5 || (/[\u0900-\u0D7F]/.test(ta) && baseLen >= 3)) {
         longShared++;
+      }
+      if (baseLen >= 4 || (/^[a-z0-9]{4,}$/.test(ta))) {
+        strongEntityShared++;
       }
     }
   }
@@ -471,15 +683,17 @@ function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boole
   const approxUnion = Math.max(1, tokensA.length + tokensB.length - shared);
   const jaccard = shared / approxUnion;
   return (
-    jaccard >= 0.30 ||
-    (shared >= 3 && overlapRatio >= 0.36) ||
-    (longShared >= 2 && overlapRatio >= 0.25)
+    jaccard >= 0.28 ||
+    (shared >= 3 && overlapRatio >= 0.34) ||
+    (longShared >= 2 && overlapRatio >= 0.22) ||
+    (strongEntityShared >= 3) ||
+    (strongEntityShared >= 2 && shared >= 3)
   );
 }
 
 /**
- * Deduplicates near-identical news events across the edition so two feeds covering the exact
- * same headline/quote/event never appear twice in one edition.
+ * Deduplicates near-identical news events across the edition (both by shared photo URL and
+ * by semantic topic/entity clusters) so two feeds covering the exact same event never print twice.
  */
 function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
   primary: ScoredStoryEntry[];
@@ -487,11 +701,16 @@ function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
 } {
   const primary: ScoredStoryEntry[] = [];
   const deferred: ScoredStoryEntry[] = [];
-  const clusters: { tokens: string[]; count: number }[] = [];
+  const clusters: { tokens: string[]; photoKey: string; count: number }[] = [];
 
   for (const entry of entries) {
     const tokens = extractHeadlineTopicTokens(entry.story);
-    const matchedCluster = clusters.find((c) => areStoriesSameTopicCluster(c.tokens, tokens));
+    const photoKey = normalizePhotoUrlKey(resolveArticleImage(entry.story));
+    const matchedCluster = clusters.find(
+      (c) =>
+        (photoKey && c.photoKey && photoKey === c.photoKey) ||
+        areStoriesSameTopicCluster(c.tokens, tokens)
+    );
     if (matchedCluster) {
       if (matchedCluster.count >= 1) {
         deferred.push(entry);
@@ -500,7 +719,7 @@ function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
       matchedCluster.count += 1;
       primary.push(entry);
     } else {
-      clusters.push({ tokens, count: 1 });
+      clusters.push({ tokens, photoKey, count: 1 });
       primary.push(entry);
     }
   }
@@ -756,7 +975,7 @@ export class PagePlanningEngine {
     const {
       edition,
       template,
-      stories,
+      stories: rawStories,
       storyPriorities = {},
       advertisements = [],
       existingPlacements = [],
@@ -768,9 +987,26 @@ export class PagePlanningEngine {
     const totalPages = Math.max(1, targetPageCount || edition.pageCount || edition.totalPages || 2);
     const scale = template.pageWidthMm > 0 ? grid.pageWidth / template.pageWidthMm : GridCalculationService.MM_TO_PX_RATIO;
     const editionScript = detectIndicScript(
-      (stories || []).slice(0, 5).map((s) => `${s.headline || ''} ${s.bodyContent || ''}`).join(' ') || edition.brandName || '',
+      (rawStories || []).slice(0, 5).map((s) => `${s.headline || ''} ${s.bodyContent || ''}`).join(' ') || edition.brandName || '',
       (edition as any).language
     );
+
+    // Upfront foreign-script sanitization & lead/body deduplication on every incoming story so
+    // ALL downstream height measurements, sentence-boundary jumps, and final placements are clean.
+    const stories: NewsArticle[] = (rawStories || []).map((s) => {
+      const storyScript = detectIndicScript(`${s.headline || ''} ${s.bodyContent || ''}`, editionScript);
+      const merged = mergeLeadAndBodyWithoutDuplication(s.leadParagraph, s.bodyContent, storyScript);
+      return {
+        ...s,
+        headline: sanitizeForeignScriptGlitches(s.headline || '', storyScript),
+        subheadline: s.subheadline ? sanitizeForeignScriptGlitches(s.subheadline, storyScript) : s.subheadline,
+        leadParagraph: merged.leadParagraph,
+        bodyContent: merged.bodyContent,
+        imageCaption: (s as any).imageCaption
+          ? sanitizeForeignScriptGlitches((s as any).imageCaption, storyScript)
+          : (s as any).imageCaption,
+      };
+    });
 
     // 1. Initialize page structures
     const pages: NewspaperPage[] = [];
@@ -1339,11 +1575,18 @@ export class PagePlanningEngine {
     const mandatoryPool = dedupedMandatory;
     const tier3RawPool = availablePool.filter((e) => e.tier === 3);
     const mandatoryTokens = mandatoryPool.map((e) => extractHeadlineTopicTokens(e.story));
+    const mandatoryPhotoKeys = new Set<string>(
+      mandatoryPool.map((e) => normalizePhotoUrlKey(resolveArticleImage(e.story))).filter(Boolean)
+    );
     const tier3NonDupOfMandatory: ScoredStoryEntry[] = [];
     const tier3DupReserve: ScoredStoryEntry[] = [];
     for (const entry of tier3RawPool) {
       const tok = extractHeadlineTopicTokens(entry.story);
-      if (mandatoryTokens.some((mt) => areStoriesSameTopicCluster(mt, tok))) {
+      const photoKey = normalizePhotoUrlKey(resolveArticleImage(entry.story));
+      if (
+        (photoKey && mandatoryPhotoKeys.has(photoKey)) ||
+        mandatoryTokens.some((mt) => areStoriesSameTopicCluster(mt, tok))
+      ) {
         tier3DupReserve.push(entry);
       } else {
         tier3NonDupOfMandatory.push(entry);
@@ -1781,15 +2024,26 @@ export class PagePlanningEngine {
         bodyContent: p.bodyContent || '',
       } as NewsArticle)
     );
+    const placedPhotoKeys = new Set<string>(
+      existingPlacements.map((p) => normalizePhotoUrlKey(p.imageUrl)).filter(Boolean)
+    );
+    const activeRebalanceStoryIds = new Set<string>();
     const isDuplicateTopicAlreadyPlaced = (item: BatchItem): boolean => {
       if (item.continuedFromPage) return false;
+      if (activeRebalanceStoryIds.has(item.story.articleId)) return false;
       if (suppressedDuplicateIds.has(item.story.articleId)) return true;
+      const photoKey = normalizePhotoUrlKey(resolveArticleImage(item.story));
+      if (photoKey && placedPhotoKeys.has(photoKey)) return true;
       const toks = extractHeadlineTopicTokens(item.story);
       if (toks.length < 2) return false;
       return placedTopicTokenSets.some((existing) => areStoriesSameTopicCluster(existing, toks));
     };
     const recordPlacedStoryTopic = (item: BatchItem) => {
       if (item.continuedFromPage) return;
+      const photoKey = normalizePhotoUrlKey(resolveArticleImage(item.story));
+      if (photoKey) {
+        placedPhotoKeys.add(photoKey);
+      }
       const toks = extractHeadlineTopicTokens(item.story);
       if (toks.length >= 2) {
         placedTopicTokenSets.push(toks);
@@ -2871,6 +3125,98 @@ export class PagePlanningEngine {
       if (!placedAnyThisIter) break;
     }
 
+    // B3: Cross-Page Sparse-Page Rebalancer — if any inner page has > 210px empty bottom space while
+    // another page is densely packed (>= 8 stories and > 90% full), donate 1-2 lowest-row stories cleanly
+    // so NO page finishes with a 30-35% bottom blank void (like Page 5).
+    for (let pass = 0; pass < 3; pass++) {
+      let movedAny = false;
+      for (let pIdx = 1; pIdx < pageStates.length; pIdx++) {
+        const sparse = pageStates[pIdx];
+        const sparseMaxBot =
+          sparse.pageDrafts.length > 0
+            ? Math.max(...sparse.pageDrafts.map((d) => d.y + d.height))
+            : sparse.startY;
+        const sparseVoid = sparse.endY - sparseMaxBot;
+        if (sparseVoid < 210) continue;
+
+        // Find the densest donor page (prefer inner pages with >= 8 stories and bottom row removable cleanly)
+        const donorCandidates = pageStates
+          .map((st, idx) => ({
+            idx,
+            state: st,
+            count: st.pageDrafts.length,
+            fill:
+              st.pageDrafts.length > 0
+                ? (Math.max(...st.pageDrafts.map((d) => d.y + d.height)) - st.startY) /
+                  Math.max(1, st.endY - st.startY)
+                : 0,
+          }))
+          .filter((d) => d.idx !== pIdx && d.idx > 0 && d.count >= 7 && d.fill >= 0.86)
+          .sort((a, b) => b.count - a.count || b.fill - a.fill);
+
+        for (const donor of donorCandidates) {
+          const donorState = donor.state;
+          // Pick bottom-most non-continuation, non-lead drafts from donor that sit in the final horizontal band
+          const donorMaxBot = Math.max(...donorState.pageDrafts.map((d) => d.y + d.height));
+          const bottomRowDrafts = donorState.pageDrafts.filter(
+            (d) =>
+              !d.continuedFromPage &&
+              !d.continuedOnPage &&
+              d.role !== 'LEAD' &&
+              d.y + d.height >= donorMaxBot - 16 &&
+              d.height <= sparseVoid + 60
+          );
+          if (bottomRowDrafts.length === 0) continue;
+          // Ensure removing the whole bottom row doesn't turn donor into a sparse page (< 72% filled)
+          const remainingDonorDrafts = donorState.pageDrafts.filter((d) => !bottomRowDrafts.includes(d));
+          if (remainingDonorDrafts.length < 4) continue;
+          const remainingDonorBot = Math.max(...remainingDonorDrafts.map((d) => d.y + d.height));
+          if ((remainingDonorBot - donorState.startY) / Math.max(1, donorState.endY - donorState.startY) < 0.70) {
+            continue;
+          }
+
+          // Reclaim these bottom-row stories from donor and place them cleanly onto sparse page via runDecksForPage
+          const donatedItems: BatchItem[] = [];
+          for (const rd of bottomRowDrafts) {
+            const idxInDonor = donorState.pageDrafts.indexOf(rd);
+            if (idxInDonor !== -1) {
+              donorState.pageDrafts.splice(idxInDonor, 1);
+            }
+            donorState.usedOnPage.delete(rd.entry.story.articleId);
+            globalUsedStoryIds.delete(rd.entry.story.articleId);
+            activeRebalanceStoryIds.add(rd.entry.story.articleId);
+            donatedItems.push({ ...rd.entry });
+          }
+          donorState.curY = remainingDonorBot;
+          const prevSparseLen = sparse.pageDrafts.length;
+          sparse.curY = sparseMaxBot;
+          runDecksForPage(sparse, donatedItems, 0.96, 2);
+          for (const rd of bottomRowDrafts) {
+            activeRebalanceStoryIds.delete(rd.entry.story.articleId);
+          }
+          if (sparse.pageDrafts.length > prevSparseLen) {
+            movedAny = true;
+            // Any donated item that didn't fit on sparse goes back into globalReserveQueue
+            for (const di of donatedItems) {
+              if (!globalUsedStoryIds.has(di.story.articleId) && !globalReserveQueue.some((g) => g.story.articleId === di.story.articleId)) {
+                globalReserveQueue.push(di);
+              }
+            }
+            break;
+          } else {
+            // Rollback if nothing could be placed
+            for (const rd of bottomRowDrafts) {
+              donorState.pageDrafts.push(rd);
+              donorState.usedOnPage.add(rd.entry.story.articleId);
+              globalUsedStoryIds.add(rd.entry.story.articleId);
+            }
+            donorState.curY = donorMaxBot;
+          }
+        }
+      }
+      if (!movedAny) break;
+    }
+
     // Pass C: Zero-Blank-Space Photo-First Bottom-Flush Justification + 2D Pocket Hunter
     for (let pIdx = 0; pIdx < pageStates.length; pIdx++) {
       const state = pageStates[pIdx];
@@ -2904,17 +3250,17 @@ export class PagePlanningEngine {
           globalReserveQueue.some((e) => !globalUsedStoryIds.has(e.story.articleId)) ||
           availablePool.some((e) => !globalUsedStoryIds.has(e.story.articleId));
         // When reserve stories are exhausted on sparse pages, expand photo-rich rows cleanly
-        // AND reserve a crisp ~96px bottom strip whenever leftover slack is large (> 150px) so
-        // Step C5 finishes the bottom with 1-2 colorful branded promo boxes instead of stretching text boxes into voids.
+        // AND reserve a crisp ~96px bottom strip whenever leftover slack is large (> 180px) so
+        // Step C5 finishes the bottom with 1-2 colorful branded promo boxes instead of leaving blank voids.
         const shouldReserveSmallPromoBand =
           !hasUnusedReserve &&
-          targetSpan - usedSpan >= 150 &&
-          (rawScaleY > 1.20 || photoCapableCount < 4);
+          targetSpan - usedSpan >= 180 &&
+          (rawScaleY > 1.28 || photoCapableCount < 3);
         const desiredTargetSpan = shouldReserveSmallPromoBand ? Math.max(usedSpan, targetSpan - 98) : targetSpan;
         const desiredScaleY = desiredTargetSpan / Math.max(1, usedSpan);
         const maxScaleCap = hasUnusedReserve
-          ? hasPhotoDrafts ? 1.12 : 1.08
-          : hasPhotoDrafts ? 1.32 : 1.16;
+          ? hasPhotoDrafts ? 1.15 : 1.10
+          : hasPhotoDrafts ? 1.42 : 1.24;
         const effectiveScaleY = Math.min(desiredScaleY, maxScaleCap);
         const canScaleUniformly =
           state.fillerPlacements.length === 0 &&
@@ -3000,14 +3346,14 @@ export class PagePlanningEngine {
         const maxComfortableExtend = hasOrCanPromotePhoto
           ? Math.max(135, Math.round(d.height * 0.40))
           : Math.min(54, Math.round(d.height * 0.16));
-        // Only allow large exhausted-gap absorption on PHOTO-CAPABLE blocks (where the photo grows cleanly to fill space);
-        // text-only bottom blocks stay crisp so Step C5 seals any leftover bottom space with a colorful branded promo box!
+        // Allow larger exhausted-gap absorption on photo-capable or multi-column bottom blocks
+        // so sparse pages never leave huge empty voids at the bottom
         const canAbsorbExhaustedGap =
           !editionHasUnusedStories &&
           !d.continuedFromPage &&
-          hasOrCanPromotePhoto &&
+          (hasOrCanPromotePhoto || d.columnSpan >= 2) &&
           availGap > maxComfortableExtend &&
-          availGap <= 250;
+          availGap <= 360;
 
         const scalePhotoForGap = (draft: DynamicPlacedDraft, addedPx: number) => {
           const bounds = getPhotoHeightBounds(draft.columnSpan);
@@ -3850,7 +4196,9 @@ export class PagePlanningEngine {
       }
     }
 
-    // Run balance diagnostics per page (including placements, ads, and editorial filler boxes)
+    // Run balance diagnostics per page and dynamically derive each inner page's section header
+    // from the ACTUAL dominant stories placed on that page so headers never mismatch content!
+    const usedDynamicSectionHeaders = new Set<string>();
     for (const page of pages) {
       const pagePlacements = finalPlacements.filter((p) => p.pageId === page.pageId);
       const pageAds = finalAdPlacements.filter((ad) => ad.pageId === page.pageId);
@@ -3860,6 +4208,12 @@ export class PagePlanningEngine {
       page.blocks = pagePlacements;
       page.occupiedArea = diagnostics.occupiedAreaPercent;
       page.diagnostics = diagnostics;
+      page.sectionName = deriveDynamicSectionNameForPage(
+        page,
+        editionScript,
+        totalPages,
+        usedDynamicSectionHeaders
+      );
     }
 
     // Enrich all placed pages with authoritative Page Designer typography, balanced headline splits,

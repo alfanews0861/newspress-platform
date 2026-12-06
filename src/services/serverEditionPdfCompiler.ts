@@ -14,7 +14,13 @@ import path from 'node:path';
 import os from 'node:os';
 import PDFDocument from 'pdfkit';
 import type { NewspaperPage, ArticlePlacement, AdvertisementPlacement } from '../types/edition';
-import { resolveSingleTopAccentBlockId } from '../utils/newspaperTypographyEngine';
+import {
+  getLocalizedPrintLabels,
+  mergeLeadAndBodyWithoutDuplication,
+  resolveSingleTopAccentBlockId,
+  sanitizeForeignScriptGlitches,
+  splitIntoJournalisticSentences,
+} from '../utils/newspaperTypographyEngine';
 
 const MM_TO_PT = 2.8346456693;
 const FONT_CACHE_DIR = path.join(os.tmpdir(), 'newspress-pdf-fonts-v2');
@@ -225,7 +231,7 @@ async function resolveScriptFontBundle(script: ScriptFamily): Promise<ScriptFont
   const displayMap: Record<string, string> = {};
 
   if (script === 'te') {
-    const teKeys = ['Ramabhadra', 'Ramaraja', 'Suranna', 'SreeKrushnadevaraya', 'Gidugu', 'Mallanna'];
+    const teKeys = ['Ramabhadra'];
     const resolved = await Promise.all(
       teKeys.map(async (k) => {
         const spec = REMOTE_DISPLAY_FONTS[k];
@@ -236,15 +242,14 @@ async function resolveScriptFontBundle(script: ScriptFamily): Promise<ScriptFont
     for (const [k, file] of resolved) {
       if (file) displayMap[k] = file;
     }
-    const bodyFont = displayMap.Mallanna || localRegular;
-    const headlineDefault = displayMap.Ramabhadra || localSerif || localRegular;
+    const localSerifBold = `${SYSTEM_NOTO_DIR}/NotoSerifTelugu-Bold.ttf`;
+    const serifHead = fs.existsSync(localSerifBold) ? localSerifBold : localSerif;
+    const bodyFont = localRegular;
+    const headlineDefault = serifHead || localBold || displayMap.Ramabhadra || localRegular;
     const headlineVariants = [
+      serifHead,
+      localBold,
       displayMap.Ramabhadra,
-      displayMap.Ramaraja,
-      displayMap.Suranna,
-      displayMap.SreeKrushnadevaraya,
-      displayMap.Gidugu,
-      localSerif,
       localRegular,
     ].filter((v): v is string => Boolean(v));
 
@@ -253,7 +258,7 @@ async function resolveScriptFontBundle(script: ScriptFamily): Promise<ScriptFont
       headlineDefault,
       headlineVariants: headlineVariants.length > 0 ? headlineVariants : [localRegular],
       displayMap,
-      masthead: displayMap.Ramaraja || displayMap.Ramabhadra || localSerif || localBold,
+      masthead: serifHead || localBold || displayMap.Ramabhadra || localRegular,
       latinBold: sysFallback.bold,
     };
   }
@@ -338,13 +343,60 @@ function cleanPdfText(raw?: string): string {
 
 function pickHeadlineFontPath(bundle: ScriptFontBundle, hint: string | undefined, index: number): string {
   const lower = String(hint || '').toLowerCase();
-  if (lower.includes('ramaraja') && bundle.displayMap.Ramaraja) return bundle.displayMap.Ramaraja;
-  if (lower.includes('suranna') && bundle.displayMap.Suranna) return bundle.displayMap.Suranna;
-  if (lower.includes('krushna') && bundle.displayMap.SreeKrushnadevaraya) return bundle.displayMap.SreeKrushnadevaraya;
-  if (lower.includes('gidugu') && bundle.displayMap.Gidugu) return bundle.displayMap.Gidugu;
   if (lower.includes('ramabhadra') && bundle.displayMap.Ramabhadra) return bundle.displayMap.Ramabhadra;
-  if (lower.includes('mallanna') && bundle.displayMap.Mallanna) return bundle.displayMap.Mallanna;
   return bundle.headlineVariants[Math.abs(index) % bundle.headlineVariants.length] || bundle.headlineDefault;
+}
+
+function fitTextToCompleteSentencesForPdfKit(
+  doc: PDFKit.PDFDocument,
+  rawText: string,
+  colWidth: number,
+  columns: number,
+  maxHeight: number,
+  lineGap: number
+): string {
+  const cleaned = cleanPdfText(rawText);
+  if (!cleaned) return '';
+  const safeCols = Math.max(1, columns);
+  const fits = (candidate: string) =>
+    doc.heightOfString(candidate, { width: colWidth, lineGap }) / safeCols <= maxHeight * 0.98;
+  if (fits(cleaned)) return cleaned;
+
+  const sentences = splitIntoJournalisticSentences(cleaned);
+  if (sentences.length > 1) {
+    let lo = 1;
+    let hi = sentences.length - 1;
+    let best = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const cand = sentences.slice(0, mid).join(' ');
+      if (fits(cand)) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (best >= 1) {
+      return sentences.slice(0, best).join(' ');
+    }
+  }
+
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  let lo = 4;
+  let hi = words.length - 1;
+  let bestW = Math.min(4, words.length);
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const cand = words.slice(0, mid).join(' ').replace(/[,;:\-]+$/, '') + '.';
+    if (fits(cand)) {
+      bestW = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return words.slice(0, bestW).join(' ').replace(/[,;:\-]+$/, '') + '.';
 }
 
 function renderTwoToneHeadlineLine(
@@ -630,7 +682,7 @@ export async function compileEditionPagesToPdfBuffer(
             lineBreak: false,
             ellipsis: true,
           })
-          .text(`${rniText}${pageWord}: ${totalPages}`, marginX + contentW * 0.70, metaRuleY + 4.5 * sy, {
+          .text(`${rniText}${pageWord} 1 / ${totalPages}`, marginX + contentW * 0.70, metaRuleY + 4.5 * sy, {
             width: contentW * 0.30,
             align: 'right',
             lineBreak: false,
@@ -848,8 +900,8 @@ export async function compileEditionPagesToPdfBuffer(
           : b.headlineContrastInk || '#b91c1c';
         const lines =
           Array.isArray(b.headlineLines) && b.headlineLines.length > 0
-            ? b.headlineLines.map((l) => cleanPdfText(l)).filter(Boolean)
-            : [cleanPdfText(b.articleTitle || 'News Report')];
+            ? b.headlineLines.map((l) => cleanPdfText(sanitizeForeignScriptGlitches(l, detectedScript))).filter(Boolean)
+            : [cleanPdfText(sanitizeForeignScriptGlitches(b.articleTitle || 'News Report', detectedScript))];
 
         const maxTotalHlH = Math.max(26 * sy, bh * (bh < 130 * sy ? 0.42 : 0.34));
 
@@ -913,7 +965,7 @@ export async function compileEditionPagesToPdfBuffer(
         cursorY += 2.2 * sy;
 
         // Subheadline Deck Variant
-        const subText = cleanPdfText(b.subheadline);
+        const subText = cleanPdfText(sanitizeForeignScriptGlitches(b.subheadline || '', detectedScript));
         if (subText && cursorY + 20 * sy < by + bh - 18 * sy) {
           const subFontPt = scaleFont(9.6);
           const subVar = b.subheadlineVariant || 'left_rule_deck';
@@ -1004,9 +1056,33 @@ export async function compileEditionPagesToPdfBuffer(
         const colGap = 9 * sx;
         const renderCols = Math.max(1, Math.min(cols, Math.floor(innerW / (58 * sx)) || 1));
 
-        const datelinePrefix = b.datelineText ? `${cleanPdfText(b.datelineText)} ` : '';
-        const bylineFallback = !datelinePrefix && b.byline ? `${cleanPdfText(b.byline)}: ` : '';
-        const fullBody = cleanPdfText(`${datelinePrefix || bylineFallback}${b.leadParagraph || ''} ${b.bodyContent || ''}`);
+        const mergedCopy = b.continuedFromPage
+          ? { mergedText: sanitizeForeignScriptGlitches(b.bodyContent || '', blockScript) }
+          : mergeLeadAndBodyWithoutDuplication(b.leadParagraph, b.bodyContent, blockScript);
+        const coreBodyText = cleanPdfText(mergedCopy.mergedText);
+        const bodyHasInlineDateline = /^[^:]{2,34}:/.test(coreBodyText);
+        const resolvedDateline = (() => {
+          if (b.continuedFromPage || bodyHasInlineDateline) return '';
+          const rawDl = cleanPdfText(sanitizeForeignScriptGlitches(b.datelineText || '', blockScript));
+          if (rawDl) {
+            if (blockScript === 'te' && /^[A-Za-z0-9\s.,:&-]+$/.test(rawDl)) {
+              return `${getLocalizedPrintLabels('te').bureauFallback}: `;
+            }
+            return `${rawDl} `;
+          }
+          if (b.byline) {
+            const cleanedByline = cleanPdfText(sanitizeForeignScriptGlitches(b.byline, blockScript));
+            if (blockScript === 'te' && /^[A-Za-z0-9\s.,:&-]+$/.test(cleanedByline)) {
+              return `${getLocalizedPrintLabels('te').bureauFallback}: `;
+            }
+            return `${cleanedByline}: `;
+          }
+          return '';
+        })();
+        const fullBody = cleanPdfText(`${resolvedDateline}${coreBodyText}`);
+        const singleColCheckW = (innerW - colGap * (renderCols - 1)) / renderCols;
+        const bodyTextAlign: 'left' | 'justify' =
+          blockScript !== 'en' && (renderCols === 1 || singleColCheckW < 120) ? 'left' : 'justify';
 
         // Photo & Body Layout (Mode A Two-Zone L-Wrap vs Mode B/C Top/In-Col + Slack Growth)
         const photoPlacement = b.effectivePhotoPlacement || b.imagePlacement || (renderCols >= 2 ? 'left' : 'top');
@@ -1125,6 +1201,8 @@ export async function compileEditionPagesToPdfBuffer(
                 }
 
                 const sideZoneH = Math.min(availH, photoH + capH);
+                const sideAlign: 'left' | 'justify' =
+                  blockScript !== 'en' && (sideCols === 1 || sideSingleColW < 120) ? 'left' : bodyTextAlign;
                 if (sideWords && sideZoneH > 14) {
                   doc.font(fontBundle.body).fillColor('#111827').fontSize(bodyFontPt).text(
                     sideWords,
@@ -1135,9 +1213,8 @@ export async function compileEditionPagesToPdfBuffer(
                       height: sideZoneH,
                       columns: sideCols,
                       columnGap: colGap,
-                      align: 'justify',
+                      align: sideAlign,
                       lineGap,
-                      ellipsis: !bottomWords,
                     }
                   );
                 }
@@ -1145,8 +1222,17 @@ export async function compileEditionPagesToPdfBuffer(
                 const belowY = cursorY + sideZoneH + 4 * sy;
                 const belowH = Math.max(0, availH - sideZoneH - 4 * sy);
                 if (bottomWords && belowH > 14) {
-                  doc.font(fontBundle.body).fillColor('#111827').fontSize(bodyFontPt).text(
+                  doc.font(fontBundle.body).fontSize(bodyFontPt);
+                  const fittedBottom = fitTextToCompleteSentencesForPdfKit(
+                    doc,
                     bottomWords,
+                    fullSingleColW,
+                    renderCols,
+                    belowH,
+                    lineGap
+                  );
+                  doc.fillColor('#111827').text(
+                    fittedBottom,
                     innerX,
                     belowY,
                     {
@@ -1154,9 +1240,8 @@ export async function compileEditionPagesToPdfBuffer(
                       height: belowH,
                       columns: renderCols,
                       columnGap: colGap,
-                      align: 'justify',
+                      align: bodyTextAlign,
                       lineGap,
-                      ellipsis: true,
                     }
                   );
                 }
@@ -1218,8 +1303,18 @@ export async function compileEditionPagesToPdfBuffer(
         if (!drawnTwoZone) {
           const bodyAvailH = by + bh - cursorY - jumpReserveH;
           if (fullBody && bodyAvailH > 14) {
-            doc.font(fontBundle.body).fillColor('#111827').fontSize(bodyFontPt).text(
+            doc.font(fontBundle.body).fontSize(bodyFontPt);
+            const singleColW = (innerW - colGap * (renderCols - 1)) / renderCols;
+            const fittedBody = fitTextToCompleteSentencesForPdfKit(
+              doc,
               fullBody,
+              singleColW,
+              renderCols,
+              bodyAvailH,
+              lineGap
+            );
+            doc.fillColor('#111827').text(
+              fittedBody,
               innerX,
               cursorY,
               {
@@ -1227,9 +1322,8 @@ export async function compileEditionPagesToPdfBuffer(
                 height: bodyAvailH,
                 columns: renderCols,
                 columnGap: colGap,
-                align: 'justify',
+                align: bodyTextAlign,
                 lineGap,
-                ellipsis: true,
               }
             );
           }
@@ -1254,8 +1348,10 @@ export async function compileEditionPagesToPdfBuffer(
         doc.restore();
       }
 
-      // 3. Commercial Advertisement Blocks
+      // 3. Commercial Advertisement Blocks (strictly real booked creatives; skip empty placeholders)
       for (const ad of (page.adPlacements || []) as AdvertisementPlacement[]) {
+        const adBuf = ad.imageUrl ? imageBufferMap.get(ad.imageUrl) : undefined;
+        if (!adBuf) continue;
         const ax = (ad.x || 0) * sx;
         const ay = (ad.y || 0) * sy;
         const aw = Math.max(40, (ad.width || 180) * sx);
@@ -1264,31 +1360,15 @@ export async function compileEditionPagesToPdfBuffer(
 
         doc.save();
         doc.rect(ax, ay, aw, ah).fillAndStroke('#fffdf7', '#0f172a');
-
-        const adBuf = ad.imageUrl ? imageBufferMap.get(ad.imageUrl) : undefined;
-        if (adBuf) {
-          try {
-            doc.image(adBuf, ax + 2, ay + 2, {
-              fit: [aw - 4, Math.max(16, ah - footerH - 4)],
-              align: 'center',
-              valign: 'center',
-            });
-          } catch {
-            // fallback text card below
-          }
-        } else {
-          doc.font(fontBundle.headlineDefault).fillColor('#7f1d1d').fontSize(scaleFont(14)).text(
-            cleanPdfText(ad.sponsorLabel || 'Commercial Sponsor'),
-            ax + 8,
-            ay + (ah - footerH) * 0.35,
-            { width: aw - 16, align: 'center' }
-          );
-          doc.font(fontBundle.body).fillColor('#475569').fontSize(scaleFont(8.5)).text(
-            'DISPLAY ADVERTISEMENT',
-            ax + 8,
-            ay + (ah - footerH) * 0.58,
-            { width: aw - 16, align: 'center' }
-          );
+        try {
+          doc.image(adBuf, ax + 2, ay + 2, {
+            fit: [aw - 4, Math.max(16, ah - footerH - 4)],
+            align: 'center',
+            valign: 'center',
+          });
+        } catch {
+          doc.restore();
+          continue;
         }
 
         doc.rect(ax, ay + ah - footerH, aw, footerH).fill('#0f172a');

@@ -212,7 +212,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
         continuedOn: (n) => `${n}వ పేజీలో...`,
         remainingPart: '✦ మిగిలిన భాగం',
         pageWord: 'పేజీ',
-        bureauFallback: 'న్యూస్ బ్యూరో',
+        bureauFallback: 'న్యూస్ డెస్క్',
         dailyEdition: 'ప్రధాన సంచిక • దినపత్రిక',
         photoCaptionSuffix: 'ప్రత్యేక చిత్రం.',
       };
@@ -318,14 +318,12 @@ export function getHeadlineFontForScript(script: IndicScriptCode, variantIndex: 
   const idx = Math.abs(variantIndex);
   switch (script) {
     case 'te': {
-      // Strictly use the 6 approved Telugu newspaper headline fonts at regular weight (400)
+      // Chromium-verified OpenType Telugu fonts with rock-solid matra (ై) & subscript (ల్లి) shaping
       const teFonts = [
+        "'Noto Serif Telugu', 'Noto Sans Telugu', serif",
+        "'Noto Sans Telugu', sans-serif",
         "'Ramabhadra', 'Noto Sans Telugu', sans-serif",
         "'Anek Telugu', 'Noto Sans Telugu', sans-serif",
-        "'Ramaraja', 'Noto Serif Telugu', serif",
-        "'Suranna', 'Noto Serif Telugu', serif",
-        "'Sree Krushnadevaraya', 'Noto Serif Telugu', serif",
-        "'Gidugu', 'Noto Sans Telugu', sans-serif",
       ];
       return teFonts[idx % teFonts.length];
     }
@@ -379,12 +377,13 @@ export function getHeadlineFontForScript(script: IndicScriptCode, variantIndex: 
 }
 
 /**
- * Returns crisp, readable body prose font stacks at regular weight (400) for all Indian languages & English.
+ * Returns crisp, readable body prose font stacks for all Indian languages & English.
+ * Uses Noto Sans Telugu for Telugu body copy to guarantee intact vowel signs & crisp spacing.
  */
 export function getBodyFontForScript(script: IndicScriptCode): string {
   switch (script) {
     case 'te':
-      return "'Mallanna', 'Noto Sans Telugu', sans-serif";
+      return "'Noto Sans Telugu', sans-serif";
     case 'hi':
       return "'Mukta', 'Noto Sans Devanagari', sans-serif";
     case 'ta':
@@ -405,6 +404,103 @@ export function getBodyFontForScript(script: IndicScriptCode): string {
     default:
       return "'Newsreader', Georgia, serif";
   }
+}
+
+/**
+ * Normalizes Unicode NFC and strips stray foreign-script glitches (e.g., leaked Kannada/CJK tokens
+ * inside Telugu wire/rewrite copy) while preserving valid acronyms, numbers, and punctuation.
+ */
+export function sanitizeForeignScriptGlitches(rawText: string | undefined, targetScript: IndicScriptCode): string {
+  let s = String(rawText || '')
+    .normalize('NFC')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u00AD\u200B\uFEFF]/g, '')
+    .replace(/\u200C(?=\s|[.,!?;:)\]"']|$)/g, '')
+    .replace(/(^|\s)\u200C+/g, '$1');
+
+  if (targetScript === 'te') {
+    // Fix common cross-script wire/translation leaks into Telugu
+    s = s
+      .replace(/ಹಾಗೂ/g, 'మరియు')
+      .replace(/ಮುదిಗೆರೆ|ముదిಗೆರೆ|ಮುదిಗೆರೆ|ಮುದಿಗೆರೆ/g, 'ముదిగెరె')
+      .replace(/以及/g, 'మరియు')
+      .replace(/[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF]+/g, ' ')
+      .replace(/[\u0C80-\u0CFF]+/g, ' ') // stray Kannada characters
+      .replace(/[\u0900-\u097F\u0980-\u09FF\u0A00-\u0B7F\u0B80-\u0BFF\u0D00-\u0D7F]+/g, ' ');
+  } else if (targetScript !== 'en') {
+    s = s.replace(/[\u4E00-\u9FFF\u3400-\u4DBF\u3040-\u30FF\uAC00-\uD7AF]+/g, ' ');
+  }
+
+  return s
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function extractBaseComparisonTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .map((tok) => tok.replace(/\p{M}+/gu, '').trim())
+    .filter((tok) => tok.length >= 2);
+}
+
+/**
+ * Merges leadParagraph and bodyContent without duplicating the opening summary sentences.
+ * Many newsroom/wire stories store a 1-2 sentence summary in leadParagraph that is already
+ * verbatim or heavily paraphrased at the start of bodyContent.
+ */
+export function mergeLeadAndBodyWithoutDuplication(
+  rawLead: string | undefined,
+  rawBody: string | undefined,
+  targetScript?: IndicScriptCode
+): { leadParagraph: string; bodyContent: string; mergedText: string } {
+  const sample = `${rawLead || ''} ${rawBody || ''}`;
+  const script = targetScript || detectIndicScript(sample);
+  const lead = sanitizeForeignScriptGlitches(rawLead, script);
+  const body = sanitizeForeignScriptGlitches(rawBody, script);
+
+  if (!lead) {
+    return { leadParagraph: '', bodyContent: body, mergedText: body };
+  }
+  if (!body) {
+    return { leadParagraph: '', bodyContent: lead, mergedText: lead };
+  }
+
+  // Exact or near-exact prefix match
+  const normLead = lead.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const normBodyPrefix = body.slice(0, Math.max(lead.length + 120, 320)).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  if (normLead.length >= 16 && normBodyPrefix.includes(normLead.slice(0, Math.min(normLead.length, 48)))) {
+    return { leadParagraph: '', bodyContent: body, mergedText: body };
+  }
+
+  // Token overlap against the opening of bodyContent (catches paraphrased 1-2 sentence summaries)
+  const leadTokens = Array.from(new Set(extractBaseComparisonTokens(lead)));
+  const bodyOpeningTokens = new Set(extractBaseComparisonTokens(body.slice(0, Math.max(lead.length * 2.2, 340))));
+  if (leadTokens.length >= 3 && bodyOpeningTokens.size >= 3) {
+    let matches = 0;
+    for (const lt of leadTokens) {
+      if (bodyOpeningTokens.has(lt)) {
+        matches++;
+      } else if (lt.length >= 4) {
+        const pref = lt.slice(0, 4);
+        for (const bt of bodyOpeningTokens) {
+          if (bt.startsWith(pref) || lt.startsWith(bt.slice(0, Math.min(4, bt.length)))) {
+            matches++;
+            break;
+          }
+        }
+      }
+    }
+    const overlapRatio = matches / leadTokens.length;
+    if (overlapRatio >= 0.45 || matches >= 5) {
+      return { leadParagraph: '', bodyContent: body, mergedText: body };
+    }
+  }
+
+  const merged = `${lead} ${body}`.replace(/\s{2,}/g, ' ').trim();
+  return { leadParagraph: lead, bodyContent: body, mergedText: merged };
 }
 
 /**
@@ -1708,16 +1804,39 @@ export function enrichPagePlacementTypography(
           ? '#b91c1c'
           : pair[1];
 
-      const firstText = (block.leadParagraph || block.bodyContent || '').trim();
+      const sanitizedTitle = sanitizeForeignScriptGlitches(effectiveTitleText, blockScript);
+      const sanitizedSubhead = block.subheadline
+        ? sanitizeForeignScriptGlitches(block.subheadline, blockScript)
+        : undefined;
+      const sanitizedCaption = block.imageCaption
+        ? sanitizeForeignScriptGlitches(block.imageCaption, blockScript)
+        : undefined;
+      const mergedCopy = isContinuationBlock
+        ? {
+            leadParagraph: '',
+            bodyContent: sanitizeForeignScriptGlitches(block.bodyContent, blockScript),
+            mergedText: sanitizeForeignScriptGlitches(block.bodyContent, blockScript),
+          }
+        : mergeLeadAndBodyWithoutDuplication(block.leadParagraph, block.bodyContent, blockScript);
+
+      const firstText = mergedCopy.mergedText;
       let datelineText: string | undefined;
-      if (!isContinuationBlock && !/^[^:]{3,38}:/.test(firstText)) {
-        const cleanedByline = (block.byline || '').replace(/\s*\([^)]*wire[^)]*\)/gi, '').trim();
-        const isTechnicalWire =
+      if (!isContinuationBlock && !/^[^:]{2,34}:/.test(firstText)) {
+        const cleanedByline = sanitizeForeignScriptGlitches(
+          (block.byline || '').replace(/\s*\([^)]*wire[^)]*\)/gi, '').trim(),
+          blockScript
+        );
+        const isGenericOrEnglishWire =
           !cleanedByline ||
-          /ap7am|wire\s*desk|syndicat|newspress_syndication_wire|news bureau|rss|feed/i.test(
+          /alfa\s*news|ap7am|wire\s*desk|syndicat|newspress_syndication_wire|news bureau|rss|feed|staff\s*bureau|editorial\s*desk/i.test(
             cleanedByline
-          );
-        const rawByline = isTechnicalWire ? 'Alfa News Service' : cleanedByline;
+          ) ||
+          (blockScript !== 'en' && /^[A-Za-z0-9\s.,&-]+$/.test(cleanedByline));
+        const rawByline = isGenericOrEnglishWire
+          ? blockScript === 'en'
+            ? 'Alfa News Service'
+            : blockLabels.bureauFallback
+          : cleanedByline;
         datelineText = rawByline.endsWith(':') ? rawByline : `${rawByline}:`;
       }
 
@@ -1731,7 +1850,11 @@ export function enrichPagePlacementTypography(
 
       return {
         ...block,
-        articleTitle: effectiveTitleText,
+        articleTitle: sanitizedTitle,
+        subheadline: sanitizedSubhead,
+        imageCaption: sanitizedCaption,
+        leadParagraph: mergedCopy.leadParagraph,
+        bodyContent: mergedCopy.bodyContent,
         headlineSize: balanced.calibratedFontSizePx,
         bodyFontSize: lockedTypo.fontSizePx,
         bodyLineHeight: lockedTypo.lineHeight,
@@ -1740,7 +1863,7 @@ export function enrichPagePlacementTypography(
         photoColumnSpan: computedPhotoCols,
         effectiveInternalCols,
         effectivePhotoPlacement,
-        headlineLines: balanced.lines,
+        headlineLines: balanced.lines.map((ln) => sanitizeForeignScriptGlitches(ln, blockScript)),
         headlineLineSizes: balanced.lineFontSizesPx,
         headlineLineHeights: balanced.lineHeights,
         headlineLineScaleX: balanced.lineScaleX,
