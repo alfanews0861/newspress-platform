@@ -811,6 +811,7 @@ export const PrintEditionPage: React.FC = () => {
           advertisements,
           targetPageCount: brand.pageCount || 4,
           preserveLocks: false,
+          brandName: brand.name || 'Daily Press Dispatch',
         });
 
         const isHttpsOrigin =

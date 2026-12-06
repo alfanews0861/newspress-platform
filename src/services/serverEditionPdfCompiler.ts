@@ -372,26 +372,23 @@ function renderTwoToneHeadlineLine(
   }
 
   const lineH = Math.max(effPt * 1.24, doc.heightOfString(trimmed, { width, lineGap: 1.2 }));
-  const colonIdx = trimmed.indexOf(':');
-  const hasColonSplit = colonIdx > 1 && colonIdx < trimmed.length - 2;
+  const safeContrast =
+    contrastInk.toLowerCase() === baseInk.toLowerCase()
+      ? (baseInk.toLowerCase() === '#b91c1c' || baseInk.toLowerCase() === '#991b1b' ? '#0f172a' : '#b91c1c')
+      : contrastInk;
 
-  if (hasColonSplit) {
-    const leadPart = trimmed.slice(0, colonIdx + 1);
-    const tailPart = trimmed.slice(colonIdx + 1);
-    const wLead = doc.widthOfString(leadPart);
-    const wTail = doc.widthOfString(tailPart);
-    const totalW = wLead + wTail;
-
-    if (totalW <= width) {
-      const startX = align === 'center' ? x + Math.max(0, (width - totalW) / 2) : x;
-      doc.fillColor(contrastInk).text(leadPart, startX, y, { lineBreak: false });
-      doc.fillColor(baseInk).text(tailPart, startX + wLead, y, { lineBreak: false });
-      return lineH;
-    }
+  // Only split color mid-line on single-line headlines; multi-line headlines get one clean color per line
+  if (!isSecondLine) {
+    const ink = baseInk;
+    doc.fillColor(ink).text(trimmed, x, y, {
+      width,
+      align,
+      lineGap: 1.2,
+    });
+    return lineH;
   }
 
-  const ink = isSecondLine ? contrastInk : baseInk;
-  doc.fillColor(ink).text(trimmed, x, y, {
+  doc.fillColor(safeContrast).text(trimmed, x, y, {
     width,
     align,
     lineGap: 1.2,
@@ -876,6 +873,13 @@ export async function compileEditionPagesToPdfBuffer(
 
         const hlStartY = cursorY;
 
+        const coreLineIdx =
+          typeof b.headlineCoreLineIndex === 'number' &&
+          b.headlineCoreLineIndex >= 0 &&
+          b.headlineCoreLineIndex < lines.length
+            ? b.headlineCoreLineIndex
+            : lines.length - 1;
+
         for (let lIdx = 0; lIdx < lines.length; lIdx++) {
           if (cursorY - hlStartY >= maxTotalHlH && lIdx > 0) break;
           const rawLineSize =
@@ -883,6 +887,7 @@ export async function compileEditionPagesToPdfBuffer(
             b.headlineSize ||
             (colSpan >= 4 ? 28 : colSpan >= 3 ? 22 : colSpan === 2 ? 18 : 14.5);
           const linePt = scaleFont(Math.max(10.5, Math.min(44, rawLineSize)));
+          const useContrastForLine = lines.length >= 2 && lIdx !== coreLineIdx;
           const renderedH = renderTwoToneHeadlineLine(
             doc,
             lines[lIdx],
@@ -894,7 +899,7 @@ export async function compileEditionPagesToPdfBuffer(
             hlAlign,
             baseInk,
             contrastInk,
-            lIdx === 1 && lines.length >= 2
+            useContrastForLine
           );
           cursorY += renderedH + 1 * sy;
         }
@@ -1302,30 +1307,31 @@ export async function compileEditionPagesToPdfBuffer(
         doc.restore();
       }
 
-      // 4. Editorial Fillers (Masthead/Promo items only — never generic clutter)
+      // 4. Editorial Fillers (Branded Promo & Notice Cards)
       for (const f of page.fillerPlacements || []) {
         const fx = (f.x || 0) * sx;
         const fy = (f.y || 0) * sy;
         const fw = Math.max(40, (f.width || 140) * sx);
         const fh = Math.max(32, (f.height || 70) * sy);
-        const hdrBg = f.kind === 'promo' ? '#991b1b' : '#1e293b';
-        const hdrH = 14 * sy;
+        const hdrBg = f.accentHex || (f.kind === 'promo' ? '#991b1b' : '#1e3a8a');
+        const bgFill = f.bgHex || '#fff7ed';
+        const hdrH = 15 * sy;
 
         doc.save();
         doc.rect(fx, fy, fw, fh).clip();
-        doc.rect(fx, fy, fw, fh).fillAndStroke('#f8fafc', hdrBg);
+        doc.rect(fx, fy, fw, fh).fillAndStroke(bgFill, hdrBg);
         doc.rect(fx, fy, fw, hdrH).fill(hdrBg);
-        doc.font(fontBundle.body).fillColor('#ffffff').fontSize(scaleFont(8.5)).text(
-          cleanPdfText(f.title || 'Edition Notice'),
+        doc.font(fontBundle.body).fillColor('#ffffff').fontSize(scaleFont(8.8)).text(
+          cleanPdfText(`✦ ${f.title || 'Edition Notice'} ✦`),
           fx + 4,
           fy + 3 * sy,
           { width: fw - 8, align: 'center', lineBreak: false, ellipsis: true }
         );
-        doc.font(fontBundle.body).fillColor('#0f172a').fontSize(scaleFont(fh >= 80 * sy ? 10 : 9)).text(
+        doc.font(fontBundle.body).fillColor('#0f172a').fontSize(scaleFont(fh >= 80 * sy ? 10.5 : 9.2)).text(
           cleanPdfText(f.body),
           fx + 6,
           fy + hdrH + 4 * sy,
-          { width: fw - 12, height: Math.max(12, fh - hdrH - 10 * sy), align: 'center', ellipsis: true }
+          { width: fw - 12, height: Math.max(12, fh - hdrH - 12 * sy), align: 'center', ellipsis: true }
         );
         doc.restore();
       }

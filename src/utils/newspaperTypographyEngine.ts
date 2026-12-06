@@ -501,6 +501,93 @@ export interface BalancedHeadlineResult {
   lineScaleX: number[];
   lineHeights: string[];
   lineHeight: string;
+  coreLineIndex: number;
+}
+
+/**
+ * Detects natural two-sentence / two-clause headline boundaries (e.g. ":", "..", "...", "?", "!", "–", "—", "|")
+ * so a two-clause headline ALWAYS splits cleanly into two complete lines instead of breaking mid-sentence.
+ */
+function detectExplicitTwoClauseSplit(
+  cleanText: string,
+  measureLineEm: (str: string) => number
+): [string, string] | null {
+  const candidates: Array<{ l1: string; l2: string; score: number }> = [];
+  const totalU = Math.max(1, measureLineEm(cleanText));
+
+  // Match explicit clause delimiters separating two meaningful phrases/sentences
+  const delimiterRegex = /(:\s+|\.\.\.?\s+|…\s+|[?!]\s+|\s+[–—|]\s+)/g;
+  let match: RegExpExecArray | null;
+  while ((match = delimiterRegex.exec(cleanText)) !== null) {
+    const delim = match[0];
+    const startIdx = match.index;
+    const endIdx = startIdx + delim.length;
+    const isStandaloneDash = /^\s+[–—|]\s+$/.test(delim);
+    const l1 = (isStandaloneDash ? cleanText.slice(0, startIdx) : cleanText.slice(0, endIdx)).trim();
+    const l2 = cleanText.slice(endIdx).trim();
+    if (!l1 || !l2) continue;
+    const w1 = l1.split(/\s+/).filter(Boolean).length;
+    const w2 = l2.split(/\s+/).filter(Boolean).length;
+    if (l1.length < 5 || l2.length < 5) continue;
+    if (w1 < 1 || w2 < 1) continue;
+    // Allow 1-word speaker attribution like "కేసీఆర్" or "మోదీ" after ":", otherwise prefer >= 2 words or >= 8 chars
+    const validL1 = w1 >= 2 || l1.length >= 8;
+    const validL2 = w2 >= 2 || l2.length >= 6;
+    if (!validL1 || !validL2) continue;
+
+    const u1 = measureLineEm(l1);
+    const u2 = measureLineEm(l2);
+    const r1 = u1 / totalU;
+    const r2 = u2 / totalU;
+    if (r1 < 0.16 || r2 < 0.16) continue;
+
+    // Prefer splits that keep both clauses well-proportioned (ideally 28%-72%), prioritizing ":" and ".."
+    const balanceDist = Math.abs(r1 - 0.50);
+    const delimBonus = delim.includes(':') ? -0.14 : delim.includes('..') || delim.includes('…') ? -0.12 : -0.06;
+    candidates.push({ l1, l2, score: balanceDist + delimBonus });
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.score - b.score);
+  return [candidates[0].l1, candidates[0].l2];
+}
+
+/**
+ * Determines which line (0 or 1) is the CORE punchline of a two-line newspaper headline
+ * so the core line receives full end-to-end display emphasis and the companion line acts as kicker or attribution.
+ */
+function identifyCoreLineIndex(line1: string, line2: string, u1: number, u2: number): 0 | 1 {
+  const l1 = line1.trim();
+  const l2 = line2.trim();
+  const w1 = l1.split(/\s+/).filter(Boolean).length;
+  const w2 = l2.split(/\s+/).filter(Boolean).length;
+
+  // Pattern A: Line 2 is speaker attribution / official source / short question tagline -> Line 1 is CORE
+  const isL2Attribution =
+    /[:]$/.test(l1) &&
+    w2 <= 4 &&
+    (u2 <= u1 * 0.78 ||
+      /(సీఎం|ప్రధాని|మంత్రి|ఎమ్మెల్యే|ఎంపీ|కేంద్రమంత్రి|మాజీ|రాజకీయ|విశ్లేషకులు|నిపుణుల|వేదిక|ప్రకటన|హెచ్చరిక|సూచనలు|అధికారులు|రెడ్డి|రావు|నాయుడు|కల్యాణ్|కేసీఆర్|జగన్|మోదీ|షా|సీతారామన్|యాదవ్|అజారుద్దీన్|విజయశాంతి|విజయ్|పవన్|ప్రశంసలు|విమర్శలు|హర్షం|ఆగ్రహం)$/i.test(
+        l2
+      ));
+  if (isL2Attribution) return 0;
+
+  const isL2ShortTeaser = /[?]$/.test(l2) && w2 <= 3 && u1 >= u2 * 1.15;
+  if (isL2ShortTeaser) return 0;
+
+  // Pattern B: Line 1 is a location/event/setup kicker ending in ":" or ".." -> Line 2 is CORE
+  const isL1SetupKicker =
+    /(:|\.\.\.?|…)$/.test(l1) &&
+    (u1 <= u2 * 0.92 ||
+      w1 <= 4 ||
+      /(జిల్లాలో|నగరంలో|రాష్ట్రంలో|హైదరాబాద్|విజయవాడ|తిరుమల|కడప|పాక్|పాకిస్థాన్|విషాదం|దారుణం|కలకలం|ఘటన|షాక్|సీక్రెట్|విడుదల|సామ్రాజ్యం|ఫైనల్|విజయం|అద్భుతం|గమనిక|ఆదరణ|ఆంక్షలు|ప్రగతి|విభేదాలు|లాభాలు|ఫలాలు)/.test(
+        l1
+      ));
+  if (isL1SetupKicker) return 1;
+
+  // Pattern C: When neither has an explicit kicker/attribution signal, the fuller news statement is CORE
+  if (u1 > u2 * 1.22) return 0;
+  return 1;
 }
 
 /**
@@ -519,12 +606,12 @@ function getSemanticSplitAdjustment(
   const nextNextWord = words[k + 1] || '';
   let adjustment = 0;
 
-  // 1. STRONG BONUS: Primary clause boundary punctuation (colon, question mark, exclamation, dash)
-  if (/[:?!;–—]$/.test(prevWord)) {
-    if (u1Ratio >= 0.34 && u2Ratio >= 0.28) {
-      adjustment -= 14.0;
-    } else if (u1Ratio >= 0.28 && u2Ratio >= 0.24) {
-      adjustment -= 6.0;
+  // 1. STRONG BONUS: Primary clause boundary punctuation (colon, double-dot, question mark, exclamation, dash)
+  if (/(:|\.\.\.?|…|[?!;–—])$/.test(prevWord)) {
+    if (u1Ratio >= 0.24 && u2Ratio >= 0.22) {
+      adjustment -= 26.0;
+    } else if (u1Ratio >= 0.18 && u2Ratio >= 0.18) {
+      adjustment -= 12.0;
     }
   }
 
@@ -601,6 +688,7 @@ export function computeBalancedHeadline(params: {
       lineScaleX: [1],
       lineHeights: [lh],
       lineHeight: lh,
+      coreLineIndex: 0,
     };
   }
 
@@ -612,11 +700,15 @@ export function computeBalancedHeadline(params: {
   const targetFillWidthPx = Math.max(70, availWidthPx - 10);
   const singleLineCapacityUnits = targetFillWidthPx / targetFontSizePx;
 
-  // 1. Single-Line Headline: Use 1 line if short (<= 3 words) or fits cleanly in 1 line
+  // Detect explicit two-sentence / two-clause headline BEFORE single-line collapse
+  // so 2-clause headlines ALWAYS render on 2 distinct lines (never merged into 1 crowded line).
+  const explicitTwoClauses = maxLines >= 2 ? detectExplicitTwoClauseSplit(cleanText, measureLineEm) : null;
+
+  // 1. Single-Line Headline: Use 1 line if short (<= 3 words) or fits cleanly in 1 line AND not a 2-clause headline
   const canFitSingleLine =
     maxLines === 1 ||
-    words.length <= 3 ||
-    (words.length <= 4 && totalUnits <= singleLineCapacityUnits * 1.12);
+    (!explicitTwoClauses &&
+      (words.length <= 3 || (words.length <= 4 && totalUnits <= singleLineCapacityUnits * 1.12)));
 
   if (canFitSingleLine) {
     const exactFontPx = targetFillWidthPx / totalUnits;
@@ -635,6 +727,54 @@ export function computeBalancedHeadline(params: {
       lineScaleX: [scaleX],
       lineHeights: [lh],
       lineHeight: lh,
+      coreLineIndex: 0,
+    };
+  }
+
+  // 1.5. Explicit 2-clause split (two separate lines, core line scaled end-to-end)
+  if (explicitTwoClauses && (maxLines === 2 || totalUnits <= singleLineCapacityUnits * 2.55)) {
+    const [line1, line2] = explicitTwoClauses;
+    const u1 = measureLineEm(line1);
+    const u2 = measureLineEm(line2);
+    const coreIdx = identifyCoreLineIndex(line1, line2, u1, u2);
+    const secIdx = coreIdx === 0 ? 1 : 0;
+
+    const uCore = coreIdx === 0 ? u1 : u2;
+    const uSec = secIdx === 0 ? u1 : u2;
+
+    // Core line scales aggressively END-TO-END (~96-98% of available width)
+    const exactFitCore = targetFillWidthPx / uCore;
+    const exactFitSec = targetFillWidthPx / uSec;
+
+    const maxCorePx = Math.max(targetFontSizePx * 1.44, 38);
+    const maxSecPx = Math.max(targetFontSizePx * 1.08, 28);
+
+    const coreSize = Math.max(13, Math.round(Math.min(exactFitCore, maxCorePx) * 10) / 10);
+    // Keep companion line visibly subordinate (~74%-86% of Core) and strictly within width
+    const desiredSec = Math.min(exactFitSec, maxSecPx, Math.max(12.5, coreSize * 0.84));
+    const secSize = Math.max(12, Math.round(desiredSec * 10) / 10);
+
+    const size1 = coreIdx === 0 ? coreSize : secSize;
+    const size2 = coreIdx === 1 ? coreSize : secSize;
+
+    const scaleX1 = size1 * u1 > targetFillWidthPx
+      ? Math.max(0.72, Math.min(1.0, Math.round((targetFillWidthPx / (size1 * u1)) * 100) / 100))
+      : 1.0;
+    const scaleX2 = size2 * u2 > targetFillWidthPx
+      ? Math.max(0.72, Math.min(1.0, Math.round((targetFillWidthPx / (size2 * u2)) * 100) / 100))
+      : 1.0;
+
+    const lh1 = getHeadlineLineHeight(script, size1);
+    const lh2 = getHeadlineLineHeight(script, size2);
+
+    return {
+      lines: [line1, line2],
+      calibratedFontSizePx: coreSize,
+      lineFontSizesPx: [size1, size2],
+      lineScaleX: [scaleX1, scaleX2],
+      lineHeights: [lh1, lh2],
+      lineHeight: coreIdx === 0 ? lh1 : lh2,
+      coreLineIndex: coreIdx,
     };
   }
 
@@ -697,36 +837,30 @@ export function computeBalancedHeadline(params: {
     const line2 = words.slice(bestSplit).join(' ');
     const u1 = measureLineEm(line1);
     const u2 = measureLineEm(line2);
+    const coreIdx = identifyCoreLineIndex(line1, line2, u1, u2);
+    const secIdx = coreIdx === 0 ? 1 : 0;
+    const uCore = coreIdx === 0 ? u1 : u2;
+    const uSec = secIdx === 0 ? u1 : u2;
 
-    // Exact font size at which each line fills 96% of the block width (end-to-end)
-    const exactFit1 = targetFillWidthPx / u1;
-    const exactFit2 = targetFillWidthPx / u2;
+    // Exact font size at which the CORE line fills ~96-98% END-TO-END
+    const exactFitCore = targetFillWidthPx / uCore;
+    const exactFitSec = targetFillWidthPx / uSec;
 
-    // Cap vertical font size so 2-line headings never become overly tall and steal space from the story text
-    const maxVertical1 = Math.max(targetFontSizePx * 1.18, 28);
-    const maxVertical2 = Math.max(targetFontSizePx * 1.38, 34);
+    const maxCorePx = Math.max(targetFontSizePx * 1.42, 36);
+    const maxSecPx = Math.max(targetFontSizePx * 1.12, 28);
 
-    let size1 = Math.min(exactFit1, maxVertical1);
-    let size2 = Math.min(exactFit2, maxVertical2);
+    const coreSize = Math.max(13, Math.round(Math.min(exactFitCore, maxCorePx) * 10) / 10);
+    const secSize = Math.max(12, Math.round(Math.min(exactFitSec, maxSecPx, coreSize * 0.86) * 10) / 10);
 
-    // Guarantee Line 2 (bottom main line) is slightly stronger than Line 1 while staying strictly within safe width
-    if (size2 <= size1 * 1.06) {
-      if (exactFit2 >= size1 * 1.10) {
-        size2 = Math.min(exactFit2, Math.max(size1 * 1.12, size1 + 2.0));
-      } else {
-        size1 = Math.max(12.5, Math.min(exactFit1, size2 * 0.88));
-      }
-    }
-
-    size1 = Math.max(12.5, Math.round(Math.min(size1, exactFit1) * 10) / 10);
-    size2 = Math.max(size1 + 1.0, Math.round(Math.min(size2, exactFit2) * 10) / 10);
+    const size1 = coreIdx === 0 ? coreSize : secSize;
+    const size2 = coreIdx === 1 ? coreSize : secSize;
 
     // NEVER stretch horizontally (> 1.0); only clamp down slightly if a rare single word overflows
     const scaleX1 = size1 * u1 > targetFillWidthPx
-      ? Math.max(0.75, Math.min(1.0, Math.round((targetFillWidthPx / (size1 * u1)) * 100) / 100))
+      ? Math.max(0.72, Math.min(1.0, Math.round((targetFillWidthPx / (size1 * u1)) * 100) / 100))
       : 1.0;
     const scaleX2 = size2 * u2 > targetFillWidthPx
-      ? Math.max(0.75, Math.min(1.0, Math.round((targetFillWidthPx / (size2 * u2)) * 100) / 100))
+      ? Math.max(0.72, Math.min(1.0, Math.round((targetFillWidthPx / (size2 * u2)) * 100) / 100))
       : 1.0;
 
     const lh1 = getHeadlineLineHeight(script, size1);
@@ -734,11 +868,12 @@ export function computeBalancedHeadline(params: {
 
     return {
       lines: [line1, line2],
-      calibratedFontSizePx: size2,
+      calibratedFontSizePx: coreSize,
       lineFontSizesPx: [size1, size2],
       lineScaleX: [scaleX1, scaleX2],
       lineHeights: [lh1, lh2],
-      lineHeight: lh2,
+      lineHeight: coreIdx === 0 ? lh1 : lh2,
+      coreLineIndex: coreIdx,
     };
   }
 
@@ -803,6 +938,7 @@ export function computeBalancedHeadline(params: {
     lineScaleX: [sx1, sx2, sx3],
     lineHeights: [getHeadlineLineHeight(script, s1), getHeadlineLineHeight(script, s2), lh],
     lineHeight: lh,
+    coreLineIndex: 2,
   };
 }
 
@@ -1520,6 +1656,7 @@ export function enrichPagePlacementTypography(
             lineScaleX: [1],
             lineHeights: ['1.25'],
             lineHeight: '1.25',
+            coreLineIndex: 0,
           }
         : computeBalancedHeadline({
             headlineText: effectiveTitleText,
@@ -1543,17 +1680,33 @@ export function enrichPagePlacementTypography(
         isSpecialBlock
       );
 
-      const editorialInks = ['#0f172a', '#881337', '#1e3a8a', '#0f172a', '#064e3b', '#7c2d12'];
+      // Guaranteed distinct two-tone editorial color pairs (Core Line vs Companion Line NEVER share the same color!)
+      const editorialInkPairs: Array<[string, string]> = [
+        ['#0f172a', '#b91c1c'], // Charcoal + Crimson
+        ['#1e3a8a', '#b91c1c'], // Royal Navy + Crimson
+        ['#991b1b', '#0f172a'], // Deep Red + Charcoal
+        ['#065f46', '#991b1b'], // Emerald + Deep Red
+        ['#0f172a', '#1d4ed8'], // Charcoal + Cobalt Blue
+        ['#7c2d12', '#0f172a'], // Burnt Sienna + Charcoal
+      ];
+      const pair = editorialInkPairs[(blockIndex + page.pageNumber) % editorialInkPairs.length];
       const baseInk =
         isSpecialBlock && specialTemplate
           ? specialTemplate.headlineColor
           : block.layoutRole === 'LEAD'
           ? '#0f172a'
-          : editorialInks[(blockIndex + page.pageNumber) % editorialInks.length];
+          : pair[0];
       const contrastInk =
-        baseInk === '#881337' || baseInk === '#b91c1c' || baseInk === '#7c2d12'
-          ? '#0f172a'
-          : '#b91c1c';
+        isSpecialBlock && specialTemplate
+          ? (specialTemplate.headlineColor === '#991b1b' ||
+             specialTemplate.headlineColor === '#881337' ||
+             specialTemplate.headlineColor === '#b91c1c' ||
+             specialTemplate.headlineColor === '#7c2d12'
+              ? '#0f172a'
+              : '#b91c1c')
+          : block.layoutRole === 'LEAD'
+          ? '#b91c1c'
+          : pair[1];
 
       const firstText = (block.leadParagraph || block.bodyContent || '').trim();
       let datelineText: string | undefined;
@@ -1591,6 +1744,7 @@ export function enrichPagePlacementTypography(
         headlineLineSizes: balanced.lineFontSizesPx,
         headlineLineHeights: balanced.lineHeights,
         headlineLineScaleX: balanced.lineScaleX,
+        headlineCoreLineIndex: balanced.coreLineIndex,
         headlineVariant,
         subheadlineVariant,
         headlineFontFamily,

@@ -3554,16 +3554,41 @@ function getServerLocalizedLabels(script) {
   };
 }
 
-function renderTwoToneHeadlineLineHtml(lineText, lineIdx, totalLines, colonLineIdx, baseInk, contrastInk) {
+function renderTwoToneHeadlineLineHtml(lineText, lineIdx, totalLines, coreLineIdx, baseInk, contrastInk) {
   const s = String(lineText || '');
-  const cIdx = s.indexOf(':');
-  if (cIdx !== -1) {
-    const before = s.slice(0, cIdx + 1);
-    const after = s.slice(cIdx + 1);
-    return `<span style="color:${escapeHtml(baseInk)};">${escapeHtml(before)}</span>${after ? `<span style="color:${escapeHtml(contrastInk)};">${escapeHtml(after)}</span>` : ''}`;
+  const safeBase = baseInk || '#0f172a';
+  const rawContrast = contrastInk || '#b91c1c';
+  const safeContrast =
+    rawContrast.toLowerCase() === safeBase.toLowerCase()
+      ? (safeBase.toLowerCase() === '#b91c1c' || safeBase.toLowerCase() === '#991b1b' ? '#0f172a' : '#b91c1c')
+      : rawContrast;
+
+  // 1-line headline: cleanly two-tone split at explicit clause separator (: or .. / …) when present
+  if (totalLines <= 1) {
+    const sepMatch = s.match(/(:|\.{2,3}|…)/);
+    if (sepMatch && typeof sepMatch.index === 'number') {
+      const cut = sepMatch.index + sepMatch[0].length;
+      if (cut >= 3 && cut < s.length - 3) {
+        const before = s.slice(0, cut);
+        const after = s.slice(cut);
+        return `<span style="color:${escapeHtml(safeContrast)};">${escapeHtml(before)}</span><span style="color:${escapeHtml(safeBase)};">${escapeHtml(after)}</span>`;
+      }
+    }
+    return `<span style="color:${escapeHtml(safeBase)};">${escapeHtml(s)}</span>`;
   }
-  const useContrast = (colonLineIdx !== -1 && lineIdx > colonLineIdx) || (totalLines === 2 && lineIdx === 1);
-  return `<span style="color:${escapeHtml(useContrast ? contrastInk : baseInk)};">${escapeHtml(s)}</span>`;
+
+  // 2-line headline: NEVER paint both lines the same color, and NEVER color-split mid-sentence.
+  // Core line commands primary ink; companion kicker/attribution line gets high-contrast accent ink.
+  if (totalLines === 2) {
+    const resolvedCore = coreLineIdx === 0 || coreLineIdx === 1 ? coreLineIdx : 1;
+    const ink = lineIdx === resolvedCore ? safeBase : safeContrast;
+    return `<span style="color:${escapeHtml(ink)};">${escapeHtml(s)}</span>`;
+  }
+
+  // 3+ line headline: highlight kicker/companion lines in contrast ink and core line in primary ink
+  const resolvedCore = Number.isInteger(coreLineIdx) && coreLineIdx >= 0 && coreLineIdx < totalLines ? coreLineIdx : totalLines - 1;
+  const useContrast = lineIdx === 0 ? resolvedCore !== 0 : lineIdx !== resolvedCore;
+  return `<span style="color:${escapeHtml(useContrast ? safeContrast : safeBase)};">${escapeHtml(s)}</span>`;
 }
 
 function resolveServerSingleTopAccentBlockId(blocks) {
@@ -3964,7 +3989,12 @@ function buildServerPrintHtml({
           const contrastInk = isInvertedBannerBox
             ? '#fcd34d'
             : (b.headlineContrastInk || '#b91c1c');
-          const colonLineIdx = hlLines.findIndex((l) => /[:?!]/.test(String(l)));
+          const coreLineIdx =
+            Number.isInteger(b.headlineCoreLineIndex) &&
+            b.headlineCoreLineIndex >= 0 &&
+            b.headlineCoreLineIndex < hlLines.length
+              ? b.headlineCoreLineIndex
+              : hlLines.length - 1;
 
           const hlContainerStyle = isInvertedBannerBox
             ? `margin:0 -9px 6px -9px;padding:6px 10px;background-color:${escapeHtml(sp.headerBannerBg || '#1e293b')};border-bottom:2px solid ${escapeHtml(sp.accentRuleColor || '#b45309')};flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};`
@@ -3975,10 +4005,10 @@ function buildServerPrintHtml({
               const lPx = clampNum(hlSizes[li], 11, 64, 20);
               const lLh = hlLhs[li] || (isIndic ? '1.25' : '1.15');
               const isSingle = hlLines.length === 1;
-              const isBottomMain = hlLines.length >= 2 && li === hlLines.length - 1;
-              const innerHtml = renderTwoToneHeadlineLineHtml(lineStr, li, hlLines.length, colonLineIdx, baseInk, contrastInk);
-              return `<div style="width:100%;display:flex;align-items:center;justify-content:${isLeftAlignedHl ? 'flex-start' : 'center'};padding:1px 4px;overflow:visible;">
-                <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-bottom-main="${isBottomMain ? 'true' : 'false'}" data-base-size="${lPx}" style="display:inline-block;white-space:nowrap;font-family:${escapeHtml(hlFont)};font-size:${lPx}px;line-height:${escapeHtml(lLh)};font-weight:${isIndic ? 400 : 700};font-synthesis:none;transform-origin:${isLeftAlignedHl ? 'left center' : 'center center'};">${innerHtml}</span>
+              const isCoreLine = li === coreLineIdx;
+              const innerHtml = renderTwoToneHeadlineLineHtml(lineStr, li, hlLines.length, coreLineIdx, baseInk, contrastInk);
+              return `<div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:${isLeftAlignedHl ? 'flex-start' : 'center'};padding:1px 4px;overflow:visible;">
+                <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-core-line="${isCoreLine ? 'true' : 'false'}" data-bottom-main="${isCoreLine ? 'true' : 'false'}" data-base-size="${lPx}" style="display:inline-block;white-space:nowrap;font-family:${escapeHtml(hlFont)};font-size:${lPx}px;line-height:${escapeHtml(lLh)};font-weight:${isIndic ? 400 : 700};font-synthesis:none;transform-origin:${isLeftAlignedHl ? 'left center' : 'center center'};">${innerHtml}</span>
               </div>`;
             })
             .join('');
@@ -4052,7 +4082,7 @@ function buildServerPrintHtml({
             const sideCols = Math.max(1, internalCols - photoCols);
             const isRight = imgPlace === 'right';
             const minPhotoH = cols >= 5 ? 115 : 96;
-            const maxPhotoH = Math.min(500, Math.max(minPhotoH + 40, Math.round(bh * 0.64)));
+            const maxPhotoH = Math.min(540, Math.max(minPhotoH + 40, Math.round(bh * 0.72)));
             const startPhotoH = b.imageHeight
               ? Math.round(clampNum(b.imageHeight, minPhotoH, maxPhotoH, Math.round(bh * 0.48)))
               : Math.round(clampNum(bh * 0.48, minPhotoH, maxPhotoH, 195));
@@ -4100,7 +4130,7 @@ function buildServerPrintHtml({
             </div>`;
           } else {
             const minPhotoH = cols === 1 ? 82 : cols === 2 ? 104 : 124;
-            const maxPhotoH = Math.min(500, Math.max(minPhotoH + 34, Math.round(bh * 0.62)));
+            const maxPhotoH = Math.min(540, Math.max(minPhotoH + 34, Math.round(bh * 0.70)));
             const startPhotoH = b.imageHeight
               ? Math.round(clampNum(b.imageHeight, minPhotoH, maxPhotoH, Math.round(bh * 0.44)))
               : Math.round(clampNum(bh * 0.44, minPhotoH, maxPhotoH, 165));
@@ -4166,12 +4196,20 @@ function buildServerPrintHtml({
           const fy = clampNum(f.y, 0, safePageH, 0);
           const fw = clampNum(f.width, 40, safePageW, 180);
           const fh = clampNum(f.height, 40, safePageH, 80);
-          const hdrBg = f.kind === 'promo' ? '#991b1b' : f.kind === 'quote' ? '#1e293b' : f.kind === 'neeti' ? '#92400e' : '#065f46';
-          const fSize = fh >= 102 ? '12px' : fh >= 84 ? '11px' : '10px';
-          return `<div style="position:absolute;top:${fy}px;left:${fx}px;width:${fw}px;height:${fh}px;box-sizing:border-box;border:1px solid ${hdrBg};background:#fffbeb;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
-            <div style="background:${hdrBg};color:#fff;font-size:9px;font-weight:700;text-align:center;padding:2px 6px;">✦ ${escapeHtml(f.title)} ✦</div>
-            <div style="flex:1;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px 8px;font-size:${fSize};line-height:1.32;color:#0f172a;">${escapeHtml(f.body)}</div>
-            ${f.attribution ? `<div style="font-size:8px;color:#475569;text-align:right;padding:2px 6px;border-top:1px solid #e2e8f0;font-style:italic;">${escapeHtml(f.attribution)}</div>` : ''}
+          const accent =
+            (f.accentHex && /^#[0-9a-fA-F]{3,8}$/.test(f.accentHex) ? f.accentHex : null) ||
+            (f.kind === 'promo' ? '#991b1b' : f.kind === 'quote' ? '#1e3a8a' : f.kind === 'neeti' ? '#92400e' : '#065f46');
+          const bgTint =
+            (f.bgHex && /^#[0-9a-fA-F]{3,8}$/.test(f.bgHex) ? f.bgHex : null) ||
+            (f.kind === 'promo' ? '#fff7ed' : f.kind === 'quote' ? '#f0f9ff' : f.kind === 'neeti' ? '#fefce8' : '#ecfdf5');
+          const hdrSize = fh >= 106 ? '11.5px' : fh >= 86 ? '10.5px' : '9.5px';
+          const bodySize = fh >= 112 ? (fw >= 420 ? '13.5px' : '12.5px') : fh >= 92 ? '11.8px' : '10.6px';
+          const fillerFont = isIndicPage ? folioFont : "'Georgia', 'Times New Roman', serif";
+          const hdrTextColor = accent === '#92400e' || accent === '#991b1b' || accent === '#7c2d12' ? '#fef3c7' : '#ffffff';
+          return `<div style="position:absolute;top:${fy}px;left:${fx}px;width:${fw}px;height:${fh}px;box-sizing:border-box;border:1.5px solid ${escapeHtml(accent)};border-radius:3px;background:linear-gradient(180deg, ${escapeHtml(bgTint)} 0%, #ffffff 100%);display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:${escapeHtml(fillerFont)};">
+            <div style="background:${escapeHtml(accent)};color:${hdrTextColor};font-size:${hdrSize};font-weight:400;letter-spacing:0.03em;text-align:center;padding:3.5px 10px;line-height:1.25;border-bottom:1.5px solid rgba(255,255,255,0.28);flex-shrink:0;">✦ ${escapeHtml(f.title)} ✦</div>
+            <div style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px 14px;font-size:${bodySize};line-height:1.36;color:#0f172a;font-weight:400;">${escapeHtml(f.body)}</div>
+            ${f.attribution ? `<div style="font-size:8.8px;color:${escapeHtml(accent)};text-align:right;padding:2.5px 10px;border-top:1px solid rgba(15,23,42,0.10);background:rgba(255,255,255,0.72);flex-shrink:0;">${escapeHtml(f.attribution)}</div>` : ''}
           </div>`;
         })
         .join('\n');
@@ -4298,7 +4336,7 @@ exports.renderEditionPdf = onRequest(
 
         const hash = crypto
           .createHash('sha256')
-          .update(JSON.stringify({ rendererVersion: 'v6-72dpi-clean', editionId: safeEditionId, editionDate, brandName, pages }))
+          .update(JSON.stringify({ rendererVersion: 'v9-fullbleed-photo', editionId: safeEditionId, editionDate, brandName, pages }))
           .digest('hex')
           .slice(0, 16);
         const storagePath = `rendered-editions/${safeEditionId}/${hash}.pdf`;
@@ -4427,36 +4465,155 @@ exports.renderEditionPdf = onRequest(
               new Promise((resolve) => setTimeout(resolve, isFastMode ? 2500 : 4000)),
             ]);
 
+            // Real pixel-based Smart Crop Analyzer (YCbCr skin/face headroom + gradient saliency centroid)
+            const smartCropCanvas = document.createElement('canvas');
+            smartCropCanvas.width = 64;
+            smartCropCanvas.height = 64;
+            const smartCropCtx = smartCropCanvas.getContext('2d', { willReadFrequently: true });
+
+            const computeSmartCropFocus = (imgEl) => {
+              if (imgEl.dataset.smartFocus) {
+                return {
+                  focus: imgEl.dataset.smartFocus,
+                  hasFace: imgEl.dataset.hasFace === 'true',
+                };
+              }
+              const natW = imgEl.naturalWidth || 0;
+              const natH = imgEl.naturalHeight || 0;
+              const fallbackFocus = natW > 0 && natH > 0 && natW / natH <= 1.15 ? '50% 10%' : '50% 24%';
+              if (!smartCropCtx || natW < 24 || natH < 24) {
+                imgEl.dataset.smartFocus = fallbackFocus;
+                imgEl.dataset.hasFace = 'false';
+                return { focus: fallbackFocus, hasFace: false };
+              }
+              try {
+                const S = 64;
+                smartCropCtx.clearRect(0, 0, S, S);
+                smartCropCtx.drawImage(imgEl, 0, 0, S, S);
+                const data = smartCropCtx.getImageData(0, 0, S, S).data;
+
+                let skinWeightSum = 0;
+                let skinXSum = 0;
+                let skinYSum = 0;
+                let upperSkinPixels = 0;
+                const rowSkin = new Uint16Array(S);
+
+                let salWeightSum = 0;
+                let salXSum = 0;
+                let salYSum = 0;
+
+                const luma = new Float32Array(S * S);
+                for (let i = 0, p = 0; i < S * S; i++, p += 4) {
+                  luma[i] = 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+                }
+
+                for (let y = 1; y < S - 1; y++) {
+                  for (let x = 1; x < S - 1; x++) {
+                    const idx = y * S + x;
+                    const p = idx * 4;
+                    const r = data[p];
+                    const g = data[p + 1];
+                    const b = data[p + 2];
+
+                    // YCbCr skin detector tuned for Indian & global skin tones
+                    const Y = luma[idx];
+                    const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+                    const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+                    const maxC = Math.max(r, g, b);
+                    const minC = Math.min(r, g, b);
+                    const isSkin =
+                      Y > 46 &&
+                      Y < 245 &&
+                      cb >= 74 &&
+                      cb <= 129 &&
+                      cr >= 131 &&
+                      cr <= 178 &&
+                      r > g &&
+                      r > b &&
+                      maxC - minC >= 14;
+
+                    if (isSkin && y <= Math.round(S * 0.78)) {
+                      // Weight upper-central region higher so faces win over foreground hands/tables
+                      const upperBias = y <= Math.round(S * 0.52) ? 1.55 : 0.85;
+                      const centerBias = 1.0 - Math.abs(x / S - 0.5) * 0.45;
+                      const w = upperBias * centerBias;
+                      skinWeightSum += w;
+                      skinXSum += x * w;
+                      skinYSum += y * w;
+                      upperSkinPixels++;
+                      rowSkin[y]++;
+                    }
+
+                    // Edge gradient + saturation saliency for objects, logos, products, landscapes
+                    const gx = Math.abs(luma[idx + 1] - luma[idx - 1]);
+                    const gy = Math.abs(luma[idx + S] - luma[idx - S]);
+                    const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+                    const sal = (gx + gy) * (1.0 + sat * 0.85) + sat * 18;
+                    if (sal > 10) {
+                      salWeightSum += sal;
+                      salXSum += x * sal;
+                      salYSum += y * sal;
+                    }
+                  }
+                }
+
+                const skinRatio = upperSkinPixels / (S * S * 0.76);
+                let fx = 0.5;
+                let fy = 0.5;
+                let hasFace = false;
+
+                if (upperSkinPixels >= 42 && skinRatio >= 0.014 && skinRatio <= 0.55 && skinWeightSum > 0) {
+                  hasFace = true;
+                  const faceX = skinXSum / skinWeightSum / S;
+                  const faceY = skinYSum / skinWeightSum / S;
+                  // Find topmost row with consistent skin cluster so hair/forehead headroom is preserved
+                  let faceTopRow = Math.round(faceY * S);
+                  for (let y = 1; y < Math.round(S * 0.65); y++) {
+                    if (rowSkin[y] >= 2 && (rowSkin[y + 1] >= 2 || rowSkin[y + 2] >= 2)) {
+                      faceTopRow = y;
+                      break;
+                    }
+                  }
+                  const headTopFrac = Math.max(0.0, faceTopRow / S - 0.13);
+                  fx = Math.max(0.24, Math.min(0.76, faceX));
+                  fy = Math.max(0.02, Math.min(0.26, headTopFrac * 0.78 + faceY * 0.22));
+                } else if (salWeightSum > 0) {
+                  // Non-portrait subject (YouTube logo, lemons, train, buildings, graphics): center on salient mass
+                  const salX = salXSum / salWeightSum / S;
+                  const salY = salYSum / salWeightSum / S;
+                  fx = Math.max(0.24, Math.min(0.76, salX));
+                  fy = Math.max(0.24, Math.min(0.74, salY));
+                }
+
+                const focus = Math.round(fx * 100) + '% ' + Math.round(fy * 100) + '%';
+                imgEl.dataset.smartFocus = focus;
+                imgEl.dataset.hasFace = hasFace ? 'true' : 'false';
+                return { focus, hasFace };
+              } catch {
+                imgEl.dataset.smartFocus = fallbackFocus;
+                imgEl.dataset.hasFace = 'false';
+                return { focus: fallbackFocus, hasFace: false };
+              }
+            };
+
             const applySafePhotoSize = (imgEl, targetH, allowGrowth) => {
               if (!imgEl) return;
               const natW = imgEl.naturalWidth || 0;
               const natH = imgEl.naturalHeight || 0;
               const boxW = imgEl.parentElement?.clientWidth || imgEl.clientWidth || 0;
+              const smart = computeSmartCropFocus(imgEl);
               let resH = Math.round(targetH);
-              let resW = '100%';
-              let center = false;
-              let focus = imgEl.style.objectPosition || '50% 14%';
+              const focus = smart.focus;
               if (natW > 0 && natH > 0 && boxW > 40) {
-                const natAsp = natW / natH;
                 const aspectH = Math.round((boxW * natH) / natW);
-                focus = natAsp <= 1.15 ? '50% 10%' : '50% 14%';
-                // Allow slightly higher photo growth when absorbing trailing whitespace
-                const maxSafe = Math.max(aspectH, Math.round(aspectH * (allowGrowth ? 1.62 : 1.32)));
+                const maxSafe = Math.max(aspectH, Math.round(aspectH * (allowGrowth ? 1.92 : 1.38)));
                 resH = Math.max(Math.min(82, Math.round(targetH)), Math.min(Math.round(targetH), maxSafe));
-                const renderedAsp = boxW / Math.max(1, resH);
-                // Only narrow portrait photos when aspect distortion is severe (>1.48x), eliminating grey sidebars
-                if (renderedAsp > natAsp * 1.48) {
-                  const safeW = Math.max(Math.round(boxW * 0.52), Math.min(boxW, Math.round(resH * natAsp * 1.44)));
-                  if (safeW < boxW - 8) {
-                    resW = safeW + 'px';
-                    center = true;
-                  }
-                }
               }
-              imgEl.style.width = resW;
+              // Always fill the entire photo frame edge-to-edge (100% width) with smart-crop framing — zero side gaps!
+              imgEl.style.width = '100%';
               imgEl.style.maxWidth = '100%';
-              imgEl.style.marginLeft = center ? 'auto' : '0';
-              imgEl.style.marginRight = center ? 'auto' : '0';
+              imgEl.style.marginLeft = '0';
+              imgEl.style.marginRight = '0';
               imgEl.style.height = resH + 'px';
               imgEl.style.maxHeight = resH + 'px';
               imgEl.style.objectFit = 'cover';
@@ -4469,7 +4626,13 @@ exports.renderEditionPdf = onRequest(
             const fitHeadlineLines = (rootEl) => {
               const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
               const rootSafeW = Math.max(40, (rootEl.clientWidth || 0) - 18);
+
+              // Pass 1: Scale the CORE line END-TO-END first so we know its final anchor size
+              let coreFinalPx = 0;
               for (const sp of spans) {
+                const isSingle = sp.dataset.singleLine === 'true';
+                const isCore = sp.dataset.coreLine === 'true' || isSingle;
+                if (!isCore) continue;
                 const boxEl = sp.parentElement;
                 if (!boxEl) continue;
                 const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
@@ -4478,14 +4641,15 @@ exports.renderEditionPdf = onRequest(
                 const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
                 const natW = measureSpanNaturalW(sp);
                 if (boxW <= 24 || natW <= 5) continue;
-                const safeMaxW = Math.max(36, boxW - 14);
+                const safeMaxW = Math.max(36, boxW - 12);
                 let finalPx = basePx;
-                const isSingle = sp.dataset.singleLine === 'true';
-                const isBottomMain = sp.dataset.bottomMain === 'true';
-                if (natW < safeMaxW * 0.94 && (isSingle || isBottomMain)) {
-                  const maxGrow = isSingle ? 1.18 : 1.08;
-                  const grow = Math.min(maxGrow, (safeMaxW * 0.96) / natW);
-                  finalPx = Math.round(basePx * grow * 10) / 10;
+                // Expand Core Line cleanly end-to-end (96-98% of available width)
+                const targetFillRatio = isSingle ? 0.965 : 0.975;
+                if (natW < safeMaxW * targetFillRatio) {
+                  const maxGrow = isSingle ? 1.28 : 1.44;
+                  const maxAbsPx = Math.min(54, Math.max(basePx * maxGrow, 44));
+                  const grow = Math.min(maxGrow, (safeMaxW * targetFillRatio) / natW);
+                  finalPx = Math.min(maxAbsPx, Math.round(basePx * grow * 10) / 10);
                   sp.style.fontSize = finalPx + 'px';
                 }
                 let curW = measureSpanNaturalW(sp);
@@ -4500,7 +4664,44 @@ exports.renderEditionPdf = onRequest(
                   }
                 }
                 if (curW > safeMaxW && curW > 5) {
-                  const sx = Math.max(0.70, Math.min(1.0, Math.floor((safeMaxW / curW) * 1000) / 1000));
+                  const sx = Math.max(0.72, Math.min(1.0, Math.floor((safeMaxW / curW) * 1000) / 1000));
+                  sp.style.transform = 'scaleX(' + sx + ')';
+                }
+                coreFinalPx = Math.max(coreFinalPx, finalPx);
+                sp.dataset.fittedSize = String(finalPx);
+                sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
+                sp.dataset.boxW = String(boxW);
+              }
+
+              // Pass 2: Fit companion / secondary lines cleanly subordinate to Core Line
+              for (const sp of spans) {
+                const isSingle = sp.dataset.singleLine === 'true';
+                const isCore = sp.dataset.coreLine === 'true' || isSingle;
+                if (isCore) continue;
+                const boxEl = sp.parentElement;
+                if (!boxEl) continue;
+                const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
+                sp.style.transform = 'scaleX(1)';
+                const subordinateCap = coreFinalPx >= 15 ? Math.max(11.5, Math.round(coreFinalPx * 0.86 * 10) / 10) : basePx;
+                let finalPx = Math.min(basePx, subordinateCap);
+                sp.style.fontSize = finalPx + 'px';
+                const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
+                const natW = measureSpanNaturalW(sp);
+                if (boxW <= 24 || natW <= 5) continue;
+                const safeMaxW = Math.max(36, boxW - 14);
+                let curW = natW;
+                if (curW > safeMaxW) {
+                  finalPx = Math.max(11, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
+                  sp.style.fontSize = finalPx + 'px';
+                  curW = measureSpanNaturalW(sp);
+                  while (curW > safeMaxW && finalPx > 11) {
+                    finalPx = Math.max(11, Math.round((finalPx - 0.5) * 10) / 10);
+                    sp.style.fontSize = finalPx + 'px';
+                    curW = measureSpanNaturalW(sp);
+                  }
+                }
+                if (curW > safeMaxW && curW > 5) {
+                  const sx = Math.max(0.72, Math.min(1.0, Math.floor((safeMaxW / curW) * 1000) / 1000));
                   sp.style.transform = 'scaleX(' + sx + ')';
                 }
                 sp.dataset.fittedSize = String(finalPx);
@@ -4593,6 +4794,16 @@ exports.renderEditionPdf = onRequest(
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;');
 
+            // Accurate multi-column overflow detector: Telugu/Indic overhanging vowel signs add 2-14px
+            // to scrollWidth without creating an extra column, whereas a true overflowed CSS column adds >= 50px.
+            const fitsColBox = (el) => {
+              if (!el) return true;
+              if (el.scrollHeight > el.clientHeight + 2) return false;
+              const cc = parseInt(el.style.columnCount || '1', 10) || 1;
+              if (cc > 1 && el.scrollWidth > el.clientWidth + 22) return false;
+              return true;
+            };
+
             const blocks = Array.from(document.querySelectorAll('[data-server-block-root="true"]'));
             for (const rootEl of blocks) {
               fitHeadlineLines(rootEl);
@@ -4614,6 +4825,10 @@ exports.renderEditionPdf = onRequest(
                     const secondEl = isRight ? underEl : sideEl;
                     const firstLead = (payload.bulletsHtml || '') + (payload.datelineHtml || '');
 
+                    // Fill first zone top-to-bottom sequentially before flowing into second zone
+                    firstEl.style.columnFill = 'auto';
+                    secondEl.style.columnFill = 'auto';
+
                     const setSplitWords = (k) => {
                       const w1 = payload.words.slice(0, k).join(' ');
                       const w2 = payload.words.slice(k).join(' ');
@@ -4628,8 +4843,7 @@ exports.renderEditionPdf = onRequest(
                       while (lo <= hi) {
                         const mid = (lo + hi) >> 1;
                         setSplitWords(mid);
-                        const fFits = firstEl.scrollHeight <= firstEl.clientHeight + 1 && firstEl.scrollWidth <= firstEl.clientWidth + 1;
-                        if (fFits) {
+                        if (fitsColBox(firstEl)) {
                           bestK = mid;
                           lo = mid + 1;
                         } else {
@@ -4641,18 +4855,13 @@ exports.renderEditionPdf = onRequest(
 
                     const tzFitsCleanly = () => {
                       findBestSplit();
-                      return (
-                        firstEl.scrollHeight <= firstEl.clientHeight + 1 &&
-                        secondEl.scrollHeight <= secondEl.clientHeight + 1 &&
-                        firstEl.scrollWidth <= firstEl.clientWidth + 1 &&
-                        secondEl.scrollWidth <= secondEl.clientWidth + 1
-                      );
+                      return fitsColBox(firstEl) && fitsColBox(secondEl);
                     };
 
                     if (imgEl) {
                       const baseH = parseFloat(imgEl.style.height || '180');
                       const minH = parseFloat(imgEl.dataset.minPhotoH || '100');
-                      const maxH = parseFloat(imgEl.dataset.maxPhotoH || '380');
+                      const maxH = parseFloat(imgEl.dataset.maxPhotoH || '420');
                       applySafePhotoSize(imgEl, baseH, false);
 
                       if (!tzFitsCleanly()) {
@@ -4669,10 +4878,22 @@ exports.renderEditionPdf = onRequest(
                         if (!fixed) fixed = tryCompactHeadlines(rootEl, tzFitsCleanly, 14);
                         if (!fixed) {
                           let lh = parseFloat(tz.dataset.bodyLh || '1.38');
-                          for (let s = 0; s < 5; s++) {
-                            lh = Math.max(1.24, Math.round((lh - 0.02) * 100) / 100);
+                          for (let s = 0; s < 6; s++) {
+                            lh = Math.max(1.22, Math.round((lh - 0.02) * 100) / 100);
                             underEl.style.lineHeight = String(lh);
                             sideEl.style.lineHeight = String(lh);
+                            if (tzFitsCleanly()) {
+                              fixed = true;
+                              break;
+                            }
+                          }
+                        }
+                        if (!fixed) {
+                          let fs = parseFloat(underEl.style.fontSize || '10');
+                          for (let s = 0; s < 6; s++) {
+                            fs = Math.max(8.8, Math.round((fs - 0.2) * 10) / 10);
+                            underEl.style.fontSize = fs + 'px';
+                            sideEl.style.fontSize = fs + 'px';
                             if (tzFitsCleanly()) break;
                           }
                         }
@@ -4693,12 +4914,14 @@ exports.renderEditionPdf = onRequest(
                         };
                         if (getSecondSlack() > 14) {
                           let bestH = curH;
-                          // Guarantee >= 66px (~5 solid lines) under photo so 1-2 line orphan strips never form
+                          // Grow photo aggressively to eliminate voids while keeping >= 46px (~3-4 lines) under photo
                           for (let tryH = curH + 10; tryH <= maxH; tryH += 10) {
                             applySafePhotoSize(imgEl, tryH, true);
-                            if (tzFitsCleanly() && underEl.clientHeight >= 66) {
-                              bestH = tryH;
+                            const actualH = parseFloat(imgEl.style.height || String(tryH));
+                            if (tzFitsCleanly() && underEl.clientHeight >= 46) {
+                              bestH = actualH;
                               if (getSecondSlack() <= 12) break;
+                              if (actualH < tryH - 2) break; // Reached natural maxSafe photo aspect cap
                             } else {
                               applySafePhotoSize(imgEl, bestH, true);
                               tzFitsCleanly();
@@ -4710,9 +4933,9 @@ exports.renderEditionPdf = onRequest(
                           tryGrowHeadlines(rootEl, tzFitsCleanly, getSecondSlack);
                         }
                         // Gentle leading + slight body font expansion to eliminate residual bottom voids
-                        if (getSecondSlack() > 30) {
+                        if (getSecondSlack() > 28) {
                           let lh = parseFloat(underEl.style.lineHeight || tz.dataset.bodyLh || '1.40');
-                          while (lh < 1.54 && getSecondSlack() > 16) {
+                          while (lh < 1.58 && getSecondSlack() > 16) {
                             const nextLh = Math.round((lh + 0.02) * 100) / 100;
                             underEl.style.lineHeight = String(nextLh);
                             sideEl.style.lineHeight = String(nextLh);
@@ -4726,11 +4949,11 @@ exports.renderEditionPdf = onRequest(
                             }
                           }
                         }
-                        if (getSecondSlack() > 56) {
+                        if (getSecondSlack() > 44) {
                           let fs = parseFloat(underEl.style.fontSize || '10');
-                          const maxFs = Math.min(11.0, fs + 0.9);
-                          while (fs + 0.3 <= maxFs && getSecondSlack() > 24) {
-                            const nextFs = Math.round((fs + 0.3) * 10) / 10;
+                          const maxFs = Math.min(11.3, fs + 1.1);
+                          while (fs + 0.25 <= maxFs && getSecondSlack() > 20) {
+                            const nextFs = Math.round((fs + 0.25) * 10) / 10;
                             underEl.style.fontSize = nextFs + 'px';
                             sideEl.style.fontSize = nextFs + 'px';
                             if (tzFitsCleanly()) {
@@ -4742,6 +4965,12 @@ exports.renderEditionPdf = onRequest(
                               break;
                             }
                           }
+                        }
+                        // Balance final columns of second zone if it has multi-col slack
+                        const secCols = parseInt(secondEl.style.columnCount || '1', 10) || 1;
+                        if (secCols > 1 && getSecondSlack() > 18) {
+                          secondEl.style.columnFill = 'balance';
+                          if (!fitsColBox(secondEl)) secondEl.style.columnFill = 'auto';
                         }
                       }
                     } else {
@@ -4755,11 +4984,11 @@ exports.renderEditionPdf = onRequest(
               const bodyEl = rootEl.querySelector('[data-server-story-body="true"]');
               if (!bodyEl) continue;
               const imgEl = rootEl.querySelector('[data-server-photo="true"]');
-              const bodyFits = () => bodyEl.scrollHeight <= bodyEl.clientHeight + 1 && bodyEl.scrollWidth <= bodyEl.clientWidth + 1;
+              const bodyFits = () => fitsColBox(bodyEl);
               const relaxBodyWhitespace = (getSlackFn) => {
-                if (getSlackFn() > 28) {
+                if (getSlackFn() > 26) {
                   let lh = parseFloat(bodyEl.style.lineHeight || '1.40');
-                  while (lh < 1.56 && getSlackFn() > 16) {
+                  while (lh < 1.60 && getSlackFn() > 14) {
                     const nextLh = Math.round((lh + 0.02) * 100) / 100;
                     bodyEl.style.lineHeight = String(nextLh);
                     if (bodyFits()) {
@@ -4770,11 +4999,11 @@ exports.renderEditionPdf = onRequest(
                     }
                   }
                 }
-                if (getSlackFn() > 56) {
+                if (getSlackFn() > 42) {
                   let fs = parseFloat(bodyEl.style.fontSize || '10');
-                  const maxFs = Math.min(11.1, fs + 1.0);
-                  while (fs + 0.3 <= maxFs && getSlackFn() > 22) {
-                    const nextFs = Math.round((fs + 0.3) * 10) / 10;
+                  const maxFs = Math.min(11.3, fs + 1.1);
+                  while (fs + 0.25 <= maxFs && getSlackFn() > 18) {
+                    const nextFs = Math.round((fs + 0.25) * 10) / 10;
                     bodyEl.style.fontSize = nextFs + 'px';
                     if (bodyFits()) {
                       fs = nextFs;
@@ -4794,7 +5023,7 @@ exports.renderEditionPdf = onRequest(
               if (imgEl) {
                 const startH = parseFloat(imgEl.style.height || '150');
                 const minH = parseFloat(imgEl.dataset.minPhotoH || '84');
-                const maxH = parseFloat(imgEl.dataset.maxPhotoH || '380');
+                const maxH = parseFloat(imgEl.dataset.maxPhotoH || '420');
                 applySafePhotoSize(imgEl, startH, false);
 
                 if (!bodyFits()) {
@@ -4812,9 +5041,20 @@ exports.renderEditionPdf = onRequest(
                   if (!fixed) {
                     let lh = parseFloat(bodyEl.style.lineHeight || '1.38');
                     for (let i = 0; i < 6; i++) {
-                      if (bodyFits()) break;
+                      if (bodyFits()) {
+                        fixed = true;
+                        break;
+                      }
                       lh = Math.max(1.22, Math.round((lh - 0.02) * 100) / 100);
                       bodyEl.style.lineHeight = String(lh);
+                    }
+                  }
+                  if (!fixed && !bodyFits()) {
+                    let fs = parseFloat(bodyEl.style.fontSize || '10');
+                    for (let i = 0; i < 6; i++) {
+                      if (bodyFits()) break;
+                      fs = Math.max(8.8, Math.round((fs - 0.2) * 10) / 10);
+                      bodyEl.style.fontSize = fs + 'px';
                     }
                   }
                 } else {
@@ -4838,9 +5078,11 @@ exports.renderEditionPdf = onRequest(
                     let bestH = parseFloat(imgEl.style.height || String(startH));
                     for (let tryH = bestH + 10; tryH <= maxH; tryH += 10) {
                       applySafePhotoSize(imgEl, tryH, true);
-                      if (bodyFits() && bodyEl.clientHeight >= 56) {
-                        bestH = tryH;
+                      const actualH = parseFloat(imgEl.style.height || String(tryH));
+                      if (bodyFits() && bodyEl.clientHeight >= 46) {
+                        bestH = actualH;
                         if (getSlackPx() <= 10) break;
+                        if (actualH < tryH - 2) break;
                       } else {
                         applySafePhotoSize(imgEl, bestH, true);
                         break;
@@ -4854,13 +5096,24 @@ exports.renderEditionPdf = onRequest(
                 }
               } else {
                 if (!bodyFits()) {
-                  const fixedHl = tryCompactHeadlines(rootEl, bodyFits, 14);
-                  if (!fixedHl) {
+                  let fixed = tryCompactHeadlines(rootEl, bodyFits, 14);
+                  if (!fixed) {
                     let lh = parseFloat(bodyEl.style.lineHeight || '1.38');
                     for (let i = 0; i < 6; i++) {
-                      if (bodyFits()) break;
+                      if (bodyFits()) {
+                        fixed = true;
+                        break;
+                      }
                       lh = Math.max(1.22, Math.round((lh - 0.02) * 100) / 100);
                       bodyEl.style.lineHeight = String(lh);
+                    }
+                  }
+                  if (!fixed && !bodyFits()) {
+                    let fs = parseFloat(bodyEl.style.fontSize || '10');
+                    for (let i = 0; i < 6; i++) {
+                      if (bodyFits()) break;
+                      fs = Math.max(8.8, Math.round((fs - 0.2) * 10) / 10);
+                      bodyEl.style.fontSize = fs + 'px';
                     }
                   }
                 } else {

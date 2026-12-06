@@ -376,47 +376,28 @@ function applyAspectSafePhotoHeight(
   const natH = photoImg.naturalHeight || 0;
   const boxW = photoImg.parentElement?.clientWidth || photoImg.clientWidth || 0;
   let resolvedH = Math.round(targetMaxH);
-  let resolvedWStyle = '100%';
-  let centerHoriz = false;
-  let defaultFocus = '50% 12%';
+  let defaultFocus = '50% 14%';
 
   if (natW > 0 && natH > 0 && boxW > 40) {
     const natAspect = natW / natH;
     const aspectH = Math.round((boxW * natH) / natW);
-    defaultFocus = natAspect <= 1.15 ? '50% 10%' : '50% 14%';
+    defaultFocus = natAspect <= 1.15 ? '50% 10%' : '50% 18%';
 
-    // Bidirectional safe aspect bounds: never stretch vertically > 1.32x (crops sides)
-    // and never compress vertically < 0.78x at full width (crops heads/faces!).
-    const maxCoverRatio = allowFillGrowth ? 1.32 : 1.24;
+    const maxCoverRatio = allowFillGrowth ? 1.75 : 1.35;
     const maxCoverSafeH = Math.max(aspectH, Math.round(aspectH * maxCoverRatio));
     const minReasonableH = Math.min(84, Math.round(targetMaxH));
     resolvedH = Math.max(minReasonableH, Math.min(Math.round(targetMaxH), maxCoverSafeH));
-
-    // Portrait/headshot protection in wide horizontal slots:
-    // If full boxW would force rendered aspect > natAspect * 1.28 (chopping >22% vertically, cutting off heads),
-    // match photo frame width closely to natural image ratio and center it cleanly in the photo frame!
-    const renderedAspectAtFullW = boxW / Math.max(1, resolvedH);
-    const maxSafeWideAspect = natAspect * 1.26;
-    if (renderedAspectAtFullW > maxSafeWideAspect) {
-      const safeWidthPx = Math.max(
-        Math.round(boxW * 0.42),
-        Math.min(boxW, Math.round(resolvedH * maxSafeWideAspect))
-      );
-      if (safeWidthPx < boxW - 6) {
-        resolvedWStyle = `${safeWidthPx}px`;
-        centerHoriz = true;
-      }
-    }
   }
 
-  photoImg.style.width = resolvedWStyle;
+  // Always fill 100% of the photo box width edge-to-edge with smart-crop object-cover framing
+  photoImg.style.width = '100%';
   photoImg.style.maxWidth = '100%';
-  photoImg.style.marginLeft = centerHoriz ? 'auto' : '0';
-  photoImg.style.marginRight = centerHoriz ? 'auto' : '0';
+  photoImg.style.marginLeft = '0';
+  photoImg.style.marginRight = '0';
   photoImg.style.height = `${resolvedH}px`;
   photoImg.style.maxHeight = `${resolvedH}px`;
   photoImg.style.objectFit = 'cover';
-  photoImg.style.backgroundColor = centerHoriz ? '#f1f5f9' : '';
+  photoImg.style.backgroundColor = '';
   const explicitFocus = (photoImg.dataset.smartFocus || '').trim();
   photoImg.style.objectPosition = explicitFocus || defaultFocus;
 }
@@ -5227,51 +5208,53 @@ export const PageDesignerPage: React.FC = () => {
           const isPromo = filler.kind === 'promo';
           const isQuote = filler.kind === 'quote';
           const isNeeti = filler.kind === 'neeti';
-          const bgClass = isPromo
-            ? 'bg-gradient-to-b from-[#fef2f2] via-white to-[#fffbeb] border-red-800/75'
-            : isQuote
-            ? 'bg-[#f8fafc] border-slate-700/75'
-            : isNeeti
-            ? 'bg-[#fffbeb] border-amber-700/75'
-            : 'bg-[#f0fdf4] border-emerald-800/70';
-          const headerBg = isPromo
-            ? 'bg-red-800 text-amber-200'
-            : isQuote
-            ? 'bg-slate-800 text-white'
-            : isNeeti
-            ? 'bg-amber-800 text-amber-50'
-            : 'bg-emerald-800 text-white';
+          const accent =
+            filler.accentHex ||
+            (isPromo ? '#991b1b' : isQuote ? '#1e3a8a' : isNeeti ? '#92400e' : '#065f46');
+          const bgTint =
+            filler.bgHex ||
+            (isPromo ? '#fff7ed' : isQuote ? '#f0f9ff' : isNeeti ? '#fefce8' : '#ecfdf5');
+          const hdrTextColor =
+            accent === '#92400e' || accent === '#991b1b' || accent === '#7c2d12' ? '#fef3c7' : '#ffffff';
 
           return (
             <div
               key={filler.fillerId}
               data-filler-block="true"
-              className={`absolute border ${bgClass} overflow-hidden z-10 flex flex-col justify-between select-none shadow-2xs`}
+              className="absolute overflow-hidden z-10 flex flex-col justify-between select-none shadow-2xs rounded-[3px]"
               style={{
                 top: `${filler.y}px`,
                 left: `${filler.x}px`,
                 width: `${filler.width}px`,
                 height: `${filler.height}px`,
                 boxSizing: 'border-box',
+                border: `1.5px solid ${accent}`,
+                background: `linear-gradient(180deg, ${bgTint} 0%, #ffffff 100%)`,
                 fontFamily: isTelugu ? "'Noto Sans Telugu', 'Mallanna', sans-serif" : "'Georgia', 'Times New Roman', serif",
               }}
             >
-              <div className={`${headerBg} px-2 py-0.5 text-[9.5px] font-bold tracking-wide text-center shrink-0 truncate`}>
+              <div
+                className="px-2 py-0.5 text-[10px] font-bold tracking-wide text-center shrink-0 truncate"
+                style={{ backgroundColor: accent, color: hdrTextColor }}
+              >
                 ✦ {filler.title} ✦
               </div>
-              <div className="flex-1 min-h-0 px-2 py-1 flex flex-col items-center justify-center text-center overflow-hidden">
+              <div className="flex-1 min-h-0 px-3 py-1 flex flex-col items-center justify-center text-center overflow-hidden">
                 <p
                   className="text-slate-900 font-normal line-clamp-4"
                   style={{
-                    fontSize: filler.height >= 104 ? '10.5px' : filler.height >= 90 ? '9.8px' : '9px',
-                    lineHeight: '1.28',
+                    fontSize: filler.height >= 104 ? '11.5px' : filler.height >= 90 ? '10.5px' : '9.5px',
+                    lineHeight: '1.34',
                   }}
                 >
                   {filler.body}
                 </p>
               </div>
               {filler.attribution && (
-                <div className="px-2 py-0.5 border-t border-slate-200/80 text-[8.5px] text-slate-700 text-right italic shrink-0 truncate bg-white/60">
+                <div
+                  className="px-2 py-0.5 border-t border-slate-200/80 text-[8.5px] text-right shrink-0 truncate bg-white/70"
+                  style={{ color: accent }}
+                >
                   {filler.attribution}
                 </div>
               )}
