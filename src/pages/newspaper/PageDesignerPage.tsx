@@ -4414,11 +4414,15 @@ export const PageDesignerPage: React.FC = () => {
                       }
                     >
                       <h2
-                        className={`font-normal w-full ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
+                        className={`w-full ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
                         style={{
                           fontFamily: headlineFontFamily,
                           color: baseInk,
-                          fontWeight: 400,
+                          fontWeight: /Ramabhadra|Suranna|Chathura|Lakki|NTR|Mallanna|Dhurjati|Sree/i.test(
+                            headlineFontFamily
+                          )
+                            ? 400
+                            : 700,
                           fontSynthesis: 'none',
                           letterSpacing: 'normal',
                           wordSpacing: 'normal',

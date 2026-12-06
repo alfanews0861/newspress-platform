@@ -318,12 +318,12 @@ export function getHeadlineFontForScript(script: IndicScriptCode, variantIndex: 
   const idx = Math.abs(variantIndex);
   switch (script) {
     case 'te': {
-      // Chromium-verified OpenType Telugu fonts with rock-solid matra (ై) & subscript (ల్లి) shaping
+      // Bold, authentic Telugu broadsheet display fonts with intact matra (ై) & subscript (ల్లి) shaping
       const teFonts = [
-        "'Noto Serif Telugu', 'Noto Sans Telugu', serif",
-        "'Noto Sans Telugu', sans-serif",
         "'Ramabhadra', 'Noto Sans Telugu', sans-serif",
         "'Anek Telugu', 'Noto Sans Telugu', sans-serif",
+        "'Noto Sans Telugu', 'Anek Telugu', sans-serif",
+        "'Noto Serif Telugu', 'Noto Sans Telugu', serif",
       ];
       return teFonts[idx % teFonts.length];
     }

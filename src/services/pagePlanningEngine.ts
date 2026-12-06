@@ -103,14 +103,46 @@ function resolveArticleImage(story: NewsArticle): string | undefined {
 
 function normalizePhotoUrlKey(rawUrl?: string): string {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
-  const trimmed = rawUrl.trim();
+  let trimmed = rawUrl.trim();
   if (!trimmed || trimmed.startsWith('data:image/svg+xml')) return '';
+  // Unwrap internal/external image proxy URLs (e.g. /api/wireImage?url=https%3A%2F%2F...)
+  // so distinct photos served through the same proxy route NEVER collapse to the same key!
+  try {
+    const parsed = trimmed.startsWith('/') ? new URL(trimmed, 'https://local.invalid') : new URL(trimmed);
+    const proxiedTarget =
+      parsed.searchParams.get('url') ||
+      parsed.searchParams.get('src') ||
+      parsed.searchParams.get('img') ||
+      parsed.searchParams.get('image');
+    if (proxiedTarget && /^https?:\/\//i.test(proxiedTarget)) {
+      trimmed = proxiedTarget.trim();
+    }
+  } catch {
+    // Keep original trimmed string if URL parsing fails
+  }
+  const lowerAll = trimmed.toLowerCase();
+  // Never deduplicate on generic/fallback/logo/placeholder images or bare proxy paths
+  if (
+    lowerAll.includes('/api/wireimage') ||
+    lowerAll.includes('placeholder') ||
+    lowerAll.includes('default-news') ||
+    lowerAll.includes('fallback') ||
+    lowerAll.includes('no-image') ||
+    lowerAll.includes('avatar') ||
+    lowerAll.includes('logo')
+  ) {
+    return '';
+  }
   try {
     const u = new URL(trimmed);
     const cleanPath = `${u.hostname.toLowerCase()}${u.pathname.replace(/\/+$/, '')}`;
-    return cleanPath.length >= 12 ? cleanPath : trimmed.split('?')[0].toLowerCase();
+    // Preserve identifying query params (like Firebase/CMS id/f/img) if pathname is generic
+    const idParam = u.searchParams.get('id') || u.searchParams.get('img') || u.searchParams.get('file') || '';
+    const key = idParam ? `${cleanPath}?id=${idParam}` : cleanPath;
+    return key.length >= 16 ? key : '';
   } catch {
-    return trimmed.split('?')[0].trim().toLowerCase();
+    const clean = trimmed.split('?')[0].trim().toLowerCase();
+    return clean.length >= 16 ? clean : '';
   }
 }
 
@@ -479,11 +511,11 @@ export function measureStoryNaturalHeightPx(params: {
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Calibrated line estimate for Noto Sans Telugu / Noto Serif Telugu (slightly wider than condensed Mallanna)
-  // so allocated boxes accurately match Chromium rendered height and trigger clean sentence-boundary jumps instead of clipping
-  const charsPerLine = Math.max(10, Math.floor(innerColW / (isIndic ? 3.78 : 4.65)));
-  const wrapSlack = isIndic ? 1.08 : 1.03;
-  const linePx = isIndic ? 14.2 : 12.6;
+  // Calibrated line estimate for Noto Sans Telugu (9.4px / 1.34) to preserve dense 6-9 story
+  // broadsheet pages while Puppeteer autofit + sentence-boundary guard prevents mid-sentence clipping
+  const charsPerLine = Math.max(10, Math.floor(innerColW / (isIndic ? 3.30 : 4.65)));
+  const wrapSlack = isIndic ? 1.03 : 1.03;
+  const linePx = isIndic ? 13.0 : 12.6;
   const totalBodyLines = Math.max(4, Math.ceil((effectiveBodyLen / charsPerLine) * wrapSlack));
   // Hard minimum 4 readable body lines per column so headline-only strips can NEVER form
   const minBodyClearanceH = Math.ceil(4 * linePx) + 6;
@@ -619,9 +651,9 @@ function stripIndicCombiningMarks(token: string): string {
 }
 
 function extractHeadlineTopicTokens(story: NewsArticle): string[] {
-  // CRITICAL: include \p{M} (Unicode Combining Marks) so Telugu/Indic vowel matras, virama (్),
-  // and anusvara (ం) stay attached to their base consonants instead of shattering words.
-  const normalized = `${story.headline || ''} ${(story.leadParagraph || '').slice(0, 160)} ${(story.bodyContent || '').slice(0, 220)}`
+  // Use HEADLINE ONLY so common body reporting vocabulary never causes false-positive story deletion.
+  // Include \p{M} (Unicode Combining Marks) so Telugu/Indic matras stay attached to base consonants.
+  const normalized = `${story.headline || ''}`
     .toLowerCase()
     .normalize('NFC')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -645,12 +677,13 @@ function topicTokensFuzzyMatch(a: string, b: string): boolean {
     const baseA = stripIndicCombiningMarks(a);
     const baseB = stripIndicCombiningMarks(b);
     const minBase = Math.min(baseA.length, baseB.length);
+    const maxBase = Math.max(baseA.length, baseB.length);
     if (minBase >= 3) {
       if (baseA === baseB) return true;
-      // Handle Indic case/inflection suffixes (e.g. కోడ్ vs కోడ్‌పై, జగన్ vs జగన్‌కు, గంభీర్ vs గంభీర్‌పై)
-      if (a.startsWith(b) || b.startsWith(a)) return true;
-      if (baseA.startsWith(baseB) || baseB.startsWith(baseA)) return true;
-      if (minBase >= 4 && baseA.slice(0, 4) === baseB.slice(0, 4)) return true;
+      // Handle Indic case/inflection suffixes (e.g. జగన్ vs జగన్‌పై, కోడ్ vs కోడ్‌కు) without colliding unrelated stems
+      if (minBase >= 4 && maxBase - minBase <= 2 && (a.startsWith(b) || b.startsWith(a) || baseA.startsWith(baseB) || baseB.startsWith(baseA))) {
+        return true;
+      }
     }
     return false;
   }
@@ -660,20 +693,25 @@ function topicTokensFuzzyMatch(a: string, b: string): boolean {
   return a.slice(0, prefixLen) === b.slice(0, prefixLen);
 }
 
-function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boolean {
+function hasSharedHeadlineAnchor(tokensA: string[], tokensB: string[]): boolean {
   if (tokensA.length === 0 || tokensB.length === 0) return false;
+  return tokensA.some((ta) => {
+    const baseLen = stripIndicCombiningMarks(ta).length;
+    if (baseLen < 3 && !/^\d{2,}$/.test(ta)) return false;
+    return tokensB.some((tb) => topicTokensFuzzyMatch(ta, tb));
+  });
+}
+
+function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boolean {
+  if (tokensA.length < 2 || tokensB.length < 2) return false;
   let shared = 0;
   let longShared = 0;
-  let strongEntityShared = 0;
   for (const ta of tokensA) {
     if (tokensB.some((tb) => topicTokensFuzzyMatch(ta, tb))) {
       shared++;
       const baseLen = stripIndicCombiningMarks(ta).length;
       if (ta.length >= 5 || (/[\u0900-\u0D7F]/.test(ta) && baseLen >= 3)) {
         longShared++;
-      }
-      if (baseLen >= 4 || (/^[a-z0-9]{4,}$/.test(ta))) {
-        strongEntityShared++;
       }
     }
   }
@@ -683,17 +721,15 @@ function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boole
   const approxUnion = Math.max(1, tokensA.length + tokensB.length - shared);
   const jaccard = shared / approxUnion;
   return (
-    jaccard >= 0.28 ||
-    (shared >= 3 && overlapRatio >= 0.34) ||
-    (longShared >= 2 && overlapRatio >= 0.22) ||
-    (strongEntityShared >= 3) ||
-    (strongEntityShared >= 2 && shared >= 3)
+    jaccard >= 0.42 ||
+    (shared >= 3 && overlapRatio >= 0.55) ||
+    (shared >= 2 && longShared >= 2 && overlapRatio >= 0.55)
   );
 }
 
 /**
- * Deduplicates near-identical news events across the edition (both by shared photo URL and
- * by semantic topic/entity clusters) so two feeds covering the exact same event never print twice.
+ * Deduplicates near-identical news events across the edition using strict headline similarity
+ * or exact unwrapped photo URL + shared headline anchor, without starving distinct news stories.
  */
 function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
   primary: ScoredStoryEntry[];
@@ -708,8 +744,8 @@ function partitionByTopicDiversity(entries: ScoredStoryEntry[]): {
     const photoKey = normalizePhotoUrlKey(resolveArticleImage(entry.story));
     const matchedCluster = clusters.find(
       (c) =>
-        (photoKey && c.photoKey && photoKey === c.photoKey) ||
-        areStoriesSameTopicCluster(c.tokens, tokens)
+        areStoriesSameTopicCluster(c.tokens, tokens) ||
+        (Boolean(photoKey && c.photoKey && photoKey === c.photoKey) && hasSharedHeadlineAnchor(c.tokens, tokens))
     );
     if (matchedCluster) {
       if (matchedCluster.count >= 1) {
@@ -1574,19 +1610,21 @@ export class PagePlanningEngine {
     );
     const mandatoryPool = dedupedMandatory;
     const tier3RawPool = availablePool.filter((e) => e.tier === 3);
-    const mandatoryTokens = mandatoryPool.map((e) => extractHeadlineTopicTokens(e.story));
-    const mandatoryPhotoKeys = new Set<string>(
-      mandatoryPool.map((e) => normalizePhotoUrlKey(resolveArticleImage(e.story))).filter(Boolean)
-    );
+    const mandatorySignatures = mandatoryPool.map((e) => ({
+      tokens: extractHeadlineTopicTokens(e.story),
+      photoKey: normalizePhotoUrlKey(resolveArticleImage(e.story)),
+    }));
     const tier3NonDupOfMandatory: ScoredStoryEntry[] = [];
     const tier3DupReserve: ScoredStoryEntry[] = [];
     for (const entry of tier3RawPool) {
       const tok = extractHeadlineTopicTokens(entry.story);
       const photoKey = normalizePhotoUrlKey(resolveArticleImage(entry.story));
-      if (
-        (photoKey && mandatoryPhotoKeys.has(photoKey)) ||
-        mandatoryTokens.some((mt) => areStoriesSameTopicCluster(mt, tok))
-      ) {
+      const isDupOfMandatory = mandatorySignatures.some(
+        (ms) =>
+          areStoriesSameTopicCluster(ms.tokens, tok) ||
+          (Boolean(photoKey && ms.photoKey && photoKey === ms.photoKey) && hasSharedHeadlineAnchor(ms.tokens, tok))
+      );
+      if (isDupOfMandatory) {
         tier3DupReserve.push(entry);
       } else {
         tier3NonDupOfMandatory.push(entry);
@@ -1594,15 +1632,16 @@ export class PagePlanningEngine {
     }
     const { primary: diverseTier3, deferred: deferredTopicPool } = partitionByTopicDiversity(tier3NonDupOfMandatory);
     const allDeferredDups = [...mandatoryDupReserve, ...deferredTopicPool, ...tier3DupReserve];
-    const hasEnoughUniqueStories = mandatoryPool.length + diverseTier3.length >= totalPages;
+    const minDenseStoriesFloor = Math.max(totalPages * 5, 16);
+    const hasEnoughUniqueStories = mandatoryPool.length + diverseTier3.length >= minDenseStoriesFloor;
     const primaryPool: ScoredStoryEntry[] = hasEnoughUniqueStories
       ? [...mandatoryPool, ...diverseTier3]
       : [...mandatoryPool, ...diverseTier3, ...allDeferredDups];
-    // STRICT ZERO-DUPLICATE POLICY: never re-inject suppressed duplicate topics into reserve queues
+    // Suppress true duplicates only when the edition has plenty of unique stories to fill all pages densely
     const suppressedDuplicateIds = new Set<string>(
       hasEnoughUniqueStories ? allDeferredDups.map((e) => e.story.articleId) : []
     );
-    const reserveFromTopics: ScoredStoryEntry[] = [];
+    const reserveFromTopics: ScoredStoryEntry[] = hasEnoughUniqueStories ? [] : allDeferredDups;
 
     // Category-to-Page Routing + Leader Stature Front Page Mix + Sparse Section State/Regional Fallback
     const pageStoryBatches: BatchItem[][] = Array.from({ length: totalPages }, () => []);
@@ -2016,37 +2055,36 @@ export class PagePlanningEngine {
 
     const pageStates: PageComposerState[] = [];
     const globalUsedStoryIds = new Set<string>(placedNewsIds);
-    const placedTopicTokenSets: string[][] = existingPlacements.map((p) =>
-      extractHeadlineTopicTokens({
+    const placedTopicEntries: { tokens: string[]; photoKey: string }[] = existingPlacements.map((p) => ({
+      tokens: extractHeadlineTopicTokens({
         articleId: p.newsId,
         headline: p.articleTitle,
         leadParagraph: p.leadParagraph || '',
         bodyContent: p.bodyContent || '',
-      } as NewsArticle)
-    );
-    const placedPhotoKeys = new Set<string>(
-      existingPlacements.map((p) => normalizePhotoUrlKey(p.imageUrl)).filter(Boolean)
-    );
+      } as NewsArticle),
+      photoKey: normalizePhotoUrlKey(p.imageUrl),
+    }));
     const activeRebalanceStoryIds = new Set<string>();
     const isDuplicateTopicAlreadyPlaced = (item: BatchItem): boolean => {
       if (item.continuedFromPage) return false;
       if (activeRebalanceStoryIds.has(item.story.articleId)) return false;
       if (suppressedDuplicateIds.has(item.story.articleId)) return true;
       const photoKey = normalizePhotoUrlKey(resolveArticleImage(item.story));
-      if (photoKey && placedPhotoKeys.has(photoKey)) return true;
       const toks = extractHeadlineTopicTokens(item.story);
       if (toks.length < 2) return false;
-      return placedTopicTokenSets.some((existing) => areStoriesSameTopicCluster(existing, toks));
+      return placedTopicEntries.some(
+        (existing) =>
+          areStoriesSameTopicCluster(existing.tokens, toks) ||
+          (Boolean(photoKey && existing.photoKey && photoKey === existing.photoKey) &&
+            hasSharedHeadlineAnchor(existing.tokens, toks))
+      );
     };
     const recordPlacedStoryTopic = (item: BatchItem) => {
       if (item.continuedFromPage) return;
       const photoKey = normalizePhotoUrlKey(resolveArticleImage(item.story));
-      if (photoKey) {
-        placedPhotoKeys.add(photoKey);
-      }
       const toks = extractHeadlineTopicTokens(item.story);
-      if (toks.length >= 2) {
-        placedTopicTokenSets.push(toks);
+      if (toks.length >= 2 || photoKey) {
+        placedTopicEntries.push({ tokens: toks, photoKey });
       }
     };
 
@@ -3249,13 +3287,13 @@ export class PagePlanningEngine {
         const hasUnusedReserve =
           globalReserveQueue.some((e) => !globalUsedStoryIds.has(e.story.articleId)) ||
           availablePool.some((e) => !globalUsedStoryIds.has(e.story.articleId));
-        // When reserve stories are exhausted on sparse pages, expand photo-rich rows cleanly
-        // AND reserve a crisp ~96px bottom strip whenever leftover slack is large (> 180px) so
-        // Step C5 finishes the bottom with 1-2 colorful branded promo boxes instead of leaving blank voids.
+        // Only reserve a bottom promo strip on genuinely sparse pages (< 4 stories and > 260px unfillable gap);
+        // normal dense broadsheet pages stretch real journalism flush to endY with zero bottom promo clutter!
         const shouldReserveSmallPromoBand =
           !hasUnusedReserve &&
-          targetSpan - usedSpan >= 180 &&
-          (rawScaleY > 1.28 || photoCapableCount < 3);
+          state.pageDrafts.length <= 4 &&
+          targetSpan - usedSpan >= 260 &&
+          (rawScaleY > 1.35 || photoCapableCount < 2);
         const desiredTargetSpan = shouldReserveSmallPromoBand ? Math.max(usedSpan, targetSpan - 98) : targetSpan;
         const desiredScaleY = desiredTargetSpan / Math.max(1, usedSpan);
         const maxScaleCap = hasUnusedReserve
@@ -3991,9 +4029,20 @@ export class PagePlanningEngine {
             },
           ];
 
-      const residualPockets = mergePockets(collectFreeColumnIntervals())
-        .filter((pk) => pk.bot - pk.top >= 54 && pk.colSpan >= 2)
-        .sort((a, b) => b.top - a.top || b.colSpan - a.colSpan);
+      // Only place branded promo cards for genuinely large unfillable bottom voids (>= 150px) on sparse pages.
+      // Normal dense 6-9 story broadsheet pages remain 100% pure editorial content without repetitive bottom promo bars.
+      const currentOccupiedAreaPx =
+        state.pageDrafts.reduce((s, d) => s + d.width * d.height, 0) +
+        state.obstacleRects.reduce((s, r) => s + r.width * r.height, 0);
+      const totalPageAreaPx = Math.max(1, grid.contentWidth * (state.endY - state.startY));
+      const currentOccRatio = currentOccupiedAreaPx / totalPageAreaPx;
+
+      const residualPockets =
+        currentOccRatio >= 0.84
+          ? []
+          : mergePockets(collectFreeColumnIntervals())
+              .filter((pk) => pk.bot - pk.top >= 148 && pk.colSpan >= 2)
+              .sort((a, b) => b.top - a.top || b.colSpan - a.colSpan);
 
       const maxFillerAreaBudget = Math.round(grid.contentWidth * (state.endY - state.startY) * 0.13);
       let usedFillerArea = 0;
@@ -4045,6 +4094,7 @@ export class PagePlanningEngine {
               ]
             : [{ colStart: pk.colStart, colSpan: pk.colSpan }];
 
+        const usedFillerTitlesOnPage = new Set<string>(state.fillerPlacements.map((f) => f.title));
         for (let scIdx = 0; scIdx < subCards.length; scIdx++) {
           if (state.fillerPlacements.length >= 2) break;
           const sc = subCards[scIdx];
@@ -4056,8 +4106,17 @@ export class PagePlanningEngine {
           const cardRect = { x: fb.x, y: boxTop, width: fb.width, height: boxH };
           if (overlapsAnyOccupied(cardRect)) continue;
 
-          const item =
-            brandedFillerCatalog[(pIdx * 2 + scIdx) % brandedFillerCatalog.length];
+          // Guarantee distinct promo cards on the same page even across separate residual pockets
+          let catalogIdx = (pIdx * 2 + state.fillerPlacements.length) % brandedFillerCatalog.length;
+          for (let attempt = 0; attempt < brandedFillerCatalog.length; attempt++) {
+            const candidate = brandedFillerCatalog[(catalogIdx + attempt) % brandedFillerCatalog.length];
+            if (!usedFillerTitlesOnPage.has(candidate.title)) {
+              catalogIdx = (catalogIdx + attempt) % brandedFillerCatalog.length;
+              break;
+            }
+          }
+          const item = brandedFillerCatalog[catalogIdx];
+          usedFillerTitlesOnPage.add(item.title);
           state.fillerPlacements.push({
             fillerId: `filler-${edition.editionId}-p${state.page.pageNumber}-${state.fillerPlacements.length + 1}`,
             pageId: state.page.pageId,

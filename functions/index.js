@@ -3480,10 +3480,10 @@ function getServerHeadlineFont(script, idx) {
   const n = Math.abs(idx || 0);
   if (script === 'te') {
     const arr = [
-      "'Noto Serif Telugu', 'Noto Sans Telugu', serif",
-      "'Noto Sans Telugu', 'Anek Telugu', sans-serif",
       "'Ramabhadra', 'Noto Sans Telugu', sans-serif",
       "'Anek Telugu', 'Noto Sans Telugu', sans-serif",
+      "'Noto Sans Telugu', 'Anek Telugu', sans-serif",
+      "'Noto Serif Telugu', 'Noto Sans Telugu', serif",
     ];
     return arr[n % arr.length];
   }
@@ -3847,9 +3847,14 @@ function buildServerPrintHtml({
           : rawMastTitle || rawBrandName || 'Daily Press Dispatch';
       const titleColor = brandColors?.primary && brandColors.primary !== '#0f172a' ? brandColors.primary : isPageIndic ? '#0369a1' : '#0f172a';
       const mastheadFont = brandMasthead?.fontFamily || folioFont;
+      const rawEditionListStr =
+        Array.isArray(editionsList) && editionsList.length > 0 ? editionsList.join(' • ').trim() : '';
+      const isGenericEnglishEdition =
+        !rawEditionListStr ||
+        /^(main\s+edition|daily\s+edition|morning\s+edition|city\s+edition|default)$/i.test(rawEditionListStr);
       const editionCenterStr =
-        Array.isArray(editionsList) && editionsList.length > 0
-          ? editionsList.join(' • ')
+        rawEditionListStr && (pageScript === 'en' || !isGenericEnglishEdition)
+          ? rawEditionListStr
           : pageScript === 'te'
           ? 'హైదరాబాద్ • విజయవాడ • విశాఖపట్నం • తిరుపతి • వరంగల్ • కరీంనగర్ • నిజామాబాద్ • నెల్లూరు'
           : 'NEW DELHI • MUMBAI • BENGALURU • HYDERABAD • CHENNAI • KOLKATA';
@@ -3962,14 +3967,14 @@ function buildServerPrintHtml({
             blockScript === 'te' && /Ramaraja|Gidugu|Sree Krushnadevaraya|Suranna|Mallanna/i.test(rawHlFont)
               ? getServerHeadlineFont('te', blockIndex + pNum * 2)
               : rawHlFont || getServerHeadlineFont(blockScript, blockIndex + pNum * 2);
-          const hlWeight = !isIndic ? 700 : /Ramabhadra/i.test(hlFont) ? 400 : 600;
+          const hlWeight = !isIndic ? 700 : /Ramabhadra/i.test(hlFont) ? 400 : 700;
           const rawBodyFont = b.bodyFontFamily || '';
           const bodyFontFam =
             (isIndic ? blockScript : pageScript) === 'te' && /Mallanna|Gidugu|Ramaraja/i.test(rawBodyFont)
               ? getServerBodyFont('te')
               : rawBodyFont || getServerBodyFont(isIndic ? blockScript : pageScript);
-          const bodyFont = clampNum(b.bodyFontSize, 8.8, 13, isIndic || isPageIndic ? 9.8 : 9.5);
-          const bodyLh = clampNum(b.bodyLineHeight, 1.24, 1.55, isIndic || isPageIndic ? 1.40 : 1.35);
+          const bodyFont = clampNum(b.bodyFontSize, 8.6, 12.5, isIndic || isPageIndic ? 9.4 : 9.5);
+          const bodyLh = clampNum(b.bodyLineHeight, 1.24, 1.50, isIndic || isPageIndic ? 1.34 : 1.35);
           const accentHex = b.categoryAccentHex || '#b91c1c';
           const categoryTintHex = b.categoryTintHex || '#fef2f2';
 
@@ -4047,9 +4052,8 @@ function buildServerPrintHtml({
           const internalCols =
             b.effectiveInternalCols ||
             (cols <= 1 ? 1 : fullBody.length < 240 ? Math.min(cols, Math.max(minColsForMeasure, 2)) : isSpecial && cols === 3 ? 2 : Math.max(minColsForMeasure, cols));
-          const approxSingleColW = (bw - 16 - Math.max(0, internalCols - 1) * 12) / Math.max(1, internalCols);
-          // Avoid ugly stretched word gaps on narrow 1-column Telugu/Indic stories
-          const bodyTextAlign = isIndic && (internalCols === 1 || approxSingleColW < 155) ? 'left' : 'justify';
+          // Classic Indian broadsheet rule: straight justified vertical edges on every column with clean left-aligned final line
+          const bodyTextAlign = 'justify';
           const jumpBottomPad = b.continuedOnPage ? 'padding-bottom:18px;' : '';
 
           if (isContinuation) {
@@ -4064,7 +4068,7 @@ function buildServerPrintHtml({
                 </div>
                 <span style="font-size:8.5px;color:#991b1b;flex-shrink:0;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(remPartLabel)}</span>
               </div>
-              <div data-server-story-body="true" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-gap:14px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};font-weight:400;font-synthesis:none;overflow:hidden;">
+              <div data-server-story-body="true" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-gap:14px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;font-weight:400;font-synthesis:none;overflow:hidden;">
                 ${escapeHtml(fullBody)}
               </div>
             </div>`;
@@ -4219,20 +4223,20 @@ function buildServerPrintHtml({
             const sidePctW = sideCols / internalCols;
             const photoColWExpr = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 12}px)`;
             const sideColWExpr = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 12}px)`;
-            const underAlign = isIndic && photoCols === 1 ? 'left' : bodyTextAlign;
-            const sideAlign = isIndic && sideCols === 1 ? 'left' : bodyTextAlign;
+            const underAlign = 'justify';
+            const sideAlign = 'justify';
 
             const photoColBlock = `<div data-tz-photo-col="true" style="width:${photoColWExpr};display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;">
               <figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#ffffff;flex-shrink:0;overflow:hidden;">
                 <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
                 ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
               </figure>
-              <div data-tz-under="true" style="flex:1;min-height:0;column-count:${photoCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${underAlign};font-weight:400;overflow:hidden;">
+              <div data-tz-under="true" style="flex:1;min-height:0;column-count:${photoCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${underAlign};text-align-last:left;font-weight:400;overflow:hidden;">
                 ${!isRight ? bulletsHtml : ''}${!isRight ? datelineSpan : ''}${escapeHtml(isRight ? secondZoneText : firstZoneText)}
               </div>
             </div>`;
 
-            const sideColBlock = `<div data-tz-side-col="true" style="width:${sideColWExpr};min-height:0;column-count:${sideCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${sideAlign};font-weight:400;overflow:hidden;">
+            const sideColBlock = `<div data-tz-side-col="true" style="width:${sideColWExpr};min-height:0;column-count:${sideCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${sideAlign};text-align-last:left;font-weight:400;overflow:hidden;">
               ${isRight ? bulletsHtml : ''}${isRight ? datelineSpan : ''}${escapeHtml(isRight ? firstZoneText : secondZoneText)}
             </div>`;
 
@@ -4262,7 +4266,7 @@ function buildServerPrintHtml({
             }).replace(/</g, '\\u003c');
 
             contentHtml = `${topImgHtml}
-              <div data-server-story-body="true" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};font-weight:400;font-synthesis:none;overflow:hidden;">
+              <div data-server-story-body="true" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;font-weight:400;font-synthesis:none;overflow:hidden;">
                 ${bulletsHtml}${datelineSpan}${escapeHtml(fullBody)}
               </div>
               <script type="application/json" data-body-payload="true">${bodyPayloadJson}</script>`;
@@ -4364,7 +4368,7 @@ function buildServerPrintHtml({
   ];
   if (usedScripts.has('te')) {
     fontLinks.push(
-      '<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+Telugu:wght@600;700&family=Noto+Sans+Telugu:wght@400;600;700&family=Anek+Telugu:wght@600;700&family=Ramabhadra&display=swap" rel="stylesheet" />'
+      '<link href="https://fonts.googleapis.com/css2?family=Ramabhadra&family=Anek+Telugu:wght@600;700;800&family=Noto+Sans+Telugu:wght@400;600;700;800&family=Noto+Serif+Telugu:wght@600;700;800&display=swap" rel="stylesheet" />'
     );
   }
   const otherIndicFamilies = [];

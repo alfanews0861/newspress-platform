@@ -1049,9 +1049,9 @@ export async function compileEditionPagesToPdfBuffer(
         // Typography metrics locked for paper-wide consistency
         const blockScript = detectedScript;
         const bodyFontPt = scaleFont(
-          Math.max(8.2, Math.min(11.8, b.bodyFontSize || (blockScript === 'en' ? 9.5 : 10.0)))
+          Math.max(8.2, Math.min(11.8, b.bodyFontSize || (blockScript === 'en' ? 9.5 : 9.4)))
         );
-        const targetBodyLH = b.bodyLineHeight || (blockScript === 'en' ? 1.35 : 1.40);
+        const targetBodyLH = b.bodyLineHeight || (blockScript === 'en' ? 1.35 : 1.34);
         const lineGap = Math.max(1.1, bodyFontPt * targetBodyLH - bodyFontPt);
         const colGap = 9 * sx;
         const renderCols = Math.max(1, Math.min(cols, Math.floor(innerW / (58 * sx)) || 1));

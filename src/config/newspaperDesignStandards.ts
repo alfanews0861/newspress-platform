@@ -118,8 +118,8 @@ export const PAPER_FORMAT_STANDARDS: Record<StandardPaperFormat, PaperFormatRule
  */
 export const BODY_TYPOGRAPHY_STANDARD = {
   indic: {
-    fontSizePx: 10.0,
-    lineHeight: 1.40,
+    fontSizePx: 9.4,
+    lineHeight: 1.34,
     paragraphMarginBottomPx: 4,
     avgCharsPerLineAt1ColWidth: 26, // ~142px 1-column broadsheet measure
   },
