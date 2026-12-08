@@ -3203,7 +3203,16 @@ export const PageDesignerPage: React.FC = () => {
       const template = GridCalculationService.getTemplateForBrand(activeBrand);
       const widthMm = template.pageWidthMm || 350;
       const heightMm = template.pageHeightMm || 540;
-      const imprintText = `${activeBrand.name || 'Daily Press Dispatch'} • Printed & Published by ${(activeBrand as any).publisherName || 'NewsPress Media Network'} • RNI No: ${(activeBrand as any).rniNumber || 'DELENG/2001/23451'}`;
+      const resolvedPublisher =
+        activeBrand.imprint?.publisherName ||
+        (activeBrand as any).publisherName ||
+        'NewsPress Media Network';
+      const resolvedRni = String(
+        activeBrand.imprint?.rniNumber ||
+        (activeBrand as any).rniNumber ||
+        'DELENG/2001/23451'
+      ).replace(/^RNI\s*No\.?:?\s*/i, '').trim();
+      const imprintText = `${activeBrand.name || 'Daily Press Dispatch'} • Printed & Published by ${resolvedPublisher} • RNI No: ${resolvedRni}`;
 
       setLayoutPrepState({
         active: true,
@@ -4267,19 +4276,16 @@ export const PageDesignerPage: React.FC = () => {
 
                 const pinnedContinuedOnBadge = block.continuedOnPage ? (
                   <div
-                    className="absolute bottom-0 right-0 z-20 pl-6 pr-1 py-0.5 font-normal text-red-800 text-[9.5px] select-none pointer-events-none flex items-center gap-1"
+                    className="absolute bottom-0 right-0 z-20 pl-5 pr-1 py-0.5 font-semibold italic text-[#991b1b] text-[9px] select-none pointer-events-none flex items-center"
                     style={{
                       lineHeight: '1.25',
                       fontFamily: bodyFontFamily,
                       background: isSpecialBlock && specialTemplate
-                        ? `linear-gradient(to left, ${specialTemplate.backgroundColor} 80%, transparent)`
-                        : 'linear-gradient(to left, #ffffff 80%, transparent)',
+                        ? `linear-gradient(to left, ${specialTemplate.backgroundColor} 86%, transparent)`
+                        : 'linear-gradient(to left, #ffffff 86%, transparent)',
                     }}
                   >
-                    <span>➔ {blockLabels.continuedOn(block.continuedOnPage)}</span>
-                    <span className="inline-flex items-center justify-center bg-red-800 text-white text-[8.5px] font-normal px-1.5 py-0.5 leading-none">
-                      {block.continuedOnPage}
-                    </span>
+                    <span>{blockLabels.continuedOn(block.continuedOnPage)} ▸</span>
                   </div>
                 ) : null;
 
@@ -4928,8 +4934,18 @@ export const PageDesignerPage: React.FC = () => {
           });
         })()}
 
-        {/* 3. REALISTIC PRINT ADVERTISEMENTS (Half-Page, Quarter-Page & Column-Centimeter Display Ads) */}
-        {(pageToRender.adPlacements || []).map((ad) => {
+        {/* 3. REALISTIC PRINT ADVERTISEMENTS (Half-Page, Quarter-Page & Column-Centimeter Display Ads; skip Page 1 ear ads rendered inside masthead) */}
+        {(pageToRender.adPlacements || [])
+          .filter((ad) => {
+            if (pageToRender.pageNumber !== 1) return true;
+            const ext = ad as AdvertisementPlacement & { slotType?: string; position?: string; adName?: string };
+            const desc = `${ad.placementId || ''} ${ext.slotType || ''} ${ext.position || ''} ${ad.sponsorLabel || ''} ${ext.adName || ''}`;
+            const isEarSlot =
+              /ear|masthead/i.test(desc) ||
+              (typeof ad.y === 'number' && ad.y < 180 && typeof ad.height === 'number' && ad.height <= 165);
+            return !isEarSlot;
+          })
+          .map((ad) => {
           const isHalfPageAd = ad.columnSpan >= 6 || ad.placementId.includes('half-page');
           const isQuarterPageAd = (ad.columnSpan === 4 && ad.height >= 400) || ad.placementId.includes('quarter-page');
           const isJewelAd = ad.placementId.includes('jewel');

@@ -199,7 +199,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `${n}వ పేజీ తరువాయి`,
         continuedOn: (n) => `${n}వ పేజీలో...`,
-        remainingPart: '✦ మిగిలిన భాగం',
+        remainingPart: 'మిగిలిన భాగం',
         pageWord: 'పేజీ',
         bureauFallback: 'న్యూస్ డెస్క్',
         dailyEdition: 'ప్రధాన సంచిక • దినపత్రిక',
@@ -209,7 +209,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `पृष्ठ ${n} से आगे`,
         continuedOn: (n) => `पृष्ठ ${n} पर...`,
-        remainingPart: '✦ शेष समाचार',
+        remainingPart: 'शेष समाचार',
         pageWord: 'पृष्ठ',
         bureauFallback: 'विशेष संवाददाता',
         dailyEdition: 'मुख्य संस्करण • दैनिक',
@@ -219,7 +219,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `பக்கம் ${n} தொடர்ச்சி`,
         continuedOn: (n) => `பக்கம் ${n}-ல்...`,
-        remainingPart: '✦ தொடரும் செய்தி',
+        remainingPart: 'தொடரும் செய்தி',
         pageWord: 'பக்கம்',
         bureauFallback: 'செய்திப் பிரிவு',
         dailyEdition: 'முதன்மை பதிப்பு • நாளிதழ்',
@@ -229,7 +229,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `ಪುಟ ${n} ಮುಂದುವರಿಕೆ`,
         continuedOn: (n) => `ಪುಟ ${n} ರಲ್ಲಿ...`,
-        remainingPart: '✦ ಉಳಿದ ವರದಿ',
+        remainingPart: 'ಉಳಿದ ವರದಿ',
         pageWord: 'ಪುಟ',
         bureauFallback: 'ಸುದ್ದಿ ವಿಭಾಗ',
         dailyEdition: 'ಮುಖ್ಯ ಆವೃತ್ತಿ • ದಿನಪತ್ರಿಕೆ',
@@ -239,7 +239,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `പേജ് ${n} തുടർച്ച`,
         continuedOn: (n) => `പേജ് ${n}-ൽ...`,
-        remainingPart: '✦ ബാക്കി വാർത്ത',
+        remainingPart: 'ബാക്കി വാർത്ത',
         pageWord: 'പേജ്',
         bureauFallback: 'ന്യൂസ് ബ്യൂറോ',
         dailyEdition: 'പ്രധാന പതിപ്പ് • ദിനപത്രം',
@@ -249,7 +249,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `পৃষ্ঠা ${n} থেকে চলমান`,
         continuedOn: (n) => `পৃষ্ঠা ${n}-এ...`,
-        remainingPart: '✦ অবশিষ্ট অংশ',
+        remainingPart: 'অবশিষ্ট অংশ',
         pageWord: 'পৃষ্ঠা',
         bureauFallback: 'নিউজ ব্যুরো',
         dailyEdition: 'প্রধান সংস্করণ • দৈনিক',
@@ -259,7 +259,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `પાનું ${n} થી આગળ`,
         continuedOn: (n) => `પાના ${n} પર...`,
-        remainingPart: '✦ બાકીના સમાચાર',
+        remainingPart: 'બાકીના સમાચાર',
         pageWord: 'પાનું',
         bureauFallback: 'ન્યૂઝ બ્યુરો',
         dailyEdition: 'મુખ્ય આવૃત્તિ • દૈનિક',
@@ -269,17 +269,17 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `ਪੰਨਾ ${n} ਤੋਂ ਅੱਗੇ`,
         continuedOn: (n) => `ਪੰਨਾ ${n} ਉੱਤੇ...`,
-        remainingPart: '✦ ਬਾਕੀ ਖ਼ਬਰ',
+        remainingPart: 'ਬਾਕੀ ਖ਼ਬਰ',
         pageWord: 'ਪੰਨਾ',
         bureauFallback: 'ਨਿਊਜ਼ ਬਿਊਰੋ',
         dailyEdition: 'ਮੁੱਖ ਐਡੀਸ਼ਨ • ਰੋਜ਼ਾਨਾ',
-        photoCaptionSuffix: 'ਖ਼ਾਸ ਤਸਵੀਰ.',
+        photoCaptionSuffix: 'ਖ਼ਾਸ ਤਸવીਰ.',
       };
     case 'or':
       return {
         continuedFrom: (n) => `ପୃଷ୍ଠା ${n} ରୁ ଅବଶିଷ୍ଟ`,
         continuedOn: (n) => `ପୃଷ୍ଠା ${n} ରେ...`,
-        remainingPart: '✦ ଅବଶିଷ୍ଟ ଖବର',
+        remainingPart: 'ଅବଶିଷ୍ଟ ଖବର',
         pageWord: 'ପୃଷ୍ଠା',
         bureauFallback: 'ନ୍ୟୁଜ୍ ବ୍ୟୁରୋ',
         dailyEdition: 'ମୁଖ୍ୟ ସଂସ୍କରଣ • ଦୈନିକ',
@@ -290,7 +290,7 @@ export function getLocalizedPrintLabels(script: IndicScriptCode): LocalizedPrint
       return {
         continuedFrom: (n) => `Continued from Page ${n}`,
         continuedOn: (n) => `Page ${n}`,
-        remainingPart: '✦ Continued Report',
+        remainingPart: 'Continued Report',
         pageWord: 'PAGE',
         bureauFallback: 'Staff Bureau',
         dailyEdition: 'DAILY MORNING EDITION',
@@ -529,11 +529,16 @@ export function estimateVisualWidthUnits(text: string, fontFamily?: string): num
   // In browser runtime, use exact HTML5 Canvas HarfBuzz text shaping measurement at 100px reference size!
   const ctx = getMeasureCanvasCtx();
   if (ctx) {
-    const fontStack = fontFamily || "'Ramabhadra', 'Mandali', 'Noto Sans Telugu', sans-serif";
-    ctx.font = `400 100px ${fontStack}`;
+    const fontStack = fontFamily || "'Noto Serif Telugu', 'Ramabhadra', 'Noto Sans Telugu', sans-serif";
+    const weight = /Ramabhadra/i.test(fontStack) ? '400' : '700';
+    ctx.font = `${weight} 100px ${fontStack}`;
     const measuredPx = ctx.measureText(text).width;
     if (measuredPx > 0) {
-      return Math.max(0.5, measuredPx / 100);
+      // Account for 0.14em Indic word-spacing applied in print/PDF headlines
+      const spaceCount = (text.match(/ /g) || []).length;
+      const isIndicText = /[\u0900-\u0D7F]/.test(text);
+      const wordSpaceExtra = isIndicText ? spaceCount * 0.15 : 0;
+      return Math.max(0.5, (measuredPx / 100) * 1.04 + wordSpaceExtra);
     }
   }
 
@@ -546,33 +551,42 @@ export function estimateVisualWidthUnits(text: string, fontFamily?: string): num
     /[\u0903\u093E-\u0940\u0949-\u094C\u0982\u0983\u09BE-\u09C0\u09C7\u09C8\u09CB\u09CC\u09D7\u0A03\u0A3E-\u0A40\u0A83\u0ABE-\u0AC0\u0AC9\u0ACB\u0ACC\u0B02\u0B03\u0B3E\u0B40\u0B47\u0B48\u0B4B\u0B4C\u0B57\u0BBE\u0BBF\u0BC1\u0BC2\u0BC6-\u0BC8\u0BCA-\u0BCC\u0BD7\u0C01-\u0C03\u0C41-\u0C44\u0C82\u0C83\u0CBE\u0CC0-\u0CC4\u0CC7\u0CC8\u0CCA\u0CCB\u0CD5\u0CD6\u0D02\u0D03\u0D3E-\u0D40\u0D46-\u0D48\u0D4A-\u0D4C\u0D57]/;
 
   const viramaRegex = /[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D]/;
+  const hasIndic = /[\u0900-\u0D7F]/.test(text);
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     const prev = i > 0 ? text[i - 1] : '';
 
     if (ch === '\u200C' || ch === '\u200D') {
-      units += 0.01;
+      units += 0.02;
     } else if (ch === ' ') {
-      units += 0.28;
+      // Include 0.14em word-spacing applied on Indic headlines
+      units += hasIndic ? 0.44 : 0.30;
     } else if (/[.,:;!?'""''()[\]\-–—/]/.test(ch)) {
-      units += 0.24;
+      units += 0.28;
     } else if (zeroWidthCombiningRegex.test(ch)) {
-      units += 0.04;
+      units += 0.08;
     } else if (spacingMatraRegex.test(ch)) {
-      units += 0.24;
+      units += 0.36;
+    } else if (/[\u0C00-\u0C7F\u0C80-\u0CFF\u0D00-\u0D7F]/.test(ch)) {
+      // Dravidian wide-rounded scripts (Telugu, Kannada, Malayalam) in bold display faces
+      if (viramaRegex.test(prev)) {
+        units += 0.32;
+      } else {
+        units += 0.88;
+      }
     } else if (/[\u0900-\u0D7F]/.test(ch)) {
       if (viramaRegex.test(prev)) {
-        units += 0.18;
+        units += 0.28;
       } else {
-        units += 0.62;
+        units += 0.76;
       }
     } else if (/[A-Z]/.test(ch)) {
-      units += 0.62;
+      units += 0.68;
     } else if (/[0-9]/.test(ch)) {
-      units += 0.52;
+      units += 0.56;
     } else {
-      units += 0.48;
+      units += 0.52;
     }
   }
 

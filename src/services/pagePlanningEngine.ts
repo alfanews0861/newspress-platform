@@ -157,53 +157,66 @@ type EditorialSectionBucket =
   | 'district_metro';
 
 function classifyBlockIntoDynamicBucket(block: ArticlePlacement): EditorialSectionBucket {
-  const cat = (block.category || '').toLowerCase();
-  const sample = `${block.articleTitle || ''} ${block.subheadline || ''} ${(block.leadParagraph || '').slice(0, 140)} ${(block.bodyContent || '').slice(0, 180)}`.toLowerCase();
+  const cat = (block.category || '').trim().toLowerCase();
+  // Inspect ONLY headline + subheadline (not boilerplate body sentences) for topical keyword override
+  const headlineSample = `${block.articleTitle || ''} ${block.subheadline || ''}`.toLowerCase();
 
+  // 1. Explicit Telugu / Hindi / English category checks first for high-signal specialized beats
   if (
-    /sports|cricket|cinema|entertainment|movie|film|tollywood|bollywood/.test(cat) ||
-    /క్రికెట్|ఐపీఎల్|ట్రోఫీ|ఫైనల్|బ్యాటింగ్|బౌలింగ్|మ్యాచ్|క్రీడ|గంభీర్|గావస్కర్|శ్రీకాంత్|బీసీసీఐ|సూర్యవంశీ|గగన్\s*నారంగ్|ప్యూమా|పుమా|శ్రీలంక\s*సిరీస్|సినిమా|చిత్రం|దర్శకుడు|నటి|నటుడు|హీరో|నితిన్|నాగచైతన్య|బాలకృష్ణ|మోక్షజ్ఞ|మంచు\s*మనోజ్|అలియాస్\s*రుక్మిణి|వృషకర్మ|కపిల్ శర్మ|రియాల్టీ షో|టాలీవుడ్|బాలీవుడ్|బాక్సాఫీస్|ipl|cricket|wicket|gambhir|gavaskar|bcci|puma|movie|cinema|actor|actress|film/.test(
-      sample
+    /sports|cricket|cinema|entertainment|movie|film|tollywood|bollywood|క్రీడ|సినిమా|వినోదం|खेल|सिनेमा/.test(cat) ||
+    /క్రికెట్|ఐపీఎల్|ట్రోఫీ|ఫైనల్|బ్యాటింగ్|బౌలింగ్|మ్యాచ్|క్రీడ|అథ్లెట్|పతకాల|అర్జున\s*అవార్డు|గంభీర్|గావస్కర్|శ్రీకాంత్|బీసీసీఐ|సినిమా|చిత్రం|దర్శకుడు|నటి|నటుడు|హీరో|టాలీవుడ్|బాలీవుడ్|బాక్సాఫీస్|ipl|cricket|wicket|medal|olympic|movie|cinema|actor|actress|film/.test(
+      headlineSample
     )
   ) {
     return 'sports_cinema';
   }
   if (
-    /business|economy|finance|market|agri|agriculture|farm|crypto|insurance/.test(cat) ||
-    /పెట్టుబడులు|సమ్మిట్|పరిశ్రమ|పాలసీ|వ్యాపారం|ఆర్థిక|మార్కెట్|బంగారం|వెండి|సెన్సెక్స్|నిఫ్టీ|ఐపీఓ|బిట్‌కాయిన్|బిట్కాయిన్|క్రిప్టో|వారెన్\s*బఫెట్|బీమా|ఇన్సూరెన్స్|వోల్టాస్|బ్యాంక్|రైతు|పంట|రబీ|ఖరీఫ్|సాగు|వ్యవసాయం|ధాన్యం|మిర్చి|పత్తి|భూమి సర్వే|gdp|sensex|nifty|bitcoin|crypto|\bipo\b|buffett|insurance|economy|business|farmer|crop|agriculture|investment/.test(
-      sample
-    )
-  ) {
-    return 'business_agri';
-  }
-  if (
-    /crime|law|court|legal|justice|police/.test(cat) ||
-    /హత్య|ఆత్మహత్య|బలవన్మరణం|దాడి|గ్యాంగ్\s?రేప్|అత్యాచారం|కిడ్నాప్|అదృశ్యం|మాయం|స్కాం|కుంభకోణం|దొంగనోట్లు|నకిలీ|హైకోర్టు|సుప్రీంకోర్టు|కోర్టు|తీర్పు|సస్పెన్షన్|వేధింపులు|ఉగ్రదాడి|పోలీసు|అరెస్ట్|రిమాండ్|చోరీ|దొంగతనం|murder|suicide|arrest|scam|court|verdict|crime|police|fraud/.test(
-      sample
+    /crime|law|court|legal|justice|police|నేర|చట్టం|కోర్టు|న్యాయం|अपराध|कानून/.test(cat) ||
+    /హత్య|ఆత్మహత్య|బలవన్మరణం|దాడి|గ్యాంగ్\s?రేప్|అత్యాచారం|కిడ్నాప్|స్కాం|కుంభకోణం|దొంగనోట్లు|నకిలీ|హైకోర్టు|సుప్రీంకోర్టు|కోర్టు|తీర్పు|సస్పెన్షన్|పోలీసు|అరెస్ట్|రిమాండ్|చోరీ|దొంగతనం|murder|suicide|arrest|scam|court|verdict|crime|police|fraud/.test(
+      headlineSample
     )
   ) {
     return 'crime_law';
   }
   if (
-    /education|health|medical|tech|science|campus/.test(cat) ||
-    /విద్యార్థు|వర్సిటీ|యూనివర్సిటీ|పాఠశాల|కళాశాల|పరీక్ష|ఇంటర్|టెన్త్|డిగ్రీ|వైద్య|ఆసుపత్రి|క్యాన్సర్|ఆరోగ్య|ఆయుష్మాన్|చికిత్స|జన్యు|టెక్నాలజీ|యాపిల్|ఐఫోన్|బీఐఎస్|సాంకేతిక|పోర్టల్|సైన్స్|ఇస్రో|student|school|university|exam|hospital|cancer|health|medical|apple|technology|science/.test(
-      sample
+    /business|economy|finance|market|agri|agriculture|farm|crypto|insurance|వ్యాపార|ఆర్థిక|వ్యవసాయ|మార్కెట్|व्यापार|अर्थ|कृषि/.test(cat) ||
+    /జీఎస్టీ|వ్యాపారం|ఆర్థిక|మార్కెట్|బంగారం|వెండి|సెన్సెక్స్|నిఫ్టీ|ఐపీఓ|క్రిప్టో|బ్యాంక్|ఆర్బీఐ|రెపో|పెట్టుబడు|గృహ\s*రుణ|ఫసల్\s*బీమా|పంట\s*నష్టపరిహారం|పసుపు\s*బోర్డు|మిర్చి|మామిడి|పత్తి|వ్యవసాయ|ధాన్యం|సాగు|gdp|sensex|nifty|rbi|gst|business|economy|farmer|crop|agriculture/.test(
+      headlineSample
+    )
+  ) {
+    return 'business_agri';
+  }
+  if (
+    /education|health|medical|tech|science|campus|విద్య|వైద్య|ఆరోగ్య|టెక్నాలజీ|సైన్స్|शिक्षा|स्वास्थ्य|तकनीक/.test(cat) ||
+    /విద్యార్థు|వర్సిటీ|యూనివర్సిటీ|పాఠశాల|కళాశాల|పరీక్ష|వైద్య|మెడికల్|ఆసుపత్రి|క్యాన్సర్|ఆరోగ్య|చికిత్స|టెక్నాలజీ|సాంకేతిక|సైన్స్|ఇస్రో|గగన్‌యాన్|ఉపగ్రహ|సెమీకండక్టర్|మైక్రోచిప్|5జీ|6జీ|ఏఐ\s*సిటీ|స్టార్టప్|యూనికార్న్|student|school|university|exam|hospital|medical|isro|nisar|5g|6g|semiconductor|startup/.test(
+      headlineSample
     )
   ) {
     return 'edu_health_tech';
   }
+
+  // 2. Explicit regional / national / state category tags (including Telugu & Hindi labels)
+  if (/జిల్లా|నగర|ప్రాంతీయ|మండల|district|metro|local|city|civic|rural|जिला|शहर/.test(cat)) {
+    return 'district_metro';
+  }
+  if (/జాతీయ|అంతర్జాతీయ|దేశం|ప్రపంచం|national|international|world|global|foreign|defence|देश|राष्ट्रीय|विदेश/.test(cat)) {
+    return 'national_world';
+  }
+  if (/రాష్ట్రీయ|తెలంగాణ|ఆంధ్ర|రాజకీయ|state|politics|telangana|andhra|राज्य|प्रदेश/.test(cat)) {
+    return 'state_politics';
+  }
+
+  // 3. Headline keyword fallback if category is missing/generic
   if (
-    /national|international|world|global|foreign|defence/.test(cat) ||
-    /ప్రధాని|మోదీ|కేంద్రం|కేంద్ర\s?ప్రభుత్వం|పార్లమెంట్|లోక్‌సభ|రాజ్యసభ|అమెరికా|ట్రంప్|ఇజ్రాయెల్|గాజా|ఇరాన్|రష్యా|ఉక్రెయిన్|పాక్|పాకిస్థాన్|చైనా|యూపీ|తమిళనాడు|మహారాష్ట్ర|పంజాబ్|కర్ణాటక|బిహార్|దిల్లీ|ఢిల్లీ|మాయావతి|ఖర్గే|రాహుల్|అమిత్\s?షా|modi|parliament|trump|israel|gaza|iran|pakistan|delhi|national|world/.test(
-      sample
+    /ప్రధాని|మోదీ|కేంద్రం|కేంద్ర\s?ప్రభుత్వం|పార్లమెంట్|నౌకాదళ|యుద్ధ\s*విమాన|తేజస్|వందే\s*భారత్|విమానయాన|ఉడాన్|నీతి\s*ఆయోగ్|నమామి\s*గంగే|దిల్లీ|ఢిల్లీ|modi|parliament|national|world/.test(
+      headlineSample
     )
   ) {
     return 'national_world';
   }
   if (
-    /district|metro|local|city|civic|rural/.test(cat) ||
-    /జిల్లా|మండలం|గ్రామం|నగరం|హైడ్రా|చెరువు|ట్రాఫిక్|బస్సు|రైలు|మెట్రో|కార్పొరేటర్|సర్పంచ్|మున్సిపల్|పంచాయతీ|వరద|వర్షం|తాగునీరు|రోడ్డు|district|mandal|village|civic|traffic|municipal/.test(
-      sample
+    /జిల్లా|మండలం|గ్రామం|నగరం|విజయవాడ|విశాఖ|తిరుపతి|వరంగల్|కరీంనగర్|నెల్లూరు|అనంతపురం|ఆదిలాబాద్|సిద్దిపేట|ఖమ్మం|జగిత్యాల|కాకినాడ|district|mandal|village|civic|municipal/.test(
+      headlineSample
     )
   ) {
     return 'district_metro';
@@ -219,28 +232,28 @@ function getDynamicSectionLabelForBuckets(
   pageNumber: number
 ): string {
   const teMap: Record<EditorialSectionBucket, string[]> = {
-    national_world: ['జాతీయం & అంతర్జాతీయం', 'జాతీయం & రాజకీయం', 'దేశం - ప్రపంచం'],
-    state_politics: ['రాష్ట్రీయం & రాజకీయం', 'రాష్ట్ర వార్తలు', 'రాజకీయం & పాలన'],
-    district_metro: ['నగరం & జిల్లా వార్తలు', 'ప్రాంతీయం & జిల్లాలు', 'పట్టణం - గ్రామీణం'],
-    business_agri: ['వ్యాపారం, ఆర్థికం & వ్యవసాయం', 'ఆర్థికం & పరిశ్రమలు', 'వ్యవసాయం & వాణిజ్యం'],
+    national_world: ['జాతీయం & అంతర్జాతీయం', 'దేశం - ప్రపంచం', 'జాతీయ వార్తలు', 'కేంద్రం & జాతీయం'],
+    state_politics: ['రాష్ట్రీయం & రాజకీయం', 'రాష్ట్ర వార్తలు', 'తెలంగాణ & ఆంధ్రప్రదేశ్', 'రాష్ట్ర విశేషాలు'],
+    district_metro: ['నగరం & జిల్లా వార్తలు', 'ప్రాంతీయం & జిల్లాలు', 'జిల్లా విశేషాలు', 'పట్టణం - గ్రామీణం'],
+    business_agri: ['వ్యాపారం & ఆర్థికం', 'ఆర్థికం & వ్యవసాయం', 'పరిశ్రమలు & వాణిజ్యం', 'మార్కెట్ & రైతు వార్తలు'],
     crime_law: ['నేరాలు, చట్టం & న్యాయం', 'కోర్టులు & నేర వార్తలు', 'శాంతిభద్రతలు & చట్టం'],
-    edu_health_tech: ['విద్య, వైద్యం & టెక్నాలజీ', 'ఆరోగ్యం, విద్య & సైన్స్', 'విద్య & ప్రజాసేవలు'],
-    sports_cinema: ['క్రీడలు & సినిమా', 'వినోదం & క్రీడలు', 'కళలు, సినిమా & క్రీడలు'],
+    edu_health_tech: ['విద్య, వైద్యం & టెక్నాలజీ', 'సైన్స్, టెక్నాలజీ & ఆరోగ్యం', 'విద్య & ప్రజాసేవలు'],
+    sports_cinema: ['క్రీడలు & సినిమా', 'క్రీడలు & వినోదం', 'కళలు, సినిమా & క్రీడలు'],
   };
   const hiMap: Record<EditorialSectionBucket, string[]> = {
-    national_world: ['देश व विदेश', 'राष्ट्रीय व राजनीति', 'देश - दुनिया'],
-    state_politics: ['राज्य व राजनीति', 'प्रदेश समाचार', 'राजनीति व शासन'],
-    district_metro: ['शहर व जिला समाचार', 'क्षेत्रीय व ग्रामीण', 'स्थानीय समाचार'],
-    business_agri: ['व्यापार, अर्थ व कृषि', 'अर्थव्यवस्था व उद्योग', 'कृषि व बाजार'],
+    national_world: ['देश व विदेश', 'राष्ट्रीय समाचार', 'देश - दुनिया', 'राष्ट्रीय व राजनीति'],
+    state_politics: ['राज्य व राजनीति', 'प्रदेश समाचार', 'राजनीति व शासन', 'राज्य विशेष'],
+    district_metro: ['शहर व जिला समाचार', 'क्षेत्रीय व ग्रामीण', 'स्थानीय समाचार', 'महानगर विशेष'],
+    business_agri: ['व्यापार व अर्थव्यवस्था', 'अर्थव्यवस्था व उद्योग', 'कृषि व बाजार'],
     crime_law: ['अपराध व कानून', 'अदालत व न्याय', 'कानून व्यवस्था'],
     edu_health_tech: ['शिक्षा, स्वास्थ्य व तकनीक', 'स्वास्थ्य व विज्ञान', 'शिक्षा व जनसेवा'],
     sports_cinema: ['खेल व मनोरंजन', 'सिनेमा व खेल', 'कला व खेल'],
   };
   const enMap: Record<EditorialSectionBucket, string[]> = {
-    national_world: ['National & World', 'National & Politics', 'India & Global'],
-    state_politics: ['State & Politics', 'State Affairs', 'Governance & Politics'],
-    district_metro: ['Metro & Districts', 'Regional & Civic', 'City & Districts'],
-    business_agri: ['Business, Economy & Agri', 'Economy & Industry', 'Markets & Agriculture'],
+    national_world: ['National & World', 'National Affairs', 'India & Global', 'National Desk'],
+    state_politics: ['State & Politics', 'State Affairs', 'Governance & Policy', 'State Desk'],
+    district_metro: ['Metro & Districts', 'Regional & Civic', 'City & Districts', 'Local Dispatch'],
+    business_agri: ['Business & Economy', 'Economy & Industry', 'Markets & Agriculture'],
     crime_law: ['Crime, Law & Justice', 'Courts & Investigations', 'Law & Order'],
     edu_health_tech: ['Education, Health & Tech', 'Health & Science', 'Campus & Civic Care'],
     sports_cinema: ['Sports & Cinema', 'Entertainment & Sports', 'Culture & Sports'],
@@ -255,8 +268,11 @@ function getDynamicSectionLabelForBuckets(
     'crime_law+state_politics': 'నేరాలు, చట్టం & రాష్ట్రీయం',
     'national_world+crime_law': 'జాతీయం & చట్టం - న్యాయం',
     'business_agri+state_politics': 'వ్యాపారం, వ్యవసాయం & రాష్ట్రీయం',
+    'business_agri+national_world': 'వ్యాపారం, ఆర్థికం & జాతీయం',
+    'national_world+business_agri': 'జాతీయం & ఆర్థికం',
     'edu_health_tech+state_politics': 'విద్య, వైద్యం & రాష్ట్రీయం',
     'edu_health_tech+national_world': 'విద్య, ఆరోగ్యం & జాతీయం',
+    'edu_health_tech+district_metro': 'విద్య, వైద్యం & జిల్లాలు',
     'sports_cinema+national_world': 'క్రీడలు, సినిమా & జాతీయం',
     'sports_cinema+state_politics': 'క్రీడలు, సినిమా & రాష్ట్రీయం',
     'sports_cinema+edu_health_tech': 'క్రీడలు, సినిమా & జీవనశైలి',
@@ -281,7 +297,17 @@ function getDynamicSectionLabelForBuckets(
       if (!usedHeaders.has(opt)) return opt;
     }
   }
-  return options[0] || getSectionNameForPage(pageNumber, script, 8);
+  // Guarantee uniqueness across all pages by picking an unused fallback section title
+  const uniqueFallbackPool =
+    script === 'te'
+      ? ['ప్రత్యేక వార్తలు', 'సమాచారం & విశ్లేషణ', 'ప్రాంతీయ స్రవంతి', 'విశేష కథనాలు', 'సమకాలీనం']
+      : script === 'hi'
+      ? ['विशेष समाचार', 'विश्लेषण व संवाद', 'क्षेत्रीय विशेष', 'प्रमुख रिपोर्ट']
+      : ['Special Reports', 'In-Depth & Analysis', 'Regional Round-Up', 'Feature Desk'];
+  for (const fb of uniqueFallbackPool) {
+    if (!usedHeaders.has(fb)) return fb;
+  }
+  return getSectionNameForPage(pageNumber, script, 8);
 }
 
 function deriveDynamicSectionNameForPage(
@@ -501,26 +527,27 @@ export function measureStoryNaturalHeightPx(params: {
   const bulletsH = showBullets && bulletList.length > 0 ? Math.min(64, bulletList.length * 17 + 12) : 0;
 
   const hasImg = Boolean(resolveArticleImage(story)) && imgPlacement !== 'none';
-  // Enforce Maximum Single-Column Measure Law: wide multi-column blocks NEVER collapse to 1 giant column!
+  // Enforce Maximum Single-Column Measure Law while keeping short 3-col stories in 2 fuller columns
   const minColsForWidth = columnSpan >= 2 ? Math.max(2, Math.ceil(widthPx / 255)) : 1;
   const internalCols =
     columnSpan <= 1
       ? 1
+      : fullBody.length < 440 && columnSpan === 3 && widthPx <= 560
+      ? 2
       : fullBody.length < 240
       ? Math.min(columnSpan, Math.max(minColsForWidth, 2))
       : Math.max(minColsForWidth, columnSpan);
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Calibrated real glyph width for Noto Sans Telugu (9.4px / 1.34 => ~28 UTF-16 chars per 142px col,
-  // matching BODY_TYPOGRAPHY_STANDARD.indic.avgCharsPerLineAt1ColWidth = 26..29) so story boxes are
-  // never underestimated by 35-45% and never clip mid-sentence during PDF rendering.
-  const charsPerLine = Math.max(10, Math.floor(innerColW / (isIndic ? 4.75 : 4.85)));
-  const wrapSlack = isIndic ? 1.06 : 1.04;
-  const linePx = isIndic ? 13.2 : 12.8;
+  // Real rendered UTF-16 density for Noto Sans Telugu at 9.4px / 1.34: ~42-45% of code units are
+  // zero-width combining matras/viramas, yielding ~36-38 UTF-16 chars per 142px column (~3.80px/unit).
+  const charsPerLine = Math.max(11, Math.floor(innerColW / (isIndic ? 3.80 : 4.75)));
+  const wrapSlack = isIndic ? 1.01 : 1.02;
+  const linePx = isIndic ? 12.6 : 12.5;
   const totalBodyLines = Math.max(4, Math.ceil((effectiveBodyLen / charsPerLine) * wrapSlack));
   // Hard minimum 4 readable body lines per column so headline-only strips can NEVER form
-  const minBodyClearanceH = Math.ceil(4 * linePx) + 6;
+  const minBodyClearanceH = Math.ceil(4 * linePx) + 4;
 
   let bodyAndMediaH = 0;
   let minBodyAndMediaH = 0;
@@ -530,7 +557,7 @@ export function measureStoryNaturalHeightPx(params: {
   const hasAuthenticCaption = Boolean(
     filterAuthenticPhotoCaption((story as any).imageCaption || (story as any).coverImageCaption)
   );
-  const paragraphGapH = Math.max(0, Math.floor(totalBodyLines / 12)) * 3;
+  const paragraphGapH = Math.max(0, Math.floor(totalBodyLines / 14)) * 2.5;
 
   if (hasImg) {
     const bodyLen = fullBody.length;
@@ -538,32 +565,31 @@ export function measureStoryNaturalHeightPx(params: {
       (internalCols >= 6 && imgPlacement !== 'top' && bodyLen >= 480) ||
       (internalCols >= 3 && imgPlacement !== 'top' && bodyLen >= 620);
     if (!isTwoZoneWrap) {
-      // Top panoramic banner or 1-2 col top photo with unified multi-column text below.
-      // Generous editorial photo sizing absorbs vertical space cleanly and boosts visual presence.
+      // Crisp editorial photo sizing matched to actual copy volume (avoiding pre-baked voids)
       const imgH =
         bodyLen < 260
           ? internalCols === 1
-            ? 110
+            ? 100
             : internalCols === 2
-            ? 136
-            : 162
+            ? 124
+            : 146
           : bodyLen < 520
           ? internalCols === 1
-            ? 126
+            ? 114
             : internalCols === 2
-            ? 156
-            : 184
+            ? 142
+            : 166
           : internalCols === 1
-          ? 142
+          ? 128
           : internalCols === 2
-          ? 176
-          : 204;
-      minPhotoH = internalCols === 1 ? 88 : internalCols === 2 ? 110 : 128;
+          ? 158
+          : 184;
+      minPhotoH = internalCols === 1 ? 84 : internalCols === 2 ? 104 : 120;
       recommendedPhotoH = imgH;
-      const captionH = hasAuthenticCaption ? (internalCols === 1 ? 22 : 18) : 0;
+      const captionH = hasAuthenticCaption ? (internalCols === 1 ? 20 : 16) : 0;
       const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx + paragraphGapH + 10;
-      minBodyAndMediaH = minPhotoH + captionH + bulletsH + linesPerCol * linePx + paragraphGapH + 8;
+      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx + paragraphGapH + 6;
+      minBodyAndMediaH = minPhotoH + captionH + bulletsH + linesPerCol * linePx + paragraphGapH + 5;
     } else {
       const underPhotoCols =
         internalCols >= 8 && bodyLen < 1250
@@ -575,34 +601,42 @@ export function measureStoryNaturalHeightPx(params: {
           : internalCols === 4
           ? 2
           : 1;
-      const imgH = internalCols >= 6 ? 204 : internalCols === 5 ? 220 : internalCols === 4 ? 198 : 176;
-      minPhotoH = internalCols >= 6 ? 132 : internalCols === 5 ? 148 : internalCols === 4 ? 132 : 118;
+      const imgH = internalCols >= 6 ? 186 : internalCols === 5 ? 196 : internalCols === 4 ? 178 : 162;
+      minPhotoH = internalCols >= 6 ? 124 : internalCols === 5 ? 136 : internalCols === 4 ? 124 : 112;
       recommendedPhotoH = imgH;
-      const captionH = hasAuthenticCaption ? 20 : 0;
+      const captionH = hasAuthenticCaption ? 18 : 0;
 
-      const photoZoneH = imgH + captionH + bulletsH + 6;
-      const photoEquivLines = Math.ceil(photoZoneH / linePx) * underPhotoCols;
-      const totalRows = Math.ceil((totalBodyLines + photoEquivLines) / internalCols);
-      // Guarantee >= 5 full lines (~68px) under left/side photos so 1-2 line orphan strips NEVER appear beneath photos
-      const underFloor = internalCols >= 6 && imgPlacement === 'right' ? 14 : Math.max(66, Math.ceil(5 * linePx) + 4);
-      bodyAndMediaH = Math.max(photoZoneH + underFloor, totalRows * linePx + paragraphGapH + 8);
+      const photoZoneH = imgH + captionH + bulletsH + 4;
+      const sideCols = Math.max(1, internalCols - underPhotoCols);
+      const sideCapacityLines = Math.floor(photoZoneH / linePx) * sideCols;
+      const overflowBodyLines = Math.max(0, totalBodyLines - sideCapacityLines);
+      // Only reserve space under the photo when body text actually overflows past the side zone;
+      // never force an artificial +66px empty white band underneath a photo when text already fits beside it!
+      const realUnderH =
+        overflowBodyLines <= 0
+          ? 4
+          : Math.max(Math.ceil(2.5 * linePx), Math.ceil(overflowBodyLines / internalCols) * linePx + paragraphGapH + 4);
+      bodyAndMediaH = photoZoneH + realUnderH;
 
-      const minPhotoZoneH = minPhotoH + captionH + bulletsH + 6;
-      const minPhotoEquivLines = Math.ceil(minPhotoZoneH / linePx) * underPhotoCols;
-      const minTotalRows = Math.ceil((totalBodyLines + minPhotoEquivLines) / internalCols);
-      const minUnderFloor = internalCols >= 6 && imgPlacement === 'right' ? 12 : Math.max(62, Math.ceil(4 * linePx) + 8);
-      minBodyAndMediaH = Math.max(minPhotoZoneH + minUnderFloor, minTotalRows * linePx + paragraphGapH + 6);
+      const minPhotoZoneH = minPhotoH + captionH + bulletsH + 4;
+      const minSideCapLines = Math.floor(minPhotoZoneH / linePx) * sideCols;
+      const minOverflowLines = Math.max(0, totalBodyLines - minSideCapLines);
+      const minUnderH =
+        minOverflowLines <= 0
+          ? 4
+          : Math.max(Math.ceil(2 * linePx), Math.ceil(minOverflowLines / internalCols) * linePx + paragraphGapH + 4);
+      minBodyAndMediaH = minPhotoZoneH + minUnderH;
     }
   } else {
     const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + paragraphGapH + 6);
+    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + paragraphGapH + 5);
     minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + paragraphGapH + 4);
   }
 
-  const totalH = Math.round(10 + headlineH + subheadH + bodyAndMediaH);
-  const rawMinH = Math.round(8 + headlineH + subheadH + minBodyAndMediaH);
-  const minFloor = internalCols === 1 ? 108 : 118;
-  const maxCap = internalCols >= 4 ? 940 : 780;
+  const totalH = Math.round(8 + headlineH + subheadH + bodyAndMediaH);
+  const rawMinH = Math.round(6 + headlineH + subheadH + minBodyAndMediaH);
+  const minFloor = internalCols === 1 ? 98 : 108;
+  const maxCap = internalCols >= 4 ? 860 : 720;
   const naturalHeight = Math.max(minFloor, Math.min(maxCap, totalH));
   const minRequiredHeight = Math.max(minFloor, Math.min(naturalHeight, rawMinH));
 
@@ -2919,14 +2953,15 @@ export class PagePlanningEngine {
                 finalItemH = Math.max(it.minRequiredHeight, Math.round(state.curY + trackFinalH) - it.y);
                 // Guard against exceeding track's physical ceiling
                 finalItemH = Math.min(finalItemH, Math.max(it.minRequiredHeight, Math.round(tr.maxTrackY) - it.y));
-                // Never over-stretch a text-only item into a cavernous empty box:
-                // cap tightly near its natural copy height so Pass C3 fills the space below with
-                // a reserve brief or crisp short story instead of leaving whitespace voids!
-                if (it.imgPlacement === 'none') {
-                  const maxHealthyTextH = Math.max(it.minRequiredHeight + 14, Math.round(it.naturalBaseH * 1.12));
-                  if (finalItemH - maxHealthyTextH >= 72) {
-                    finalItemH = maxHealthyTextH;
-                  }
+                // Never over-stretch ANY track-end story (text-only OR photo) into a cavernous empty box:
+                // cap tightly near its natural height when >= 86px remains so Pass C3 packs a crisp
+                // second story/brief underneath instead of creating a huge blank void inside the box!
+                const maxHealthyTrackH =
+                  it.imgPlacement === 'none'
+                    ? Math.max(it.minRequiredHeight + 12, Math.round(it.naturalBaseH * 1.10))
+                    : Math.max(it.minRequiredHeight + 24, Math.round(it.naturalBaseH * 1.22));
+                if (finalItemH - maxHealthyTrackH >= 86) {
+                  finalItemH = maxHealthyTrackH;
                 }
               } else {
                 const share = Math.round((weights[idx] / totalWeight) * extraAboveMin);
@@ -3148,7 +3183,7 @@ export class PagePlanningEngine {
 
     // B2: True one-deck-at-a-time water-filling rescue sorted by lowest occupancy first,
     // filling remaining space strictly by Tier 1 -> Tier 2 -> Tier 3 score descending.
-    const maxWaterFillIterations = pageStates.length * 6;
+    const maxWaterFillIterations = pageStates.length * 10;
     for (let iter = 0; iter < maxWaterFillIterations; iter++) {
       const availableReserve = globalReserveQueue.filter((e) => !globalUsedStoryIds.has(e.story.articleId));
       if (availableReserve.length === 0) break;
@@ -3159,7 +3194,7 @@ export class PagePlanningEngine {
           state: st,
           ratio: (st.curY - st.startY) / Math.max(1, st.endY - st.startY),
         }))
-        .filter((p) => p.ratio < 0.96 && p.state.curY < p.state.endY - 92)
+        .filter((p) => p.ratio < 0.98 && p.state.curY < p.state.endY - 82)
         .sort((a, b) => a.ratio - b.ratio || a.idx - b.idx);
 
       if (candidatePages.length === 0) break;
@@ -3295,7 +3330,9 @@ export class PagePlanningEngine {
           (d) => d !== ignoreDraft && GridCalculationService.checkBlockOverlap(rect, d, 2)
         );
 
-      // Step C1: Uniform proportional photo-first flush stretch down to endY when unobstructed by ads
+      // Step C1: Gentle proportional photo-first flush stretch ONLY when remaining bottom gap is too small
+      // for another real story deck (< 115px) OR when all reserve stories are already exhausted!
+      // Otherwise leave open vertical space intact so Step C3 (Pocket Hunter) packs real unused stories first.
       const maxDraftBottom =
         state.pageDrafts.length > 0
           ? Math.max(...state.pageDrafts.map((d) => d.y + d.height))
@@ -3311,8 +3348,7 @@ export class PagePlanningEngine {
         const hasUnusedReserve =
           globalReserveQueue.some((e) => !globalUsedStoryIds.has(e.story.articleId)) ||
           availablePool.some((e) => !globalUsedStoryIds.has(e.story.articleId));
-        // Only reserve a bottom promo strip on genuinely sparse pages (< 4 stories and > 260px unfillable gap);
-        // normal dense broadsheet pages stretch real journalism flush to endY with zero bottom promo clutter!
+        const shouldSkipForPocketPacking = hasUnusedReserve && targetSpan - usedSpan >= 115;
         const shouldReserveSmallPromoBand =
           !hasUnusedReserve &&
           state.pageDrafts.length <= 4 &&
@@ -3321,10 +3357,11 @@ export class PagePlanningEngine {
         const desiredTargetSpan = shouldReserveSmallPromoBand ? Math.max(usedSpan, targetSpan - 98) : targetSpan;
         const desiredScaleY = desiredTargetSpan / Math.max(1, usedSpan);
         const maxScaleCap = hasUnusedReserve
-          ? hasPhotoDrafts ? 1.15 : 1.10
-          : hasPhotoDrafts ? 1.42 : 1.24;
+          ? hasPhotoDrafts ? 1.07 : 1.04
+          : hasPhotoDrafts ? 1.24 : 1.14;
         const effectiveScaleY = Math.min(desiredScaleY, maxScaleCap);
         const canScaleUniformly =
+          !shouldSkipForPocketPacking &&
           state.fillerPlacements.length === 0 &&
           effectiveScaleY > 1.01 &&
           state.pageDrafts.every((d) => {
@@ -3380,8 +3417,8 @@ export class PagePlanningEngine {
         }
       }
 
-      // Step C2: Per-draft downward flush extension into unobstructed space directly beneath
-      // (closes modest gaps above ads, beside ads, or at bottom of pages where uniform scaling was blocked by an ad)
+      // Step C2: Per-draft downward flush extension ONLY for small gaps (< 88px if unused stories remain!)
+      // Larger pockets (>= 88px) are left cleanly open so Step C3 packs real unused stories instead of hollow voids.
       const draftsBottomUp = [...state.pageDrafts].sort((a, b) => b.y + b.height - (a.y + a.height));
       for (const d of draftsBottomUp) {
         const curBottom = d.y + d.height;
@@ -3403,19 +3440,18 @@ export class PagePlanningEngine {
         const editionHasUnusedStories =
           globalReserveQueue.some((e) => !globalUsedStoryIds.has(e.story.articleId)) ||
           availablePool.some((e) => !globalUsedStoryIds.has(e.story.articleId));
+        if (editionHasUnusedStories && availGap >= 88) continue;
         const hasOrCanPromotePhoto =
           d.imgPlacement !== 'none' || (d.entry.priority.hasImage && !d.continuedFromPage);
         const maxComfortableExtend = hasOrCanPromotePhoto
-          ? Math.max(135, Math.round(d.height * 0.40))
-          : Math.min(54, Math.round(d.height * 0.16));
-        // Allow larger exhausted-gap absorption on photo-capable or multi-column bottom blocks
-        // so sparse pages never leave huge empty voids at the bottom
+          ? Math.max(84, Math.min(130, Math.round(d.height * 0.30)))
+          : Math.min(42, Math.round(d.height * 0.14));
         const canAbsorbExhaustedGap =
           !editionHasUnusedStories &&
           !d.continuedFromPage &&
           (hasOrCanPromotePhoto || d.columnSpan >= 2) &&
           availGap > maxComfortableExtend &&
-          availGap <= 360;
+          availGap <= 300;
 
         const scalePhotoForGap = (draft: DynamicPlacedDraft, addedPx: number) => {
           const bounds = getPhotoHeightBounds(draft.columnSpan);
@@ -4286,6 +4322,32 @@ export class PagePlanningEngine {
           story: entry.story,
           reason: `Additional story reserved in edition pool after filling all ${totalPages} pages cleanly.`,
         });
+      }
+    }
+
+    // Jump-link integrity pass: NEVER leave an orphan "Continued on Page X" badge if the continuation
+    // block was not actually placed on Page X! Restore full source body when clearing orphan jump links.
+    const pageNumByPageId = new Map<string, number>();
+    for (const page of pages) pageNumByPageId.set(page.pageId, page.pageNumber);
+    const placedContinuations = new Set<string>();
+    for (const blk of finalPlacements) {
+      if (blk.continuedFromPage) {
+        const pNum = pageNumByPageId.get(blk.pageId);
+        if (pNum) placedContinuations.add(`${pNum}::${blk.newsId}`);
+      }
+    }
+    const sourceStoryById = new Map<string, NewsArticle>();
+    for (const entry of availablePool) sourceStoryById.set(entry.story.articleId, entry.story);
+    for (const blk of finalPlacements) {
+      if (blk.continuedOnPage) {
+        const key = `${blk.continuedOnPage}::${blk.newsId}`;
+        if (!placedContinuations.has(key)) {
+          blk.continuedOnPage = undefined;
+          const orig = sourceStoryById.get(blk.newsId);
+          if (orig?.bodyContent && orig.bodyContent.length > (blk.bodyContent || '').length) {
+            blk.bodyContent = orig.bodyContent;
+          }
+        }
       }
     }
 

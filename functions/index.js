@@ -3530,11 +3530,11 @@ function getServerLocalizedLabels(script) {
       pageWord: 'పేజీ',
       pagesPluralWord: 'పేజీలు',
       dailyEdition: 'ప్రధాన సంచిక • దినపత్రిక',
-      dailyEditionHeader: '★ దినపత్రిక',
+      dailyEditionHeader: 'దినపత్రిక సంచిక',
       printTag: 'ప్రింట్',
       broadsheetWord: 'బ్రాడ్‌షీట్',
       editionWord: 'సంచిక',
-      marketsHeader: '★ మార్కెట్ & బులెటిన్',
+      marketsHeader: 'బంగారం • వెండి ధరలు',
       todayTag: 'నేటి ధరలు',
       goldLabel: 'బంగారం 24K (10గ్రా):',
       silverLabel: 'వెండి (1కేజీ):',
@@ -3542,7 +3542,7 @@ function getServerLocalizedLabels(script) {
       bureauFallback: 'న్యూస్ డెస్క్',
       continuedFrom: (n) => `${n}వ పేజీ తరువాయి`,
       continuedOn: (n) => `${n}వ పేజీలో...`,
-      remainingPart: '✦ మిగిలిన భాగం',
+      remainingPart: 'మిగిలిన భాగం',
     };
   }
   if (script === 'hi') {
@@ -3550,11 +3550,11 @@ function getServerLocalizedLabels(script) {
       pageWord: 'पृष्ठ',
       pagesPluralWord: 'पृष्ठ',
       dailyEdition: 'मुख्य संस्करण • दैनिक',
-      dailyEditionHeader: '★ दैनिक संस्करण',
+      dailyEditionHeader: 'दैनिक संस्करण',
       printTag: 'प्रिंट',
       broadsheetWord: 'ब्रॉडशीट',
       editionWord: 'संस्करण',
-      marketsHeader: '★ बाजार व बुलेटिन',
+      marketsHeader: 'सोना • चांदी भाव',
       todayTag: 'आज',
       goldLabel: 'सोना 24K (10ग्राम):',
       silverLabel: 'चांदी (1किग्रा):',
@@ -3562,18 +3562,18 @@ function getServerLocalizedLabels(script) {
       bureauFallback: 'न्यूज़ डेस्क',
       continuedFrom: (n) => `पृष्ठ ${n} से आगे`,
       continuedOn: (n) => `पृष्ठ ${n} पर...`,
-      remainingPart: '✦ शेष समाचार',
+      remainingPart: 'शेष समाचार',
     };
   }
   return {
     pageWord: 'PAGE',
     pagesPluralWord: 'PAGES',
     dailyEdition: 'DAILY MORNING EDITION',
-    dailyEditionHeader: '★ DAILY EDITION',
+    dailyEditionHeader: 'DAILY EDITION',
     printTag: 'PRINT',
     broadsheetWord: 'BROADSHEET',
     editionWord: 'EDITION',
-    marketsHeader: '★ MARKETS & BULLETIN',
+    marketsHeader: 'GOLD & SILVER RATES',
     todayTag: 'TODAY',
     goldLabel: 'Gold 24K (10g):',
     silverLabel: 'Silver (1Kg):',
@@ -3581,7 +3581,7 @@ function getServerLocalizedLabels(script) {
     bureauFallback: 'News Desk',
     continuedFrom: (n) => `Continued from Page ${n}`,
     continuedOn: (n) => `Page ${n}`,
-    remainingPart: '✦ Continued Report',
+    remainingPart: 'Continued Report',
   };
 }
 
@@ -4059,22 +4059,35 @@ function buildServerPrintHtml({
   const marginR = Math.round(clampNum(gridMargins?.right, 16, 120, 36));
   const marginB = Math.round(clampNum(gridMargins?.bottom, 16, 120, 36));
   const contentW = Math.max(400, safePageW - marginL - marginR);
-  const displayEditionDate = (() => {
-    const trimmed = String(editionDate || '').trim();
+  const formatServerEditionDate = (rawDate, script) => {
+    const trimmed = String(rawDate || '').trim();
+    let d = null;
     const m = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
-    try {
-      const d = new Date(trimmed);
-      if (!Number.isNaN(d.getTime())) {
-        return new Intl.DateTimeFormat('en-IN', {
-          day: '2-digit',
-          month: '2-digit',
-          year: 'numeric',
-        }).format(d);
+    if (m) {
+      d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    } else {
+      const parsed = new Date(trimmed);
+      if (!Number.isNaN(parsed.getTime())) d = parsed;
+    }
+    if (d && !Number.isNaN(d.getTime())) {
+      if (script === 'te') {
+        const daysTe = ['ఆదివారం', 'సోమవారం', 'మంగళవారం', 'బుధవారం', 'గురువారం', 'శుక్రవారం', 'శనివారం'];
+        const monthsTe = [
+          'జనవరి', 'ఫిబ్రవరి', 'మార్చి', 'ఏప్రిల్', 'మే', 'జూన్',
+          'జూలై', 'ఆగస్టు', 'సెప్టెంబర్', 'అక్టోబర్', 'నవంబర్', 'డిసెంబర్',
+        ];
+        return `${daysTe[d.getDay()]}, ${d.getDate()} ${monthsTe[d.getMonth()]} ${d.getFullYear()}`;
       }
-    } catch {}
+      return new Intl.DateTimeFormat('en-IN', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+      }).format(d);
+    }
     return trimmed;
-  })();
+  };
+  const displayEditionDateFallback = formatServerEditionDate(editionDate, detectServerScript(brandName, brandLanguage));
 
   const pagesHtml = (pages || [])
     .map((page, idx) => {
@@ -4085,6 +4098,7 @@ function buildServerPrintHtml({
       const pageScript = page.scriptCode || detectServerScript(sampleText || brandName, brandLanguage);
       const isPageIndic = pageScript !== 'en';
       const labels = getServerLocalizedLabels(pageScript);
+      const displayEditionDate = formatServerEditionDate(editionDate, pageScript) || displayEditionDateFallback;
       const folioFont = getServerHeadlineFont(pageScript, 0);
       const sectionLabel = escapeHtml(page.sectionName || (pNum === 1 ? 'Front Page' : `${labels.pageWord} ${pNum}`));
 
@@ -4099,7 +4113,13 @@ function buildServerPrintHtml({
       const titleColor = brandColors?.primary && brandColors.primary !== '#0f172a' ? brandColors.primary : isPageIndic ? '#991b1b' : '#0f172a';
       const mastheadFont = brandMasthead?.fontFamily || folioFont;
       const rawEditionListStr =
-        Array.isArray(editionsList) && editionsList.length > 0 ? editionsList.join(' • ').trim() : '';
+        Array.isArray(editionsList) && editionsList.length > 0
+          ? editionsList
+              .map((ed) => (pageScript === 'te' ? String(ed).replace(/\s*\([A-Za-z0-9\s-]+\)/g, '').trim() : String(ed).trim()))
+              .filter(Boolean)
+              .join(' • ')
+              .trim()
+          : '';
       const isGenericEnglishEdition =
         !rawEditionListStr ||
         /^(main\s+edition|daily\s+edition|morning\s+edition|city\s+edition|default)$/i.test(rawEditionListStr);
@@ -4116,8 +4136,8 @@ function buildServerPrintHtml({
           : labels.dailyEdition;
 
       const mastTitleFontSize =
-        safeTitle.length > 22 ? 42 : safeTitle.length > 17 ? 48 : safeTitle.length > 12 ? 56 : 66;
-      const mastheadWeight = /Ramabhadra/i.test(mastheadFont) ? 400 : 700;
+        safeTitle.length > 22 ? 48 : safeTitle.length > 17 ? 56 : safeTitle.length > 12 ? 66 : 78;
+      const mastheadWeight = /Ramabhadra/i.test(mastheadFont) ? 400 : 800;
       const mastheadInk =
         titleColor && !/^#0369a1$/i.test(titleColor) ? titleColor : '#991b1b';
 
@@ -4337,7 +4357,15 @@ function buildServerPrintHtml({
           const minColsForMeasure = cols >= 2 ? Math.max(2, Math.ceil((bw - 16) / 255)) : 1;
           const internalCols =
             b.effectiveInternalCols ||
-            (cols <= 1 ? 1 : rawBody.length < 240 ? Math.min(cols, Math.max(minColsForMeasure, 2)) : isSpecial && cols === 3 ? 2 : Math.max(minColsForMeasure, cols));
+            (cols <= 1
+              ? 1
+              : rawBody.length < 440 && cols === 3 && bw <= 560
+              ? 2
+              : rawBody.length < 240
+              ? Math.min(cols, Math.max(minColsForMeasure, 2))
+              : isSpecial && cols === 3
+              ? 2
+              : Math.max(minColsForMeasure, cols));
           // Avoid wide inter-word justification rivers in very narrow Telugu/Indic columns (< 152px);
           // keep crisp straight-edge justification on standard/wide columns with manual akshara hyphenation.
           const singleColMeasurePx = (bw - 16 - Math.max(0, internalCols - 1) * 12) / Math.max(1, internalCols);
@@ -4363,7 +4391,7 @@ function buildServerPrintHtml({
                 </div>
                 <span style="font-size:8.5px;color:#991b1b;flex-shrink:0;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(remPartLabel)}</span>
               </div>
-              <div data-server-story-body="true" data-base-lh="${bodyLh}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-fill:auto;column-gap:14px;column-rule:${internalCols > 1 ? '0.65px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;font-weight:400;font-synthesis:none;overflow:hidden;">
+              <div data-server-story-body="true" data-base-lh="${bodyLh}" data-internal-cols="${internalCols}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-fill:balance;column-gap:14px;column-rule:${internalCols > 1 ? '0.85px solid #94a3b8' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;font-weight:400;font-synthesis:none;overflow:hidden;">
                 ${formatServerParagraphsHtml(fullBody, '', false)}
               </div>
               <script type="application/json" data-body-payload="true">${contBodyPayloadJson}</script>
@@ -4523,18 +4551,18 @@ function buildServerPrintHtml({
                 <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
                 ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#334155;font-style:italic;border-top:0.5px solid #e2e8f0;background:#ffffff;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
               </figure>
-              <div data-tz-under="true" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;column-count:${photoCols};column-fill:auto;column-gap:12px;column-rule:${photoCols > 1 ? '0.65px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${underAlign};text-align-last:left;text-justify:inter-word;font-weight:400;overflow:hidden;">
+              <div data-tz-under="true" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;column-count:${photoCols};column-fill:balance;column-gap:12px;column-rule:${photoCols > 1 ? '0.85px solid #94a3b8' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${underAlign};text-align-last:left;text-justify:inter-word;font-weight:400;overflow:hidden;">
                 ${!isRight ? formatServerParagraphsHtml(firstZoneText, `${bulletsHtml}${datelineSpan}`, false) : formatServerParagraphsHtml(secondZoneText, '', false)}
               </div>
             </div>`;
 
-            const sideColBlock = `<div data-tz-side-col="true" lang="${escapeHtml(blockScript || 'en')}" style="width:${sideColWExpr};min-height:0;column-count:${sideCols};column-fill:auto;column-gap:12px;column-rule:${sideCols > 1 ? '0.65px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${sideAlign};text-align-last:left;text-justify:inter-word;font-weight:400;overflow:hidden;">
+            const sideColBlock = `<div data-tz-side-col="true" lang="${escapeHtml(blockScript || 'en')}" style="width:${sideColWExpr};min-height:0;column-count:${sideCols};column-fill:balance;column-gap:12px;column-rule:${sideCols > 1 ? '0.85px solid #94a3b8' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${sideAlign};text-align-last:left;text-justify:inter-word;font-weight:400;overflow:hidden;">
               ${isRight ? formatServerParagraphsHtml(firstZoneText, `${bulletsHtml}${datelineSpan}`, false) : formatServerParagraphsHtml(secondZoneText, '', false)}
             </div>`;
 
-            contentHtml = `<div data-server-twozone="true" data-is-right="${isRight ? 'true' : 'false'}" data-body-lh="${bodyLh}" style="flex:1;min-height:0;${jumpBottomPad}display:flex;flex-direction:row;align-items:stretch;overflow:hidden;position:relative;">
+            contentHtml = `<div data-server-twozone="true" data-is-right="${isRight ? 'true' : 'false'}" data-internal-cols="${internalCols}" data-body-lh="${bodyLh}" data-body-font="${bodyFont}" data-body-align="${bodyTextAlign}" style="flex:1;min-height:0;${jumpBottomPad}display:flex;flex-direction:row;align-items:stretch;overflow:hidden;position:relative;">
               ${isRight ? sideColBlock : photoColBlock}
-              <div style="width:12px;flex-shrink:0;display:flex;justify-content:center;"><div style="width:0.65px;height:100%;background:#cbd5e1;"></div></div>
+              <div data-tz-divider="true" style="width:12px;flex-shrink:0;display:flex;justify-content:center;"><div style="width:0.85px;height:100%;background:#94a3b8;"></div></div>
               ${isRight ? photoColBlock : sideColBlock}
               <script type="application/json" data-tz-payload="true">${payloadJson}</script>
             </div>`;
@@ -4558,7 +4586,7 @@ function buildServerPrintHtml({
             }).replace(/</g, '\\u003c');
 
             contentHtml = `${topImgHtml}
-              <div data-server-story-body="true" data-base-lh="${bodyLh}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-fill:auto;column-gap:12px;column-rule:${internalCols > 1 ? '0.65px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;font-weight:400;font-synthesis:none;overflow:hidden;">
+              <div data-server-story-body="true" data-base-lh="${bodyLh}" data-internal-cols="${internalCols}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-fill:balance;column-gap:12px;column-rule:${internalCols > 1 ? '0.85px solid #94a3b8' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;font-weight:400;font-synthesis:none;overflow:hidden;">
                 ${formatServerParagraphsHtml(fullBody, `${bulletsHtml}${datelineSpan}`, false)}
               </div>
               <script type="application/json" data-body-payload="true">${bodyPayloadJson}</script>`;
@@ -4694,7 +4722,189 @@ function buildServerPrintHtml({
     .sheet:last-child { page-break-after: auto; }
   </style>
 </head>
-<body>${pagesHtml}</body>
+<body>${pagesHtml}
+<script>
+(function () {
+  function fitAllHeadlinesAndPhotos() {
+    // 1. Zero-clipping headline fit: smoothly shrink font size whenever rendered glyphs exceed container width
+    var lines = document.querySelectorAll('[data-server-headline-line="true"]');
+    for (var i = 0; i < lines.length; i++) {
+      var span = lines[i];
+      var wrap = span.parentElement;
+      if (!wrap) continue;
+      var maxW = Math.max(40, wrap.clientWidth - 8);
+      var fs = parseFloat(span.style.fontSize || span.dataset.baseSize || '18') || 18;
+      span.style.transform = 'none';
+      var w = span.scrollWidth || span.getBoundingClientRect().width;
+      if (w > maxW && maxW > 0) {
+        var nextFs = Math.max(10.5, Math.floor((fs * (maxW / w) * 0.97) * 10) / 10);
+        span.style.fontSize = nextFs + 'px';
+        w = span.scrollWidth || span.getBoundingClientRect().width;
+        while (w > maxW && nextFs > 9.5) {
+          nextFs = Math.round((nextFs - 0.5) * 10) / 10;
+          span.style.fontSize = nextFs + 'px';
+          w = span.scrollWidth || span.getBoundingClientRect().width;
+        }
+        if (w > maxW) {
+          span.style.whiteSpace = 'normal';
+          span.style.overflowWrap = 'break-word';
+        }
+      }
+    }
+
+    // 2. Fit Page 1 Masthead title cleanly inside center zone
+    var mast = document.querySelector('[data-masthead-title="true"]');
+    if (mast && mast.parentElement) {
+      var mw = Math.max(120, mast.parentElement.clientWidth - 12);
+      var mfs = parseFloat(mast.style.fontSize || '66') || 66;
+      var curW = mast.scrollWidth || mast.getBoundingClientRect().width;
+      if (curW > mw) {
+        mast.style.fontSize = Math.max(28, Math.floor(mfs * (mw / curW) * 0.96)) + 'px';
+      }
+    }
+
+    // 3. Collapse broken/unloaded photos cleanly so zero blank white holes remain
+    var photos = document.querySelectorAll('[data-server-photo="true"]');
+    for (var j = 0; j < photos.length; j++) {
+      var im = photos[j];
+      if (!im.complete || im.naturalWidth === 0) {
+        var fig = im.closest('[data-server-photo-wrap="true"]');
+        var tz = im.closest('[data-server-twozone="true"]');
+        if (fig) fig.style.display = 'none';
+        if (tz) {
+          var payloadEl = tz.querySelector('[data-tz-payload="true"]');
+          if (payloadEl) {
+            try {
+              var payload = JSON.parse(payloadEl.textContent || '{}');
+              var totalCols = parseInt(tz.dataset.internalCols || '3', 10) || 3;
+              var bodyFont = tz.dataset.bodyFont || '9.4';
+              var bodyLh = tz.dataset.bodyLh || '1.34';
+              var bodyAlign = tz.dataset.bodyAlign || 'justify';
+              var cleanBody = String(payload.fullBody || '').trim();
+              var prefix = String(payload.bulletsHtml || '') + String(payload.datelineHtml || '');
+              var safeHtml = cleanBody.split(/(?<=[\.\!\?])\s+/).reduce(function(acc, s, idx) {
+                var pIdx = Math.floor(idx / 3);
+                acc[pIdx] = (acc[pIdx] ? acc[pIdx] + ' ' : '') + s;
+                return acc;
+              }, []).map(function(p, idx) {
+                var esc = p.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+                return '<p style="margin:0 0 3px 0;text-indent:' + (idx === 0 ? '0' : '1.15em') + ';">' + (idx === 0 ? prefix : '') + esc + '</p>';
+              }).join('');
+              tz.style.display = 'block';
+              tz.style.columnCount = String(totalCols);
+              tz.style.columnFill = 'balance';
+              tz.style.columnGap = '12px';
+              tz.style.columnRule = totalCols > 1 ? '0.85px solid #94a3b8' : 'none';
+              tz.style.fontFamily = payload.bodyFontFam || 'inherit';
+              tz.style.fontSize = bodyFont + 'px';
+              tz.style.lineHeight = bodyLh;
+              tz.style.color = '#0f172a';
+              tz.style.textAlign = bodyAlign;
+              tz.style.textAlignLast = 'left';
+              tz.innerHTML = safeHtml;
+            } catch (e) {}
+          }
+        }
+      }
+    }
+
+    // 4. Zero-Void Photo Slack Absorber: expand loaded photos smoothly to absorb leftover vertical voids
+    function getContentMaxBottom(container) {
+      if (!container) return 0;
+      var maxB = container.getBoundingClientRect().top;
+      var els = container.querySelectorAll('p, div');
+      for (var k = 0; k < els.length; k++) {
+        var r = els[k].getBoundingClientRect();
+        if (r.height > 1 && r.bottom > maxB) maxB = r.bottom;
+      }
+      return maxB;
+    }
+
+    var blocks = document.querySelectorAll('[data-server-block-root="true"]');
+    for (var bIdx = 0; bIdx < blocks.length; bIdx++) {
+      var blk = blocks[bIdx];
+      var blkRect = blk.getBoundingClientRect();
+      var tzZone = blk.querySelector('[data-server-twozone="true"]');
+      if (tzZone) {
+        var tzImg = tzZone.querySelector('[data-server-photo="true"]');
+        var tzUnder = tzZone.querySelector('[data-tz-under="true"]');
+        if (tzImg && tzImg.complete && tzImg.naturalWidth > 0 && tzImg.closest('[data-server-photo-wrap="true"]').style.display !== 'none') {
+          var tzRect = tzZone.getBoundingClientRect();
+          var curImgH = tzImg.getBoundingClientRect().height || parseFloat(tzImg.style.height) || 140;
+          var underHasText = tzUnder && (tzUnder.textContent || '').trim().length > 0;
+          var maxAllowedTzH = Math.min(
+            parseFloat(tzImg.dataset.maxPhotoH || '520') || 520,
+            Math.round(tzRect.height * (underHasText ? 0.78 : 0.94))
+          );
+          for (var step = 0; step < 2; step++) {
+            var uBottom = underHasText ? getContentMaxBottom(tzUnder) : tzImg.getBoundingClientRect().bottom;
+            var uSlack = tzRect.bottom - uBottom - 6;
+            if (uSlack > 14 && curImgH < maxAllowedTzH && (!tzUnder || tzUnder.scrollHeight <= tzUnder.clientHeight + 2)) {
+              var nextH = Math.min(maxAllowedTzH, Math.round(curImgH + uSlack * 0.85));
+              if (nextH > curImgH + 3) {
+                tzImg.style.height = nextH + 'px';
+                tzImg.style.maxHeight = nextH + 'px';
+                if (tzUnder && tzUnder.scrollHeight > tzUnder.clientHeight + 3) {
+                  tzImg.style.height = curImgH + 'px';
+                  tzImg.style.maxHeight = curImgH + 'px';
+                  break;
+                }
+                curImgH = nextH;
+              } else {
+                break;
+              }
+            } else {
+              break;
+            }
+          }
+        }
+      } else {
+        var topImg = blk.querySelector('[data-server-photo="true"]');
+        var bodyEl = blk.querySelector('[data-server-story-body="true"]');
+        if (topImg && bodyEl && topImg.complete && topImg.naturalWidth > 0 && topImg.closest('[data-server-photo-wrap="true"]').style.display !== 'none') {
+          var curH = topImg.getBoundingClientRect().height || parseFloat(topImg.style.height) || 140;
+          var maxAllowedH = Math.min(
+            parseFloat(topImg.dataset.maxPhotoH || '520') || 520,
+            Math.round(blkRect.height * 0.72)
+          );
+          for (var tStep = 0; tStep < 2; tStep++) {
+            var bodyRect = bodyEl.getBoundingClientRect();
+            var contentBot = getContentMaxBottom(bodyEl);
+            var slack = bodyRect.bottom - contentBot - 6;
+            if (slack > 14 && curH < maxAllowedH && bodyEl.scrollWidth <= bodyEl.clientWidth + 2 && bodyEl.scrollHeight <= bodyEl.clientHeight + 2) {
+              var tryH = Math.min(maxAllowedH, Math.round(curH + slack * 0.86));
+              if (tryH > curH + 3) {
+                topImg.style.height = tryH + 'px';
+                topImg.style.maxHeight = tryH + 'px';
+                if (bodyEl.scrollWidth > bodyEl.clientWidth + 3 || bodyEl.scrollHeight > bodyEl.clientHeight + 3) {
+                  topImg.style.height = curH + 'px';
+                  topImg.style.maxHeight = curH + 'px';
+                  break;
+                }
+                curH = tryH;
+              } else {
+                break;
+              }
+            } else {
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(function () {
+      setTimeout(fitAllHeadlinesAndPhotos, 120);
+    });
+  }
+  window.addEventListener('load', function () {
+    setTimeout(fitAllHeadlinesAndPhotos, 180);
+  });
+})();
+</script>
+</body>
 </html>`;
 }
 

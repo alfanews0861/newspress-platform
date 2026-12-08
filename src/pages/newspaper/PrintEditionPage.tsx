@@ -850,6 +850,18 @@ export const PrintEditionPage: React.FC = () => {
                   ? rawMastheadTitle || resolvedBrandTitle
                   : resolvedBrandTitle,
               logoUrl: sanitizePdfPayloadImageUrl((brand.masthead as any).logoUrl, 120000),
+              leftEarAd: brand.masthead.leftEarAd
+                ? {
+                    ...brand.masthead.leftEarAd,
+                    imageUrl: sanitizePdfPayloadImageUrl(brand.masthead.leftEarAd.imageUrl, 120000),
+                  }
+                : undefined,
+              rightEarAd: brand.masthead.rightEarAd
+                ? {
+                    ...brand.masthead.rightEarAd,
+                    imageUrl: sanitizePdfPayloadImageUrl(brand.masthead.rightEarAd.imageUrl, 120000),
+                  }
+                : undefined,
             }
           : undefined;
 

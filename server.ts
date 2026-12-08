@@ -229,7 +229,11 @@ async function assertSafePublicImageUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
-async function fetchPublicImageWithReferer(rawUrl: string, sourceUrl?: string) {
+async function fetchPublicImageWithReferer(
+  rawUrl: string,
+  sourceUrl?: string,
+  preferPdfSafeRaster: boolean = false
+) {
   const maxRedirects = 4;
   const maxBytes = 5 * 1024 * 1024;
   let refererOrigin = '';
@@ -241,6 +245,10 @@ async function fetchPublicImageWithReferer(rawUrl: string, sourceUrl?: string) {
       refererOrigin = '';
     }
   }
+
+  const acceptHeader = preferPdfSafeRaster
+    ? 'image/jpeg,image/png,image/*;q=0.5,*/*;q=0.2'
+    : 'image/avif,image/webp,image/apng,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5';
 
   const tryFetch = async (refererOverride: string) => {
     let currentUrl = rawUrl;
@@ -254,7 +262,7 @@ async function fetchPublicImageWithReferer(rawUrl: string, sourceUrl?: string) {
         headers: {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          Accept: 'image/avif,image/webp,image/apng,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5',
+          Accept: acceptHeader,
           Referer: effectiveReferer,
         },
       });
@@ -1403,7 +1411,7 @@ ${newsText.slice(0, 10000)}`;
           pages,
           imprintText,
           workspaceRoot: __dirname,
-          safeImageFetcher: (imgUrl) => fetchPublicImageWithReferer(imgUrl),
+          safeImageFetcher: (imgUrl) => fetchPublicImageWithReferer(imgUrl, undefined, true),
         });
         pdfBase64 = compiled.pdfBuffer.toString('base64');
         sizeBytes = compiled.sizeBytes;

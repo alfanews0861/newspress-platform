@@ -312,6 +312,27 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
     reader.readAsDataURL(file);
   };
 
+  // Handle Masthead Left/Right Ear Panel Ad Image Upload
+  const handleEarAdFileUpload = (side: 'leftEarAd' | 'rightEarAd', e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (uploadEvent) => {
+      const dataUrl = uploadEvent.target?.result as string;
+      setFormData((prev) => ({
+        ...prev,
+        masthead: {
+          ...(prev.masthead || ({} as any)),
+          [side]: {
+            ...(prev.masthead?.[side] || {}),
+            imageUrl: dataUrl,
+          },
+        },
+      }));
+    };
+    reader.readAsDataURL(file);
+  };
+
   // Remove Logo
   const handleRemoveLogo = () => {
     setFormData((prev) => ({
@@ -1429,6 +1450,121 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
                       {formData.masthead?.borderColor || '#0f172a'}
                     </span>
                   </div>
+                </div>
+              </div>
+
+              {/* Masthead Ear Panel Advertisements (Optional — automatic Edition & Gold/Silver Bullion fallback) */}
+              <div className="p-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 space-y-3">
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Page 1 Masthead Ear Panel Advertisements (Optional)
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Booked ear-panel ads render beside the masthead title. Leave blank to automatically display the Daily Edition box (left) and Gold &amp; Silver Bullion Rates box (right).
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {(['leftEarAd', 'rightEarAd'] as const).map((sideKey) => {
+                    const isLeft = sideKey === 'leftEarAd';
+                    const ear = formData.masthead?.[sideKey] || {};
+                    const hasContent = Boolean(ear.imageUrl || ear.title || ear.subtitle || ear.footer);
+                    return (
+                      <div
+                        key={sideKey}
+                        className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 space-y-2"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-800 dark:text-slate-200">
+                            {isLeft ? 'Left Ear Panel Ad' : 'Right Ear Panel Ad'}
+                          </span>
+                          {hasContent && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  masthead: {
+                                    ...(prev.masthead || ({} as any)),
+                                    [sideKey]: undefined,
+                                  },
+                                }))
+                              }
+                              className="text-[10.5px] text-red-600 hover:text-red-700 font-semibold cursor-pointer"
+                            >
+                              Clear (Use Fallback)
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 cursor-pointer">
+                            <Upload className="w-3 h-3" />
+                            <span>{ear.imageUrl ? 'Replace Ad Image' : 'Upload Ad Creative'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={(e) => handleEarAdFileUpload(sideKey, e)}
+                            />
+                          </label>
+                          {ear.imageUrl && (
+                            <img
+                              src={ear.imageUrl}
+                              alt={isLeft ? 'Left ear ad preview' : 'Right ear ad preview'}
+                              className="h-8 w-14 object-cover border border-slate-300"
+                            />
+                          )}
+                        </div>
+
+                        <input
+                          type="text"
+                          value={ear.title || ''}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              masthead: {
+                                ...(prev.masthead || ({} as any)),
+                                [sideKey]: { ...(prev.masthead?.[sideKey] || {}), title: e.target.value },
+                              },
+                            }))
+                          }
+                          placeholder="Advertiser / Heading (for text-based ear ad)"
+                          className="w-full text-xs px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                        <input
+                          type="text"
+                          value={ear.subtitle || ''}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              masthead: {
+                                ...(prev.masthead || ({} as any)),
+                                [sideKey]: { ...(prev.masthead?.[sideKey] || {}), subtitle: e.target.value },
+                              },
+                            }))
+                          }
+                          placeholder="Offer copy / message"
+                          className="w-full text-xs px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                        <input
+                          type="text"
+                          value={ear.footer || ''}
+                          onChange={(e) =>
+                            setFormData((prev) => ({
+                              ...prev,
+                              masthead: {
+                                ...(prev.masthead || ({} as any)),
+                                [sideKey]: { ...(prev.masthead?.[sideKey] || {}), footer: e.target.value },
+                              },
+                            }))
+                          }
+                          placeholder="Contact / phone / location footer"
+                          className="w-full text-xs px-2.5 py-1.5 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-blue-500"
+                        />
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
 
