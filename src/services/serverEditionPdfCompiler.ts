@@ -15,6 +15,7 @@ import os from 'node:os';
 import PDFDocument from 'pdfkit';
 import type { NewspaperPage, ArticlePlacement, AdvertisementPlacement } from '../types/edition';
 import {
+  filterAuthenticPhotoCaption,
   getLocalizedPrintLabels,
   mergeLeadAndBodyWithoutDuplication,
   resolveSingleTopAccentBlockId,
@@ -693,10 +694,11 @@ export async function compileEditionPagesToPdfBuffer(
       } else {
         const hdrTop = (params.gridMargins?.top ?? 20) * sy;
         const hdrHeight = 38 * sy;
-        doc.moveTo(marginX, hdrTop).lineTo(pageWidthPt - rightMarginX, hdrTop).lineWidth(1.8).strokeColor(primaryColor).stroke();
-        doc.moveTo(marginX, hdrTop + hdrHeight).lineTo(pageWidthPt - rightMarginX, hdrTop + hdrHeight).lineWidth(0.8).strokeColor('#334155').stroke();
+        doc.moveTo(marginX, hdrTop).lineTo(pageWidthPt - rightMarginX, hdrTop).lineWidth(2.0).strokeColor('#0f172a').stroke();
+        doc.moveTo(marginX, hdrTop + 2.8 * sy).lineTo(pageWidthPt - rightMarginX, hdrTop + 2.8 * sy).lineWidth(0.7).strokeColor('#991b1b').stroke();
+        doc.moveTo(marginX, hdrTop + hdrHeight).lineTo(pageWidthPt - rightMarginX, hdrTop + hdrHeight).lineWidth(1.1).strokeColor('#0f172a').stroke();
 
-        doc.font(fontBundle.masthead).fillColor(primaryColor).fontSize(scaleFont(12)).text(
+        doc.font(fontBundle.masthead).fillColor('#0f172a').fontSize(scaleFont(12)).text(
           cleanPdfText(params.brandName),
           marginX,
           hdrTop + 11 * sy,
@@ -705,16 +707,20 @@ export async function compileEditionPagesToPdfBuffer(
 
         const badgeW = Math.min(contentW * 0.30, 220 * sx);
         const badgeX = marginX + (contentW - badgeW) / 2;
-        doc.rect(badgeX, hdrTop + 6.5 * sy, badgeW, hdrHeight - 13 * sy).fill(primaryColor);
-        doc.font(fontBundle.body).fillColor('#ffffff').fontSize(scaleFont(10)).text(
+        doc.font(fontBundle.body).fillColor('#991b1b').fontSize(scaleFont(11)).text(
           sectionLabel,
           badgeX + 6,
-          hdrTop + 11 * sy,
+          hdrTop + 10.5 * sy,
           { width: badgeW - 12, align: 'center', lineBreak: false, ellipsis: true }
         );
+        doc.moveTo(badgeX + 18 * sx, hdrTop + hdrHeight - 7 * sy)
+          .lineTo(badgeX + badgeW - 18 * sx, hdrTop + hdrHeight - 7 * sy)
+          .lineWidth(1.0)
+          .strokeColor('#991b1b')
+          .stroke();
 
-        doc.font(fontBundle.body).fillColor('#1e293b').fontSize(scaleFont(10.5)).text(
-          `${cleanPdfText(displayEditionDate)} · ${pageWord} ${pNum} / ${totalPages}`,
+        doc.font(fontBundle.body).fillColor('#0f172a').fontSize(scaleFont(10.5)).text(
+          `${cleanPdfText(displayEditionDate)} | ${pageWord} ${pNum}`,
           marginX + contentW * 0.65,
           hdrTop + 11 * sy,
           { width: contentW * 0.35, align: 'right', lineBreak: false }
@@ -1103,7 +1109,7 @@ export async function compileEditionPagesToPdfBuffer(
             // keep default landscape ratio
           }
 
-          const caption = cleanPdfText(b.imageCaption);
+          const caption = cleanPdfText(filterAuthenticPhotoCaption(b.imageCaption));
           const capFontPt = scaleFont(7.6);
           const capH = caption ? 12.5 * sy : 0;
 
@@ -1231,6 +1237,12 @@ export async function compileEditionPagesToPdfBuffer(
                     belowH,
                     lineGap
                   );
+                  if (renderCols > 1) {
+                    for (let c = 1; c < renderCols; c++) {
+                      const ruleX = innerX + c * fullSingleColW + (c - 0.5) * colGap;
+                      doc.moveTo(ruleX, belowY + 1).lineTo(ruleX, belowY + belowH - 2).lineWidth(0.45).strokeColor('#cbd5e1').stroke();
+                    }
+                  }
                   doc.fillColor('#111827').text(
                     fittedBottom,
                     innerX,
@@ -1299,7 +1311,7 @@ export async function compileEditionPagesToPdfBuffer(
           }
         }
 
-        // Standard single-zone body text when Two-Zone L-wrap was not used (zero internal column rules)
+        // Standard single-zone body text with classic 0.45pt hairline column rules between multi-column text streams
         if (!drawnTwoZone) {
           const bodyAvailH = by + bh - cursorY - jumpReserveH;
           if (fullBody && bodyAvailH > 14) {
@@ -1313,6 +1325,12 @@ export async function compileEditionPagesToPdfBuffer(
               bodyAvailH,
               lineGap
             );
+            if (renderCols > 1) {
+              for (let c = 1; c < renderCols; c++) {
+                const ruleX = innerX + c * singleColW + (c - 0.5) * colGap;
+                doc.moveTo(ruleX, cursorY + 1).lineTo(ruleX, cursorY + bodyAvailH - 2).lineWidth(0.45).strokeColor('#cbd5e1').stroke();
+              }
+            }
             doc.fillColor('#111827').text(
               fittedBody,
               innerX,
@@ -1329,19 +1347,19 @@ export async function compileEditionPagesToPdfBuffer(
           }
         }
 
-        // Bottom-right continuation jump pill
+        // Understated classic broadsheet continuation jump indicator
         if (hasJumpBadge && b.continuedOnPage) {
-          const jumpText = cleanPdfText(b.localizedLabels?.continuedOn || `Continued on Page ${b.continuedOnPage} →`);
+          const jumpText = cleanPdfText(b.localizedLabels?.continuedOn || `Continued on Page ${b.continuedOnPage} ▸`);
           const pillW = Math.min(innerW * 0.78, Math.max(76 * sx, jumpText.length * 5.2 * sx));
           const pillH = 12 * sy;
           const pillX = innerX + innerW - pillW;
           const pillY = by + bh - pillH - 2 * sy;
-          doc.rect(pillX, pillY, pillW, pillH).fillAndStroke('#fef2f2', '#fca5a5');
+          doc.rect(pillX, pillY, pillW, pillH).fill('#ffffff');
           doc.font(fontBundle.body).fillColor('#991b1b').fontSize(scaleFont(7.6)).text(
             jumpText,
             pillX + 3,
             pillY + 2 * sy,
-            { width: pillW - 6, align: 'center', lineBreak: false, ellipsis: true }
+            { width: pillW - 6, align: 'right', lineBreak: false, ellipsis: true }
           );
         }
 
@@ -1387,27 +1405,28 @@ export async function compileEditionPagesToPdfBuffer(
         doc.restore();
       }
 
-      // 4. Editorial Fillers (Branded Promo & Notice Cards)
+      // 4. Classic Print Editorial Fillers (Sharp 0pt Corners, Flat Newsprint, Oxford Rules)
       for (const f of page.fillerPlacements || []) {
         const fx = (f.x || 0) * sx;
         const fy = (f.y || 0) * sy;
         const fw = Math.max(40, (f.width || 140) * sx);
         const fh = Math.max(32, (f.height || 70) * sy);
-        const hdrBg = f.accentHex || (f.kind === 'promo' ? '#991b1b' : '#1e3a8a');
-        const bgFill = f.bgHex || '#fff7ed';
+        const accent = f.kind === 'promo' ? '#991b1b' : '#0f172a';
+        const bgFill = f.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
         const hdrH = 15 * sy;
 
         doc.save();
         doc.rect(fx, fy, fw, fh).clip();
-        doc.rect(fx, fy, fw, fh).fillAndStroke(bgFill, hdrBg);
-        doc.rect(fx, fy, fw, hdrH).fill(hdrBg);
-        doc.font(fontBundle.body).fillColor('#ffffff').fontSize(scaleFont(8.8)).text(
-          cleanPdfText(`✦ ${f.title || 'Edition Notice'} ✦`),
+        doc.rect(fx, fy, fw, fh).lineWidth(0.9).fillAndStroke(bgFill, '#0f172a');
+        doc.moveTo(fx, fy + 1).lineTo(fx + fw, fy + 1).lineWidth(2.0).strokeColor(accent).stroke();
+        doc.moveTo(fx, fy + hdrH).lineTo(fx + fw, fy + hdrH).lineWidth(0.6).strokeColor('#cbd5e1').stroke();
+        doc.font(fontBundle.body).fillColor(accent).fontSize(scaleFont(8.8)).text(
+          cleanPdfText(f.title || 'Edition Notice'),
           fx + 4,
-          fy + 3 * sy,
+          fy + 3.5 * sy,
           { width: fw - 8, align: 'center', lineBreak: false, ellipsis: true }
         );
-        doc.font(fontBundle.body).fillColor('#0f172a').fontSize(scaleFont(fh >= 80 * sy ? 10.5 : 9.2)).text(
+        doc.font(fontBundle.body).fillColor('#0f172a').fontSize(scaleFont(fh >= 80 * sy ? 10.2 : 9.2)).text(
           cleanPdfText(f.body),
           fx + 6,
           fy + hdrH + 4 * sy,

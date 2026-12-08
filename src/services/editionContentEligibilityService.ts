@@ -597,22 +597,22 @@ export class EditionContentEligibilityService {
 
     const sportsCinemaScore = scoreMatch(
       /sport|cinema|entertain|cricket|movie|film|tollywood|bollywood|క్రీడ|సినిమా|వినోద|కళలు/,
-      /క్రికెట్|సయ్యద్\s*ముస్తాక్|ముస్తాక్\s*అలీ|వన్డే|టీ20|టీమ్\s*ఇండియా|టెస్టు\s*మ్యాచ్|ఐపీఎల్|బుమ్రా|రోహిత్\s*శర్మ|కోహ్లీ|గిల్|సూర్యకుమార్|బ్యాడ్మింటన్|సింధు|ఫుట్‌బాల్|ఒలింపిక్|కబడ్డీ|చెస్|సినిమా|రాజమౌళి|ప్రభాస్|మహేశ్\s*బాబు|అల్లు\s*అర్జున్|ఎన్టీఆర్|చిరంజీవి|బాలకృష్ణ|ట్రైలర్|టీజర్|పాట\s*విడుదల|బాక్సాఫీస్|హీరోయిన్|దర్శకుడు|నటుడు|ఓటీటీ|క్రీడ|sport|cricket|\bodi\b|\bt20\b|syed\s*mushtaq|bumrah|rohit\s*sharma|\bipl\b|cinema|movie|film|trailer|box\s*office|rajamouli/
+      /క్రికెట్|సయ్యద్\s*ముస్తాక్|ముస్తాక్\s*అలీ|వన్డే|టీ20|టీమ్\s*ఇండియా|టెస్టు\s*మ్యాచ్|ఐపీఎల్|బుమ్రా|రోహిత్\s*శర్మ|కోహ్లీ|గిల్|సూర్యకుమార్|గంభీర్|గావస్కర్|శ్రీకాంత్|బీసీసీఐ|సూర్యవంశీ|వైభవ్\s*సూర్యవంశీ|గగన్\s*నారంగ్|ప్యూమా|పుమా|శ్రీలంక\s*సిరీస్|సిరీస్‌|బ్యాడ్మింటన్|సింధు|ఫుట్‌బాల్|ఒలింపిక్|కబడ్డీ|చెస్|సినిమా|రాజమౌళి|ప్రభాస్|మహేశ్\s*బాబు|అల్లు\s*అర్జున్|ఎన్టీఆర్|చిరంజీవి|బాలకృష్ణ|మోక్షజ్ఞ|నాగచైతన్య|నితిన్|మంచు\s*మనోజ్|కమల్\s*హాసన్\s*సినిమా|అలియాస్\s*రుక్మిణి|వృషకర్మ|ట్రైలర్|టీజర్|పాట\s*విడుదల|బాక్సాఫీస్|హీరోయిన్|దర్శకుడు|నటుడు|నటి|ఓటీటీ|క్రీడ|స్పోర్ట్స్|sport|cricket|\bodi\b|\bt20\b|syed\s*mushtaq|bumrah|rohit\s*sharma|gambhir|gavaskar|bcci|puma|vaibhav|suryavanshi|\bipl\b|cinema|movie|film|trailer|box\s*office|rajamouli|tollywood|bollywood/
     );
 
     const crimeLawScore = scoreMatch(
       /crime|law|court|police|justice|నేర|కోర్టు|న్యాయ/,
-      /చోరీ|దొంగతనం|అపహరణ|హత్య|ఆత్మహత్య|కాల్పులు|హనీట్రాప్|అక్రమ\s*రవాణా|పోలీసుల\s*నిఘా|గంజాయి|డ్రగ్స్|సైబర్\s*క్రైమ్|సైబర్\s*మోసం|అరెస్ట్|అరెస్టు|రిమాండ్|ఎన్కౌంటర్|లైంగిక\s*దాడి|సుప్రీంకోర్టు|హైకోర్టు|కోర్టు\s*తీర్పు|బెయిల్|నేర|crime|murder|theft|arrest|drugs|cyber\s*crime|scam|fraud|court\s*verdict|bail/
+      /చోరీ|దొంగతనం|అదృశ్యం|మాయం|అపహరణ|హత్య|ఆత్మహత్య|కాల్పులు|హనీట్రాప్|అక్రమ\s*రవాణా|పోలీసుల\s*నిఘా|గంజాయి|డ్రగ్స్|సైబర్\s*క్రైమ్|సైబర్\s*మోసం|అరెస్ట్|అరెస్టు|రిమాండ్|ఎన్కౌంటర్|లైంగిక\s*దాడి|సుప్రీంకోర్టు|హైకోర్టు|కోర్టు\s*తీర్పు|బెయిల్|నేర|crime|murder|theft|arrest|drugs|cyber\s*crime|scam|fraud|court\s*verdict|bail|missing/
     );
 
     const businessAgriScore = scoreMatch(
-      /business|econom|market|finance|agricult|farm|వ్యాపార|ఆర్థిక|వ్యవసాయ/,
-      /ఆర్బీఐ|రెపో\s*రేటు|జీఎస్టీ|సెన్సెక్స్|నిఫ్టీ|స్టాక్\s*మార్కెట్|బంగారం\s*ధర|వెండి\s*ధర|పెట్టుబడుల|ఈ-వేలం|రియల్\s*ఎస్టేట్|బ్యాంక్|ఆర్థిక\s*వృద్ధి|వ్యాపార|వ్యవసాయ|సోలార్|విద్యుత్\s*ప్రాజెక్ట్|ఎగుమతు|దిగుమతు|ద్రవ్యోల్బణం|రూపాయి\s*విలువ|ఓవర్సీస్\s*ఎంప్లాయ్|rbi|repo\s*rate|\bgst\b|sensex|nifty|economy|business|finance|stock\s*market|agriculture|solar|startup/
+      /business|econom|market|finance|agricult|farm|crypto|insurance|వ్యాపార|ఆర్థిక|వ్యవసాయ/,
+      /ఆర్బీఐ|రెపో\s*రేటు|జీఎస్టీ|సెన్సెక్స్|నిఫ్టీ|స్టాక్\s*మార్కెట్|షేర్\s*మార్కెట్|ఐపీఓ|బిట్‌కాయిన్|బిట్కాయిన్|క్రిప్టో|వారెన్\s*బఫెట్|బెర్క్‌షైర్|బంగారం\s*ధర|వెండి\s*ధర|బీమా|ఇన్సూరెన్స్|పెట్టుబడుల|ఈ-వేలం|రియల్\s*ఎస్టేట్|బ్యాంక్|ఆర్థిక\s*వృద్ధి|వ్యాపార|వ్యవసాయ|వోల్టాస్|సోలార్|విద్యుత్\s*ప్రాజెక్ట్|ఎగుమతు|దిగుమతు|ద్రవ్యోల్బణం|రూపాయి\s*విలువ|ఓవర్సీస్\s*ఎంప్లాయ్|rbi|repo\s*rate|\bgst\b|sensex|nifty|economy|business|finance|stock\s*market|bitcoin|crypto|\bipo\b|warren\s*buffett|insurance|agriculture|solar|startup|voltas/
     );
 
     const eduHealthTechScore = scoreMatch(
       /tech|science|health|educat|medical|devotion|cultur|విద్య|ఆరోగ్య|వైద్య|ఆధ్యాత్మిక|టెక్నాలజీ/,
-      /ఎగ్జామ్|ప్రిప్\s*కరో|విద్యార్థి|పరీక్షలు|పాఠశాల|కళాశాల|విశ్వవిద్యాలయ|యూనివర్సిటీ|స్కాలర్‌షిప్|వైద్య|ఆరోగ్య|ఆసుపత్రి|పిత్తాశయం|శస్త్రచికిత్స|డాక్టర్|వ్యాక్సిన్|క్యాన్సర్|ఓపెన్‌ఏఐ|చాట్‌జీపీటీ|ఇన్‌స్టాగ్రామ్|ఇన్‌స్టా\s*ఫర్\s*టీవీ|యాప్|స్మార్ట్‌ఫోన్|టెక్నాలజీ|శాస్త్ర|ఇస్రో|దీపోత్సవ|దేవాలయ|education|exam|student|university|health|hospital|surgery|doctor|medical|openai|chatgpt|tech|science|isro|smartphone/
+      /ఎగ్జామ్|ప్రిప్\s*కరో|విద్యార్థి|పరీక్షలు|పాఠశాల|కళాశాల|విశ్వవిద్యాలయ|యూనివర్సిటీ|స్కాలర్‌షిప్|వైద్య|ఆరోగ్య|ఆసుపత్రి|పిత్తాశయం|శస్త్రచికిత్స|డాక్టర్|వ్యాక్సిన్|క్యాన్సర్|ఓపెన్‌ఏఐ|చాట్‌జీపీటీ|యాపిల్|ఐఫోన్|బీఐఎస్|ఇన్‌స్టాగ్రామ్|ఇన్‌స్టా\s*ఫర్\s*టీవీ|యాప్|స్మార్ట్‌ఫోన్|టెక్నాలజీ|శాస్త్ర|ఇస్రో|దీపోత్సవ|దేవాలయ|తిరుమల|టీటీడీ|education|exam|student|university|health|hospital|surgery|doctor|medical|openai|chatgpt|apple|iphone|tech|science|isro|smartphone/
     );
 
     const districtScore = scoreMatch(
@@ -628,7 +628,7 @@ export class EditionContentEligibilityService {
     const politicsNationalScore =
       scoreMatch(
         /politic|govern|national|parliament|assembly|రాజకీయ|జాతీ/,
-        /రాష్ట్రపతి\s*పాలన|డీలిమిటేషన్|లోక్‌సభ|రాజ్యసభ|పార్లమెంట్|అసెంబ్లీ|బీజేపీ|బీఆర్ఎస్|వైఎస్సార్సీపీ|వైసీపీ|టీడీపీ|జనసేన|కాంగ్రెస్|కూటమి|ప్రధాని\s*మోదీ|అమిత్\s*షా|రాహుల్\s*గాంధీ|చంద్రబాబు|రేవంత్|పవన్\s*కల్యాణ్|వైఎస్\s*జగన్|కేసీఆర్|కేటీఆర్|నారా\s*లోకేశ్|political|parliament|assembly|cabinet|election|delhi/
+        /రాష్ట్రపతి\s*పాలన|డీలిమిటేషన్|లోక్‌సభ|రాజ్యసభ|పార్లమెంట్|అసెంబ్లీ|బీజేపీ|బీఆర్ఎస్|వైఎస్సార్సీపీ|వైసీపీ|టీడీపీ|జనసేన|కాంగ్రెస్|కూటమి|ప్రధాని\s*మోదీ|అమిత్\s*షా|రాహుల్\s*గాంధీ|చంద్రబాబు|రేవంత్|పవన్\s*కల్యాణ్|వైఎస్\s*జగన్|కేసీఆర్|కేటీఆర్|నారా\s*లోకేశ్|కమల్\s*హాసన్|సంజయ్\s*సింగ్|కిరణ్\s*రిజిజు|గవర్నర్|ఎన్నికల\s*సంఘం|political|parliament|assembly|cabinet|election|delhi/
       ) +
       (evalPol.leaderRank > 0 ? 45 : 0);
 

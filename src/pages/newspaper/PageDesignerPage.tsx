@@ -117,7 +117,37 @@ import {
   getLocalizedCategoryLabel,
   hyphenateTextForJustify,
   enrichPagePlacementTypography,
+  filterAuthenticPhotoCaption,
+  splitStoryIntoNewspaperParagraphs,
 } from '../../utils/newspaperTypographyEngine';
+
+/**
+ * Renders newspaper body copy as multi-paragraph print text inside a story text container
+ * using safe DOM nodes: Paragraph 1 flows inline after the bold dateline (flush-left),
+ * and Paragraphs 2+ begin on a new line with classic Indian broadsheet 1.15em first-line indent.
+ */
+function renderNewspaperParagraphsIntoElement(
+  container: HTMLElement,
+  rawText: string,
+  indentFirstParagraph = false
+): void {
+  const paragraphs = splitStoryIntoNewspaperParagraphs(rawText, 3);
+  container.textContent = '';
+  if (paragraphs.length === 0) return;
+
+  paragraphs.forEach((para, idx) => {
+    if (idx === 0 && !indentFirstParagraph) {
+      container.appendChild(document.createTextNode(para));
+    } else {
+      const pSpan = document.createElement('span');
+      pSpan.style.display = 'block';
+      pSpan.style.textIndent = '1.15em';
+      pSpan.style.marginTop = idx === 0 ? '0px' : '2.5px';
+      pSpan.textContent = para;
+      container.appendChild(pSpan);
+    }
+  });
+}
 import {
   getLockedBodyTypography,
   getPaperFormatRule,
@@ -539,16 +569,16 @@ const FittedSingleZoneMultiColStory: React.FC<{
         columnCount >= 2 ? Math.max(2, Math.ceil((colEl.clientWidth || 150) / 255)) : 1;
       const enforcedInitialCols = Math.max(minColsForWidth, columnCount);
 
-      // Lock uniform paper-wide body typography (NEVER alter body font size or line-height!)
+      // Lock uniform paper-wide body typography (NEVER alter body font size!)
       colEl.style.lineHeight = String(baseLineHeight);
       colEl.style.fontSize = `${baseFontSizePx}px`;
       colEl.style.columnFill = 'auto';
       colEl.style.columnCount = String(enforcedInitialCols);
-      // Zero internal vertical column lines inside a single story block (dividers exist strictly between separate stories)
-      colEl.style.columnRule = 'none';
+      // Classic Indian broadsheet thin hairline column rules between multi-column text streams
+      colEl.style.columnRule = enforcedInitialCols > 1 ? '0.65px solid #cbd5e1' : 'none';
 
       if (colEl.clientWidth <= 10) {
-        textSpan.textContent = hyphenatedSentences.join(' ');
+        renderNewspaperParagraphsIntoElement(textSpan, hyphenatedSentences.join(' '), false);
         return;
       }
       // Headline-Only Strip Guard: if headline/photo chrome squeezed body area below 4 readable lines,
@@ -565,7 +595,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
         }
       }
       if (colEl.clientHeight <= 10) {
-        textSpan.textContent = hyphenatedSentences.join(' ');
+        renderNewspaperParagraphsIntoElement(textSpan, hyphenatedSentences.join(' '), false);
         return;
       }
 
@@ -657,10 +687,10 @@ const FittedSingleZoneMultiColStory: React.FC<{
         if (getRemainingSpacePx() > 14) {
           growHeadlineToFillWhitespace(blockRoot, () => fitsCleanly() && colEl.clientHeight >= minBodyFourLinesH, getRemainingSpacePx);
         }
-        // Subtle newspaper leading feathering when bottom-flush block still has vertical whitespace
+        // Strictly bounded subtle newspaper leading feathering (max +0.06) to preserve uniform paper-wide rhythm
         if (getRemainingSpacePx() > 18) {
           let bestLh = baseLineHeight;
-          for (let step = 1; step <= 10; step++) {
+          for (let step = 1; step <= 3; step++) {
             const tryLh = Math.round((baseLineHeight + step * 0.02) * 100) / 100;
             colEl.style.lineHeight = String(tryLh);
             if (fitsCleanly()) {
@@ -678,13 +708,13 @@ const FittedSingleZoneMultiColStory: React.FC<{
         if (!photoImg && activeCols > minColsForWidth && getRemainingSpacePx() > 105) {
           for (let tryCols = activeCols - 1; tryCols >= minColsForWidth; tryCols--) {
             colEl.style.columnCount = String(tryCols);
-            colEl.style.columnRule = 'none';
+            colEl.style.columnRule = tryCols > 1 ? '0.65px solid #cbd5e1' : 'none';
             if (fitsCleanly()) {
               activeCols = tryCols;
               if (getRemainingSpacePx() <= 90) break;
             } else {
               colEl.style.columnCount = String(activeCols);
-              colEl.style.columnRule = 'none';
+              colEl.style.columnRule = activeCols > 1 ? '0.65px solid #cbd5e1' : 'none';
               break;
             }
           }
@@ -698,8 +728,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
         }
       };
 
-      // Always begin with 100% of authentic story sentences (akshara soft-hyphenated for crisp justification)
-      textSpan.textContent = hyphenatedSentences.join(' ');
+      // Always begin with 100% of authentic story sentences formatted into classic indented paragraphs
+      renderNewspaperParagraphsIntoElement(textSpan, hyphenatedSentences.join(' '), false);
 
       if (fitsCleanly()) {
         expandPhotoOrHeadlineAndBalance();
@@ -751,7 +781,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
         let bestK = 1;
         while (low <= high) {
           const mid = Math.floor((low + high) / 2);
-          textSpan.textContent = hyphenatedSentences.slice(0, mid).join(' ');
+          renderNewspaperParagraphsIntoElement(textSpan, hyphenatedSentences.slice(0, mid).join(' '), false);
           if (fitsCleanly()) {
             bestK = mid;
             low = mid + 1;
@@ -759,13 +789,13 @@ const FittedSingleZoneMultiColStory: React.FC<{
             high = mid - 1;
           }
         }
-        textSpan.textContent = hyphenatedSentences.slice(0, bestK).join(' ');
+        renderNewspaperParagraphsIntoElement(textSpan, hyphenatedSentences.slice(0, bestK).join(' '), false);
         expandPhotoOrHeadlineAndBalance();
         return;
       }
 
       // Preserve 100% of real story copy when allowFullStoryFit is true (default)
-      textSpan.textContent = hyphenatedSentences.join(' ');
+      renderNewspaperParagraphsIntoElement(textSpan, hyphenatedSentences.join(' '), false);
     };
 
     let cancelled = false;
@@ -811,7 +841,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
           inset: 0,
           columnCount,
           columnGap,
-          columnRule: 'none',
+          columnRule: columnCount > 1 ? '0.65px solid #cbd5e1' : 'none',
           columnFill: 'auto',
           // Print-grade justified paragraphs with akshara-aware soft hyphenation (no wide word-river gaps)
           textAlign: 'justify',
@@ -933,7 +963,7 @@ const FittedTwoZonePhotoStory: React.FC<{
         secondEl.style.fontSize = `${baseFontSizePx}px`;
         secondEl.style.lineHeight = String(baseLineHeight);
         secondEl.style.columnFill = 'auto';
-        secondSpan.textContent = hyphenatedSentences.join(' ');
+        renderNewspaperParagraphsIntoElement(secondSpan, hyphenatedSentences.join(' '), false);
         const fits =
           secondEl.scrollWidth <= secondEl.clientWidth + 1 &&
           secondEl.scrollHeight <= secondEl.clientHeight + 1;
@@ -972,10 +1002,10 @@ const FittedTwoZonePhotoStory: React.FC<{
             }
           );
         }
-        // Subtle leading feathering if vertical slack remains in right-hand columns
+        // Strictly bounded subtle leading feathering (max +0.06) to maintain uniform paper-wide rhythm
         if (getSideRem() > 16) {
           let bestLh = baseLineHeight;
-          for (let step = 1; step <= 12; step++) {
+          for (let step = 1; step <= 3; step++) {
             const tryLh = Math.round((baseLineHeight + step * 0.02) * 100) / 100;
             secondEl.style.lineHeight = String(tryLh);
             if (
@@ -1092,7 +1122,7 @@ const FittedTwoZonePhotoStory: React.FC<{
           let bestW = 0;
           while (wLow <= wHigh) {
             const wMid = Math.floor((wLow + wHigh) / 2);
-            firstSpan.textContent = allWords.slice(0, wMid).join(' ');
+            renderNewspaperParagraphsIntoElement(firstSpan, allWords.slice(0, wMid).join(' '), false);
             const overflows = firstEl.scrollWidth > firstW + 1 || firstEl.scrollHeight > firstH + 1;
             if (!overflows) {
               bestW = wMid;
@@ -1102,7 +1132,11 @@ const FittedTwoZonePhotoStory: React.FC<{
             }
           }
           splitWordIdx = bestW;
-          firstSpan.textContent = splitWordIdx > 0 ? allWords.slice(0, splitWordIdx).join(' ') : '';
+          if (splitWordIdx > 0) {
+            renderNewspaperParagraphsIntoElement(firstSpan, allWords.slice(0, splitWordIdx).join(' '), false);
+          } else {
+            firstSpan.textContent = '';
+          }
         } else {
           firstSpan.textContent = '';
         }
@@ -1113,16 +1147,17 @@ const FittedTwoZonePhotoStory: React.FC<{
           return { splitIdx: splitWordIdx, allFit: firstEl.scrollHeight <= firstEl.clientHeight + 1, hasSecond: false };
         }
 
+        const firstEndedSentence = splitWordIdx > 0 && /[.!?।]["'”’)]*$/.test(allWords[splitWordIdx - 1] || '');
         const secondW = secondEl.clientWidth;
         const secondH = secondEl.clientHeight;
         const minLineH = Math.ceil(baseFontSizePx * baseLineHeight * 1.15);
 
         if (secondW <= 12 || secondH < minLineH) {
-          secondSpan.textContent = remainingText;
+          renderNewspaperParagraphsIntoElement(secondSpan, remainingText, firstEndedSentence);
           return { splitIdx: splitWordIdx, allFit: false, hasSecond: true };
         }
 
-        secondSpan.textContent = remainingText;
+        renderNewspaperParagraphsIntoElement(secondSpan, remainingText, firstEndedSentence);
         const fitsSecond =
           firstEl.scrollWidth <= firstEl.clientWidth + 1 &&
           firstEl.scrollHeight <= firstEl.clientHeight + 1 &&
@@ -1599,7 +1634,7 @@ const FittedTwoZonePhotoStory: React.FC<{
           inset: 0,
           columnCount: firstColCount,
           columnGap: `${gapPx}px`,
-          columnRule: 'none',
+          columnRule: firstColCount > 1 ? '0.65px solid #cbd5e1' : 'none',
           columnFill: 'auto',
           textAlign: 'justify',
           textAlignLast: 'left',
@@ -1629,7 +1664,7 @@ const FittedTwoZonePhotoStory: React.FC<{
           inset: 0,
           columnCount: secondColCount,
           columnGap: `${gapPx}px`,
-          columnRule: 'none',
+          columnRule: secondColCount > 1 ? '0.65px solid #cbd5e1' : 'none',
           columnFill: 'auto',
           textAlign: 'justify',
           textAlignLast: 'left',
@@ -1687,8 +1722,10 @@ const FittedTwoZonePhotoStory: React.FC<{
       }}
     >
       {isPhotoRight ? sideColumnGroup : photoColumnGroup}
-      {/* Clean 13px whitespace gutter between zones inside the same story (zero internal vertical rule) */}
-      <div className="shrink-0 h-full" style={{ width: `${gapPx}px` }} />
+      {/* Classic 0.65px hairline broadsheet column divider centered in the 13px gutter between zones */}
+      <div className="shrink-0 h-full flex justify-center" style={{ width: `${gapPx}px` }}>
+        <div className="h-full" style={{ width: '0.65px', backgroundColor: '#cbd5e1' }} />
+      </div>
       {isPhotoRight ? photoColumnGroup : sideColumnGroup}
       {pinnedBadge}
     </div>
@@ -3726,57 +3763,55 @@ export const PageDesignerPage: React.FC = () => {
               editionName={selectedBrand.editionsList?.[0] || pageLabels.dailyEdition}
               pageCount={pages.length}
               paperFormat={selectedTemplate?.format}
+              pageAds={pageToRender.adPlacements}
             />
           </div>
         )}
 
-        {/* 1.5. INNER PAGE FOLIO HEADER (Pages > 1) - Positioned at top: 22px with height: 40px (ends at 62px) so stories at y=74px have a clean 12px gap */}
+        {/* 1.5. INNER PAGE FOLIO HEADER (Pages > 1) - Classic Eenadu/Sakshi Oxford Double-Rule Running Head */}
         {pageToRender.pageNumber > 1 && (() => {
-          const sectionAccent =
-            pageToRender.pageNumber === 2
-              ? '#b91c1c'
-              : pageToRender.pageNumber === 3
-              ? '#1d4ed8'
-              : pageToRender.pageNumber === 4
-              ? '#047857'
-              : pageToRender.pageNumber === 5 || pageToRender.pageNumber === 6
-              ? '#4338ca'
-              : pageToRender.pageNumber === 7
-              ? '#0e7490'
-              : '#be185d';
           const rawEditionLabel = selectedBrand.editionsList?.[0] || '';
           const safeEditionLabel =
             pageScript === 'en' || !/[A-Za-z]/.test(rawEditionLabel)
               ? rawEditionLabel || pageLabels.dailyEdition
               : pageLabels.dailyEdition;
+          const resolvedSectionTitle = (() => {
+            const rawSec = (pageToRender.sectionName || '').trim();
+            if (!rawSec || /^(విభాగం\s*\d+|Edition Page\s*\d+|Section\s*[A-Z0-9]+)$/i.test(rawSec)) {
+              return getSectionNameForPage(pageToRender.pageNumber, pageScript, pages.length);
+            }
+            return rawSec;
+          })();
           return (
           <div
-            className={`absolute border-b-[2.5px] border-slate-950 bg-gradient-to-r from-slate-50 via-white to-slate-50 z-10 overflow-hidden flex items-center justify-between px-2.5 ${pageScript !== 'en' ? 'newspaper-telugu-content' : ''}`}
+            className={`absolute bg-white z-10 overflow-hidden flex items-center justify-between px-2 ${pageScript !== 'en' ? 'newspaper-telugu-content' : ''}`}
             style={{
               top: '22px',
               left: `${grid.margins.left}px`,
               width: `${grid.contentWidth}px`,
               height: '40px',
-              borderTop: `3.5px solid ${sectionAccent}`,
+              borderTop: '2.5px solid #0f172a',
+              borderBottom: '1.5px solid #0f172a',
+              boxShadow: 'inset 0 2px 0 0 #ffffff, inset 0 3px 0 0 #991b1b',
               fontWeight: 400,
               fontSynthesis: 'none',
             }}
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <span
                 style={{
                   fontFamily: folioHeaderFont,
                   letterSpacing: 'normal',
                   fontWeight: 400,
                   fontSynthesis: 'none',
-                  color: sectionAccent,
+                  color: '#0f172a',
                 }}
-                className="font-normal text-[21px] leading-none"
+                className="font-normal text-[20px] leading-none truncate"
               >
                 {selectedBrand.masthead?.title?.trim() || selectedBrand.name}
               </span>
               <span className="text-slate-400">|</span>
-              <span className="text-[9.5px] text-slate-700 font-normal" style={{ letterSpacing: 'normal' }}>
+              <span className="text-[9.5px] text-slate-700 font-normal truncate" style={{ letterSpacing: 'normal' }}>
                 {safeEditionLabel}
               </span>
             </div>
@@ -3785,29 +3820,20 @@ export const PageDesignerPage: React.FC = () => {
               style={{
                 fontFamily: folioHeaderFont,
                 letterSpacing: 'normal',
-                fontWeight: 400,
+                fontWeight: 600,
                 fontSynthesis: 'none',
-                backgroundColor: sectionAccent,
+                color: '#991b1b',
+                borderBottom: '1.5px solid #991b1b',
               }}
-              className="text-white font-normal text-[12.5px] px-3.5 py-0.5 flex items-center gap-1.5"
+              className="text-[13px] px-3 py-0.5 leading-none shrink-0"
             >
-              <span>✦</span>
-              <span>
-                {(() => {
-                  const rawSec = (pageToRender.sectionName || '').trim();
-                  if (!rawSec || /^(విభాగం\s*\d+|Edition Page\s*\d+|Section\s*[A-Z0-9]+)$/i.test(rawSec)) {
-                    return getSectionNameForPage(pageToRender.pageNumber, pageScript, pages.length);
-                  }
-                  return rawSec;
-                })()}
-              </span>
-              <span>✦</span>
+              {resolvedSectionTitle}
             </div>
 
-            <div className="text-[10px] font-normal text-slate-800 flex items-center gap-2">
+            <div className="text-[10px] font-normal text-slate-800 flex items-center gap-2 shrink-0">
               <span style={{ letterSpacing: 'normal' }}>{edition.publicationDate || 'Friday, 30 October 2026'}</span>
-              <span className="text-slate-400">•</span>
-              <span className="bg-slate-900 text-amber-300 px-2 py-0.5 rounded-xs font-normal" style={{ letterSpacing: 'normal' }}>
+              <span className="text-slate-400">|</span>
+              <span className="font-bold text-slate-950 text-[11px]" style={{ letterSpacing: 'normal' }}>
                 {`${pageLabels.pageWord} ${pageToRender.pageNumber}`}
               </span>
             </div>
@@ -4701,10 +4727,11 @@ export const PageDesignerPage: React.FC = () => {
                   ? Math.min(maxSafePhotoRoom, 270, Math.max(94, block.imageHeight))
                   : Math.min(maxSafePhotoRoom, 240, Math.max(94, Math.round(effectiveBlockHeight * 0.48)));
 
+                const authenticImageCaption = filterAuthenticPhotoCaption(block.imageCaption);
                 const inColPhotoFigure = useInColumnFloatPhoto ? (
                   <figure
                     data-story-photo-wrap="true"
-                    className="w-full mb-1.5 overflow-hidden border border-slate-300 bg-slate-100 shadow-2xs"
+                    className="w-full mb-1.5 overflow-hidden border border-slate-400/80 bg-white"
                     style={{ breakInside: 'avoid' }}
                   >
                     <img
@@ -4729,15 +4756,12 @@ export const PageDesignerPage: React.FC = () => {
                       }}
                       className="w-full block"
                     />
-                    {block.imageCaption && (
+                    {authenticImageCaption && (
                       <figcaption
-                        className="w-full text-[7.5px] text-slate-800 px-1.5 py-0.5 leading-tight font-normal text-left bg-slate-50"
-                        style={{
-                          fontFamily: bodyFontFamily,
-                          borderTop: `2px solid ${categoryTheme.accentHex}`,
-                        }}
+                        className="w-full text-[7.5px] text-slate-700 italic px-1.5 py-0.5 leading-tight font-normal text-left bg-white border-t border-slate-200"
+                        style={{ fontFamily: bodyFontFamily }}
                       >
-                        {block.imageCaption}
+                        {authenticImageCaption}
                       </figcaption>
                     )}
                   </figure>
@@ -4761,7 +4785,7 @@ export const PageDesignerPage: React.FC = () => {
                   const twoZonePhotoFigure = (
                     <figure
                       data-story-photo-wrap="true"
-                      className="w-full overflow-hidden border border-slate-300 bg-[#f8fafc] shadow-2xs flex flex-col"
+                      className="w-full overflow-hidden border border-slate-400/80 bg-white flex flex-col"
                     >
                       <img
                         data-story-photo="true"
@@ -4785,15 +4809,12 @@ export const PageDesignerPage: React.FC = () => {
                         }}
                         className="w-full block"
                       />
-                      {block.imageCaption && (
+                      {authenticImageCaption && (
                         <figcaption
-                          className="w-full text-[7.5px] text-slate-800 px-1.5 py-0.5 leading-tight font-normal text-left bg-slate-50"
-                          style={{
-                            fontFamily: bodyFontFamily,
-                            borderTop: `2px solid ${categoryTheme.accentHex}`,
-                          }}
+                          className="w-full text-[7.5px] text-slate-700 italic px-1.5 py-0.5 leading-tight font-normal text-left bg-white border-t border-slate-200"
+                          style={{ fontFamily: bodyFontFamily }}
                         >
-                          {block.imageCaption}
+                          {authenticImageCaption}
                         </figcaption>
                       )}
                     </figure>
@@ -4842,7 +4863,7 @@ export const PageDesignerPage: React.FC = () => {
                       <div
                         data-story-photo-wrap="true"
                         data-story-photo-top="true"
-                        className="mb-1.5 w-full overflow-hidden shrink-0 flex flex-col border border-slate-300 bg-slate-100 shadow-2xs"
+                        className="mb-1.5 w-full overflow-hidden shrink-0 flex flex-col border border-slate-400/80 bg-white"
                         style={{ breakInside: 'avoid' }}
                       >
                         <img
@@ -4867,15 +4888,12 @@ export const PageDesignerPage: React.FC = () => {
                           }}
                           className="w-full block"
                         />
-                        {block.imageCaption && (
+                        {authenticImageCaption && (
                           <div
-                            className="w-full text-[7.5px] text-slate-800 px-1.5 py-0.5 leading-tight font-normal text-left shrink-0 bg-slate-50"
-                            style={{
-                              fontFamily: bodyFontFamily,
-                              borderTop: `2px solid ${categoryTheme.accentHex}`,
-                            }}
+                            className="w-full text-[7.5px] text-slate-700 italic px-1.5 py-0.5 leading-tight font-normal text-left shrink-0 bg-white border-t border-slate-200"
+                            style={{ fontFamily: bodyFontFamily }}
                           >
-                            {block.imageCaption}
+                            {authenticImageCaption}
                           </div>
                         )}
                       </div>
@@ -5207,48 +5225,46 @@ export const PageDesignerPage: React.FC = () => {
           );
         })}
 
-        {/* 3B. EDITORIAL FILLER BOXES (Quotations, Neeti Vakyalu, Read & Share Promos, Almanac) */}
+        {/* 3B. CLASSIC PRINT EDITORIAL FILLER BOXES (Sharp 0px Corners, Flat Newsprint, Oxford Rules) */}
         {(pageToRender.fillerPlacements || []).map((filler) => {
           const isPromo = filler.kind === 'promo';
-          const isQuote = filler.kind === 'quote';
-          const isNeeti = filler.kind === 'neeti';
           const accent =
-            filler.accentHex ||
-            (isPromo ? '#991b1b' : isQuote ? '#1e3a8a' : isNeeti ? '#92400e' : '#065f46');
-          const bgTint =
-            filler.bgHex ||
-            (isPromo ? '#fff7ed' : isQuote ? '#f0f9ff' : isNeeti ? '#fefce8' : '#ecfdf5');
-          const hdrTextColor =
-            accent === '#92400e' || accent === '#991b1b' || accent === '#7c2d12' ? '#fef3c7' : '#ffffff';
+            filler.accentHex && /^#(0f172a|991b1b|1e3a8a|334155|7f1d1d)$/i.test(filler.accentHex)
+              ? filler.accentHex
+              : isPromo
+              ? '#991b1b'
+              : '#0f172a';
+          const bgSurface = filler.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
 
           return (
             <div
               key={filler.fillerId}
               data-filler-block="true"
-              className="absolute overflow-hidden z-10 flex flex-col justify-between select-none shadow-2xs rounded-[3px]"
+              className="absolute overflow-hidden z-10 flex flex-col justify-between select-none"
               style={{
                 top: `${filler.y}px`,
                 left: `${filler.x}px`,
                 width: `${filler.width}px`,
                 height: `${filler.height}px`,
                 boxSizing: 'border-box',
-                border: `1.5px solid ${accent}`,
-                background: `linear-gradient(180deg, ${bgTint} 0%, #ffffff 100%)`,
+                border: '1px solid #0f172a',
+                borderTop: `2.5px solid ${accent}`,
+                backgroundColor: bgSurface,
                 fontFamily: isTelugu ? "'Noto Sans Telugu', 'Mallanna', sans-serif" : "'Georgia', 'Times New Roman', serif",
               }}
             >
               <div
-                className="px-2 py-0.5 text-[10px] font-bold tracking-wide text-center shrink-0 truncate"
-                style={{ backgroundColor: accent, color: hdrTextColor }}
+                className="px-2.5 py-1 text-[10px] font-bold tracking-wide text-center shrink-0 truncate border-b border-slate-300"
+                style={{ color: accent, backgroundColor: '#ffffff' }}
               >
-                ✦ {filler.title} ✦
+                {filler.title}
               </div>
               <div className="flex-1 min-h-0 px-3 py-1 flex flex-col items-center justify-center text-center overflow-hidden">
                 <p
                   className="text-slate-900 font-normal line-clamp-4"
                   style={{
-                    fontSize: filler.height >= 104 ? '11.5px' : filler.height >= 90 ? '10.5px' : '9.5px',
-                    lineHeight: '1.34',
+                    fontSize: filler.height >= 104 ? '11px' : filler.height >= 90 ? '10px' : '9.5px',
+                    lineHeight: '1.36',
                   }}
                 >
                   {filler.body}
@@ -5256,8 +5272,7 @@ export const PageDesignerPage: React.FC = () => {
               </div>
               {filler.attribution && (
                 <div
-                  className="px-2 py-0.5 border-t border-slate-200/80 text-[8.5px] text-right shrink-0 truncate bg-white/70"
-                  style={{ color: accent }}
+                  className="px-2.5 py-0.5 border-t border-slate-200 text-[8px] text-right shrink-0 truncate text-slate-700"
                 >
                   {filler.attribution}
                 </div>

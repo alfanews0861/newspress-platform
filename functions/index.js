@@ -3636,6 +3636,148 @@ function mergeServerLeadAndBody(rawLead, rawBody, targetScript) {
   return `${lead} ${body}`.trim();
 }
 
+const SERVER_INDIC_VIRAMA_RE = /^[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D]$/;
+const SERVER_INDIC_COMBINING_TAIL_RE =
+  /^[\u200C\u200D\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962\u0963\u0981-\u0983\u09BC\u09BE-\u09CC\u09D7\u09E2\u09E3\u0A01-\u0A03\u0A3C\u0A3E-\u0A4C\u0A51\u0A70\u0A71\u0A81-\u0A83\u0ABC\u0ABE-\u0ACC\u0AE2\u0AE3\u0B01-\u0B03\u0B3C\u0B3E-\u0B4C\u0B55-\u0B57\u0B62\u0B63\u0B82\u0B83\u0BBE-\u0BCC\u0BD7\u0C00-\u0C04\u0C3C\u0C3E-\u0C4C\u0C55\u0C56\u0C62\u0C63\u0C81-\u0C83\u0CBC\u0CBE-\u0CCC\u0CD5\u0CD6\u0CE2\u0CE3\u0D00-\u0D03\u0D3B\u0D3C\u0D3E-\u0D4C\u0D57\u0D62\u0D63]$/;
+const SERVER_INDIC_LETTER_RE = /^[\u0900-\u0D7F]$/;
+const SERVER_LATIN_ONSET_CLUSTERS = new Set([
+  'ch', 'sh', 'th', 'ph', 'wh', 'gh', 'qu', 'ck',
+  'tr', 'pr', 'br', 'cr', 'dr', 'fr', 'gr',
+  'pl', 'bl', 'cl', 'fl', 'gl', 'sl', 'sp', 'st', 'sk', 'sm', 'sn', 'sw',
+]);
+
+function segmentServerIndicAksharas(word) {
+  const clusters = [];
+  let i = 0;
+  const n = word.length;
+  while (i < n) {
+    let cluster = word[i];
+    i++;
+    if (SERVER_INDIC_LETTER_RE.test(cluster)) {
+      while (i < n) {
+        if (SERVER_INDIC_VIRAMA_RE.test(word[i])) {
+          cluster += word[i];
+          i++;
+          if (i < n && (word[i] === '\u200C' || word[i] === '\u200D')) {
+            cluster += word[i];
+            i++;
+            if (word[i - 1] === '\u200C') {
+              break;
+            }
+          }
+          if (
+            i < n &&
+            SERVER_INDIC_LETTER_RE.test(word[i]) &&
+            !SERVER_INDIC_COMBINING_TAIL_RE.test(word[i]) &&
+            !SERVER_INDIC_VIRAMA_RE.test(word[i])
+          ) {
+            cluster += word[i];
+            i++;
+            continue;
+          }
+          break;
+        }
+        if (SERVER_INDIC_COMBINING_TAIL_RE.test(word[i])) {
+          cluster += word[i];
+          i++;
+          continue;
+        }
+        break;
+      }
+    }
+    const isPureHalantCoda =
+      clusters.length > 0 &&
+      /[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D][\u200C\u200D]?$/.test(cluster);
+    if (isPureHalantCoda) {
+      clusters[clusters.length - 1] += cluster;
+    } else {
+      clusters.push(cluster);
+    }
+  }
+  return clusters;
+}
+
+function hyphenateServerLatinWord(core) {
+  if (core.length < 8 || !/^[A-Za-z]+$/.test(core)) return core;
+  const lower = core.toLowerCase();
+  const nuclei = [];
+  let i = 0;
+  while (i < lower.length) {
+    if (/[aeiouy]/.test(lower[i])) {
+      const start = i;
+      while (i < lower.length && /[aeiouy]/.test(lower[i])) i++;
+      nuclei.push({ start, end: i });
+    } else {
+      i++;
+    }
+  }
+  if (nuclei.length < 3) return core;
+  const breaks = new Set();
+  for (let k = 0; k < nuclei.length - 1; k++) {
+    const gapStart = nuclei[k].end;
+    const gapEnd = nuclei[k + 1].start;
+    const gapLen = gapEnd - gapStart;
+    let cut = gapStart;
+    if (gapLen === 1) {
+      cut = gapStart;
+    } else if (gapLen === 2) {
+      const pair = lower.slice(gapStart, gapEnd);
+      cut = SERVER_LATIN_ONSET_CLUSTERS.has(pair) ? gapStart : gapStart + 1;
+    } else if (gapLen >= 3) {
+      const lastTwo = lower.slice(gapEnd - 2, gapEnd);
+      cut = SERVER_LATIN_ONSET_CLUSTERS.has(lastTwo) ? gapEnd - 2 : gapStart + 1;
+    }
+    if (cut >= 3 && cut <= core.length - 3) {
+      breaks.add(cut);
+    }
+  }
+  if (breaks.size === 0) return core;
+  let out = '';
+  for (let idx = 0; idx < core.length; idx++) {
+    if (breaks.has(idx)) out += '\u00AD';
+    out += core[idx];
+  }
+  return out;
+}
+
+function hyphenateServerWordForJustify(word) {
+  if (!word || word.length < 4 || word.includes('\u00AD')) return word;
+  if (/[0-9@]|^https?:\/\//i.test(word)) return word;
+  if (/[\u0900-\u0D7F]/.test(word)) {
+    const match = word.match(/^([^A-Za-z0-9\u0900-\u0D7F]*)(.*?)([^A-Za-z0-9\u0900-\u0D7F]*)$/);
+    if (!match) return word;
+    const [, leadPunct, core, trailPunct] = match;
+    if (!core || core.length < 4) return word;
+    const aksharas = segmentServerIndicAksharas(core);
+    if (aksharas.length < 4) return word;
+    let out = '';
+    for (let idx = 0; idx < aksharas.length; idx++) {
+      out += aksharas[idx];
+      if (idx >= 1 && idx <= aksharas.length - 3) {
+        const nextAkshara = aksharas[idx + 1] || '';
+        if (!/[-–—/:.,;!?]/.test(aksharas[idx]) && !/[-–—/:.,;!?]/.test(nextAkshara)) {
+          out += '\u00AD';
+        }
+      }
+    }
+    return `${leadPunct}${out}${trailPunct}`;
+  }
+  const latinMatch = word.match(/^([^A-Za-z]*)([A-Za-z]{8,})([^A-Za-z]*)$/);
+  if (latinMatch) {
+    const [, leadPunct, core, trailPunct] = latinMatch;
+    return `${leadPunct}${hyphenateServerLatinWord(core)}${trailPunct}`;
+  }
+  return word;
+}
+
+function hyphenateServerTextForJustify(text) {
+  if (!text) return '';
+  return String(text)
+    .split(/(\s+)/)
+    .map((token) => (token.trim().length >= 4 ? hyphenateServerWordForJustify(token) : token))
+    .join('');
+}
+
 function renderTwoToneHeadlineLineHtml(lineText, lineIdx, totalLines, coreLineIdx, baseInk, contrastInk) {
   const s = String(lineText || '');
   const safeBase = baseInk || '#0f172a';
@@ -3780,6 +3922,117 @@ async function prefetchPublicImagesAsDataUris(pages, fastRender = false) {
   return dataUriMap;
 }
 
+const SERVER_GENERIC_CAPTION_RE =
+  /^(?:[^—–-]{0,48}[—–-]\s*)?(?:ప్రత్యేక\s*చిత్రం|ఫైల్\s*ఫోటో|ప్రతినిధి\s*చిత్రం|చిత్రం|ఫోటో|editorial\s*dispatch\s*photo|editorial\s*photo|file\s*photo|archive\s*photo|representative\s*image|photo\s*courtesy|special\s*correspondent\s*photo|news\s*photo|feature\s*photo|विशेष\s*तस्वीर|फ़ाइल\s*फ़ोटो|சிறப்பு\s*படம்|ವಿಶೇಷ\s*ಚಿತ್ರ)\.?\s*$/i;
+
+function filterServerAuthenticCaption(rawCaption, targetScript) {
+  const cleaned = sanitizeServerForeignScriptGlitches(rawCaption || '', targetScript)
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length < 4) return '';
+  if (SERVER_GENERIC_CAPTION_RE.test(cleaned)) return '';
+  const capScript = detectServerScript(cleaned, 'en');
+  if (targetScript !== 'en' && capScript !== 'en' && capScript !== targetScript) {
+    return '';
+  }
+  return cleaned;
+}
+
+function splitServerStoryParagraphs(rawText, sentencesPerParagraph = 3) {
+  const normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+  const explicitParas = normalized
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  if (explicitParas.length > 1) return explicitParas;
+
+  const flat = normalized.replace(/\s+/g, ' ').trim();
+  const sentences = flat
+    .split(/(?<=[.!?।]["'”’)]*)\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (sentences.length <= sentencesPerParagraph) return [flat];
+
+  const paragraphs = [];
+  for (let i = 0; i < sentences.length; i += sentencesPerParagraph) {
+    paragraphs.push(sentences.slice(i, i + sentencesPerParagraph).join(' '));
+  }
+  if (paragraphs.length > 1) {
+    const tail = paragraphs[paragraphs.length - 1];
+    const tailSentences = tail.split(/(?<=[.!?।]["'”’)]*)\s+/).filter(Boolean);
+    if (tailSentences.length === 1 && tail.length < 130) {
+      paragraphs[paragraphs.length - 2] = `${paragraphs[paragraphs.length - 2]} ${tail}`;
+      paragraphs.pop();
+    }
+  }
+  return paragraphs;
+}
+
+function formatServerParagraphsHtml(rawText, prefixHtml = '', indentFirst = false) {
+  const paras = splitServerStoryParagraphs(rawText, 3);
+  if (paras.length === 0) return prefixHtml || '';
+  return paras
+    .map((p, idx) => {
+      if (idx === 0 && !indentFirst) {
+        return `${prefixHtml || ''}${escapeHtml(p)}`;
+      }
+      const mt = idx === 0 ? '0' : '2.5px';
+      const lead = idx === 0 ? prefixHtml || '' : '';
+      return `<span style="display:block;text-indent:1.15em;margin-top:${mt};">${lead}${escapeHtml(p)}</span>`;
+    })
+    .join('');
+}
+
+function resolveServerEarAd(side, brandMasthead, pageAds, resolveImgSrc) {
+  const ads = Array.isArray(pageAds) ? pageAds : [];
+  const sideRe = side === 'left' ? /left/i : /right/i;
+  const matched = ads.find((ad) => {
+    if (!ad) return false;
+    const desc = `${ad.placementId || ''} ${ad.slotType || ''} ${ad.position || ''} ${ad.sponsorLabel || ''} ${ad.adName || ''}`;
+    const isEarSlot =
+      /ear|masthead/i.test(desc) ||
+      (typeof ad.y === 'number' && ad.y < 180 && typeof ad.height === 'number' && ad.height <= 165);
+    if (!isEarSlot) return false;
+    if (sideRe.test(desc)) return true;
+    if (typeof ad.x === 'number') {
+      return side === 'left' ? ad.x < 450 : ad.x >= 450;
+    }
+    return false;
+  });
+
+  if (matched) {
+    const imgSrc = resolveImgSrc(matched.imageUrl || '');
+    const titleStr = matched.sponsorLabel || matched.advertiserName || matched.adName || '';
+    if (imgSrc || titleStr) {
+      return {
+        placementId: matched.placementId || null,
+        spec: {
+          imageUrl: imgSrc,
+          title: titleStr,
+          subtitle: matched.adName && titleStr && matched.adName !== titleStr ? matched.adName : '',
+          footer: matched.sponsorLabel || '',
+        },
+      };
+    }
+  }
+
+  const configured = side === 'left' ? brandMasthead?.leftEarAd : brandMasthead?.rightEarAd;
+  if (configured && (configured.imageUrl || configured.title || configured.subtitle)) {
+    return {
+      placementId: null,
+      spec: {
+        imageUrl: resolveImgSrc(configured.imageUrl || ''),
+        title: configured.title || '',
+        subtitle: configured.subtitle || '',
+        footer: configured.footer || '',
+      },
+    };
+  }
+
+  return { placementId: null, spec: null };
+}
+
 function buildServerPrintHtml({
   brandName,
   brandLanguage = 'en',
@@ -3834,8 +4087,6 @@ function buildServerPrintHtml({
       const labels = getServerLocalizedLabels(pageScript);
       const folioFont = getServerHeadlineFont(pageScript, 0);
       const sectionLabel = escapeHtml(page.sectionName || (pNum === 1 ? 'Front Page' : `${labels.pageWord} ${pNum}`));
-      const sectionAccent =
-        pNum === 2 ? '#b91c1c' : pNum === 3 ? '#1d4ed8' : pNum === 4 ? '#047857' : pNum === 5 || pNum === 6 ? '#4338ca' : pNum === 7 ? '#0e7490' : '#be185d';
 
       const rawMastTitle = String(brandMasthead?.title || '').trim();
       const rawBrandName = String(brandName || '').trim();
@@ -3845,7 +4096,7 @@ function buildServerPrintHtml({
           : rawBrandName.length >= 3
           ? rawBrandName
           : rawMastTitle || rawBrandName || 'Daily Press Dispatch';
-      const titleColor = brandColors?.primary && brandColors.primary !== '#0f172a' ? brandColors.primary : isPageIndic ? '#0369a1' : '#0f172a';
+      const titleColor = brandColors?.primary && brandColors.primary !== '#0f172a' ? brandColors.primary : isPageIndic ? '#991b1b' : '#0f172a';
       const mastheadFont = brandMasthead?.fontFamily || folioFont;
       const rawEditionListStr =
         Array.isArray(editionsList) && editionsList.length > 0 ? editionsList.join(' • ').trim() : '';
@@ -3865,74 +4116,10 @@ function buildServerPrintHtml({
           : labels.dailyEdition;
 
       const mastTitleFontSize =
-        safeTitle.length > 20 ? 34 : safeTitle.length > 15 ? 44 : safeTitle.length > 11 ? 56 : 68;
+        safeTitle.length > 22 ? 42 : safeTitle.length > 17 ? 48 : safeTitle.length > 12 ? 56 : 66;
       const mastheadWeight = /Ramabhadra/i.test(mastheadFont) ? 400 : 700;
-
-      const headerHtml =
-        pNum === 1
-          ? `<div style="position:absolute;top:16px;left:${marginL}px;width:${contentW}px;height:168px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;overflow:hidden;">
-               <div style="flex:1;min-height:0;display:flex;align-items:stretch;justify-content:space-between;gap:10px;">
-                 <div style="width:215px;flex-shrink:0;border:1.5px solid #991b1b;background:linear-gradient(135deg,#fffbeb 0%,#ffffff 55%,#fef2f2 100%);padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;">
-                   <div style="background:#991b1b;color:#fff;font-size:8.5px;padding:2px 5px;display:flex;justify-content:space-between;align-items:center;">
-                     <span>${escapeHtml(labels.dailyEditionHeader)}</span>
-                     <span style="background:#fcd34d;color:#0f172a;font-size:7px;padding:1px 4px;">${escapeHtml(labels.printTag)}</span>
-                   </div>
-                   <div style="font-size:10px;color:#7f1d1d;line-height:1.25;">${escapeHtml(displayEdition)}</div>
-                   <div style="font-size:7.5px;color:#334155;border-top:1px solid #fcd34d;padding-top:2px;display:flex;justify-content:space-between;">
-                     <span>${escapeHtml(safePageW >= 1100 ? labels.broadsheetWord : labels.editionWord)}</span>
-                     <span style="color:#991b1b;">${totalP} ${escapeHtml(labels.pagesPluralWord)}</span>
-                   </div>
-                 </div>
-                 <div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;padding:2px 8px 4px;">
-                   <div style="width:100%;display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#1e293b;border-bottom:1px solid #e2e8f0;padding-bottom:2px;">
-                     <span style="color:#991b1b;">${pageScript === 'te' ? '☀ సత్యమేవ జయతే' : '☀ ESTD. JOURNALISM'}</span>
-                     <span style="color:#0369a1;">${pageScript === 'te' ? '✦ విశ్వసనీయ దినపత్రిక ✦' : '✦ INDEPENDENT DAILY CHRONICLE ✦'}</span>
-                     <span style="color:#991b1b;font-style:italic;">${pageScript === 'te' ? 'నిజమే మా బలం' : 'Truth & Integrity'}</span>
-                   </div>
-                   <div style="flex:1;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;">
-                     <h1 style="margin:0;padding:0;font-family:${escapeHtml(mastheadFont)};font-size:${mastTitleFontSize}px;font-weight:${mastheadWeight};font-synthesis:none;color:${escapeHtml(titleColor)};line-height:1.14;white-space:nowrap;letter-spacing:normal;">${escapeHtml(safeTitle)}</h1>
-                   </div>
-                 </div>
-                 <div style="width:215px;flex-shrink:0;border:1.5px solid #b45309;background:linear-gradient(135deg,#fffdfa 0%,#fffbeb 55%,#fff1f2 100%);padding:5px 7px;display:flex;flex-direction:column;justify-content:space-between;">
-                   <div style="background:#881337;color:#fde68a;font-size:8.5px;padding:2px 5px;display:flex;justify-content:space-between;align-items:center;">
-                     <span>${escapeHtml(labels.marketsHeader)}</span>
-                     <span style="background:#fcd34d;color:#0f172a;font-size:7px;padding:1px 4px;">${escapeHtml(labels.todayTag)}</span>
-                   </div>
-                   <div style="font-size:8px;color:#0f172a;line-height:1.35;">
-                     <div style="display:flex;justify-content:space-between;"><span>${escapeHtml(labels.goldLabel)}</span><span style="color:#991b1b;">₹81,450</span></div>
-                     <div style="display:flex;justify-content:space-between;"><span>${escapeHtml(labels.silverLabel)}</span><span>₹96,200</span></div>
-                   </div>
-                   <div style="font-size:7.5px;color:#334155;border-top:1px solid #fcd34d;padding-top:2px;display:flex;justify-content:space-between;">
-                     <span>${escapeHtml(displayEditionDate)}</span>
-                     <span style="color:#881337;">${escapeHtml(safeRni)}</span>
-                   </div>
-                 </div>
-               </div>
-               <div style="width:100%;height:40px;flex-shrink:0;margin-top:8px;background:#f8fafc;border-top:2px solid #0f172a;border-bottom:2.5px solid #0f172a;padding:2px 10px;display:flex;flex-direction:column;justify-content:center;gap:2px;box-sizing:border-box;">
-                 <div style="display:flex;justify-content:space-between;font-size:8.5px;color:#1e293b;border-bottom:1px solid #cbd5e1;padding-bottom:1px;">
-                   <span>${escapeHtml(editionCenterStr)}</span>
-                   <span style="font-family:monospace;font-size:8px;">${escapeHtml(safeRni)}</span>
-                 </div>
-                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#0f172a;">
-                   <span style="color:#0369a1;">${escapeHtml(displayEdition)}</span>
-                   <span style="background:#fcd34d;color:#0f172a;padding:1px 8px;">${escapeHtml(displayEditionDate)}</span>
-                   <span>${escapeHtml(labels.pageWord)} <span style="color:#991b1b;">1 / ${totalP}</span></span>
-                 </div>
-               </div>
-             </div>`
-          : `<div style="position:absolute;top:22px;left:${marginL}px;width:${contentW}px;height:40px;border-top:3.5px solid ${sectionAccent};border-bottom:2.5px solid #0f172a;background:linear-gradient(90deg,#f8fafc 0%,#ffffff 50%,#f8fafc 100%);display:flex;justify-content:space-between;align-items:center;padding:0 10px;box-sizing:border-box;font-weight:600;font-synthesis:none;">
-               <div style="display:flex;align-items:center;gap:8px;">
-                 <span style="font-family:${escapeHtml(folioFont)};font-size:21px;line-height:1;color:${sectionAccent};font-weight:700;">${escapeHtml(safeTitle)}</span>
-                 <span style="color:#94a3b8;">|</span>
-                 <span style="font-size:9.5px;color:#334155;font-weight:400;">${escapeHtml(displayEdition)}</span>
-               </div>
-               <div style="background:${sectionAccent};color:#ffffff;font-family:${escapeHtml(folioFont)};font-size:12.5px;padding:2px 14px;font-weight:600;">✦ ${sectionLabel} ✦</div>
-               <div style="display:flex;align-items:center;gap:8px;font-size:10px;color:#1e293b;">
-                 <span>${escapeHtml(displayEditionDate)}</span>
-                 <span style="color:#94a3b8;">•</span>
-                 <span style="background:#0f172a;color:#fcd34d;padding:2px 8px;">${escapeHtml(labels.pageWord)} ${pNum}</span>
-               </div>
-             </div>`;
+      const mastheadInk =
+        titleColor && !/^#0369a1$/i.test(titleColor) ? titleColor : '#991b1b';
 
       const resolveImgSrc = (rawUrl) => {
         const sanitized = sanitizePdfImageUrl(rawUrl || '');
@@ -3942,6 +4129,104 @@ function buildServerPrintHtml({
         }
         return sanitized;
       };
+
+      const usedEarAdIds = new Set();
+      let leftEarHtml = '';
+      let rightEarHtml = '';
+      if (pNum === 1) {
+        const leftResolved = resolveServerEarAd('left', brandMasthead, page.adPlacements, resolveImgSrc);
+        const rightResolved = resolveServerEarAd('right', brandMasthead, page.adPlacements, resolveImgSrc);
+        if (leftResolved.placementId) usedEarAdIds.add(leftResolved.placementId);
+        if (rightResolved.placementId) usedEarAdIds.add(rightResolved.placementId);
+
+        const renderBookedEarHtml = (spec, fallbackTag) => {
+          if (spec.imageUrl) {
+            return `<div style="width:214px;flex-shrink:0;border:1px solid #0f172a;background:#ffffff;overflow:hidden;box-sizing:border-box;">
+              <img src="${escapeHtml(spec.imageUrl)}" ${spec.imageUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:100%;object-fit:cover;display:block;" />
+            </div>`;
+          }
+          return `<div style="width:214px;flex-shrink:0;border:1px solid #0f172a;background:#ffffff;padding:6px 8px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
+            <div style="font-size:8.5px;font-weight:700;color:#991b1b;border-bottom:1px solid #0f172a;padding-bottom:2px;text-transform:uppercase;">${escapeHtml(spec.title || fallbackTag)}</div>
+            ${spec.subtitle ? `<div style="font-size:9px;color:#0f172a;line-height:1.3;">${escapeHtml(spec.subtitle)}</div>` : ''}
+            <div style="font-size:7px;color:#475569;border-top:1px solid #cbd5e1;padding-top:2px;">${escapeHtml(spec.footer || fallbackTag)}</div>
+          </div>`;
+        };
+
+        leftEarHtml = leftResolved.spec
+          ? renderBookedEarHtml(leftResolved.spec, pageScript === 'te' ? 'ప్రకటన' : 'ADVERTISEMENT')
+          : `<div style="width:214px;flex-shrink:0;border:1px solid #0f172a;background:#ffffff;padding:6px 8px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
+               <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #991b1b;padding-bottom:3px;font-size:8.5px;font-weight:700;color:#991b1b;letter-spacing:0.03em;">
+                 <span>${escapeHtml(labels.dailyEditionHeader)}</span>
+                 <span style="font-size:7px;color:#475569;font-weight:600;">${escapeHtml(labels.printTag)}</span>
+               </div>
+               <div style="font-size:10.5px;font-weight:700;color:#0f172a;line-height:1.25;">${escapeHtml(displayEdition)}</div>
+               <div style="font-size:7.5px;color:#334155;border-top:1px solid #cbd5e1;padding-top:3px;display:flex;justify-content:space-between;">
+                 <span>${escapeHtml(safePageW >= 1100 ? labels.broadsheetWord : labels.editionWord)}</span>
+                 <span style="color:#0f172a;font-weight:600;">${totalP} ${escapeHtml(labels.pagesPluralWord)}</span>
+               </div>
+             </div>`;
+
+        rightEarHtml = rightResolved.spec
+          ? renderBookedEarHtml(rightResolved.spec, pageScript === 'te' ? 'ప్రకటన' : 'ADVERTISEMENT')
+          : `<div style="width:214px;flex-shrink:0;border:1px solid #0f172a;background:#ffffff;padding:6px 8px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
+               <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #991b1b;padding-bottom:3px;font-size:8.5px;font-weight:700;color:#991b1b;letter-spacing:0.03em;">
+                 <span>${escapeHtml(pageScript === 'te' ? 'బంగారం • వెండి ధరలు' : labels.marketsHeader)}</span>
+                 <span style="font-size:7px;color:#475569;font-family:monospace;">${escapeHtml(labels.todayTag)}</span>
+               </div>
+               <div style="font-size:8px;color:#0f172a;line-height:1.4;">
+                 <div style="display:flex;justify-content:space-between;border-bottom:1px dotted #cbd5e1;padding-bottom:1px;"><span>${escapeHtml(pageScript === 'te' ? '24K బంగారం (10గ్రా)' : labels.goldLabel)}</span><span style="font-family:monospace;font-weight:700;color:#0f172a;">₹81,450</span></div>
+                 <div style="display:flex;justify-content:space-between;border-bottom:1px dotted #cbd5e1;padding:1px 0;"><span>${escapeHtml(pageScript === 'te' ? '22K బంగారం (10గ్రా)' : '22K Gold (10g)')}</span><span style="font-family:monospace;font-weight:700;color:#0f172a;">₹74,650</span></div>
+                 <div style="display:flex;justify-content:space-between;padding-top:1px;"><span>${escapeHtml(pageScript === 'te' ? 'వెండి (1 కిలో)' : labels.silverLabel)}</span><span style="font-family:monospace;font-weight:700;color:#0f172a;">₹96,200</span></div>
+               </div>
+               <div style="font-size:7px;color:#475569;border-top:1px solid #cbd5e1;padding-top:2px;display:flex;justify-content:space-between;">
+                 <span>${pageScript === 'te' ? 'సూచిక ధరలు (GST అదనం)' : 'Indicative Spot Rates'}</span>
+                 <span style="font-family:monospace;color:#0f172a;">INR</span>
+               </div>
+             </div>`;
+      }
+
+      const headerHtml =
+        pNum === 1
+          ? `<div style="position:absolute;top:16px;left:${marginL}px;width:${contentW}px;height:168px;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;overflow:hidden;">
+               <div style="flex:1;min-height:0;display:flex;align-items:stretch;justify-content:space-between;gap:10px;">
+                 ${leftEarHtml}
+                 <div data-masthead-center="true" style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center;padding:2px 8px 3px;">
+                   <div style="width:100%;display:flex;justify-content:space-between;align-items:center;font-size:8.8px;color:#334155;border-bottom:1px solid #cbd5e1;padding-bottom:2px;">
+                     <span style="color:#991b1b;font-weight:600;">${pageScript === 'te' ? 'సత్యమేవ జయతే' : 'ESTD. JOURNALISM'}</span>
+                     <span style="color:#0f172a;font-weight:600;">${pageScript === 'te' ? 'విశ్వసనీయ దినపత్రిక' : 'INDEPENDENT DAILY CHRONICLE'}</span>
+                     <span style="color:#475569;font-style:italic;">${pageScript === 'te' ? 'నిజమే మా బలం' : 'Truth & Integrity'}</span>
+                   </div>
+                   <div style="flex:1;width:100%;display:flex;align-items:center;justify-content:center;overflow:hidden;">
+                     <h1 data-masthead-title="true" style="margin:0;padding:0;font-family:${escapeHtml(mastheadFont)};font-size:${mastTitleFontSize}px;font-weight:${mastheadWeight};font-synthesis:none;color:${escapeHtml(mastheadInk)};line-height:1.08;white-space:nowrap;letter-spacing:0.02em;">${escapeHtml(safeTitle)}</h1>
+                   </div>
+                 </div>
+                 ${rightEarHtml}
+               </div>
+               <div style="width:100%;height:40px;flex-shrink:0;margin-top:6px;background:#ffffff;border-top:2.5px solid #0f172a;border-bottom:2px solid #0f172a;padding:2px 8px;display:flex;flex-direction:column;justify-content:center;gap:2px;box-sizing:border-box;">
+                 <div style="display:flex;justify-content:space-between;font-size:8.5px;color:#1e293b;border-bottom:1px solid #cbd5e1;padding-bottom:1px;">
+                   <span>${escapeHtml(editionCenterStr)}</span>
+                   <span style="font-family:monospace;font-size:8px;font-weight:600;color:#0f172a;">${escapeHtml(safeRni)}</span>
+                 </div>
+                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#0f172a;">
+                   <span style="color:#991b1b;font-weight:600;">${escapeHtml(displayEdition)}</span>
+                   <span style="color:#0f172a;font-weight:700;letter-spacing:0.02em;">${escapeHtml(displayEditionDate)}</span>
+                   <span>${escapeHtml(labels.pageWord)} <span style="color:#0f172a;font-weight:700;">1 / ${totalP}</span></span>
+                 </div>
+               </div>
+             </div>`
+          : `<div style="position:absolute;top:22px;left:${marginL}px;width:${contentW}px;height:40px;border-top:2.5px solid #0f172a;border-bottom:1.5px solid #0f172a;box-shadow:inset 0 2px 0 0 #ffffff, inset 0 3px 0 0 #991b1b;background:#ffffff;display:flex;justify-content:space-between;align-items:center;padding:0 8px;box-sizing:border-box;font-weight:600;font-synthesis:none;">
+               <div style="display:flex;align-items:center;gap:8px;">
+                 <span style="font-family:${escapeHtml(folioFont)};font-size:20px;line-height:1;color:#0f172a;font-weight:700;">${escapeHtml(safeTitle)}</span>
+                 <span style="color:#94a3b8;">|</span>
+                 <span style="font-size:9.5px;color:#334155;font-weight:400;">${escapeHtml(displayEdition)}</span>
+               </div>
+               <div style="color:#991b1b;border-bottom:1.5px solid #991b1b;font-family:${escapeHtml(folioFont)};font-size:13px;padding:1px 12px;line-height:1.15;font-weight:700;">${sectionLabel}</div>
+               <div style="display:flex;align-items:center;gap:8px;font-size:10px;color:#1e293b;font-weight:400;">
+                 <span>${escapeHtml(displayEditionDate)}</span>
+                 <span style="color:#94a3b8;">|</span>
+                 <span style="color:#0f172a;font-weight:700;font-size:11px;">${escapeHtml(labels.pageWord)} ${pNum}</span>
+               </div>
+             </div>`;
 
       const singleTopAccentBlockId = resolveServerSingleTopAccentBlockId(page.blocks || []);
 
@@ -4045,45 +4330,59 @@ function buildServerPrintHtml({
             return '';
           })();
 
-          const fullBody = isContinuation
+          const rawBody = isContinuation
             ? sanitizeServerForeignScriptGlitches(b.bodyContent || '', blockScript)
             : mergeServerLeadAndBody(b.leadParagraph || '', b.bodyContent || '', blockScript);
+          const fullBody = hyphenateServerTextForJustify(rawBody);
           const minColsForMeasure = cols >= 2 ? Math.max(2, Math.ceil((bw - 16) / 255)) : 1;
           const internalCols =
             b.effectiveInternalCols ||
-            (cols <= 1 ? 1 : fullBody.length < 240 ? Math.min(cols, Math.max(minColsForMeasure, 2)) : isSpecial && cols === 3 ? 2 : Math.max(minColsForMeasure, cols));
-          // Classic Indian broadsheet rule: straight justified vertical edges on every column with clean left-aligned final line
-          const bodyTextAlign = 'justify';
+            (cols <= 1 ? 1 : rawBody.length < 240 ? Math.min(cols, Math.max(minColsForMeasure, 2)) : isSpecial && cols === 3 ? 2 : Math.max(minColsForMeasure, cols));
+          // Avoid wide inter-word justification rivers in very narrow Telugu/Indic columns (< 152px);
+          // keep crisp straight-edge justification on standard/wide columns with manual akshara hyphenation.
+          const singleColMeasurePx = (bw - 16 - Math.max(0, internalCols - 1) * 12) / Math.max(1, internalCols);
+          const bodyTextAlign = isIndic && singleColMeasurePx < 152 ? 'left' : 'justify';
           const jumpBottomPad = b.continuedOnPage ? 'padding-bottom:18px;' : '';
 
           if (isContinuation) {
             const contFromLabel = b.localizedLabels?.continuedFrom || bLabels.continuedFrom(b.continuedFromPage || 1);
             const remPartLabel = b.localizedLabels?.remainingPart || bLabels.remainingPart;
-            const cleanContTitle = sanitizeServerForeignScriptGlitches(b.articleTitle || '', blockScript);
+            const cleanContTitle = sanitizeServerForeignScriptGlitches(b.articleTitle || '', blockScript)
+              .replace(/([?:!])(?=\S)/g, '$1 ')
+              .replace(/\s{2,}/g, ' ')
+              .trim();
+            const contBodyPayloadJson = JSON.stringify({
+              prefixHtml: '',
+              bodyText: fullBody,
+            }).replace(/</g, '\\u003c');
             return `<div data-server-block-root="true" data-indic="${isIndic ? 'true' : 'false'}" style="${containerStyle}">
               <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #cbd5e1;padding-bottom:4px;margin-bottom:4px;flex-shrink:0;gap:8px;">
                 <div style="display:flex;align-items:center;gap:6px;min-width:0;">
                   <span style="background:#991b1b;color:#ffffff;font-size:9.5px;padding:2px 7px;flex-shrink:0;line-height:1.1;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(contFromLabel)}</span>
-                  <span style="font-family:${escapeHtml(hlFont)};font-size:14.5px;color:#0f172a;line-height:1.25;font-weight:${hlWeight};">${escapeHtml(cleanContTitle)}</span>
+                  <span style="font-family:${escapeHtml(hlFont)};font-size:14px;color:#0f172a;line-height:1.28;font-weight:${hlWeight};word-spacing:${isIndic ? '0.12em' : 'normal'};">${escapeHtml(cleanContTitle)}</span>
                 </div>
                 <span style="font-size:8.5px;color:#991b1b;flex-shrink:0;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(remPartLabel)}</span>
               </div>
-              <div data-server-story-body="true" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-gap:14px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;font-weight:400;font-synthesis:none;overflow:hidden;">
-                ${escapeHtml(fullBody)}
+              <div data-server-story-body="true" data-base-lh="${bodyLh}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-fill:auto;column-gap:14px;column-rule:${internalCols > 1 ? '0.65px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;font-weight:400;font-synthesis:none;overflow:hidden;">
+                ${formatServerParagraphsHtml(fullBody, '', false)}
               </div>
+              <script type="application/json" data-body-payload="true">${contBodyPayloadJson}</script>
             </div>`;
           }
 
           // Headline lines + sizes + two-tone editorial inks
           const hlLines = (Array.isArray(b.headlineLines) && b.headlineLines.length > 0 ? b.headlineLines : [String(b.articleTitle || '')]).map((l) =>
             sanitizeServerForeignScriptGlitches(l, blockScript)
+              .replace(/([?:!])(?=\S)/g, '$1 ')
+              .replace(/\s{2,}/g, ' ')
+              .trim()
           );
           const hlSizes = Array.isArray(b.headlineLineSizes) && b.headlineLineSizes.length === hlLines.length
             ? b.headlineLineSizes
             : hlLines.map(() => clampNum(b.headlineSize, 12, 60, cols >= 4 ? 32 : cols >= 3 ? 25 : cols === 2 ? 22 : 18));
           const hlLhs = Array.isArray(b.headlineLineHeights) && b.headlineLineHeights.length === hlLines.length
             ? b.headlineLineHeights
-            : hlLines.map(() => (isIndic ? '1.25' : '1.15'));
+            : hlLines.map(() => (isIndic ? '1.28' : '1.15'));
           const hlVariant = b.headlineVariant || 'classic_editorial';
           const isLeftAlignedHl = hlVariant === 'left_accent_rule' || (hlVariant === 'classic_editorial' && cols === 1);
           const baseInk = isInvertedBannerBox
@@ -4103,15 +4402,16 @@ function buildServerPrintHtml({
             ? `margin:0 -9px 6px -9px;padding:6px 10px;background-color:${escapeHtml(sp.headerBannerBg || '#1e293b')};border-bottom:2px solid ${escapeHtml(sp.accentRuleColor || '#b45309')};flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};`
             : `width:100%;margin-bottom:3px;flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};${allowTopMaroonAccent ? 'border-top:2.5px solid #8b1d24;padding-top:4px;' : 'padding-top:1px;'}padding-bottom:2px;`;
 
+          const hlWordSpacing = isIndic ? '0.14em' : 'normal';
           const hlHtmlLines = hlLines
             .map((lineStr, li) => {
               const lPx = clampNum(hlSizes[li], 11, 64, 20);
-              const lLh = hlLhs[li] || (isIndic ? '1.25' : '1.15');
+              const lLh = hlLhs[li] || (isIndic ? '1.28' : '1.15');
               const isSingle = hlLines.length === 1;
               const isCoreLine = li === coreLineIdx;
               const innerHtml = renderTwoToneHeadlineLineHtml(lineStr, li, hlLines.length, coreLineIdx, baseInk, contrastInk);
               return `<div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:${isLeftAlignedHl ? 'flex-start' : 'center'};padding:1px 4px;overflow:visible;">
-                <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-core-line="${isCoreLine ? 'true' : 'false'}" data-bottom-main="${isCoreLine ? 'true' : 'false'}" data-base-size="${lPx}" style="display:inline-block;white-space:nowrap;font-family:${escapeHtml(hlFont)};font-size:${lPx}px;line-height:${escapeHtml(lLh)};font-weight:${hlWeight};font-synthesis:none;transform-origin:${isLeftAlignedHl ? 'left center' : 'center center'};">${innerHtml}</span>
+                <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-core-line="${isCoreLine ? 'true' : 'false'}" data-bottom-main="${isCoreLine ? 'true' : 'false'}" data-base-size="${lPx}" style="display:inline-block;white-space:nowrap;font-family:${escapeHtml(hlFont)};font-size:${lPx}px;line-height:${escapeHtml(lLh)};font-weight:${hlWeight};word-spacing:${hlWordSpacing};font-synthesis:none;transform-origin:${isLeftAlignedHl ? 'left center' : 'center center'};">${innerHtml}</span>
               </div>`;
             })
             .join('');
@@ -4174,21 +4474,13 @@ function buildServerPrintHtml({
           const rawFocus = String(smartCropFocusMap[b.imageUrl || ''] || '50% 14%');
           const focus = /^[0-9.%\s]+$/.test(rawFocus) ? rawFocus : '50% 14%';
           const hasImg = Boolean(imgUrl) && imgPlace !== 'none';
-          // Suppress foreign-script captions (e.g., Tamil/Kannada wire captions inside a Telugu edition)
-          const safeImageCaption = (() => {
-            const cap = sanitizeServerForeignScriptGlitches(b.imageCaption || '', blockScript);
-            if (!cap) return '';
-            const capScript = detectServerScript(cap, 'en');
-            if (blockScript !== 'en' && capScript !== 'en' && capScript !== blockScript) {
-              return '';
-            }
-            return cap;
-          })();
+          // Authentic-only captions: suppress generic placeholders ("ప్రత్యేక చిత్రం" / "Editorial Dispatch Photo") and foreign-script wire leaks
+          const safeImageCaption = filterServerAuthenticCaption(b.imageCaption || '', blockScript);
           const useTwoZone =
             hasImg &&
             cols >= 3 &&
             bh >= (cols >= 6 ? 200 : 310) &&
-            fullBody.length >= (cols >= 6 ? 480 : 620) &&
+            rawBody.length >= (cols >= 6 ? 480 : 620) &&
             (imgPlace === 'left' || imgPlace === 'right');
 
           let contentHtml = '';
@@ -4223,26 +4515,26 @@ function buildServerPrintHtml({
             const sidePctW = sideCols / internalCols;
             const photoColWExpr = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 12}px)`;
             const sideColWExpr = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 12}px)`;
-            const underAlign = 'justify';
-            const sideAlign = 'justify';
+            const underAlign = bodyTextAlign;
+            const sideAlign = bodyTextAlign;
 
             const photoColBlock = `<div data-tz-photo-col="true" style="width:${photoColWExpr};display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;">
-              <figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#ffffff;flex-shrink:0;overflow:hidden;">
+              <figure data-server-photo-wrap="true" style="margin:0 0 5px;border:0.5px solid #94a3b8;background:#ffffff;flex-shrink:0;overflow:hidden;">
                 <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
-                ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
+                ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#334155;font-style:italic;border-top:0.5px solid #e2e8f0;background:#ffffff;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
               </figure>
-              <div data-tz-under="true" style="flex:1;min-height:0;column-count:${photoCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${underAlign};text-align-last:left;font-weight:400;overflow:hidden;">
-                ${!isRight ? bulletsHtml : ''}${!isRight ? datelineSpan : ''}${escapeHtml(isRight ? secondZoneText : firstZoneText)}
+              <div data-tz-under="true" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;column-count:${photoCols};column-fill:auto;column-gap:12px;column-rule:${photoCols > 1 ? '0.65px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${underAlign};text-align-last:left;text-justify:inter-word;font-weight:400;overflow:hidden;">
+                ${!isRight ? formatServerParagraphsHtml(firstZoneText, `${bulletsHtml}${datelineSpan}`, false) : formatServerParagraphsHtml(secondZoneText, '', false)}
               </div>
             </div>`;
 
-            const sideColBlock = `<div data-tz-side-col="true" style="width:${sideColWExpr};min-height:0;column-count:${sideCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${sideAlign};text-align-last:left;font-weight:400;overflow:hidden;">
-              ${isRight ? bulletsHtml : ''}${isRight ? datelineSpan : ''}${escapeHtml(isRight ? firstZoneText : secondZoneText)}
+            const sideColBlock = `<div data-tz-side-col="true" lang="${escapeHtml(blockScript || 'en')}" style="width:${sideColWExpr};min-height:0;column-count:${sideCols};column-fill:auto;column-gap:12px;column-rule:${sideCols > 1 ? '0.65px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${sideAlign};text-align-last:left;text-justify:inter-word;font-weight:400;overflow:hidden;">
+              ${isRight ? formatServerParagraphsHtml(firstZoneText, `${bulletsHtml}${datelineSpan}`, false) : formatServerParagraphsHtml(secondZoneText, '', false)}
             </div>`;
 
             contentHtml = `<div data-server-twozone="true" data-is-right="${isRight ? 'true' : 'false'}" data-body-lh="${bodyLh}" style="flex:1;min-height:0;${jumpBottomPad}display:flex;flex-direction:row;align-items:stretch;overflow:hidden;position:relative;">
               ${isRight ? sideColBlock : photoColBlock}
-              <div style="width:12px;flex-shrink:0;"></div>
+              <div style="width:12px;flex-shrink:0;display:flex;justify-content:center;"><div style="width:0.65px;height:100%;background:#cbd5e1;"></div></div>
               ${isRight ? photoColBlock : sideColBlock}
               <script type="application/json" data-tz-payload="true">${payloadJson}</script>
             </div>`;
@@ -4254,9 +4546,9 @@ function buildServerPrintHtml({
               : Math.round(clampNum(bh * 0.44, minPhotoH, maxPhotoH, 165));
 
             const topImgHtml = hasImg
-              ? `<figure data-server-photo-wrap="true" style="margin:0 0 5px;border:1px solid #cbd5e1;background:#ffffff;flex-shrink:0;overflow:hidden;">
+              ? `<figure data-server-photo-wrap="true" style="margin:0 0 5px;border:0.5px solid #94a3b8;background:#ffffff;flex-shrink:0;overflow:hidden;">
                    <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
-                   ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#1e293b;border-top:2px solid ${escapeHtml(accentHex)};background:#f8fafc;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
+                   ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#334155;font-style:italic;border-top:0.5px solid #e2e8f0;background:#ffffff;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
                  </figure>`
               : '';
 
@@ -4266,15 +4558,15 @@ function buildServerPrintHtml({
             }).replace(/</g, '\\u003c');
 
             contentHtml = `${topImgHtml}
-              <div data-server-story-body="true" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;font-weight:400;font-synthesis:none;overflow:hidden;">
-                ${bulletsHtml}${datelineSpan}${escapeHtml(fullBody)}
+              <div data-server-story-body="true" data-base-lh="${bodyLh}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;${jumpBottomPad}column-count:${internalCols};column-fill:auto;column-gap:12px;column-rule:${internalCols > 1 ? '0.65px solid #cbd5e1' : 'none'};font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;font-weight:400;font-synthesis:none;overflow:hidden;">
+                ${formatServerParagraphsHtml(fullBody, `${bulletsHtml}${datelineSpan}`, false)}
               </div>
               <script type="application/json" data-body-payload="true">${bodyPayloadJson}</script>`;
           }
 
           const jumpBadgeHtml = b.continuedOnPage
-            ? `<div style="position:absolute;bottom:1px;right:2px;z-index:20;padding:1px 6px 1px 16px;font-family:${escapeHtml(bodyFontFam)};font-size:9px;font-weight:600;color:#991b1b;display:flex;align-items:center;background:linear-gradient(to left,${sp ? escapeHtml(sp.backgroundColor) : '#ffffff'} 82%,transparent);">
-                 <span>➔ ${escapeHtml(b.localizedLabels?.continuedOn || bLabels.continuedOn(b.continuedOnPage))}</span>
+            ? `<div data-jump-badge="true" style="position:absolute;bottom:2px;right:4px;z-index:20;padding:1px 6px 1px 12px;font-family:${escapeHtml(bodyFontFam)};font-size:8.8px;font-weight:700;font-style:italic;color:#991b1b;display:flex;align-items:center;background:linear-gradient(to left,${sp ? escapeHtml(sp.backgroundColor) : '#ffffff'} 86%,transparent);">
+                 <span>${escapeHtml(b.localizedLabels?.continuedOn || bLabels.continuedOn(b.continuedOnPage))} ▸</span>
                </div>`
             : '';
 
@@ -4288,9 +4580,10 @@ function buildServerPrintHtml({
         })
         .join('\n');
 
-      // Only render real booked commercial ads that have an actual creative image; never draw empty placeholder boxes.
+      // Only render real booked commercial ads that have an actual creative image (skip ear-panel ads already rendered in Page 1 masthead).
       const adsHtml = (page.adPlacements || [])
         .map((ad) => {
+          if (ad.placementId && usedEarAdIds.has(ad.placementId)) return '';
           const safeAdImg = resolveImgSrc(ad.imageUrl || '');
           if (!safeAdImg) return '';
           const ax = clampNum(ad.x, 0, safePageW, 0);
@@ -4298,11 +4591,11 @@ function buildServerPrintHtml({
           const aw = clampNum(ad.width, 40, safePageW, 200);
           const ah = clampNum(ad.height, 40, safePageH, 140);
           const adColSpan = Math.round(clampNum(ad.columnSpan, 1, 8, 2));
-          return `<div style="position:absolute;top:${ay}px;left:${ax}px;width:${aw}px;height:${ah}px;box-sizing:border-box;border:2px solid #0f172a;background:#fffdf7;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
+          return `<div style="position:absolute;top:${ay}px;left:${ax}px;width:${aw}px;height:${ah}px;box-sizing:border-box;border:1.5px solid #0f172a;background:#ffffff;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;">
             <img src="${escapeHtml(safeAdImg)}" ${safeAdImg.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;flex:1;min-height:0;object-fit:contain;background:#fff;" />
-            <div style="background:#0f172a;color:#fff;font-size:8.5px;padding:3px 6px;display:flex;justify-content:space-between;">
-              <span>${escapeHtml(ad.sponsorLabel || 'Sponsor')}</span>
-              <span style="color:#fcd34d;">AD • ${adColSpan} COLS</span>
+            <div style="background:#0f172a;color:#fff;font-size:8px;padding:2.5px 6px;display:flex;justify-content:space-between;">
+              <span>${escapeHtml(ad.sponsorLabel || 'Advertisement')}</span>
+              <span style="color:#e2e8f0;">AD • ${adColSpan} COLS</span>
             </div>
           </div>`;
         })
@@ -4316,19 +4609,19 @@ function buildServerPrintHtml({
           const fw = clampNum(f.width, 40, safePageW, 180);
           const fh = clampNum(f.height, 40, safePageH, 80);
           const accent =
-            (f.accentHex && /^#[0-9a-fA-F]{3,8}$/.test(f.accentHex) ? f.accentHex : null) ||
-            (f.kind === 'promo' ? '#991b1b' : f.kind === 'quote' ? '#1e3a8a' : f.kind === 'neeti' ? '#92400e' : '#065f46');
-          const bgTint =
-            (f.bgHex && /^#[0-9a-fA-F]{3,8}$/.test(f.bgHex) ? f.bgHex : null) ||
-            (f.kind === 'promo' ? '#fff7ed' : f.kind === 'quote' ? '#f0f9ff' : f.kind === 'neeti' ? '#fefce8' : '#ecfdf5');
-          const hdrSize = fh >= 106 ? '11.5px' : fh >= 86 ? '10.5px' : '9.5px';
-          const bodySize = fh >= 112 ? (fw >= 420 ? '13.5px' : '12.5px') : fh >= 92 ? '11.8px' : '10.6px';
+            f.accentHex && /^#(0f172a|991b1b|1e3a8a|334155|7f1d1d)$/i.test(f.accentHex)
+              ? f.accentHex
+              : f.kind === 'promo'
+              ? '#991b1b'
+              : '#0f172a';
+          const bgSurface = f.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
+          const hdrSize = fh >= 106 ? '11px' : fh >= 86 ? '10px' : '9.5px';
+          const bodySize = fh >= 112 ? (fw >= 420 ? '13px' : '12px') : fh >= 92 ? '11.2px' : '10.2px';
           const fillerFont = isPageIndic ? folioFont : "'Georgia', 'Times New Roman', serif";
-          const hdrTextColor = accent === '#92400e' || accent === '#991b1b' || accent === '#7c2d12' ? '#fef3c7' : '#ffffff';
-          return `<div style="position:absolute;top:${fy}px;left:${fx}px;width:${fw}px;height:${fh}px;box-sizing:border-box;border:1.5px solid ${escapeHtml(accent)};border-radius:3px;background:linear-gradient(180deg, ${escapeHtml(bgTint)} 0%, #ffffff 100%);display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:${escapeHtml(fillerFont)};">
-            <div style="background:${escapeHtml(accent)};color:${hdrTextColor};font-size:${hdrSize};font-weight:400;letter-spacing:0.03em;text-align:center;padding:3.5px 10px;line-height:1.25;border-bottom:1.5px solid rgba(255,255,255,0.28);flex-shrink:0;">✦ ${escapeHtml(f.title)} ✦</div>
+          return `<div style="position:absolute;top:${fy}px;left:${fx}px;width:${fw}px;height:${fh}px;box-sizing:border-box;border:1px solid #0f172a;border-top:2.5px solid ${escapeHtml(accent)};background:${bgSurface};display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:${escapeHtml(fillerFont)};">
+            <div style="background:#ffffff;color:${escapeHtml(accent)};font-size:${hdrSize};font-weight:700;letter-spacing:0.02em;text-align:center;padding:3.5px 10px;line-height:1.25;border-bottom:1px solid #cbd5e1;flex-shrink:0;">${escapeHtml(f.title)}</div>
             <div style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px 14px;font-size:${bodySize};line-height:1.36;color:#0f172a;font-weight:400;">${escapeHtml(f.body)}</div>
-            ${f.attribution ? `<div style="font-size:8.8px;color:${escapeHtml(accent)};text-align:right;padding:2.5px 10px;border-top:1px solid rgba(15,23,42,0.10);background:rgba(255,255,255,0.72);flex-shrink:0;">${escapeHtml(f.attribution)}</div>` : ''}
+            ${f.attribution ? `<div style="font-size:8.5px;color:#475569;text-align:right;padding:2.5px 10px;border-top:1px solid #e2e8f0;background:#ffffff;flex-shrink:0;">${escapeHtml(f.attribution)}</div>` : ''}
           </div>`;
         })
         .join('\n');
@@ -4396,7 +4689,8 @@ function buildServerPrintHtml({
     * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     html, body { margin: 0; padding: 0; background: #fff; font-family: 'Noto Sans Telugu', 'Mukta', 'Noto Sans Devanagari', 'Newsreader', Georgia, serif; }
     [data-indic="true"], [data-indic="true"] * { font-synthesis: none !important; }
-    [data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"] { -webkit-hyphens: auto; hyphens: auto; overflow-wrap: break-word; }
+    [data-indic="true"] [data-server-story-body="true"], [data-indic="true"] [data-tz-under="true"], [data-indic="true"] [data-tz-side-col="true"] { -webkit-hyphens: manual; hyphens: manual; overflow-wrap: break-word; }
+    [data-indic="false"] [data-server-story-body="true"], [data-indic="false"] [data-tz-under="true"], [data-indic="false"] [data-tz-side-col="true"] { -webkit-hyphens: auto; hyphens: auto; overflow-wrap: break-word; }
     .sheet:last-child { page-break-after: auto; }
   </style>
 </head>
@@ -4455,7 +4749,7 @@ exports.renderEditionPdf = onRequest(
 
         const hash = crypto
           .createHash('sha256')
-          .update(JSON.stringify({ rendererVersion: 'v9-fullbleed-photo', editionId: safeEditionId, editionDate, brandName, pages }))
+          .update(JSON.stringify({ rendererVersion: 'v12-classic-indian-broadsheet', editionId: safeEditionId, editionDate, brandName, pages }))
           .digest('hex')
           .slice(0, 16);
         const storagePath = `rendered-editions/${safeEditionId}/${hash}.pdf`;
@@ -4742,6 +5036,58 @@ exports.renderEditionPdf = onRequest(
             const measureSpanNaturalW = (sp) =>
               Math.max(sp.scrollWidth || 0, sp.offsetWidth || 0, Math.ceil(sp.getBoundingClientRect().width || 0));
 
+            // Auto-fit Page 1 masthead title so it commands ~90% of center masthead width without clipping
+            const mastTitleEl = document.querySelector('[data-masthead-title="true"]');
+            const mastCenterEl = document.querySelector('[data-masthead-center="true"]');
+            if (mastTitleEl && mastCenterEl) {
+              const targetMastW = Math.max(220, (mastCenterEl.clientWidth || 680) - 24);
+              let mPx = parseFloat(mastTitleEl.style.fontSize || '46');
+              let curMastW = measureSpanNaturalW(mastTitleEl);
+              if (curMastW > 20 && curMastW < targetMastW * 0.88) {
+                mPx = Math.min(68, Math.round(mPx * ((targetMastW * 0.90) / curMastW) * 10) / 10);
+                mastTitleEl.style.fontSize = mPx + 'px';
+                curMastW = measureSpanNaturalW(mastTitleEl);
+              }
+              while (curMastW > targetMastW && mPx > 24) {
+                mPx = Math.max(24, Math.round((mPx - 1) * 10) / 10);
+                mastTitleEl.style.fontSize = mPx + 'px';
+                curMastW = measureSpanNaturalW(mastTitleEl);
+              }
+            }
+
+            const fitSingleHeadlineSpan = (sp, safeMaxW, startPx) => {
+              let finalPx = startPx;
+              sp.style.whiteSpace = 'nowrap';
+              sp.style.transform = 'scaleX(1)';
+              sp.style.fontSize = finalPx + 'px';
+              let curW = measureSpanNaturalW(sp);
+              if (curW > safeMaxW) {
+                finalPx = Math.max(10.5, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
+                sp.style.fontSize = finalPx + 'px';
+                curW = measureSpanNaturalW(sp);
+                while (curW > safeMaxW && finalPx > 10.5) {
+                  finalPx = Math.max(10.5, Math.round((finalPx - 0.5) * 10) / 10);
+                  sp.style.fontSize = finalPx + 'px';
+                  curW = measureSpanNaturalW(sp);
+                }
+              }
+              // NEVER crush glyphs horizontally below 0.93 (prevents Telugu word-space collapse!)
+              if (curW > safeMaxW && curW > 5) {
+                const neededSx = safeMaxW / curW;
+                if (neededSx >= 0.93) {
+                  const sx = Math.floor(neededSx * 1000) / 1000;
+                  sp.style.transform = 'scaleX(' + sx + ')';
+                } else {
+                  // Wrap naturally instead of crushing word spaces together
+                  sp.style.whiteSpace = 'normal';
+                  sp.style.wordBreak = 'keep-all';
+                  sp.style.overflowWrap = 'break-word';
+                  sp.style.transform = 'scaleX(1)';
+                }
+              }
+              return finalPx;
+            };
+
             const fitHeadlineLines = (rootEl) => {
               const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
               const rootSafeW = Math.max(40, (rootEl.clientWidth || 0) - 18);
@@ -4755,37 +5101,23 @@ exports.renderEditionPdf = onRequest(
                 const boxEl = sp.parentElement;
                 if (!boxEl) continue;
                 const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
+                sp.style.whiteSpace = 'nowrap';
                 sp.style.transform = 'scaleX(1)';
                 sp.style.fontSize = basePx + 'px';
                 const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
                 const natW = measureSpanNaturalW(sp);
                 if (boxW <= 24 || natW <= 5) continue;
                 const safeMaxW = Math.max(36, boxW - 12);
-                let finalPx = basePx;
-                // Expand Core Line cleanly end-to-end (96-98% of available width)
-                const targetFillRatio = isSingle ? 0.965 : 0.975;
+                let targetPx = basePx;
+                // Expand Core Line cleanly end-to-end (95-97% of available width)
+                const targetFillRatio = isSingle ? 0.955 : 0.965;
                 if (natW < safeMaxW * targetFillRatio) {
-                  const maxGrow = isSingle ? 1.28 : 1.44;
-                  const maxAbsPx = Math.min(54, Math.max(basePx * maxGrow, 44));
+                  const maxGrow = isSingle ? 1.24 : 1.38;
+                  const maxAbsPx = Math.min(52, Math.max(basePx * maxGrow, 42));
                   const grow = Math.min(maxGrow, (safeMaxW * targetFillRatio) / natW);
-                  finalPx = Math.min(maxAbsPx, Math.round(basePx * grow * 10) / 10);
-                  sp.style.fontSize = finalPx + 'px';
+                  targetPx = Math.min(maxAbsPx, Math.round(basePx * grow * 10) / 10);
                 }
-                let curW = measureSpanNaturalW(sp);
-                if (curW > safeMaxW) {
-                  finalPx = Math.max(11, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
-                  sp.style.fontSize = finalPx + 'px';
-                  curW = measureSpanNaturalW(sp);
-                  while (curW > safeMaxW && finalPx > 11) {
-                    finalPx = Math.max(11, Math.round((finalPx - 0.5) * 10) / 10);
-                    sp.style.fontSize = finalPx + 'px';
-                    curW = measureSpanNaturalW(sp);
-                  }
-                }
-                if (curW > safeMaxW && curW > 5) {
-                  const sx = Math.max(0.72, Math.min(1.0, Math.floor((safeMaxW / curW) * 1000) / 1000));
-                  sp.style.transform = 'scaleX(' + sx + ')';
-                }
+                const finalPx = fitSingleHeadlineSpan(sp, safeMaxW, targetPx);
                 coreFinalPx = Math.max(coreFinalPx, finalPx);
                 sp.dataset.fittedSize = String(finalPx);
                 sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
@@ -4800,29 +5132,12 @@ exports.renderEditionPdf = onRequest(
                 const boxEl = sp.parentElement;
                 if (!boxEl) continue;
                 const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
-                sp.style.transform = 'scaleX(1)';
                 const subordinateCap = coreFinalPx >= 15 ? Math.max(11.5, Math.round(coreFinalPx * 0.86 * 10) / 10) : basePx;
-                let finalPx = Math.min(basePx, subordinateCap);
-                sp.style.fontSize = finalPx + 'px';
+                const targetPx = Math.min(basePx, subordinateCap);
                 const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
-                const natW = measureSpanNaturalW(sp);
-                if (boxW <= 24 || natW <= 5) continue;
+                if (boxW <= 24) continue;
                 const safeMaxW = Math.max(36, boxW - 14);
-                let curW = natW;
-                if (curW > safeMaxW) {
-                  finalPx = Math.max(11, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
-                  sp.style.fontSize = finalPx + 'px';
-                  curW = measureSpanNaturalW(sp);
-                  while (curW > safeMaxW && finalPx > 11) {
-                    finalPx = Math.max(11, Math.round((finalPx - 0.5) * 10) / 10);
-                    sp.style.fontSize = finalPx + 'px';
-                    curW = measureSpanNaturalW(sp);
-                  }
-                }
-                if (curW > safeMaxW && curW > 5) {
-                  const sx = Math.max(0.72, Math.min(1.0, Math.floor((safeMaxW / curW) * 1000) / 1000));
-                  sp.style.transform = 'scaleX(' + sx + ')';
-                }
+                const finalPx = fitSingleHeadlineSpan(sp, safeMaxW, targetPx);
                 sp.dataset.fittedSize = String(finalPx);
                 sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
                 sp.dataset.boxW = String(boxW);
@@ -4836,19 +5151,17 @@ exports.renderEditionPdf = onRequest(
                 sp,
                 px: parseFloat(sp.dataset.fittedSize || sp.style.fontSize || '18'),
                 tr: sp.dataset.fittedTransform || sp.style.transform || 'scaleX(1)',
+                ws: sp.style.whiteSpace || 'nowrap',
               }));
               for (let delta = -1.5; delta >= -7.5; delta -= 1.5) {
                 for (const item of orig) {
                   const nextPx = Math.max(floorPx, Math.round((item.px + delta) * 10) / 10);
-                  item.sp.style.fontSize = nextPx + 'px';
                   const boxW = parseFloat(item.sp.dataset.boxW || String(item.sp.parentElement?.clientWidth || 0));
                   const safeMaxW = Math.max(36, boxW - 14);
-                  item.sp.style.transform = 'scaleX(1)';
                   if (boxW > 24) {
-                    const nw = measureSpanNaturalW(item.sp);
-                    if (nw > safeMaxW && nw > 5) {
-                      item.sp.style.transform = 'scaleX(' + Math.max(0.70, Math.min(1.0, safeMaxW / nw)) + ')';
-                    }
+                    fitSingleHeadlineSpan(item.sp, safeMaxW, nextPx);
+                  } else {
+                    item.sp.style.fontSize = nextPx + 'px';
                   }
                 }
                 if (fitsFn()) return true;
@@ -4856,6 +5169,7 @@ exports.renderEditionPdf = onRequest(
               for (const item of orig) {
                 item.sp.style.fontSize = item.px + 'px';
                 item.sp.style.transform = item.tr;
+                item.sp.style.whiteSpace = item.ws;
               }
               return false;
             };
@@ -4913,23 +5227,76 @@ exports.renderEditionPdf = onRequest(
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;');
 
-            // Accurate multi-column overflow detector: Telugu/Indic overhanging vowel signs add 2-14px
-            // to scrollWidth without creating an extra column, whereas a true overflowed CSS column adds >= 50px.
+            // Bulletproof multi-column & flex overflow detector: checks scrollHeight, scrollWidth,
+            // AND real DOM Range client rects so Chromium can NEVER silently clip a story mid-sentence!
             const fitsColBox = (el) => {
               if (!el) return true;
+              if (el.clientHeight <= 2 || el.clientWidth <= 2) {
+                return !(el.textContent && el.textContent.trim().length > 0);
+              }
               if (el.scrollHeight > el.clientHeight + 2) return false;
               const cc = parseInt(el.style.columnCount || '1', 10) || 1;
-              if (cc > 1 && el.scrollWidth > el.clientWidth + 22) return false;
+              if (cc > 1 && el.scrollWidth > el.clientWidth + 14) return false;
+              if (el.childNodes.length > 0 && el.textContent && el.textContent.trim().length > 0) {
+                try {
+                  const elRect = el.getBoundingClientRect();
+                  const padBottom = parseFloat(getComputedStyle(el).paddingBottom || '0') || 0;
+                  const usableBottom = elRect.bottom - Math.max(0, padBottom - 2);
+                  const r = document.createRange();
+                  r.selectNodeContents(el);
+                  const rects = r.getClientRects();
+                  for (let i = 0; i < rects.length; i++) {
+                    const rc = rects[i];
+                    if (rc.width <= 0.5 || rc.height <= 0.5) continue;
+                    if (rc.bottom > usableBottom + 2) return false;
+                    if (cc > 1 && rc.right > elRect.right + 3) return false;
+                  }
+                } catch {}
+              }
               return true;
             };
 
-            // Sentence-boundary fallback: if a block STILL overflows after photo/headline/leading/font adjustments,
-            // trim strictly at a complete sentence boundary so ZERO mid-sentence silent clipping can ever occur!
+            // Multi-paragraph HTML formatter matching classic Indian broadsheet 1.15em paragraph indents
             const splitCompleteSentences = (text) => {
               const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
               if (!cleaned) return [];
-              const parts = cleaned.split(/(?<=[.!?।])\s+/).map((s) => s.trim()).filter(Boolean);
+              const parts = cleaned.split(/(?<=[.!?।]["'”’)]*)\s+/).map((s) => s.trim()).filter(Boolean);
               return parts.length > 0 ? parts : [cleaned];
+            };
+
+            const renderParaHtmlDom = (rawText, prefixHtml, indentFirst) => {
+              const normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
+              if (!normalized) return prefixHtml || '';
+              const explicit = normalized.split(/\n{2,}/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+              let paras = explicit;
+              if (explicit.length <= 1) {
+                const sentences = splitCompleteSentences(normalized);
+                if (sentences.length <= 3) {
+                  paras = [normalized.replace(/\s+/g, ' ').trim()];
+                } else {
+                  paras = [];
+                  for (let i = 0; i < sentences.length; i += 3) {
+                    paras.push(sentences.slice(i, i + 3).join(' '));
+                  }
+                  if (paras.length > 1) {
+                    const last = paras[paras.length - 1];
+                    if (splitCompleteSentences(last).length === 1 && last.length < 130) {
+                      paras[paras.length - 2] = paras[paras.length - 2] + ' ' + last;
+                      paras.pop();
+                    }
+                  }
+                }
+              }
+              return paras
+                .map((p, idx) => {
+                  if (idx === 0 && !indentFirst) {
+                    return (prefixHtml || '') + escHtmlDom(p);
+                  }
+                  const mt = idx === 0 ? '0' : '2.5px';
+                  const lead = idx === 0 ? prefixHtml || '' : '';
+                  return '<span style="display:block;text-indent:1.15em;margin-top:' + mt + ';">' + lead + escHtmlDom(p) + '</span>';
+                })
+                .join('');
             };
 
             const trimBodyToCompleteSentences = (rootEl, bodyEl) => {
@@ -4954,7 +5321,7 @@ exports.renderEditionPdf = onRequest(
                 let best = 0;
                 while (lo <= hi) {
                   const mid = (lo + hi) >> 1;
-                  bodyEl.innerHTML = prefixHtml + escHtmlDom(sentences.slice(0, mid).join(' '));
+                  bodyEl.innerHTML = renderParaHtmlDom(sentences.slice(0, mid).join(' '), prefixHtml, false);
                   if (fitsColBox(bodyEl)) {
                     best = mid;
                     lo = mid + 1;
@@ -4963,7 +5330,7 @@ exports.renderEditionPdf = onRequest(
                   }
                 }
                 if (best >= 1) {
-                  bodyEl.innerHTML = prefixHtml + escHtmlDom(sentences.slice(0, best).join(' '));
+                  bodyEl.innerHTML = renderParaHtmlDom(sentences.slice(0, best).join(' '), prefixHtml, false);
                   return;
                 }
               }
@@ -4974,7 +5341,7 @@ exports.renderEditionPdf = onRequest(
               let bestW = 4;
               while (lo <= hi) {
                 const mid = (lo + hi) >> 1;
-                bodyEl.innerHTML = prefixHtml + escHtmlDom(words.slice(0, mid).join(' ').replace(/[,;:\-]+$/, '') + '.');
+                bodyEl.innerHTML = renderParaHtmlDom(words.slice(0, mid).join(' ').replace(/[,;:\-\u00AD]+$/, '') + '.', prefixHtml, false);
                 if (fitsColBox(bodyEl)) {
                   bestW = mid;
                   lo = mid + 1;
@@ -4982,7 +5349,7 @@ exports.renderEditionPdf = onRequest(
                   hi = mid - 1;
                 }
               }
-              bodyEl.innerHTML = prefixHtml + escHtmlDom(words.slice(0, bestW).join(' ').replace(/[,;:\-]+$/, '') + '.');
+              bodyEl.innerHTML = renderParaHtmlDom(words.slice(0, bestW).join(' ').replace(/[,;:\-\u00AD]+$/, '') + '.', prefixHtml, false);
             };
 
             const blocks = Array.from(document.querySelectorAll('[data-server-block-root="true"]'));
@@ -5015,8 +5382,9 @@ exports.renderEditionPdf = onRequest(
                     const setSplitWords = (k) => {
                       const w1 = activeWords.slice(0, k).join(' ');
                       const w2 = activeWords.slice(k).join(' ');
-                      firstEl.innerHTML = firstLead + escHtmlDom(w1);
-                      secondEl.innerHTML = escHtmlDom(w2);
+                      const firstEndedSentence = k > 0 && /[.!?।]["'”’)]*$/.test(activeWords[k - 1] || '');
+                      firstEl.innerHTML = renderParaHtmlDom(w1, firstLead, false);
+                      secondEl.innerHTML = renderParaHtmlDom(w2, '', firstEndedSentence);
                     };
 
                     const findBestSplit = () => {
@@ -5031,6 +5399,15 @@ exports.renderEditionPdf = onRequest(
                           lo = mid + 1;
                         } else {
                           hi = mid - 1;
+                        }
+                      }
+                      // Prevent ugly 1-5 word orphan stubs beneath a right-hand photo (e.g. single lone word under photo!)
+                      const remWords = activeWords.length - bestK;
+                      if (isRight && remWords > 0 && remWords < 8 && bestK > 16) {
+                        const balancedK = Math.max(12, activeWords.length - 12);
+                        setSplitWords(balancedK);
+                        if (fitsColBox(firstEl) && fitsColBox(secondEl)) {
+                          return;
                         }
                       }
                       setSplitWords(bestK);
@@ -5065,6 +5442,25 @@ exports.renderEditionPdf = onRequest(
                           return;
                         }
                       }
+                      // Fallback when single giant sentence or tight box still overflows: clean word boundary + full stop
+                      const rawWords = fullText.split(/\s+/).filter(Boolean);
+                      let lo = 6;
+                      let hi = rawWords.length - 1;
+                      let bestW = Math.min(6, rawWords.length);
+                      while (lo <= hi) {
+                        const mid = (lo + hi) >> 1;
+                        const clipped = rawWords.slice(0, mid).join(' ').replace(/[,;:\-\u00AD]+$/, '') + '.';
+                        activeWords = clipped.split(/\s+/).filter(Boolean);
+                        if (tzFitsCleanly()) {
+                          bestW = mid;
+                          lo = mid + 1;
+                        } else {
+                          hi = mid - 1;
+                        }
+                      }
+                      const finalClipped = rawWords.slice(0, bestW).join(' ').replace(/[,;:\-\u00AD]+$/, '') + '.';
+                      activeWords = finalClipped.split(/\s+/).filter(Boolean);
+                      tzFitsCleanly();
                     };
 
                     if (imgEl) {
@@ -5086,23 +5482,13 @@ exports.renderEditionPdf = onRequest(
                         }
                         if (!fixed) fixed = tryCompactHeadlines(rootEl, tzFitsCleanly, 14);
                         if (!fixed) {
-                          let lh = parseFloat(tz.dataset.bodyLh || '1.38');
-                          for (let s = 0; s < 6; s++) {
-                            lh = Math.max(1.22, Math.round((lh - 0.02) * 100) / 100);
+                          // Strictly bounded micro-leading adjustment (max -0.04); NEVER distort locked body fontSize!
+                          const baseLh = parseFloat(tz.dataset.bodyLh || '1.34');
+                          let lh = baseLh;
+                          for (let s = 0; s < 2; s++) {
+                            lh = Math.max(baseLh - 0.04, Math.round((lh - 0.02) * 100) / 100);
                             underEl.style.lineHeight = String(lh);
                             sideEl.style.lineHeight = String(lh);
-                            if (tzFitsCleanly()) {
-                              fixed = true;
-                              break;
-                            }
-                          }
-                        }
-                        if (!fixed) {
-                          let fs = parseFloat(underEl.style.fontSize || '10');
-                          for (let s = 0; s < 6; s++) {
-                            fs = Math.max(8.6, Math.round((fs - 0.2) * 10) / 10);
-                            underEl.style.fontSize = fs + 'px';
-                            sideEl.style.fontSize = fs + 'px';
                             if (tzFitsCleanly()) {
                               fixed = true;
                               break;
@@ -5129,7 +5515,7 @@ exports.renderEditionPdf = onRequest(
                         };
                         if (getSecondSlack() > 14) {
                           let bestH = curH;
-                          // Grow photo aggressively to eliminate voids while keeping >= 46px (~3-4 lines) under photo
+                          // Grow photo cleanly to eliminate voids while keeping >= 46px (~3-4 lines) under photo
                           for (let tryH = curH + 10; tryH <= maxH; tryH += 10) {
                             applySafePhotoSize(imgEl, tryH, true);
                             const actualH = parseFloat(imgEl.style.height || String(tryH));
@@ -5147,10 +5533,12 @@ exports.renderEditionPdf = onRequest(
                         if (getSecondSlack() > 24) {
                           tryGrowHeadlines(rootEl, tzFitsCleanly, getSecondSlack);
                         }
-                        // Gentle leading + slight body font expansion to eliminate residual bottom voids
+                        // Strictly bounded subtle leading micro-feathering (max +0.04); body fontSize stays 100% locked paper-wide!
                         if (getSecondSlack() > 28) {
-                          let lh = parseFloat(underEl.style.lineHeight || tz.dataset.bodyLh || '1.40');
-                          while (lh < 1.58 && getSecondSlack() > 16) {
+                          const baseLh = parseFloat(tz.dataset.bodyLh || '1.34');
+                          const maxLh = Math.round((baseLh + 0.04) * 100) / 100;
+                          let lh = parseFloat(underEl.style.lineHeight || String(baseLh));
+                          while (lh < maxLh && getSecondSlack() > 16) {
                             const nextLh = Math.round((lh + 0.02) * 100) / 100;
                             underEl.style.lineHeight = String(nextLh);
                             sideEl.style.lineHeight = String(nextLh);
@@ -5159,23 +5547,6 @@ exports.renderEditionPdf = onRequest(
                             } else {
                               underEl.style.lineHeight = String(lh);
                               sideEl.style.lineHeight = String(lh);
-                              tzFitsCleanly();
-                              break;
-                            }
-                          }
-                        }
-                        if (getSecondSlack() > 44) {
-                          let fs = parseFloat(underEl.style.fontSize || '10');
-                          const maxFs = Math.min(11.3, fs + 1.1);
-                          while (fs + 0.25 <= maxFs && getSecondSlack() > 20) {
-                            const nextFs = Math.round((fs + 0.25) * 10) / 10;
-                            underEl.style.fontSize = nextFs + 'px';
-                            sideEl.style.fontSize = nextFs + 'px';
-                            if (tzFitsCleanly()) {
-                              fs = nextFs;
-                            } else {
-                              underEl.style.fontSize = fs + 'px';
-                              sideEl.style.fontSize = fs + 'px';
                               tzFitsCleanly();
                               break;
                             }
@@ -5193,6 +5564,15 @@ exports.renderEditionPdf = onRequest(
                         trimTzToCompleteSentences();
                       }
                     }
+
+                    // Final two-zone safety guard: zero silent clipping after any balancing/growth pass
+                    if (!fitsColBox(firstEl) || !fitsColBox(secondEl)) {
+                      firstEl.style.columnFill = 'auto';
+                      secondEl.style.columnFill = 'auto';
+                      if (!fitsColBox(firstEl) || !fitsColBox(secondEl)) {
+                        trimTzToCompleteSentences();
+                      }
+                    }
                   }
                 }
                 continue;
@@ -5202,30 +5582,19 @@ exports.renderEditionPdf = onRequest(
               if (!bodyEl) continue;
               const imgEl = rootEl.querySelector('[data-server-photo="true"]');
               const bodyFits = () => fitsColBox(bodyEl);
+              const baseBodyLh = parseFloat(bodyEl.dataset.baseLh || bodyEl.style.lineHeight || '1.34');
               const relaxBodyWhitespace = (getSlackFn) => {
+                // Strictly bounded subtle leading micro-feathering (max +0.04); NEVER alter locked body fontSize!
                 if (getSlackFn() > 26) {
-                  let lh = parseFloat(bodyEl.style.lineHeight || '1.40');
-                  while (lh < 1.60 && getSlackFn() > 14) {
+                  const maxLh = Math.round((baseBodyLh + 0.04) * 100) / 100;
+                  let lh = parseFloat(bodyEl.style.lineHeight || String(baseBodyLh));
+                  while (lh < maxLh && getSlackFn() > 14) {
                     const nextLh = Math.round((lh + 0.02) * 100) / 100;
                     bodyEl.style.lineHeight = String(nextLh);
                     if (bodyFits()) {
                       lh = nextLh;
                     } else {
                       bodyEl.style.lineHeight = String(lh);
-                      break;
-                    }
-                  }
-                }
-                if (getSlackFn() > 42) {
-                  let fs = parseFloat(bodyEl.style.fontSize || '10');
-                  const maxFs = Math.min(11.3, fs + 1.1);
-                  while (fs + 0.25 <= maxFs && getSlackFn() > 18) {
-                    const nextFs = Math.round((fs + 0.25) * 10) / 10;
-                    bodyEl.style.fontSize = nextFs + 'px';
-                    if (bodyFits()) {
-                      fs = nextFs;
-                    } else {
-                      bodyEl.style.fontSize = fs + 'px';
                       break;
                     }
                   }
@@ -5256,25 +5625,14 @@ exports.renderEditionPdf = onRequest(
                   }
                   if (!fixed) fixed = tryCompactHeadlines(rootEl, bodyFits, 14);
                   if (!fixed) {
-                    let lh = parseFloat(bodyEl.style.lineHeight || '1.38');
-                    for (let i = 0; i < 6; i++) {
+                    let lh = baseBodyLh;
+                    for (let i = 0; i < 2; i++) {
                       if (bodyFits()) {
                         fixed = true;
                         break;
                       }
-                      lh = Math.max(1.22, Math.round((lh - 0.02) * 100) / 100);
+                      lh = Math.max(baseBodyLh - 0.04, Math.round((lh - 0.02) * 100) / 100);
                       bodyEl.style.lineHeight = String(lh);
-                    }
-                  }
-                  if (!fixed && !bodyFits()) {
-                    let fs = parseFloat(bodyEl.style.fontSize || '10');
-                    for (let i = 0; i < 6; i++) {
-                      if (bodyFits()) {
-                        fixed = true;
-                        break;
-                      }
-                      fs = Math.max(8.6, Math.round((fs - 0.2) * 10) / 10);
-                      bodyEl.style.fontSize = fs + 'px';
                     }
                   }
                   if (!fixed && !bodyFits()) {
@@ -5321,25 +5679,14 @@ exports.renderEditionPdf = onRequest(
                 if (!bodyFits()) {
                   let fixed = tryCompactHeadlines(rootEl, bodyFits, 14);
                   if (!fixed) {
-                    let lh = parseFloat(bodyEl.style.lineHeight || '1.38');
-                    for (let i = 0; i < 6; i++) {
+                    let lh = baseBodyLh;
+                    for (let i = 0; i < 2; i++) {
                       if (bodyFits()) {
                         fixed = true;
                         break;
                       }
-                      lh = Math.max(1.22, Math.round((lh - 0.02) * 100) / 100);
+                      lh = Math.max(baseBodyLh - 0.04, Math.round((lh - 0.02) * 100) / 100);
                       bodyEl.style.lineHeight = String(lh);
-                    }
-                  }
-                  if (!fixed && !bodyFits()) {
-                    let fs = parseFloat(bodyEl.style.fontSize || '10');
-                    for (let i = 0; i < 6; i++) {
-                      if (bodyFits()) {
-                        fixed = true;
-                        break;
-                      }
-                      fs = Math.max(8.6, Math.round((fs - 0.2) * 10) / 10);
-                      bodyEl.style.fontSize = fs + 'px';
                     }
                   }
                   if (!fixed && !bodyFits()) {
@@ -5365,6 +5712,35 @@ exports.renderEditionPdf = onRequest(
                   tryGrowHeadlines(rootEl, bodyFits, getSlackPx);
                   relaxBodyWhitespace(getSlackPx);
                 }
+              }
+
+              // Final safety verification: if any balancing/growth pass caused overflow, trim cleanly at sentence boundary
+              if (!bodyFits()) {
+                bodyEl.style.columnFill = 'auto';
+                if (!bodyFits()) {
+                  trimBodyToCompleteSentences(rootEl, bodyEl);
+                }
+              }
+
+              // Dock jump badge cleanly right below actual text end (never floating detached in a white void!)
+              const jumpBadgeEl = rootEl.querySelector('[data-jump-badge="true"]');
+              if (jumpBadgeEl && bodyEl.childNodes.length > 0 && bodyEl.textContent && bodyEl.textContent.trim().length > 0) {
+                try {
+                  const rootRect = rootEl.getBoundingClientRect();
+                  const range = document.createRange();
+                  range.selectNodeContents(bodyEl);
+                  const rects = range.getClientRects();
+                  let maxBottom = 0;
+                  for (let i = 0; i < rects.length; i++) {
+                    if (rects[i].height > 0 && rects[i].bottom > maxBottom) maxBottom = rects[i].bottom;
+                  }
+                  const gapBelowText = rootRect.bottom - maxBottom;
+                  if (maxBottom > rootRect.top + 30 && gapBelowText > 28) {
+                    const dockedTop = Math.min(rootRect.height - 18, Math.round(maxBottom - rootRect.top + 4));
+                    jumpBadgeEl.style.bottom = 'auto';
+                    jumpBadgeEl.style.top = dockedTop + 'px';
+                  }
+                } catch {}
               }
             }
 

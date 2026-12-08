@@ -176,6 +176,18 @@ export interface NewspaperBrand {
     bannerImageUrl?: string;
     templatePreset?: string;
     templateLayout?: 'broadsheet_classic' | 'vernacular_ribbon' | 'modern_tabloid' | 'royal_herald' | 'commercial_banner' | string;
+    leftEarAd?: {
+      imageUrl?: string;
+      title?: string;
+      subtitle?: string;
+      footer?: string;
+    };
+    rightEarAd?: {
+      imageUrl?: string;
+      title?: string;
+      subtitle?: string;
+      footer?: string;
+    };
   };
   language: 'en' | 'te' | 'mixed' | 'hi' | 'ur' | 'ta' | 'kn' | string;
   defaultFonts: {

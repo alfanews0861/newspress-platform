@@ -12,7 +12,14 @@
  */
 
 import React from 'react';
-import { NewspaperBrand } from '../../types/edition';
+import { AdvertisementPlacement, NewspaperBrand } from '../../types/edition';
+
+export interface EarPanelAdSpec {
+  imageUrl?: string;
+  title?: string;
+  subtitle?: string;
+  footer?: string;
+}
 
 export interface NewspaperMastheadRendererProps {
   brand: NewspaperBrand;
@@ -20,8 +27,49 @@ export interface NewspaperMastheadRendererProps {
   editionName?: string;
   pageCount?: number;
   paperFormat?: string;
+  pageAds?: AdvertisementPlacement[];
   isCompact?: boolean;
   className?: string;
+}
+
+function resolveEarPanelAd(
+  side: 'left' | 'right',
+  brand: NewspaperBrand,
+  pageAds?: AdvertisementPlacement[]
+): EarPanelAdSpec | null {
+  const ads = Array.isArray(pageAds) ? pageAds : [];
+  const sideRegex = side === 'left' ? /left/i : /right/i;
+  const matchedBooked = ads.find((ad) => {
+    if (!ad) return false;
+    const ext = ad as AdvertisementPlacement & { slotType?: string; position?: string; adName?: string; advertiserName?: string };
+    const descriptor = `${ad.placementId || ''} ${ext.slotType || ''} ${ext.position || ''} ${ad.sponsorLabel || ''} ${ext.adName || ''}`;
+    const isEarSlot = /ear|masthead/i.test(descriptor) || (typeof ad.y === 'number' && ad.y < 180 && typeof ad.height === 'number' && ad.height <= 165);
+    if (!isEarSlot) return false;
+    if (sideRegex.test(descriptor)) return true;
+    if (typeof ad.x === 'number') {
+      return side === 'left' ? ad.x < 450 : ad.x >= 450;
+    }
+    return false;
+  });
+
+  if (matchedBooked) {
+    const ext = matchedBooked as AdvertisementPlacement & { adName?: string; advertiserName?: string };
+    const labelTitle = matchedBooked.sponsorLabel || ext.advertiserName || ext.adName;
+    if (matchedBooked.imageUrl || labelTitle) {
+      return {
+        imageUrl: matchedBooked.imageUrl,
+        title: labelTitle,
+        subtitle: ext.adName && labelTitle && ext.adName !== labelTitle ? ext.adName : undefined,
+      };
+    }
+  }
+
+  const configured = side === 'left' ? brand.masthead?.leftEarAd : brand.masthead?.rightEarAd;
+  if (configured && (configured.imageUrl || configured.title || configured.subtitle)) {
+    return configured;
+  }
+
+  return null;
 }
 
 export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps> = ({
@@ -30,6 +78,7 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
   editionName,
   pageCount,
   paperFormat,
+  pageAds,
   isCompact = false,
   className = '',
 }) => {
@@ -120,75 +169,102 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
     activePreset === 'template-full-banner-plate' ||
     logoPlacement === 'full';
 
+  const leftEarAd = resolveEarPanelAd('left', brand, pageAds);
+  const rightEarAd = resolveEarPanelAd('right', brand, pageAds);
+
   // =========================================================================
-  // DESIGN 2A: ANDHRA PRABHA AUTHENTIC BROADSHEET MASTHEAD (Matches Real Telugu Broadsheet)
-  // Top Deck: Left Commercial Ear Ad + Giant Center Newspaper Logo + Right Commercial Ear Ad
-  // Bottom Deck: Standard Double-Rule Dateline Strip (Published from, Vol, Issue, Date, Pages, Price, RNI)
+  // DESIGN 2A: CLASSIC TELUGU BROADSHEET MASTHEAD (Eenadu / Sakshi Print Style)
+  // Top Deck: Left Ear Ad (or Edition Box) + Giant Center Title + Right Ear Ad (or Gold/Silver Bullion Box)
+  // Bottom Deck: Classic Oxford Double-Rule Dateline Strip (No web pills/gradients)
   // =========================================================================
   if (isAndhraPrabha || isDesign2Vernacular) {
+    const renderBookedEarBox = (ear: EarPanelAdSpec, fallbackTag: string) => (
+      <div className="w-[224px] h-full shrink-0 border border-slate-900 bg-white flex flex-col justify-between text-left box-border relative overflow-hidden">
+        {ear.imageUrl ? (
+          <img
+            src={ear.imageUrl}
+            alt={ear.title || fallbackTag}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover block"
+          />
+        ) : (
+          <div className="p-2 flex flex-col justify-between h-full">
+            <div className="text-[8.5px] font-bold uppercase tracking-wider text-red-900 border-b border-slate-900 pb-0.5 truncate">
+              {ear.title || fallbackTag}
+            </div>
+            {ear.subtitle && (
+              <div className="text-[9.5px] text-slate-900 leading-snug my-1 line-clamp-3">
+                {ear.subtitle}
+              </div>
+            )}
+            <div className="text-[7.5px] text-slate-600 border-t border-slate-300 pt-0.5 truncate">
+              {ear.footer || fallbackTag}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+
     return (
       <div
         className={`bg-white text-slate-950 relative overflow-hidden select-none font-sans flex flex-col justify-between ${className} ${isTelugu ? 'font-telugu newspaper-telugu-content' : ''}`}
         style={{ height: '168px', boxSizing: 'border-box', fontWeight: 400, fontSynthesis: 'none' }}
       >
-        {/* MAIN MASTHEAD DECK (110px tall): Left Ear Ad + Massive Full-Space Center Title + Right Ear Ad */}
+        {/* MAIN MASTHEAD DECK (114px tall): Left Ear + Classic Center Masthead + Right Ear */}
         <div
           className="flex items-stretch justify-between gap-2.5 shrink-0"
-          style={{ height: '110px' }}
+          style={{ height: '114px' }}
         >
-          {/* LEFT EAR PANEL ADVERTISEMENT: Commercial Jewellery & Silk Sarees Ad */}
-          <div className="w-[232px] h-full shrink-0 border-[1.5px] border-red-800 bg-gradient-to-br from-[#fffbeb] via-white to-[#fef2f2] p-1.5 flex flex-col justify-between text-left box-border relative overflow-hidden">
-            <div className="flex items-center justify-between bg-red-800 text-white px-1.5 py-0.5 leading-none shrink-0">
-              <span className="text-[9px] tracking-wide">★ NATIONAL JEWELLERY MART</span>
-              <span className="text-[7px] bg-amber-300 text-slate-950 px-1 py-0.2">EAR AD</span>
-            </div>
+          {/* LEFT EAR PANEL: Booked Advertisement First -> Clean Flat Print Edition Box Fallback */}
+          {leftEarAd ? (
+            renderBookedEarBox(leftEarAd, isTelugu ? 'ప్రకటన' : 'ADVERTISEMENT')
+          ) : (
+            <div className="w-[224px] h-full shrink-0 border border-slate-900 bg-white p-2 flex flex-col justify-between text-left box-border relative overflow-hidden">
+              <div className="flex items-center justify-between border-b-[1.5px] border-red-900 pb-1 leading-none shrink-0">
+                <span className="text-[8.5px] font-bold tracking-wider uppercase text-red-900">
+                  {isTelugu ? 'దినపత్రిక సంచిక' : 'DAILY EDITION'}
+                </span>
+                <span className="text-[7.5px] font-semibold text-slate-700 uppercase">
+                  {formatLabel}
+                </span>
+              </div>
 
-            <div className="flex items-center gap-2 my-0.5 flex-1 min-h-0">
-              <img
-                src="https://images.unsplash.com/photo-1599643478518-a784e5dc4c8f?w=240&auto=format&fit=crop&q=80"
-                alt="Lalitha Jewellery Ear Ad"
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  img.onerror = null;
-                  img.src = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" fill="#fef3c7"/><text x="40" y="44" text-anchor="middle" fill="#991b1b" font-family="serif" font-size="14">★ GOLD</text></svg>')}`;
-                }}
-                className="w-14 h-14 object-cover border border-amber-500 shrink-0"
-              />
-              <div className="flex flex-col justify-center min-w-0 leading-tight">
-                <div className="text-[10.5px] text-red-900 leading-snug">
-                  Special 4% Making Charges on Certified Gold Jewellery!
+              <div className="flex flex-col justify-center flex-1 min-h-0 py-1 gap-0.5">
+                <div className="text-[11px] font-bold text-slate-950 leading-tight truncate">
+                  {displayEdition}
                 </div>
-                <div className="text-[8px] text-slate-800 mt-0.5 leading-tight">
-                  Flat ₹15,000 off per carat on Diamonds • 100% Exchange Value on Old Gold
+                <div className="text-[8.5px] text-slate-700 leading-tight">
+                  {isTelugu
+                    ? `పేజీలు: ${effectivePageCount} • వెల: ${price || '₹6.00'}`
+                    : `Pages: ${effectivePageCount} • Price: ${price || '₹6.00'}`}
                 </div>
               </div>
-            </div>
 
-            <div className="flex items-center justify-between text-[7.5px] text-slate-950 bg-amber-200/85 px-1.5 py-0.5 leading-none border-t border-amber-300 shrink-0">
-              <span>Central Plaza • Metro Complex • City Center</span>
-              <span className="font-mono text-red-950">📞 040-2331116</span>
+              <div className="flex items-center justify-between text-[7.5px] text-slate-700 border-t border-slate-300 pt-1 leading-none shrink-0">
+                <span>{isTelugu ? `సంపుటి ${vol || 65} • సంచిక ${issue || 203}` : `Vol. ${vol || 65} • No. ${issue || 203}`}</span>
+                <span className="font-mono text-slate-900">{isTelugu ? 'ఉదయపు సంచిక' : 'MORNING'}</span>
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* CENTER: MASSIVE NEWSPAPER TITLE LOGO COVERING THE FULL MASTHEAD CENTER SPACE */}
+          {/* CENTER: CLASSIC FULL-SPACE NEWSPAPER TITLE LOGO */}
           <div className="flex-1 min-w-0 h-full flex flex-col items-center justify-between text-center px-3 pt-0.5 pb-1 relative overflow-hidden bg-white">
-            {/* Compact Top Motto & Establishment Ribbon */}
-            <div className="w-full flex items-center justify-between px-2 text-[9.5px] text-slate-800 leading-none shrink-0 border-b border-slate-200 pb-0.5">
-              <span className="text-red-800">{isTelugu ? '☀ స్థాపితం: 1947' : '☀ Estd: 1947'}</span>
-              <span className="text-[#0369a1]">
-                {isTelugu ? '✦ సత్యమేవ జయతే • దినపత్రిక ✦' : '✦ TRUTH ALONE TRIUMPHS • NATIONAL DAILY ✦'}
+            {/* Clean Classic Top Motto Rule */}
+            <div className="w-full flex items-center justify-between px-1 text-[9px] text-slate-700 leading-none shrink-0 border-b border-slate-300 pb-1">
+              <span className="text-red-900 font-semibold">{isTelugu ? 'స్థాపితం: 1947' : 'Estd: 1947'}</span>
+              <span className="text-slate-900 font-semibold tracking-wide">
+                {isTelugu ? 'సత్యమేవ జయతే • దినపత్రిక' : 'TRUTH ALONE TRIUMPHS • NATIONAL DAILY'}
               </span>
-              <span className="text-red-800 font-serif italic">{isTelugu ? 'నిజమే మా బలం' : 'Journalism First!'}</span>
+              <span className="text-slate-700 font-serif italic">{isTelugu ? 'నిజమే మా బలం' : 'Journalism First'}</span>
             </div>
 
             {/* Giant Center Newspaper Title Logo */}
-            <div className="w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden pt-0.5 pb-1">
+            <div className="w-full flex-1 min-h-0 flex items-center justify-center overflow-hidden pt-0.5 pb-0.5">
               {canRenderLogo && !masthead.showTitleText && logoUrl && !logoUrl.startsWith('data:image/svg+xml') ? (
                 <img
                   src={logoUrl}
                   alt={effectiveTitle}
-                  style={{ maxHeight: '78px' }}
+                  style={{ maxHeight: '80px' }}
                   className="object-contain max-w-[92%]"
                 />
               ) : (
@@ -199,12 +275,11 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
                     fontSize: effectiveTitle.length > 18 ? '42px' : effectiveTitle.length > 14 ? '52px' : effectiveTitle.length > 10 ? '64px' : '74px',
                     fontWeight: 400,
                     fontSynthesis: 'none',
-                    color: titleColor === '#0f172a' ? '#0369a1' : titleColor,
-                    lineHeight: '1.16',
+                    color: titleColor === '#0f172a' ? '#991b1b' : titleColor,
+                    lineHeight: '1.14',
                     letterSpacing: 'normal',
-                    transform: isAndhraPrabha && effectiveTitle.length <= 14 ? 'scaleX(1.18) translateY(-1px)' : 'translateY(-1px)',
+                    transform: isAndhraPrabha && effectiveTitle.length <= 14 ? 'scaleX(1.12) translateY(-1px)' : 'translateY(-1px)',
                     transformOrigin: 'center center',
-                    textShadow: '1px 1px 0px rgba(15, 23, 42, 0.08)',
                   }}
                 >
                   {effectiveTitle}
@@ -213,57 +288,52 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
             </div>
           </div>
 
-          {/* RIGHT EAR PANEL ADVERTISEMENT: Manepally Jewellers & Bullion Spot Ad */}
-          <div className="w-[232px] h-full shrink-0 border-[1.5px] border-amber-700 bg-gradient-to-br from-[#fffdfa] via-amber-50/40 to-rose-50/40 p-1.5 flex flex-col justify-between text-left box-border relative overflow-hidden">
-            <div className="flex items-center justify-between bg-rose-900 text-amber-200 px-1.5 py-0.5 leading-none shrink-0">
-              <span className="text-[9px] uppercase tracking-wide">★ MANEPALLY JEWELLERS</span>
-              <span className="text-[7px] bg-amber-300 text-slate-950 px-1 py-0.2">BULLION AD</span>
-            </div>
+          {/* RIGHT EAR PANEL: Booked Advertisement First -> Clean Flat Print Gold & Silver Bullion Box Fallback */}
+          {rightEarAd ? (
+            renderBookedEarBox(rightEarAd, isTelugu ? 'ప్రకటన' : 'ADVERTISEMENT')
+          ) : (
+            <div className="w-[224px] h-full shrink-0 border border-slate-900 bg-white p-2 flex flex-col justify-between text-left box-border relative overflow-hidden">
+              <div className="flex items-center justify-between border-b-[1.5px] border-red-900 pb-1 leading-none shrink-0">
+                <span className="text-[8.5px] font-bold tracking-wider uppercase text-red-900">
+                  {isTelugu ? 'బంగారం • వెండి ధరలు' : 'GOLD & SILVER RATES'}
+                </span>
+                <span className="text-[7px] font-mono text-slate-600">
+                  {isTelugu ? 'మార్కెట్' : 'BULLION'}
+                </span>
+              </div>
 
-            <div className="flex items-center gap-2 my-0.5 flex-1 min-h-0">
-              <img
-                src="https://images.unsplash.com/photo-1515562141207-7a88fb7ce338?w=240&auto=format&fit=crop&q=80"
-                alt="Manepally Jewellers Ear Ad"
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  img.onerror = null;
-                  img.src = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" fill="#fffbeb"/><text x="40" y="44" text-anchor="middle" fill="#b45309" font-family="serif" font-size="13">24K</text></svg>')}`;
-                }}
-                className="w-14 h-14 object-cover border border-amber-500 shrink-0"
-              />
-              <div className="flex-1 min-w-0 bg-white/95 border border-amber-300 px-1.5 py-1 text-[8px] leading-snug space-y-0.5">
-                <div className="flex justify-between text-slate-900">
-                  <span>24K Gold (10g):</span>
-                  <span className="text-red-800">₹ 81,450</span>
+              <div className="flex flex-col justify-center flex-1 min-h-0 py-1 gap-1 text-[8.5px] leading-tight">
+                <div className="flex items-center justify-between border-b border-dotted border-slate-300 pb-0.5 text-slate-900">
+                  <span>{isTelugu ? '24K బంగారం (10గ్రా)' : '24K Gold (10g)'}</span>
+                  <span className="font-mono font-bold text-slate-950">₹81,450</span>
                 </div>
-                <div className="flex justify-between text-slate-900">
-                  <span>22K Hallmark Gold:</span>
-                  <span className="text-red-800">₹ 74,650</span>
+                <div className="flex items-center justify-between border-b border-dotted border-slate-300 pb-0.5 text-slate-900">
+                  <span>{isTelugu ? '22K బంగారం (10గ్రా)' : '22K Gold (10g)'}</span>
+                  <span className="font-mono font-bold text-slate-950">₹74,650</span>
                 </div>
-                <div className="flex justify-between text-slate-900">
-                  <span>Silver (1Kg):</span>
-                  <span className="text-slate-950">₹ 96,200</span>
+                <div className="flex items-center justify-between text-slate-900">
+                  <span>{isTelugu ? 'వెండి (1 కిలో)' : 'Silver (1Kg)'}</span>
+                  <span className="font-mono font-bold text-slate-950">₹96,200</span>
                 </div>
               </div>
-            </div>
 
-            <div className="flex items-center justify-between text-[7.5px] text-slate-950 bg-amber-200/85 px-1.5 py-0.5 leading-none border-t border-amber-300 shrink-0">
-              <span>Connaught Place • MG Road • Park Street</span>
-              <span className="font-mono text-rose-950">📞 99120 10888</span>
+              <div className="flex items-center justify-between text-[7px] text-slate-600 border-t border-slate-300 pt-0.5 leading-none shrink-0">
+                <span>{isTelugu ? 'సూచిక ధరలు (GST అదనం)' : 'Indicative Spot Rates'}</span>
+                <span className="font-mono text-slate-800">INR</span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
-        {/* CLEAR 16PX GAP ABOVE THE DOUBLE-RULE DATELINE & PUBLICATION METADATA STRIP */}
+        {/* CLASSIC OXFORD DOUBLE-RULE DATELINE & PUBLICATION METADATA STRIP */}
         <div
-          className="w-full bg-[#f8fafc] border-t-[2px] border-b-[2.5px] border-slate-950 px-2.5 py-1 flex flex-col justify-center gap-0.5 shrink-0 mt-4"
+          className="w-full bg-white border-t-[2.5px] border-b-[2px] border-slate-950 px-2 py-1 flex flex-col justify-center gap-0.5 shrink-0 mt-2.5"
           style={{ height: '42px', boxSizing: 'border-box' }}
         >
-          {/* Line 1 inside Double Rule: Published From Centers & RNI Registration */}
+          {/* Line 1 inside Oxford Rule: Published From Centers & RNI Registration */}
           <div className="flex items-center justify-between text-[8.5px] text-slate-800 leading-tight border-b border-slate-300 pb-0.5">
             <div className="truncate">
-              <span className="text-red-800 mr-1">{isTelugu ? 'ప్రచురణ కేంద్రాలు:' : 'Published from:'}</span>
+              <span className="text-red-900 font-bold mr-1">{isTelugu ? 'ప్రచురణ కేంద్రాలు:' : 'Published from:'}</span>
               <span>
                 {brand.editionsList && brand.editionsList.length > 0 && !isAndhraPrabha
                   ? brand.editionsList.join(' • ')
@@ -277,26 +347,26 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
             </div>
           </div>
 
-          {/* Line 2 inside Double Rule: Volume, Issue, Edition, Date, Pages, Price & Web URL */}
+          {/* Line 2 inside Oxford Rule: Volume, Issue, Edition, Date, Pages, Price & Web URL */}
           <div className="flex items-center justify-between text-[9.5px] text-slate-950 leading-tight pt-0.5">
             <div className="flex items-center gap-2">
-              <span>{isTelugu ? 'సంపుటి' : 'Vol'}: <span className="text-red-800">{vol || 65}</span></span>
+              <span>{isTelugu ? 'సంపుటి' : 'Vol'}: <span className="font-bold text-slate-950">{vol || 65}</span></span>
               <span className="text-slate-400">|</span>
-              <span>{isTelugu ? 'సంచిక' : 'Issue'}: <span className="text-red-800">{issue || 203}</span></span>
+              <span>{isTelugu ? 'సంచిక' : 'Issue'}: <span className="font-bold text-slate-950">{issue || 203}</span></span>
               <span className="text-slate-400">|</span>
-              <span className="text-[#0369a1]">{displayEdition}</span>
+              <span className="font-semibold text-red-900">{displayEdition}</span>
             </div>
 
-            <div className="bg-amber-300/95 text-slate-950 px-2.5 py-0.5 text-[9.5px] leading-none">
+            <div className="text-slate-950 font-bold px-2 text-[9.5px] leading-none tracking-wide">
               {publicationDate}
             </div>
 
             <div className="flex items-center gap-2">
-              <span>{isTelugu ? 'పేజీలు' : 'Pages'}: <span className="text-red-800">{effectivePageCount}</span></span>
+              <span>{isTelugu ? 'పేజీలు' : 'Pages'}: <span className="font-bold text-slate-950">{effectivePageCount}</span></span>
               <span className="text-slate-400">|</span>
-              <span>{isTelugu ? 'వెల' : 'Price'}: <span className="text-red-800">{price || '₹6.00'}</span></span>
+              <span>{isTelugu ? 'వెల' : 'Price'}: <span className="font-bold text-slate-950">{price || '₹6.00'}</span></span>
               <span className="text-slate-400">|</span>
-              <span className="text-[#0369a1] font-sans text-[8.5px]">{brand.imprint?.contactEmail?.split('@')[1] ? `www.${brand.imprint.contactEmail.split('@')[1]}` : 'www.newspress.in'}</span>
+              <span className="text-slate-800 font-sans text-[8.5px]">{brand.imprint?.contactEmail?.split('@')[1] ? `www.${brand.imprint.contactEmail.split('@')[1]}` : 'www.newspress.in'}</span>
             </div>
           </div>
         </div>
@@ -707,16 +777,30 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
 
       {/* Main Masthead Container with Twin Classical Ears */}
       <div className="px-3 py-1.5 flex items-center justify-between gap-3 flex-1 min-h-0 overflow-hidden">
-        {/* LEFT EAR (Almanac & Regional Weather) */}
-        <div className="hidden sm:block w-[145px] text-[8.5px] leading-tight border-r border-slate-200 pr-2 text-slate-700 text-left shrink-0 font-sans">
-          <div className="font-bold text-slate-900 border-b border-slate-200 pb-0.5 mb-0.5 tracking-wider">
-            ALMANAC & WEATHER
+        {/* LEFT EAR: Booked Ear Ad -> Almanac & Edition Fallback */}
+        {leftEarAd ? (
+          <div className="hidden sm:flex w-[160px] h-[94px] border border-slate-900 bg-white shrink-0 overflow-hidden">
+            {leftEarAd.imageUrl ? (
+              <img src={leftEarAd.imageUrl} alt={leftEarAd.title || 'Ear Advertisement'} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+            ) : (
+              <div className="p-1.5 flex flex-col justify-between text-[8px] text-slate-900 font-sans w-full">
+                <div className="font-bold text-red-900 border-b border-slate-900 pb-0.5 truncate">{leftEarAd.title || 'ADVERTISEMENT'}</div>
+                {leftEarAd.subtitle && <div className="leading-snug line-clamp-2">{leftEarAd.subtitle}</div>}
+                {leftEarAd.footer && <div className="text-[7px] text-slate-600 truncate">{leftEarAd.footer}</div>}
+              </div>
+            )}
           </div>
-          <div>Sunrise: 06:12 • Sunset: 17:48</div>
-          <div className="font-semibold text-slate-800 mt-0.5">
-            Capital: Max 31°C • Min 21°C
+        ) : (
+          <div className="hidden sm:block w-[160px] text-[8.5px] leading-tight border border-slate-900 bg-white px-2 py-1.5 text-slate-800 text-left shrink-0 font-sans">
+            <div className="font-bold text-red-900 border-b border-slate-900 pb-0.5 mb-1 tracking-wider uppercase">
+              EDITION DESK
+            </div>
+            <div className="font-semibold text-slate-950 truncate">{displayEdition}</div>
+            <div className="text-slate-700 mt-0.5">
+              {effectivePageCount} Pages • {price}
+            </div>
           </div>
-        </div>
+        )}
 
         {/* CENTER / BRAND MASTHEAD SECTION */}
         <div className="flex-1 flex flex-col items-center justify-center text-center px-1 overflow-hidden min-w-0">
@@ -727,7 +811,7 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
                 src={logoUrl}
                 alt={effectiveTitle}
                 style={{ maxHeight: `${Math.min(72, logoHeight)}px` }}
-                className="object-contain max-w-[85%] rounded drop-shadow-2xs"
+                className="object-contain max-w-[85%]"
               />
             </div>
           )}
@@ -740,7 +824,7 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
                   src={logoUrl}
                   alt={effectiveTitle}
                   style={{ maxHeight: `${Math.min(72, logoHeight)}px` }}
-                  className="object-contain max-w-[300px] rounded drop-shadow-2xs"
+                  className="object-contain max-w-[300px]"
                 />
               </div>
             )}
@@ -766,7 +850,7 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
                   src={logoUrl}
                   alt={effectiveTitle}
                   style={{ maxHeight: `${Math.min(72, logoHeight)}px` }}
-                  className="object-contain max-w-[300px] rounded drop-shadow-2xs"
+                  className="object-contain max-w-[300px]"
                 />
               </div>
             )}
@@ -780,16 +864,38 @@ export const NewspaperMastheadRenderer: React.FC<NewspaperMastheadRendererProps>
           )}
         </div>
 
-        {/* RIGHT EAR (Markets & Financial Ticker) */}
-        <div className="hidden sm:block w-[145px] text-[8.5px] leading-tight border-l border-slate-200 pl-2 text-slate-700 text-right shrink-0 font-sans">
-          <div className="font-bold text-slate-900 border-b border-slate-200 pb-0.5 mb-0.5 tracking-wider">
-            MARKETS & BULLION
+        {/* RIGHT EAR: Booked Ear Ad -> Gold & Silver Bullion Fallback */}
+        {rightEarAd ? (
+          <div className="hidden sm:flex w-[160px] h-[94px] border border-slate-900 bg-white shrink-0 overflow-hidden">
+            {rightEarAd.imageUrl ? (
+              <img src={rightEarAd.imageUrl} alt={rightEarAd.title || 'Ear Advertisement'} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+            ) : (
+              <div className="p-1.5 flex flex-col justify-between text-[8px] text-slate-900 font-sans w-full">
+                <div className="font-bold text-red-900 border-b border-slate-900 pb-0.5 truncate">{rightEarAd.title || 'ADVERTISEMENT'}</div>
+                {rightEarAd.subtitle && <div className="leading-snug line-clamp-2">{rightEarAd.subtitle}</div>}
+                {rightEarAd.footer && <div className="text-[7px] text-slate-600 truncate">{rightEarAd.footer}</div>}
+              </div>
+            )}
           </div>
-          <div>BSE Sensex: 82,410 ▲ +420</div>
-          <div className="font-semibold text-amber-800 mt-0.5">
-            Gold (24K): ₹78,850 ▲ • Silver: ₹92,400
+        ) : (
+          <div className="hidden sm:block w-[160px] text-[8.5px] leading-tight border border-slate-900 bg-white px-2 py-1.5 text-slate-800 text-left shrink-0 font-sans">
+            <div className="font-bold text-red-900 border-b border-slate-900 pb-0.5 mb-1 tracking-wider uppercase">
+              BULLION RATES
+            </div>
+            <div className="flex justify-between">
+              <span>24K Gold (10g):</span>
+              <span className="font-mono font-bold text-slate-950">₹81,450</span>
+            </div>
+            <div className="flex justify-between mt-0.5">
+              <span>22K Gold (10g):</span>
+              <span className="font-mono font-bold text-slate-950">₹74,650</span>
+            </div>
+            <div className="flex justify-between mt-0.5">
+              <span>Silver (1Kg):</span>
+              <span className="font-mono font-bold text-slate-950">₹96,200</span>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Bottom Oxford Double Rule Dateline */}

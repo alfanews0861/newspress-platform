@@ -90,80 +90,69 @@ export interface SpecialBlockTemplateStyle {
  */
 export const SPECIAL_BLOCK_TEMPLATES: SpecialBlockTemplateStyle[] = [
   {
-    // 1. Inverted Dark Header Banner + crisp hairline white body
+    // 1. Classic Oxford Double-Rule Feature Box (clean white newsprint with crisp double perimeter)
+    templateId: 'oxford_double_frame',
+    boxVariant: 'double_oxford_frame',
+    backgroundColor: '#ffffff',
+    border: '1.25px solid #0f172a',
+    innerBorderColor: '#94a3b8',
+    topAccentBarColor: '#991b1b',
+    headlineColor: '#0f172a',
+    subheadlineColor: '#7f1d1d',
+    accentRuleColor: '#991b1b',
+    columnRuleColor: '#cbd5e1',
+  },
+  {
+    // 2. Classic Subtle Newsprint Tint Box (whisper-light flat tint, hairline perimeter, zero gradients)
+    templateId: 'soft_alabaster_card',
+    boxVariant: 'soft_editorial_card',
+    backgroundColor: '#f8fafc',
+    border: '1px solid #94a3b8',
+    borderBottom: '1.5px solid #0f172a',
+    topAccentBarColor: '#0f172a',
+    headlineColor: '#0f172a',
+    subheadlineColor: '#334155',
+    accentRuleColor: '#991b1b',
+    columnRuleColor: '#cbd5e1',
+  },
+  {
+    // 3. Top & Bottom Classic Heavy Press Rules (open sides, authoritative Eenadu/Sakshi pullout)
+    templateId: 'magazine_rule_pullout',
+    boxVariant: 'top_bottom_heavy_rules',
+    backgroundColor: '#fffdf8',
+    borderTop: '2.5px solid #0f172a',
+    borderBottom: '1.5px solid #0f172a',
+    topAccentBarColor: '#991b1b',
+    headlineColor: '#991b1b',
+    subheadlineColor: '#334155',
+    accentRuleColor: '#991b1b',
+    columnRuleColor: '#cbd5e1',
+  },
+  {
+    // 4. Classic Dark-Header Editorial Box (crisp charcoal header band, pure white print body)
     templateId: 'inverted_slate_banner',
     boxVariant: 'inverted_header_banner',
     backgroundColor: '#ffffff',
-    headerBannerBg: '#1e293b',
+    headerBannerBg: '#0f172a',
     headerBannerInk: '#ffffff',
-    border: '1px solid #cbd5e1',
-    topAccentBarColor: '#1e293b',
+    border: '1px solid #334155',
+    topAccentBarColor: '#0f172a',
     headlineColor: '#ffffff',
     subheadlineColor: '#334155',
-    accentRuleColor: '#b45309',
-    columnRuleColor: 'transparent',
+    accentRuleColor: '#991b1b',
+    columnRuleColor: '#cbd5e1',
   },
   {
-    // 2. Borderless Soft Editorial Card (warm alabaster surface, open sides, clean bottom anchor hairline)
-    templateId: 'soft_alabaster_card',
-    boxVariant: 'soft_editorial_card',
-    backgroundColor: '#f8f6f2',
-    borderBottom: '1.5px solid #94a3b8',
-    topAccentBarColor: '#8b1d24',
-    headlineColor: '#0f172a',
-    subheadlineColor: '#475569',
-    accentRuleColor: '#8b1d24',
-    columnRuleColor: 'transparent',
-  },
-  {
-    // 3. Double Oxford Prestige Frame (ivory surface, crisp outer 1px + inner offset 0.5px frame)
-    templateId: 'oxford_double_frame',
-    boxVariant: 'double_oxford_frame',
-    backgroundColor: '#fffdf8',
-    border: '1px solid #334155',
-    innerBorderColor: '#94a3b8',
-    topAccentBarColor: '#7f1d1d',
-    headlineColor: '#7f1d1d',
-    subheadlineColor: '#475569',
-    accentRuleColor: '#8b1d24',
-    columnRuleColor: 'transparent',
-  },
-  {
-    // 4. Corner Bracket Feature (open white surface anchored by 4 precision L-shaped corner brackets)
-    templateId: 'corner_bracket_modern',
-    boxVariant: 'corner_bracket_feature',
-    backgroundColor: '#ffffff',
-    cornerOrnamentColor: '#1e3a8a',
-    topAccentBarColor: '#1e3a8a',
-    headlineColor: '#1e3a8a',
-    subheadlineColor: '#334155',
-    accentRuleColor: '#1e3a8a',
-    columnRuleColor: 'transparent',
-  },
-  {
-    // 5. Top & Bottom Heavy Editorial Rules (open left/right sides on cool mist tint)
-    templateId: 'magazine_rule_pullout',
-    boxVariant: 'top_bottom_heavy_rules',
-    backgroundColor: '#f4f7f8',
-    borderTop: '2.5px solid #0f766e',
-    borderBottom: '1.5px solid #0f766e',
-    topAccentBarColor: '#0f766e',
-    headlineColor: '#134e4a',
-    subheadlineColor: '#0f766e',
-    accentRuleColor: '#0f766e',
-    columnRuleColor: 'transparent',
-  },
-  {
-    // 6. Floating Kicker Frame (1px hairline perimeter with centered floating kicker breaking the top rule)
+    // 5. Classic Navy-Rule Box (crisp hairline border with restrained navy top rule)
     templateId: 'floating_kicker_box',
     boxVariant: 'floating_kicker_frame',
     backgroundColor: '#ffffff',
     border: '1px solid #64748b',
-    topAccentBarColor: '#4c1d95',
-    headlineColor: '#1e293b',
-    subheadlineColor: '#4c1d95',
-    accentRuleColor: '#4c1d95',
-    columnRuleColor: 'transparent',
+    topAccentBarColor: '#1e3a8a',
+    headlineColor: '#0f172a',
+    subheadlineColor: '#1e3a8a',
+    accentRuleColor: '#1e3a8a',
+    columnRuleColor: '#cbd5e1',
   },
 ];
 
@@ -811,9 +800,9 @@ export function computeBalancedHeadline(params: {
     const maxVerticalFontPx = Math.max(targetFontSizePx * 1.25, 36);
     const calibrated = Math.max(13, Math.round(Math.min(exactFontPx, maxVerticalFontPx) * 10) / 10);
     const naturalWidthPx = calibrated * totalUnits;
-    // NEVER stretch glyphs horizontally past 1.0x (authentic broadsheet typography scales font size, not letter width)
+    // NEVER crush Telugu/Indic glyphs horizontally below 0.94x (prevents inter-word space collapse)
     const scaleX = naturalWidthPx > targetFillWidthPx
-      ? Math.max(0.75, Math.min(1.0, Math.round((targetFillWidthPx / naturalWidthPx) * 100) / 100))
+      ? Math.max(0.94, Math.min(1.0, Math.round((targetFillWidthPx / naturalWidthPx) * 100) / 100))
       : 1.0;
     const lh = getHeadlineLineHeight(script, calibrated);
     return {
@@ -854,10 +843,10 @@ export function computeBalancedHeadline(params: {
     const size2 = coreIdx === 1 ? coreSize : secSize;
 
     const scaleX1 = size1 * u1 > targetFillWidthPx
-      ? Math.max(0.72, Math.min(1.0, Math.round((targetFillWidthPx / (size1 * u1)) * 100) / 100))
+      ? Math.max(0.94, Math.min(1.0, Math.round((targetFillWidthPx / (size1 * u1)) * 100) / 100))
       : 1.0;
     const scaleX2 = size2 * u2 > targetFillWidthPx
-      ? Math.max(0.72, Math.min(1.0, Math.round((targetFillWidthPx / (size2 * u2)) * 100) / 100))
+      ? Math.max(0.94, Math.min(1.0, Math.round((targetFillWidthPx / (size2 * u2)) * 100) / 100))
       : 1.0;
 
     const lh1 = getHeadlineLineHeight(script, size1);
@@ -951,12 +940,12 @@ export function computeBalancedHeadline(params: {
     const size1 = coreIdx === 0 ? coreSize : secSize;
     const size2 = coreIdx === 1 ? coreSize : secSize;
 
-    // NEVER stretch horizontally (> 1.0); only clamp down slightly if a rare single word overflows
+    // NEVER crush glyphs horizontally (< 0.94); scale font size cleanly instead so word spaces stay crisp
     const scaleX1 = size1 * u1 > targetFillWidthPx
-      ? Math.max(0.72, Math.min(1.0, Math.round((targetFillWidthPx / (size1 * u1)) * 100) / 100))
+      ? Math.max(0.94, Math.min(1.0, Math.round((targetFillWidthPx / (size1 * u1)) * 100) / 100))
       : 1.0;
     const scaleX2 = size2 * u2 > targetFillWidthPx
-      ? Math.max(0.72, Math.min(1.0, Math.round((targetFillWidthPx / (size2 * u2)) * 100) / 100))
+      ? Math.max(0.94, Math.min(1.0, Math.round((targetFillWidthPx / (size2 * u2)) * 100) / 100))
       : 1.0;
 
     const lh1 = getHeadlineLineHeight(script, size1);
@@ -1022,9 +1011,9 @@ export function computeBalancedHeadline(params: {
   const s1 = Math.round(Math.min(base3, fit1) * 10) / 10;
   const s2 = Math.round(Math.min(base3, fit2) * 10) / 10;
   const s3 = Math.round(Math.min(main3, fit3) * 10) / 10;
-  const sx1 = s1 * u1 > targetFillWidthPx ? Math.max(0.75, Math.min(1.0, Math.round((targetFillWidthPx / (s1 * u1)) * 100) / 100)) : 1.0;
-  const sx2 = s2 * u2 > targetFillWidthPx ? Math.max(0.75, Math.min(1.0, Math.round((targetFillWidthPx / (s2 * u2)) * 100) / 100)) : 1.0;
-  const sx3 = s3 * u3 > targetFillWidthPx ? Math.max(0.75, Math.min(1.0, Math.round((targetFillWidthPx / (s3 * u3)) * 100) / 100)) : 1.0;
+  const sx1 = s1 * u1 > targetFillWidthPx ? Math.max(0.94, Math.min(1.0, Math.round((targetFillWidthPx / (s1 * u1)) * 100) / 100)) : 1.0;
+  const sx2 = s2 * u2 > targetFillWidthPx ? Math.max(0.94, Math.min(1.0, Math.round((targetFillWidthPx / (s2 * u2)) * 100) / 100)) : 1.0;
+  const sx3 = s3 * u3 > targetFillWidthPx ? Math.max(0.94, Math.min(1.0, Math.round((targetFillWidthPx / (s3 * u3)) * 100) / 100)) : 1.0;
   const lh = getHeadlineLineHeight(script, s3);
 
   return {
@@ -1484,6 +1473,82 @@ export function splitStorySentencesForContinuation(
   };
 }
 
+const GENERIC_PLACEHOLDER_CAPTION_RE =
+  /^(?:[^—–-]{1,40}\s*[—–-]\s*)?(?:ప్రత్యేక\s*చిత్రం|ఫైల్\s*ఫోటో|ప్రతినిధి\s*చిత్రం|विशेष\s*तस्वीर|फ़ाइल\s*फोटो|சிறப்புப்\s*படம்|ವಿಶೇಷ\s*ಚಿತ್ರ|പ്രത്യേക\s*ചിത്രം|বিশেষ\s*চিত্র|વિશેષ\s*તસવીર|ਖ਼ਾਸ\s*ਤਸਵੀਰ|ବିଶେଷ\s*ଚିତ୍ର|editorial\s*dispatch\s*photo|file\s*photo|representative\s*image|archive\s*photo)\.?\s*$/i;
+
+/**
+ * Returns true when a caption is a synthetic boilerplate fallback (e.g. "రాజకీయాలు — ప్రత్యేక చిత్రం.")
+ * rather than genuine story-specific editorial caption prose.
+ */
+export function isGenericPlaceholderCaption(caption?: string): boolean {
+  const cleaned = String(caption || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length < 4) return true;
+  return GENERIC_PLACEHOLDER_CAPTION_RE.test(cleaned);
+}
+
+/**
+ * Preserves only authentic editorial photo captions and omits generic boilerplate fallbacks.
+ */
+export function filterAuthenticPhotoCaption(caption?: string): string | undefined {
+  const cleaned = String(caption || '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || isGenericPlaceholderCaption(cleaned)) return undefined;
+  return cleaned;
+}
+
+/**
+ * Formats story body text into authentic classic broadsheet paragraphs (2–3 sentences per paragraph)
+ * while preserving any explicit reporter paragraph breaks. Used for classic first-line indentation.
+ */
+export function splitStoryIntoNewspaperParagraphs(
+  rawText: string,
+  sentencesPerParagraph = 3
+): string[] {
+  const normalized = String(rawText || '').replace(/\r\n?/g, '\n').trim();
+  if (!normalized) return [];
+
+  const explicitParas = normalized
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  if (explicitParas.length >= 2) {
+    return explicitParas;
+  }
+
+  const singleBlock = explicitParas[0] || normalized.replace(/\s+/g, ' ').trim();
+  const sentences = singleBlock
+    .split(/(?<=[.!?।])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (sentences.length <= 3) {
+    return [singleBlock];
+  }
+
+  const perPara = Math.max(2, Math.min(4, sentencesPerParagraph));
+  const result: string[] = [];
+  let current: string[] = [];
+  let currentChars = 0;
+
+  for (let i = 0; i < sentences.length; i++) {
+    current.push(sentences[i]);
+    currentChars += sentences[i].length;
+    const remaining = sentences.length - 1 - i;
+    const reachedTarget =
+      (current.length >= perPara && currentChars >= 165) ||
+      (current.length >= 2 && currentChars >= 270);
+    if (reachedTarget && remaining >= 2) {
+      result.push(current.join(' '));
+      current = [];
+      currentChars = 0;
+    }
+  }
+  if (current.length > 0) {
+    result.push(current.join(' '));
+  }
+  return result.length > 0 ? result : [singleBlock];
+}
+
 /**
  * Returns ONLY the authentic, deduplicated sentences belonging to the story itself.
  * Generic synthetic filler pools are strictly banned (Standard Newspaper Design Rule #1).
@@ -1528,6 +1593,10 @@ export function segmentIndicAksharas(word: string): string[] {
           if (i < n && (word[i] === '\u200C' || word[i] === '\u200D')) {
             cluster += word[i];
             i++;
+            // Explicit ZWNJ ends conjunct formation (pollu / half-consonant coda like ట్‌ in బడ్జెట్‌లో)
+            if (word[i - 1] === '\u200C') {
+              break;
+            }
           }
           // If followed by another Indic consonant, bind into the same akshara
           if (i < n && INDIC_LETTER_RE.test(word[i]) && !INDIC_COMBINING_TAIL_RE.test(word[i]) && !INDIC_VIRAMA_RE.test(word[i])) {
@@ -1545,9 +1614,69 @@ export function segmentIndicAksharas(word: string): string[] {
         break;
       }
     }
-    clusters.push(cluster);
+    // Attach a pure half-consonant coda (ends with virama + optional ZWNJ/ZWJ, e.g. ట్‌, ప్‌, న్)
+    // onto the preceding syllable so a wrapped line NEVER starts with a broken half-consonant.
+    const isPureHalantCoda =
+      clusters.length > 0 && /[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D][\u200C\u200D]?$/.test(cluster);
+    if (isPureHalantCoda) {
+      clusters[clusters.length - 1] += cluster;
+    } else {
+      clusters.push(cluster);
+    }
   }
   return clusters;
+}
+
+const LATIN_ONSET_CLUSTERS = new Set([
+  'ch', 'sh', 'th', 'ph', 'wh', 'gh', 'qu', 'ck',
+  'tr', 'pr', 'br', 'cr', 'dr', 'fr', 'gr',
+  'pl', 'bl', 'cl', 'fl', 'gl', 'sl', 'sp', 'st', 'sk', 'sm', 'sn', 'sw',
+]);
+
+function hyphenateLatinWord(core: string): string {
+  if (core.length < 8 || !/^[A-Za-z]+$/.test(core)) return core;
+  // Find vowel nuclei positions
+  const lower = core.toLowerCase();
+  const nuclei: Array<{ start: number; end: number }> = [];
+  let i = 0;
+  while (i < lower.length) {
+    if (/[aeiouy]/.test(lower[i])) {
+      const start = i;
+      while (i < lower.length && /[aeiouy]/.test(lower[i])) i++;
+      nuclei.push({ start, end: i });
+    } else {
+      i++;
+    }
+  }
+  if (nuclei.length < 3) return core;
+
+  const breaks = new Set<number>();
+  for (let k = 0; k < nuclei.length - 1; k++) {
+    const gapStart = nuclei[k].end;
+    const gapEnd = nuclei[k + 1].start;
+    const gapLen = gapEnd - gapStart;
+    let cut = gapStart;
+    if (gapLen === 1) {
+      cut = gapStart; // V-CV
+    } else if (gapLen === 2) {
+      const pair = lower.slice(gapStart, gapEnd);
+      cut = LATIN_ONSET_CLUSTERS.has(pair) ? gapStart : gapStart + 1;
+    } else if (gapLen >= 3) {
+      const lastTwo = lower.slice(gapEnd - 2, gapEnd);
+      cut = LATIN_ONSET_CLUSTERS.has(lastTwo) ? gapEnd - 2 : gapStart + 1;
+    }
+    if (cut >= 3 && cut <= core.length - 3) {
+      breaks.add(cut);
+    }
+  }
+  if (breaks.size === 0) return core;
+
+  let out = '';
+  for (let idx = 0; idx < core.length; idx++) {
+    if (breaks.has(idx)) out += '\u00AD';
+    out += core[idx];
+  }
+  return out;
 }
 
 /**
@@ -1556,16 +1685,16 @@ export function segmentIndicAksharas(word: string): string[] {
  * cleanly with a crisp '-' hyphen instead of stretching huge gaps between words.
  */
 export function hyphenateWordForJustify(word: string): string {
-  if (!word || word.length < 6 || word.includes('\u00AD')) return word;
-  // Skip URLs, numbers, currency tokens, or already-hyphenated short fragments
-  if (/^[0-9₹$€£.,:%+\-/()]+$/.test(word) || /^https?:\/\//i.test(word)) return word;
+  if (!word || word.length < 4 || word.includes('\u00AD')) return word;
+  // Skip URLs, numbers, currency/alphanumeric tokens (e.g. రూ.2400, 2026లో), or email/handles
+  if (/[0-9@]|^https?:\/\//i.test(word)) return word;
 
   if (/[\u0900-\u0D7F]/.test(word)) {
     // Preserve leading/trailing punctuation attached to the word
     const match = word.match(/^([^A-Za-z0-9\u0900-\u0D7F]*)(.*?)([^A-Za-z0-9\u0900-\u0D7F]*)$/);
     if (!match) return word;
     const [, leadPunct, core, trailPunct] = match;
-    if (!core || core.length < 6) return word;
+    if (!core || core.length < 4) return word;
 
     const aksharas = segmentIndicAksharas(core);
     // Require at least 4 aksharas so we keep >= 2 aksharas on the top line and >= 2 on the wrapped line
@@ -1579,12 +1708,20 @@ export function hyphenateWordForJustify(word: string): string {
       if (idx >= 1 && idx <= aksharas.length - 3) {
         const nextAkshara = aksharas[idx + 1] || '';
         // Avoid placing soft hyphen immediately adjacent to an explicit hyphen/punctuation
-        if (!/[-–—/:]/.test(aksharas[idx]) && !/[-–—/:]/.test(nextAkshara)) {
+        if (!/[-–—/:.,;!?]/.test(aksharas[idx]) && !/[-–—/:.,;!?]/.test(nextAkshara)) {
           out += '\u00AD';
         }
       }
     }
     return `${leadPunct}${out}${trailPunct}`;
+  }
+
+  // Also soft-hyphenate long English/Latin words (>= 8 letters) so English words inside
+  // Telugu/Indic columns (where CSS hyphens: manual is active) break cleanly with '-'.
+  const latinMatch = word.match(/^([^A-Za-z]*)([A-Za-z]{8,})([^A-Za-z]*)$/);
+  if (latinMatch) {
+    const [, leadPunct, core, trailPunct] = latinMatch;
+    return `${leadPunct}${hyphenateLatinWord(core)}${trailPunct}`;
   }
 
   return word;
@@ -1598,7 +1735,7 @@ export function hyphenateTextForJustify(text: string): string {
   if (!text) return '';
   return text
     .split(/(\s+)/)
-    .map((token) => (token.trim().length >= 6 ? hyphenateWordForJustify(token) : token))
+    .map((token) => (token.trim().length >= 4 ? hyphenateWordForJustify(token) : token))
     .join('');
 }
 
@@ -1760,7 +1897,7 @@ export function enrichPagePlacementTypography(
             targetFontSizePx: effectiveHeadlineSize,
             script: blockScript,
             fontFamily: headlineFontFamily,
-            maxLines: effectiveColumnCount === 1 ? 3 : 2,
+            maxLines: effectiveColumnCount <= 2 && effectiveTitleText.length >= 44 ? 3 : effectiveColumnCount === 1 ? 3 : 2,
           });
 
       const headlineVariant = getBlockHeadlineDesignVariant(
@@ -1776,14 +1913,14 @@ export function enrichPagePlacementTypography(
         isSpecialBlock
       );
 
-      // Guaranteed distinct two-tone editorial color pairs (Core Line vs Companion Line NEVER share the same color!)
+      // Authoritative classic broadsheet ink hierarchy: deep charcoal + editorial crimson + restrained navy.
+      // Eliminates loud multi-color rainbow pages (magenta/emerald/purple/sienna) for print-press gravitas.
       const editorialInkPairs: Array<[string, string]> = [
-        ['#0f172a', '#b91c1c'], // Charcoal + Crimson
-        ['#1e3a8a', '#b91c1c'], // Royal Navy + Crimson
-        ['#991b1b', '#0f172a'], // Deep Red + Charcoal
-        ['#065f46', '#991b1b'], // Emerald + Deep Red
-        ['#0f172a', '#1d4ed8'], // Charcoal + Cobalt Blue
-        ['#7c2d12', '#0f172a'], // Burnt Sienna + Charcoal
+        ['#0f172a', '#991b1b'], // Deep Charcoal + Editorial Crimson
+        ['#0f172a', '#b91c1c'], // Deep Charcoal + Press Red
+        ['#991b1b', '#0f172a'], // Editorial Crimson + Deep Charcoal
+        ['#1e3a8a', '#991b1b'], // Classic Navy + Editorial Crimson
+        ['#0f172a', '#1e3a8a'], // Deep Charcoal + Classic Navy
       ];
       const pair = editorialInkPairs[(blockIndex + page.pageNumber) % editorialInkPairs.length];
       const baseInk =
@@ -1797,20 +1934,22 @@ export function enrichPagePlacementTypography(
           ? (specialTemplate.headlineColor === '#991b1b' ||
              specialTemplate.headlineColor === '#881337' ||
              specialTemplate.headlineColor === '#b91c1c' ||
-             specialTemplate.headlineColor === '#7c2d12'
+             specialTemplate.headlineColor === '#7f1d1d'
               ? '#0f172a'
-              : '#b91c1c')
+              : '#991b1b')
           : block.layoutRole === 'LEAD'
           ? '#b91c1c'
           : pair[1];
 
-      const sanitizedTitle = sanitizeForeignScriptGlitches(effectiveTitleText, blockScript);
+      const normalizeColonSpacing = (txt: string) =>
+        txt.replace(/([?:!])(?=\S)/g, '$1 ').replace(/\s{2,}/g, ' ').trim();
+      const sanitizedTitle = normalizeColonSpacing(sanitizeForeignScriptGlitches(effectiveTitleText, blockScript));
       const sanitizedSubhead = block.subheadline
-        ? sanitizeForeignScriptGlitches(block.subheadline, blockScript)
+        ? normalizeColonSpacing(sanitizeForeignScriptGlitches(block.subheadline, blockScript))
         : undefined;
-      const sanitizedCaption = block.imageCaption
-        ? sanitizeForeignScriptGlitches(block.imageCaption, blockScript)
-        : undefined;
+      const sanitizedCaption = filterAuthenticPhotoCaption(
+        block.imageCaption ? sanitizeForeignScriptGlitches(block.imageCaption, blockScript) : undefined
+      );
       const mergedCopy = isContinuationBlock
         ? {
             leadParagraph: '',

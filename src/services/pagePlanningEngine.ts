@@ -27,6 +27,7 @@ import { PageBalanceService } from './pageBalanceService';
 import {
   detectIndicScript,
   enrichPagePlacementTypography,
+  filterAuthenticPhotoCaption,
   getLocalizedPrintLabels,
   IndicScriptCode,
   mergeLeadAndBodyWithoutDuplication,
@@ -161,15 +162,15 @@ function classifyBlockIntoDynamicBucket(block: ArticlePlacement): EditorialSecti
 
   if (
     /sports|cricket|cinema|entertainment|movie|film|tollywood|bollywood/.test(cat) ||
-    /క్రికెట్|ఐపీఎల్|ట్రోఫీ|ఫైనల్|బ్యాటింగ్|బౌలింగ్|మ్యాచ్|క్రీడ|సినిమా|చిత్రం|దర్శకుడు|నటి|హీరో|కపిల్ శర్మ|రియాల్టీ షో|టాలీవుడ్|బాలీవుడ్|బాక్సాఫీస్|ipl|cricket|wicket|movie|cinema|actor|actress|film/.test(
+    /క్రికెట్|ఐపీఎల్|ట్రోఫీ|ఫైనల్|బ్యాటింగ్|బౌలింగ్|మ్యాచ్|క్రీడ|గంభీర్|గావస్కర్|శ్రీకాంత్|బీసీసీఐ|సూర్యవంశీ|గగన్\s*నారంగ్|ప్యూమా|పుమా|శ్రీలంక\s*సిరీస్|సినిమా|చిత్రం|దర్శకుడు|నటి|నటుడు|హీరో|నితిన్|నాగచైతన్య|బాలకృష్ణ|మోక్షజ్ఞ|మంచు\s*మనోజ్|అలియాస్\s*రుక్మిణి|వృషకర్మ|కపిల్ శర్మ|రియాల్టీ షో|టాలీవుడ్|బాలీవుడ్|బాక్సాఫీస్|ipl|cricket|wicket|gambhir|gavaskar|bcci|puma|movie|cinema|actor|actress|film/.test(
       sample
     )
   ) {
     return 'sports_cinema';
   }
   if (
-    /business|economy|finance|market|agri|agriculture|farm/.test(cat) ||
-    /పెట్టుబడులు|సమ్మిట్|పరిశ్రమ|పాలసీ|వ్యాపారం|ఆర్థిక|మార్కెట్|బంగారం|వెండి|సెన్సెక్స్|నిఫ్టీ|బ్యాంక్|రైతు|పంట|రబీ|ఖరీఫ్|సాగు|వ్యవసాయం|ధాన్యం|మిర్చి|పత్తి|భూమి సర్వే|gdp|sensex|nifty|economy|business|farmer|crop|agriculture|investment/.test(
+    /business|economy|finance|market|agri|agriculture|farm|crypto|insurance/.test(cat) ||
+    /పెట్టుబడులు|సమ్మిట్|పరిశ్రమ|పాలసీ|వ్యాపారం|ఆర్థిక|మార్కెట్|బంగారం|వెండి|సెన్సెక్స్|నిఫ్టీ|ఐపీఓ|బిట్‌కాయిన్|బిట్కాయిన్|క్రిప్టో|వారెన్\s*బఫెట్|బీమా|ఇన్సూరెన్స్|వోల్టాస్|బ్యాంక్|రైతు|పంట|రబీ|ఖరీఫ్|సాగు|వ్యవసాయం|ధాన్యం|మిర్చి|పత్తి|భూమి సర్వే|gdp|sensex|nifty|bitcoin|crypto|\bipo\b|buffett|insurance|economy|business|farmer|crop|agriculture|investment/.test(
       sample
     )
   ) {
@@ -177,7 +178,7 @@ function classifyBlockIntoDynamicBucket(block: ArticlePlacement): EditorialSecti
   }
   if (
     /crime|law|court|legal|justice|police/.test(cat) ||
-    /హత్య|ఆత్మహత్య|బలవన్మరణం|దాడి|గ్యాంగ్\s?రేప్|అత్యాచారం|కిడ్నాప్|స్కాం|కుంభకోణం|దొంగనోట్లు|నకిలీ|హైకోర్టు|సుప్రీంకోర్టు|కోర్టు|తీర్పు|సస్పెన్షన్|వేధింపులు|ఉగ్రదాడి|పోలీసు|అరెస్ట్|రిమాండ్|చోరీ|దొంగతనం|murder|suicide|arrest|scam|court|verdict|crime|police|fraud/.test(
+    /హత్య|ఆత్మహత్య|బలవన్మరణం|దాడి|గ్యాంగ్\s?రేప్|అత్యాచారం|కిడ్నాప్|అదృశ్యం|మాయం|స్కాం|కుంభకోణం|దొంగనోట్లు|నకిలీ|హైకోర్టు|సుప్రీంకోర్టు|కోర్టు|తీర్పు|సస్పెన్షన్|వేధింపులు|ఉగ్రదాడి|పోలీసు|అరెస్ట్|రిమాండ్|చోరీ|దొంగతనం|murder|suicide|arrest|scam|court|verdict|crime|police|fraud/.test(
       sample
     )
   ) {
@@ -185,7 +186,7 @@ function classifyBlockIntoDynamicBucket(block: ArticlePlacement): EditorialSecti
   }
   if (
     /education|health|medical|tech|science|campus/.test(cat) ||
-    /విద్యార్థు|వర్సిటీ|యూనివర్సిటీ|పాఠశాల|కళాశాల|పరీక్ష|ఇంటర్|టెన్త్|డిగ్రీ|వైద్య|ఆసుపత్రి|క్యాన్సర్|ఆరోగ్య|ఆయుష్మాన్|చికిత్స|జన్యు|టెక్నాలజీ|సాంకేతిక|పోర్టల్|సైన్స్|ఇస్రో|student|school|university|exam|hospital|cancer|health|medical|technology|science/.test(
+    /విద్యార్థు|వర్సిటీ|యూనివర్సిటీ|పాఠశాల|కళాశాల|పరీక్ష|ఇంటర్|టెన్త్|డిగ్రీ|వైద్య|ఆసుపత్రి|క్యాన్సర్|ఆరోగ్య|ఆయుష్మాన్|చికిత్స|జన్యు|టెక్నాలజీ|యాపిల్|ఐఫోన్|బీఐఎస్|సాంకేతిక|పోర్టల్|సైన్స్|ఇస్రో|student|school|university|exam|hospital|cancer|health|medical|apple|technology|science/.test(
       sample
     )
   ) {
@@ -316,12 +317,12 @@ function deriveDynamicSectionNameForPage(
   const topShare = topWeight / Math.max(1, totalWeight);
   const second = ranked.length >= 2 && ranked[1][1] / Math.max(1, totalWeight) >= 0.24 ? ranked[1][0] : null;
 
-  // If a specialty bucket (sports/cinema, business/agri, crime, edu/health) has >= 42% weight even as #2,
-  // feature it alongside the dominant bucket so the page banner accurately reflects specialty stories too.
+  // Only promote a specialty bucket above the dominant bucket if it truly commands >= 50% of page weight,
+  // preventing a 70%-politics page from being mislabeled as Sports & Cinema or Business.
   const specialtySet = new Set<EditorialSectionBucket>(['sports_cinema', 'business_agri', 'crime_law', 'edu_health_tech']);
   let chosenPrimary = topBucket;
   let chosenSecondary: EditorialSectionBucket | null = topShare < 0.68 ? second : null;
-  if (!specialtySet.has(topBucket) && second && specialtySet.has(second) && ranked[1][1] / Math.max(1, totalWeight) >= 0.38) {
+  if (!specialtySet.has(topBucket) && second && specialtySet.has(second) && ranked[1][1] / Math.max(1, totalWeight) >= 0.50) {
     chosenPrimary = second;
     chosenSecondary = topBucket;
   }
@@ -511,11 +512,12 @@ export function measureStoryNaturalHeightPx(params: {
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Calibrated line estimate for Noto Sans Telugu (9.4px / 1.34) to preserve dense 6-9 story
-  // broadsheet pages while Puppeteer autofit + sentence-boundary guard prevents mid-sentence clipping
-  const charsPerLine = Math.max(10, Math.floor(innerColW / (isIndic ? 3.30 : 4.65)));
-  const wrapSlack = isIndic ? 1.03 : 1.03;
-  const linePx = isIndic ? 13.0 : 12.6;
+  // Calibrated real glyph width for Noto Sans Telugu (9.4px / 1.34 => ~28 UTF-16 chars per 142px col,
+  // matching BODY_TYPOGRAPHY_STANDARD.indic.avgCharsPerLineAt1ColWidth = 26..29) so story boxes are
+  // never underestimated by 35-45% and never clip mid-sentence during PDF rendering.
+  const charsPerLine = Math.max(10, Math.floor(innerColW / (isIndic ? 4.75 : 4.85)));
+  const wrapSlack = isIndic ? 1.06 : 1.04;
+  const linePx = isIndic ? 13.2 : 12.8;
   const totalBodyLines = Math.max(4, Math.ceil((effectiveBodyLen / charsPerLine) * wrapSlack));
   // Hard minimum 4 readable body lines per column so headline-only strips can NEVER form
   const minBodyClearanceH = Math.ceil(4 * linePx) + 6;
@@ -524,6 +526,11 @@ export function measureStoryNaturalHeightPx(params: {
   let minBodyAndMediaH = 0;
   let recommendedPhotoH = 0;
   let minPhotoH = 0;
+
+  const hasAuthenticCaption = Boolean(
+    filterAuthenticPhotoCaption((story as any).imageCaption || (story as any).coverImageCaption)
+  );
+  const paragraphGapH = Math.max(0, Math.floor(totalBodyLines / 12)) * 3;
 
   if (hasImg) {
     const bodyLen = fullBody.length;
@@ -553,10 +560,10 @@ export function measureStoryNaturalHeightPx(params: {
           : 204;
       minPhotoH = internalCols === 1 ? 88 : internalCols === 2 ? 110 : 128;
       recommendedPhotoH = imgH;
-      const captionH = internalCols === 1 ? 22 : 18;
+      const captionH = hasAuthenticCaption ? (internalCols === 1 ? 22 : 18) : 0;
       const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx + 10;
-      minBodyAndMediaH = minPhotoH + captionH + bulletsH + linesPerCol * linePx + 8;
+      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx + paragraphGapH + 10;
+      minBodyAndMediaH = minPhotoH + captionH + bulletsH + linesPerCol * linePx + paragraphGapH + 8;
     } else {
       const underPhotoCols =
         internalCols >= 8 && bodyLen < 1250
@@ -571,25 +578,25 @@ export function measureStoryNaturalHeightPx(params: {
       const imgH = internalCols >= 6 ? 204 : internalCols === 5 ? 220 : internalCols === 4 ? 198 : 176;
       minPhotoH = internalCols >= 6 ? 132 : internalCols === 5 ? 148 : internalCols === 4 ? 132 : 118;
       recommendedPhotoH = imgH;
-      const captionH = 20;
+      const captionH = hasAuthenticCaption ? 20 : 0;
 
       const photoZoneH = imgH + captionH + bulletsH + 6;
       const photoEquivLines = Math.ceil(photoZoneH / linePx) * underPhotoCols;
       const totalRows = Math.ceil((totalBodyLines + photoEquivLines) / internalCols);
       // Guarantee >= 5 full lines (~68px) under left/side photos so 1-2 line orphan strips NEVER appear beneath photos
       const underFloor = internalCols >= 6 && imgPlacement === 'right' ? 14 : Math.max(66, Math.ceil(5 * linePx) + 4);
-      bodyAndMediaH = Math.max(photoZoneH + underFloor, totalRows * linePx + 8);
+      bodyAndMediaH = Math.max(photoZoneH + underFloor, totalRows * linePx + paragraphGapH + 8);
 
       const minPhotoZoneH = minPhotoH + captionH + bulletsH + 6;
       const minPhotoEquivLines = Math.ceil(minPhotoZoneH / linePx) * underPhotoCols;
       const minTotalRows = Math.ceil((totalBodyLines + minPhotoEquivLines) / internalCols);
       const minUnderFloor = internalCols >= 6 && imgPlacement === 'right' ? 12 : Math.max(62, Math.ceil(4 * linePx) + 8);
-      minBodyAndMediaH = Math.max(minPhotoZoneH + minUnderFloor, minTotalRows * linePx + 6);
+      minBodyAndMediaH = Math.max(minPhotoZoneH + minUnderFloor, minTotalRows * linePx + paragraphGapH + 6);
     }
   } else {
     const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 6);
-    minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + 4);
+    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + paragraphGapH + 6);
+    minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + paragraphGapH + 4);
   }
 
   const totalH = Math.round(10 + headlineH + subheadH + bodyAndMediaH);
@@ -669,6 +676,14 @@ function extractHeadlineTopicTokens(story: NewsArticle): string[] {
   return Array.from(new Set(raw));
 }
 
+function normalizeIndicConsonantSkeleton(token: string): string {
+  // Strip vowel matras, anusvara/visarga, and virama+ya conjunct glides (e.g. ప్యూమా vs పుమా -> పమ)
+  return token
+    .replace(/\p{M}+/gu, '')
+    .replace(/[\u0C00-\u0C04\u0C3E-\u0C56\u0C62\u0C63\u0900-\u0903\u093A-\u094F]/g, '')
+    .replace(/య(?=[మనరలవ])/g, '');
+}
+
 function topicTokensFuzzyMatch(a: string, b: string): boolean {
   if (a === b) return true;
   const isIndicA = /[\u0900-\u0D7F]/.test(a);
@@ -680,10 +695,17 @@ function topicTokensFuzzyMatch(a: string, b: string): boolean {
     const maxBase = Math.max(baseA.length, baseB.length);
     if (minBase >= 3) {
       if (baseA === baseB) return true;
-      // Handle Indic case/inflection suffixes (e.g. జగన్ vs జగన్‌పై, కోడ్ vs కోడ్‌కు) without colliding unrelated stems
-      if (minBase >= 4 && maxBase - minBase <= 2 && (a.startsWith(b) || b.startsWith(a) || baseA.startsWith(baseB) || baseB.startsWith(baseA))) {
+      // Handle Indic case/inflection suffixes (e.g. జగన్ vs జగన్‌పై, సూర్యవంశీ vs సూర్యవంశీకి, పుమా vs పుమాతో)
+      if (minBase >= 3 && maxBase - minBase <= 3 && (a.startsWith(b) || b.startsWith(a) || baseA.startsWith(baseB) || baseB.startsWith(baseA))) {
         return true;
       }
+    }
+    const skelA = normalizeIndicConsonantSkeleton(a);
+    const skelB = normalizeIndicConsonantSkeleton(b);
+    const minSkel = Math.min(skelA.length, skelB.length);
+    const maxSkel = Math.max(skelA.length, skelB.length);
+    if (minSkel >= 2 && maxSkel - minSkel <= 2 && (skelA === skelB || (minSkel >= 3 && (skelA.startsWith(skelB) || skelB.startsWith(skelA))))) {
+      return true;
     }
     return false;
   }
@@ -706,9 +728,11 @@ function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boole
   if (tokensA.length < 2 || tokensB.length < 2) return false;
   let shared = 0;
   let longShared = 0;
+  let numericShared = 0;
   for (const ta of tokensA) {
     if (tokensB.some((tb) => topicTokensFuzzyMatch(ta, tb))) {
       shared++;
+      if (/^\d{2,}$/.test(ta)) numericShared++;
       const baseLen = stripIndicCombiningMarks(ta).length;
       if (ta.length >= 5 || (/[\u0900-\u0D7F]/.test(ta) && baseLen >= 3)) {
         longShared++;
@@ -721,9 +745,10 @@ function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boole
   const approxUnion = Math.max(1, tokensA.length + tokensB.length - shared);
   const jaccard = shared / approxUnion;
   return (
-    jaccard >= 0.42 ||
-    (shared >= 3 && overlapRatio >= 0.55) ||
-    (shared >= 2 && longShared >= 2 && overlapRatio >= 0.55)
+    jaccard >= 0.34 ||
+    (shared >= 3 && overlapRatio >= 0.45) ||
+    (shared >= 2 && longShared >= 2 && overlapRatio >= 0.45) ||
+    (shared >= 2 && numericShared >= 1 && longShared >= 1)
   );
 }
 
@@ -1632,12 +1657,11 @@ export class PagePlanningEngine {
     }
     const { primary: diverseTier3, deferred: deferredTopicPool } = partitionByTopicDiversity(tier3NonDupOfMandatory);
     const allDeferredDups = [...mandatoryDupReserve, ...deferredTopicPool, ...tier3DupReserve];
-    const minDenseStoriesFloor = Math.max(totalPages * 5, 16);
+    // Always keep unique stories strictly ahead of duplicates, and permanently suppress near-duplicate wire copies
+    // whenever we have enough unique stories to fill the edition (>= 3.5 stories/page or >= 14 total).
+    const minDenseStoriesFloor = Math.max(Math.ceil(totalPages * 3.5), 14);
     const hasEnoughUniqueStories = mandatoryPool.length + diverseTier3.length >= minDenseStoriesFloor;
-    const primaryPool: ScoredStoryEntry[] = hasEnoughUniqueStories
-      ? [...mandatoryPool, ...diverseTier3]
-      : [...mandatoryPool, ...diverseTier3, ...allDeferredDups];
-    // Suppress true duplicates only when the edition has plenty of unique stories to fill all pages densely
+    const primaryPool: ScoredStoryEntry[] = [...mandatoryPool, ...diverseTier3];
     const suppressedDuplicateIds = new Set<string>(
       hasEnoughUniqueStories ? allDeferredDups.map((e) => e.story.articleId) : []
     );
@@ -3809,13 +3833,13 @@ export class PagePlanningEngine {
               maxContinuationAdd,
               isInterDeckHole
                 ? aboveMatch.imgPlacement !== 'none' || canPromotePhoto
-                  ? Math.max(250, Math.round(aboveMatch.height * 0.70))
-                  : Math.min(82, Math.round(aboveMatch.height * 0.25))
+                  ? Math.max(210, Math.round(aboveMatch.height * 0.55))
+                  : Math.min(54, Math.round(aboveMatch.height * 0.18))
                 : canPromotePhoto
-                ? Math.max(240, Math.round(aboveMatch.height * 0.68))
+                ? Math.max(200, Math.round(aboveMatch.height * 0.52))
                 : aboveMatch.imgPlacement !== 'none'
-                ? Math.min(240, Math.round(aboveMatch.height * 0.56))
-                : Math.min(68, Math.round(aboveMatch.height * 0.22))
+                ? Math.min(200, Math.round(aboveMatch.height * 0.48))
+                : Math.min(46, Math.round(aboveMatch.height * 0.16))
             );
             if (addedH <= maxAboveExtend) {
               const testRect = {
@@ -3878,7 +3902,7 @@ export class PagePlanningEngine {
           d.imgPlacement !== 'none' || (d.entry.priority.hasImage && !d.continuedFromPage);
         const maxResidualSeal = Math.min(
           maxContResidual,
-          canAbsorbWithPhoto ? 240 : Math.min(68, Math.round(d.height * 0.22))
+          canAbsorbWithPhoto ? 200 : Math.min(46, Math.round(d.height * 0.16))
         );
         if (availGap >= 6 && availGap <= maxResidualSeal) {
           const parentAbove = state.pageDrafts.find(
@@ -3959,47 +3983,47 @@ export class PagePlanningEngine {
               body: `నిజమైన వార్తలు, లోతైన విశ్లేషణలతో ప్రతి ఉదయం మీ చేతిలో — ${safePaperTitle}`,
               attribution: `${safePaperTitle} • విశ్వసనీయ దినపత్రిక`,
               accentHex: '#991b1b',
-              bgHex: '#fef2f2',
+              bgHex: '#ffffff',
             },
             {
               kind: 'promo',
               title: 'ప్రకటనల కోసం సంప్రదించండి',
               body: `మీ వ్యాపార వృద్ధికి సరైన వేదిక — లక్షలాది పాఠకులకు చేరువయ్యే ${safePaperTitle}`,
               attribution: `వ్యాపార ప్రకటనల విభాగం • ${safePaperTitle}`,
-              accentHex: '#1e3a8a',
-              bgHex: '#eff6ff',
+              accentHex: '#0f172a',
+              bgHex: '#f8fafc',
             },
             {
               kind: 'neeti',
               title: 'నిజమే మా బలం',
               body: `ప్రజా సమస్యలు, నిష్పక్షపాత కథనాలు, సమగ్ర సమాచారం కోసం నిత్యం చదవండి — ${safePaperTitle}`,
               attribution: `${safePaperTitle} • ప్రధాన సంచిక`,
-              accentHex: '#065f46',
-              bgHex: '#ecfdf5',
+              accentHex: '#0f172a',
+              bgHex: '#ffffff',
             },
             {
               kind: 'promo',
               title: 'సబ్‌స్క్రిప్షన్ సమాచారం',
               body: `ప్రతిరోజూ ఉదయాన్నే మీ ఇంటి వద్దకే — చదవండి, చదివించండి ${safePaperTitle}`,
               attribution: `పాఠకుల సేవా విభాగం • ${safePaperTitle}`,
-              accentHex: '#7c2d12',
-              bgHex: '#fffbeb',
+              accentHex: '#991b1b',
+              bgHex: '#f8fafc',
             },
             {
               kind: 'almanac',
               title: 'ప్రజా గొంతుక',
               body: `మీ ప్రాంతంలోని ముఖ్యమైన వార్తలు, ప్రజా సమస్యలను మా న్యూస్ డెస్క్‌కు పంపండి — ${safePaperTitle}`,
               attribution: `${safePaperTitle} • న్యూస్ డెస్క్`,
-              accentHex: '#0f766e',
-              bgHex: '#f0fdfa',
+              accentHex: '#1e3a8a',
+              bgHex: '#ffffff',
             },
             {
               kind: 'quote',
               title: 'మంచి మాట',
               body: `సత్యం, ధైర్యం, ప్రజా ప్రయోజనమే ఉత్తమ జర్నలిజానికి నిజమైన పునాది.`,
               attribution: `— ${safePaperTitle}`,
-              accentHex: '#4c1d95',
-              bgHex: '#f5f3ff',
+              accentHex: '#0f172a',
+              bgHex: '#f8fafc',
             },
           ]
         : [
@@ -4009,23 +4033,23 @@ export class PagePlanningEngine {
               body: `Trusted journalism, independent reporting, and daily coverage delivered every morning.`,
               attribution: `${safePaperTitle} • Daily Edition`,
               accentHex: '#991b1b',
-              bgHex: '#fef2f2',
+              bgHex: '#ffffff',
             },
             {
               kind: 'promo',
               title: 'ADVERTISE WITH US',
               body: `Reach thousands of engaged readers across the region through ${safePaperTitle}.`,
               attribution: `Display & Classifieds Desk • ${safePaperTitle}`,
-              accentHex: '#1e3a8a',
-              bgHex: '#eff6ff',
+              accentHex: '#0f172a',
+              bgHex: '#f8fafc',
             },
             {
               kind: 'neeti',
               title: 'READER DESK',
               body: `Share civic updates, community milestones, and local dispatches with our editorial desk.`,
               attribution: `${safePaperTitle} • Editorial Desk`,
-              accentHex: '#065f46',
-              bgHex: '#ecfdf5',
+              accentHex: '#1e3a8a',
+              bgHex: '#ffffff',
             },
           ];
 
@@ -4050,36 +4074,47 @@ export class PagePlanningEngine {
       for (const pk of residualPockets) {
         if (state.fillerPlacements.length >= 2) break;
         const rawPkH = pk.bot - pk.top;
-        // Never allow a giant empty filler block; cap box height to crisp 128px and seal any extra gap above it via drafts
+        // Never leave an unsealed white chasm above a bottom-anchored filler card!
+        // Only push a filler to pk.bot if ALL columns above it actually extend down cleanly to meet boxTop.
         let boxTop = pk.top;
-        let boxH = rawPkH;
-        if (rawPkH > 132) {
-          const desiredH = 112;
+        let boxH = Math.min(rawPkH, 136);
+        if (rawPkH > 136) {
+          const desiredH = 118;
           const extraAbove = rawPkH - desiredH;
-          boxTop = pk.bot - desiredH;
-          boxH = desiredH;
-          // Extend drafts directly above this pocket downward to meet boxTop cleanly
           const touchingAbove = state.pageDrafts.filter(
             (d) =>
               d.columnStart >= pk.colStart &&
               d.columnStart + d.columnSpan <= pk.colStart + pk.colSpan &&
-              Math.abs(d.y + d.height - pk.top) <= 14
+              Math.abs(d.y + d.height - pk.top) <= 14 &&
+              (d.imgPlacement !== 'none' || d.entry.priority.hasImage || extraAbove <= 56)
           );
-          for (const td of touchingAbove) {
-            const testR = { x: td.x, y: td.y, width: td.width, height: td.height + extraAbove };
-            if (!overlapsAnyOccupied(testR, td)) {
-              td.height += extraAbove;
-              if (td.imgPlacement !== 'none') {
-                const bnds = getPhotoHeightBounds(td.columnSpan);
-                const maxP = Math.min(Math.round(bnds.maxH * 1.3), Math.round(td.height * 0.62));
-                td.imageHeightHint = Math.max(
-                  td.imageHeightHint || bnds.defaultH,
-                  Math.min(maxP, Math.round((td.imageHeightHint || bnds.defaultH) + extraAbove * 0.78))
-                );
-              } else if (td.entry.priority.hasImage && !td.continuedFromPage && extraAbove >= 76) {
-                td.imgPlacement = 'top';
-                const bnds = getPhotoHeightBounds(td.columnSpan);
-                td.imageHeightHint = Math.min(bnds.maxH, Math.max(bnds.minH, Math.round(extraAbove * 0.85)));
+          const coveredCols = touchingAbove.reduce((sum, td) => sum + td.columnSpan, 0);
+          if (coveredCols >= pk.colSpan && extraAbove <= 180) {
+            let extendedAll = true;
+            for (const td of touchingAbove) {
+              const testR = { x: td.x, y: td.y, width: td.width, height: td.height + extraAbove };
+              if (overlapsAnyOccupied(testR, td)) {
+                extendedAll = false;
+                break;
+              }
+            }
+            if (extendedAll) {
+              boxTop = pk.bot - desiredH;
+              boxH = desiredH;
+              for (const td of touchingAbove) {
+                td.height += extraAbove;
+                if (td.imgPlacement !== 'none') {
+                  const bnds = getPhotoHeightBounds(td.columnSpan);
+                  const maxP = Math.min(Math.round(bnds.maxH * 1.25), Math.round(td.height * 0.58));
+                  td.imageHeightHint = Math.max(
+                    td.imageHeightHint || bnds.defaultH,
+                    Math.min(maxP, Math.round((td.imageHeightHint || bnds.defaultH) + extraAbove * 0.78))
+                  );
+                } else if (td.entry.priority.hasImage && !td.continuedFromPage && extraAbove >= 76) {
+                  td.imgPlacement = 'top';
+                  const bnds = getPhotoHeightBounds(td.columnSpan);
+                  td.imageHeightHint = Math.min(bnds.maxH, Math.max(bnds.minH, Math.round(extraAbove * 0.85)));
+                }
               }
             }
           }
@@ -4205,10 +4240,9 @@ export class PagePlanningEngine {
           continuedOnPage: draft.continuedOnPage,
           continuedFromPage: draft.continuedFromPage,
           imageUrl: effectiveImgPlacement !== 'none' ? resolvedImg || ARCHIVE_PHOTO_FALLBACK_SVG : undefined,
-          imageCaption:
-            (story as any).imageCaption ||
-            (story as any).coverImageCaption ||
-            `${story.category ? `${story.category} — ` : ''}${getLocalizedPrintLabels(detectIndicScript(`${story.headline || ''} ${story.bodyContent || ''}`)).photoCaptionSuffix}`,
+          imageCaption: filterAuthenticPhotoCaption(
+            (story as any).imageCaption || (story as any).coverImageCaption
+          ),
           showBullets: draft.showBullets,
           priority,
           layoutRole: effectiveRole,
