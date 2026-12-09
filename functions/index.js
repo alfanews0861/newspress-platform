@@ -6437,7 +6437,7 @@ exports.renderEditionPdf = onRequest(
               blk.style.width = newW + 'px';
               if (Math.abs(newW - prevW) <= 10) return;
 
-              fitHeadlineElement(blk);
+              fitHeadlineLines(blk);
 
               const bodyEl = blk.querySelector('[data-server-story-body="true"]');
               const imgEl = blk.querySelector('[data-server-photo="true"]');
@@ -6664,6 +6664,9 @@ exports.renderEditionPdf = onRequest(
                 blk.style.height = savedH;
                 blk.style.top = savedTop;
                 blk.style.left = savedLeft;
+                if (!isTwoZone) {
+                  fitHeadlineLines(blk);
+                }
                 return false;
               };
 
