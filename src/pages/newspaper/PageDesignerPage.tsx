@@ -11,6 +11,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallba
 import { createPortal } from 'react-dom';
 import { navigateTo } from '../../utils/navigation';
 import { getWireImageProxyUrl } from '../../utils/urlSafety';
+import { measureStoriesInBrowserDom } from '../../services/domLayoutMeasurer';
 import {
   Lock,
   Unlock,
@@ -802,8 +803,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
         // so we NEVER leave an empty or 2-line final column inside any story box!
         let activeCols = enforcedInitialCols;
         const stepFloorCols =
-          colEl.clientWidth <= 350 ? 1 : Math.max(1, Math.min(minColsForWidth, Math.ceil((colEl.clientWidth || 150) / 340)));
-        if (!isPhotoInsideCol && activeCols > stepFloorCols && getRemainingSpacePx() > 38) {
+          colEl.clientWidth <= 430 ? 1 : Math.max(1, Math.min(minColsForWidth, Math.ceil((colEl.clientWidth || 150) / 380)));
+        if (!isPhotoInsideCol && activeCols > stepFloorCols && getRemainingSpacePx() > 32) {
           for (let tryCols = activeCols - 1; tryCols >= stepFloorCols; tryCols--) {
             colEl.style.columnCount = String(tryCols);
             colEl.style.columnRule = 'none';
@@ -3090,6 +3091,13 @@ export const PageDesignerPage: React.FC = () => {
       let focusMap: Record<string, string> = {};
       let planSummary: ReturnType<typeof PagePlanningEngine.planEditionLayout>['summary'] | undefined;
 
+      const targetGridForMeasure = GridCalculationService.calculatePageGrid(params.targetTemplate);
+      const measuredMetrics = await measureStoriesInBrowserDom(
+        params.stories,
+        targetGridForMeasure,
+        (params.targetEdition as any)?.language || selectedBrand.language || 'en'
+      ).catch(() => ({}));
+
       try {
         setLayoutPrepState({
           active: true,
@@ -3109,6 +3117,7 @@ export const PageDesignerPage: React.FC = () => {
             advertisements: params.advertisements,
             targetPageCount: params.targetPageCount,
             preserveLocks: params.preserveLocks,
+            measuredMetrics,
           }),
           signal: controller.signal,
         });
@@ -3142,6 +3151,7 @@ export const PageDesignerPage: React.FC = () => {
           advertisements: params.advertisements,
           targetPageCount: params.targetPageCount,
           preserveLocks: params.preserveLocks,
+          measuredMetrics,
         });
         plannedPages = output.pages;
         planSummary = output.summary;

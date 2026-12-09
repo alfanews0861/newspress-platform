@@ -49,6 +49,9 @@ import {
   isValidBookedAdvertisement,
   EditionOptimizationReport,
 } from './newspaperLayoutOptimizer';
+import type { DomMeasuredMetricsMap } from './domLayoutMeasurer';
+
+let activeDomMeasurements: DomMeasuredMetricsMap | null = null;
 
 export interface PagePlanningInput {
   edition: NewspaperEdition;
@@ -60,6 +63,7 @@ export interface PagePlanningInput {
   targetPageCount?: number;
   preserveLocks?: boolean;
   brandName?: string;
+  measuredMetrics?: DomMeasuredMetricsMap;
 }
 
 export interface PagePlanningOutput {
@@ -512,27 +516,37 @@ export function measureStoryNaturalHeightPx(params: {
       ? 23.5
       : 19;
 
+  const domStory = activeDomMeasurements?.[story.articleId];
+  const domSpan = domStory?.spans?.[columnSpan];
+  const naturalImgRatio = domStory?.naturalAspectRatio;
+
   // Telugu/Indic vowel matras & viramas combine onto base consonants; compute both cluster & char width
   // with safe headline leading (1.28 for Telugu so tall matras & stacked vattulu NEVER clip vertically).
   const headlineClusters = isIndic ? countIndicVisualClusters(headline) : headline.length * 0.56;
   const headlineUnits = Math.max(4, isIndic ? headlineClusters * 0.72 : headline.length * 0.54);
   const lineCapUnits = Math.max(6.2, (widthPx - 20) / headlineSizePt);
   const headlineLines = Math.min(columnSpan === 1 ? 3 : 2, Math.max(1, Math.ceil(headlineUnits / lineCapUnits)));
-  const headlineH = Math.round(headlineLines * headlineSizePt * (isIndic ? 1.28 : 1.16) + 12);
+  const headlineH = domSpan
+    ? domSpan.headlineHeightPx
+    : Math.round(headlineLines * headlineSizePt * (isIndic ? 1.28 : 1.16) + 10);
 
-  const subheadH = subheadline
+  const subheadH = domSpan
+    ? domSpan.subheadlineHeightPx
+    : subheadline
     ? Math.min(
-        52,
+        50,
         Math.max(
-          20,
-          Math.ceil((subheadline.length * (isIndic ? 4.6 : 5.1)) / Math.max(75, widthPx - 20)) *
-            (isIndic ? 14.0 : 13.2) +
-            8
+          18,
+          Math.ceil((subheadline.length * (isIndic ? 3.8 : 5.0)) / Math.max(75, widthPx - 20)) *
+            (isIndic ? 13.5 : 13.0) +
+            6
         )
       )
     : 0;
   const bulletList = Array.isArray((story as any).bulletPoints) ? (story as any).bulletPoints : [];
-  const bulletsH = showBullets && bulletList.length > 0 ? Math.min(64, bulletList.length * 17 + 12) : 0;
+  const bulletsH = showBullets && bulletList.length > 0
+    ? (domSpan ? domSpan.bulletsHeightPx : Math.min(62, bulletList.length * 16 + 10))
+    : 0;
 
   const hasImg = Boolean(resolveArticleImage(story)) && imgPlacement !== 'none';
   // Enforce Maximum Single-Column Measure Law while keeping short stories in fewer, fuller columns (zero empty trailing columns!)
@@ -552,19 +566,24 @@ export function measureStoryNaturalHeightPx(params: {
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Akshara-calibrated density for NotoSansTelugu / Mallanna 10.4px / 1.34 (Telugu) & Nunito (Latin):
-  // prevents underestimating Telugu conjunct/matra line wraps that previously caused mid-word bottom clipping!
-  const charsPerLine = Math.max(10, Math.floor(innerColW / (isIndic ? 4.35 : 4.86)));
+  // Real HarfBuzz/Chromium calibrated density for Mallanna 10.4px / 1.30 (Telugu) & Nunito 9.6px / 1.33 (Latin):
+  // Mallanna is a condensed Telugu broadsheet face (~5.42px/akshara cluster, ~3.42px/UTF-16 code unit, 13.52px line height).
+  // Previously over-estimated by +40-50%, inflating boxes far taller than their actual rendered Telugu copy!
+  const charsPerLine = Math.max(12, Math.floor(innerColW / (isIndic ? 3.42 : 4.86)));
   const indicClusters = isIndic ? countIndicVisualClusters(fullBody) + datelineChars * 0.72 : 0;
-  const clustersPerLine = Math.max(8.5, innerColW / 6.55);
-  const wrapSlack = isIndic ? 1.06 : 1.04;
-  const linePx = isIndic ? 13.95 : 12.88;
+  const clustersPerLine = Math.max(10.0, innerColW / 5.42);
+  const wrapSlack = isIndic ? 1.04 : 1.03;
+  const linePx = isIndic ? 13.52 : 12.78;
   const rawLineCount = isIndic
-    ? Math.max(effectiveBodyLen / charsPerLine, indicClusters / clustersPerLine)
+    ? (indicClusters / clustersPerLine) * 0.72 + (effectiveBodyLen / charsPerLine) * 0.28
     : effectiveBodyLen / charsPerLine;
-  const totalBodyLines = Math.max(5, Math.ceil(rawLineCount * wrapSlack));
-  // Hard minimum 5 readable body lines per column so 2-3 line truncated stubs can NEVER form
-  const minBodyClearanceH = Math.ceil(5 * linePx) + 6;
+  const calibratedTotalBodyLines = Math.max(4, Math.ceil(rawLineCount * wrapSlack));
+  // When exact browser DOM measurement is available, derive totalBodyLines directly from actual Chrome-rendered body height!
+  const totalBodyLines = domSpan
+    ? Math.max(4, Math.ceil((domSpan.bodyHeightPx / linePx) * Math.max(1, domSpan.internalCols)))
+    : calibratedTotalBodyLines;
+  // Hard minimum 4 readable body lines per column so 2-3 line truncated stubs never form without bloating short briefs
+  const minBodyClearanceH = Math.ceil(4 * linePx) + 6;
 
   let bodyAndMediaH = 0;
   let minBodyAndMediaH = 0;
@@ -574,42 +593,58 @@ export function measureStoryNaturalHeightPx(params: {
   const hasAuthenticCaption = Boolean(
     filterAuthenticPhotoCaption((story as any).imageCaption || (story as any).coverImageCaption)
   );
-  const paragraphGapH = Math.max(0, Math.floor(totalBodyLines / 12)) * 3.0;
+  const paragraphGapH = domSpan ? 0 : Math.max(0, Math.floor(totalBodyLines / 14)) * 2.5;
 
   if (hasImg) {
     const bodyLen = fullBody.length;
     // Only use two-zone L-wrap when story text is genuinely substantial enough to fill BOTH side columns
     // AND under-photo deck without leaving empty white cavities beside the photo (Phase 2 & 5).
-    const minLenForTwoZone = internalCols >= 5 ? 880 : internalCols === 4 ? 760 : 720;
+    const minLenForTwoZone = internalCols >= 5 ? 920 : internalCols === 4 ? 820 : 780;
     const isTwoZoneWrap =
-      (internalCols >= 6 && imgPlacement !== 'top' && bodyLen >= 640) ||
+      (internalCols >= 6 && imgPlacement !== 'top' && bodyLen >= 680) ||
       (internalCols >= 3 && imgPlacement !== 'top' && bodyLen >= minLenForTwoZone);
     if (!isTwoZoneWrap) {
-      // Crisp editorial photo sizing matched to actual copy volume (avoiding pre-baked voids)
-      const imgH =
+      // Crisp editorial photo sizing matched to actual copy volume & real photo aspect ratio (when probed)
+      let imgH =
         bodyLen < 260
           ? internalCols === 1
-            ? 100
+            ? 96
             : internalCols === 2
-            ? 124
-            : 146
+            ? 118
+            : 138
           : bodyLen < 520
           ? internalCols === 1
-            ? 114
+            ? 110
             : internalCols === 2
-            ? 142
-            : 166
+            ? 136
+            : 158
           : internalCols === 1
-          ? 128
+          ? 124
           : internalCols === 2
-          ? 158
-          : 184;
-      minPhotoH = internalCols === 1 ? 84 : internalCols === 2 ? 104 : 120;
+          ? 152
+          : 176;
+      if (naturalImgRatio && naturalImgRatio > 0.35 && naturalImgRatio < 3.5) {
+        const naturalFitH = Math.round((widthPx - 14) / naturalImgRatio);
+        // Portrait photos in >=2 col slots will side-wrap in Chromium, so keep height compact & natural
+        imgH = naturalImgRatio < 1.1 && columnSpan >= 2
+          ? Math.max(108, Math.min(185, Math.round(naturalFitH * 0.48)))
+          : Math.max(88, Math.min(220, Math.round(imgH * 0.45 + naturalFitH * 0.55)));
+      }
+      minPhotoH = internalCols === 1 ? 82 : internalCols === 2 ? 100 : 114;
       recommendedPhotoH = imgH;
-      const captionH = hasAuthenticCaption ? (internalCols === 1 ? 20 : 16) : 0;
-      const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-      bodyAndMediaH = imgH + captionH + bulletsH + linesPerCol * linePx + paragraphGapH + 6;
-      minBodyAndMediaH = minPhotoH + captionH + bulletsH + linesPerCol * linePx + paragraphGapH + 5;
+      const captionH = hasAuthenticCaption ? (internalCols === 1 ? 18 : 15) : 0;
+      const measuredBodyBlockH = domSpan
+        ? domSpan.bodyHeightPx
+        : Math.max(4, Math.ceil(totalBodyLines / internalCols)) * linePx + paragraphGapH;
+      // If portrait photo will side-wrap beside text in >=2 cols, media and body share vertical height!
+      if (naturalImgRatio && naturalImgRatio < 1.1 && columnSpan >= 2) {
+        const sideTextH = Math.round(measuredBodyBlockH * (columnSpan === 2 ? 1.38 : 1.25));
+        bodyAndMediaH = Math.max(imgH + captionH, bulletsH + sideTextH) + 6;
+        minBodyAndMediaH = Math.max(minPhotoH + captionH, bulletsH + sideTextH) + 5;
+      } else {
+        bodyAndMediaH = imgH + captionH + bulletsH + measuredBodyBlockH + 6;
+        minBodyAndMediaH = minPhotoH + captionH + bulletsH + measuredBodyBlockH + 5;
+      }
     } else {
       const underPhotoCols =
         internalCols >= 8 && bodyLen < 1250
@@ -621,21 +656,24 @@ export function measureStoryNaturalHeightPx(params: {
           : internalCols === 4
           ? 2
           : 1;
-      const imgH = internalCols >= 6 ? 186 : internalCols === 5 ? 196 : internalCols === 4 ? 178 : 162;
-      minPhotoH = internalCols >= 6 ? 124 : internalCols === 5 ? 136 : internalCols === 4 ? 124 : 112;
+      let imgH = internalCols >= 6 ? 178 : internalCols === 5 ? 188 : internalCols === 4 ? 170 : 154;
+      if (naturalImgRatio && naturalImgRatio > 0.4 && naturalImgRatio < 3.2) {
+        const photoZoneW = Math.max(120, Math.round(((widthPx - 16) * underPhotoCols) / internalCols));
+        const natPhotoH = Math.round(photoZoneW / naturalImgRatio);
+        imgH = Math.max(115, Math.min(240, Math.round(imgH * 0.4 + natPhotoH * 0.6)));
+      }
+      minPhotoH = internalCols >= 6 ? 118 : internalCols === 5 ? 128 : internalCols === 4 ? 118 : 108;
       recommendedPhotoH = imgH;
-      const captionH = hasAuthenticCaption ? 18 : 0;
+      const captionH = hasAuthenticCaption ? 16 : 0;
 
       const photoZoneH = imgH + captionH + bulletsH + 4;
       const sideCols = Math.max(1, internalCols - underPhotoCols);
       const sideCapacityLines = Math.floor(photoZoneH / linePx) * sideCols;
       const overflowBodyLines = Math.max(0, totalBodyLines - sideCapacityLines);
-      // Only reserve space under the photo when body text actually overflows past the side zone;
-      // never force an artificial +66px empty white band underneath a photo when text already fits beside it!
       const realUnderH =
         overflowBodyLines <= 0
           ? 4
-          : Math.max(Math.ceil(2.5 * linePx), Math.ceil(overflowBodyLines / internalCols) * linePx + paragraphGapH + 4);
+          : Math.max(Math.ceil(2.2 * linePx), Math.ceil(overflowBodyLines / internalCols) * linePx + paragraphGapH + 4);
       bodyAndMediaH = photoZoneH + realUnderH;
 
       const minPhotoZoneH = minPhotoH + captionH + bulletsH + 4;
@@ -648,9 +686,11 @@ export function measureStoryNaturalHeightPx(params: {
       minBodyAndMediaH = minPhotoZoneH + minUnderH;
     }
   } else {
-    const linesPerCol = Math.max(4, Math.ceil(totalBodyLines / internalCols));
-    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + paragraphGapH + 5);
-    minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + linesPerCol * linePx + paragraphGapH + 4);
+    const measuredBodyBlockH = domSpan
+      ? domSpan.bodyHeightPx
+      : Math.max(4, Math.ceil(totalBodyLines / internalCols)) * linePx + paragraphGapH;
+    bodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + measuredBodyBlockH + 5);
+    minBodyAndMediaH = Math.max(minBodyClearanceH, bulletsH + measuredBodyBlockH + 4);
   }
 
   const totalH = Math.round(8 + headlineH + subheadH + bodyAndMediaH);
@@ -1087,6 +1127,15 @@ export class PagePlanningEngine {
    * Deterministically plans and composes a complete multi-page newspaper layout.
    */
   public static planEditionLayout(input: PagePlanningInput): PagePlanningOutput {
+    activeDomMeasurements = input.measuredMetrics || null;
+    try {
+      return PagePlanningEngine.planEditionLayoutInternal(input);
+    } finally {
+      activeDomMeasurements = null;
+    }
+  }
+
+  private static planEditionLayoutInternal(input: PagePlanningInput): PagePlanningOutput {
     const {
       edition,
       template,
@@ -3090,13 +3139,13 @@ export class PagePlanningEngine {
                 // Guard against exceeding track's physical ceiling
                 finalItemH = Math.min(finalItemH, Math.max(it.minRequiredHeight, Math.round(tr.maxTrackY) - it.y));
                 // Never over-stretch ANY track-end story (text-only OR photo) into a cavernous empty box:
-                // cap tightly near its natural height when >= 86px remains so Pass C3 packs a crisp
+                // cap tightly near its natural height when >= 68px remains so Pass C3 packs a crisp
                 // second story/brief underneath instead of creating a huge blank void inside the box!
                 const maxHealthyTrackH =
                   it.imgPlacement === 'none'
-                    ? Math.max(it.minRequiredHeight + 12, Math.round(it.naturalBaseH * 1.10))
-                    : Math.max(it.minRequiredHeight + 24, Math.round(it.naturalBaseH * 1.22));
-                if (finalItemH - maxHealthyTrackH >= 86) {
+                    ? Math.max(it.minRequiredHeight + 10, Math.round(it.naturalBaseH * 1.08))
+                    : Math.max(it.minRequiredHeight + 20, Math.round(it.naturalBaseH * 1.18));
+                if (finalItemH - maxHealthyTrackH >= 68) {
                   finalItemH = maxHealthyTrackH;
                 }
               } else {
@@ -3947,18 +3996,18 @@ export class PagePlanningEngine {
         const editionHasUnusedStories =
           globalReserveQueue.some((e) => !globalUsedStoryIds.has(e.story.articleId)) ||
           availablePool.some((e) => !globalUsedStoryIds.has(e.story.articleId));
-        if (editionHasUnusedStories && availGap >= 88) continue;
+        if (editionHasUnusedStories && availGap >= 76) continue;
         const hasOrCanPromotePhoto =
           d.imgPlacement !== 'none' || (d.entry.priority.hasImage && !d.continuedFromPage);
         const maxComfortableExtend = hasOrCanPromotePhoto
-          ? Math.max(84, Math.min(130, Math.round(d.height * 0.30)))
-          : Math.min(42, Math.round(d.height * 0.14));
+          ? Math.max(76, Math.min(115, Math.round(d.height * 0.27)))
+          : Math.min(34, Math.round(d.height * 0.12));
         const canAbsorbExhaustedGap =
           !editionHasUnusedStories &&
           !d.continuedFromPage &&
           (hasOrCanPromotePhoto || d.columnSpan >= 2) &&
           availGap > maxComfortableExtend &&
-          availGap <= 300;
+          availGap <= 230;
 
         const scalePhotoForGap = (draft: DynamicPlacedDraft, addedPx: number) => {
           const bounds = getPhotoHeightBounds(draft.columnSpan);

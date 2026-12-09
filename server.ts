@@ -977,6 +977,7 @@ ${newsText.slice(0, 10000)}`;
         advertisements = [],
         targetPageCount,
         preserveLocks = true,
+        measuredMetrics,
       } = req.body || {};
 
       if (!edition || !template || !Array.isArray(stories)) {
@@ -991,6 +992,7 @@ ${newsText.slice(0, 10000)}`;
         advertisements,
         targetPageCount,
         preserveLocks,
+        measuredMetrics: measuredMetrics && typeof measuredMetrics === 'object' ? measuredMetrics : undefined,
       });
 
       const smartCropFocusMap: Record<string, string> = {};

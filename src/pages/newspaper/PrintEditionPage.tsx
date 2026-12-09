@@ -35,6 +35,7 @@ import { brandManagementService } from '../../services/brandManagementService';
 import { navigateTo } from '../../utils/navigation';
 import { GridCalculationService } from '../../services/gridCalculationService';
 import { PagePlanningEngine } from '../../services/pagePlanningEngine';
+import { measureStoriesInBrowserDom } from '../../services/domLayoutMeasurer';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
 import { EditionAdvertisementService } from '../../services/editionAdvertisementService';
 import { AdvertisementLayoutAdapter } from '../../services/advertisementLayoutAdapter';
@@ -766,11 +767,24 @@ export const PrintEditionPage: React.FC = () => {
           ? `${brand.name} • Printed & Published by ${publisherLabel} • RNI No: ${rniLabel}`
           : `${brand.name} • Printed & Published by ${publisherLabel}`;
 
-        // Step 3: Compose deterministic multi-column newspaper layout pages
+        // Step 3: Measure exact rendered typography in browser DOM & compose zero-gap multi-column layout
         setProgress({
           active: true,
-          percent: 48,
-          stage: 'Retrieving manually typeset newspaper sheets...',
+          percent: 42,
+          stage: 'Measuring exact typography & column geometry...',
+        });
+
+        const measuredMetrics = await measureStoriesInBrowserDom(
+          stories,
+          targetGrid,
+          brand.language || 'en'
+        ).catch(() => ({}));
+        if (runId !== activeRunIdRef.current) return;
+
+        setProgress({
+          active: true,
+          percent: 50,
+          stage: 'Composing balanced broadsheet sheets...',
         });
 
         const planned = PagePlanningEngine.planEditionLayout({
@@ -782,6 +796,7 @@ export const PrintEditionPage: React.FC = () => {
           targetPageCount: brand.pageCount || 4,
           preserveLocks: false,
           brandName: brand.name || 'Daily Press Dispatch',
+          measuredMetrics,
         });
 
         const isHttpsOrigin =
