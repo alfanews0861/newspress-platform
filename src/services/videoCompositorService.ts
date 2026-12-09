@@ -13,7 +13,11 @@ import { storage } from './firebase';
 import { ref, uploadBytesResumable, getDownloadURL, getBlob } from 'firebase/storage';
 import { marketplaceService } from './marketplaceService';
 import { newsSubmissionService } from './newsSubmissionService';
-import { getComposeVideoBaseUrl, getDirectCloudComposeBaseUrl } from '../config/videoServiceConfig';
+import {
+  getComposeVideoBaseUrl,
+  getDirectCloudComposeBaseUrl,
+  MAX_BROADCAST_VIDEO_DURATION_SEC,
+} from '../config/videoServiceConfig';
 
 export interface AdBannerConfig {
   enabled: boolean;
@@ -307,6 +311,11 @@ export class VideoCompositorService {
     const primaryClip = (params.videoClips && params.videoClips[0]) || params.mainVideoBlob;
     if (!primaryClip) {
       throw new Error('Please provide at least one news video clip.');
+    }
+    if (typeof sourceDuration === 'number' && sourceDuration > MAX_BROADCAST_VIDEO_DURATION_SEC) {
+      throw new Error(
+        `Videos longer than 10 minutes (${MAX_BROADCAST_VIDEO_DURATION_SEC} seconds) are not accepted. Please trim your footage to 10 minutes or less.`
+      );
     }
 
     // Egress Guard 1: Anti-Loop Circuit Breaker
@@ -808,6 +817,11 @@ export class VideoCompositorService {
     const primaryClip = (params.videoClips && params.videoClips[0]) || params.mainVideoBlob;
     if (!primaryClip) {
       throw new Error('Please provide at least one news video clip.');
+    }
+    if (typeof sourceDuration === 'number' && sourceDuration > MAX_BROADCAST_VIDEO_DURATION_SEC) {
+      throw new Error(
+        `Videos longer than 10 minutes (${MAX_BROADCAST_VIDEO_DURATION_SEC} seconds) are not accepted. Please trim your footage to 10 minutes or less.`
+      );
     }
 
     const fileFingerprint = `enq_${primaryClip.size}_${(primaryClip as File).name || 'footage'}_${(primaryClip as File).lastModified || 0}`;

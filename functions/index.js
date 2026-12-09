@@ -25,7 +25,58 @@ const os = require('os');
 const crypto = require('crypto');
 const dns = require('node:dns').promises;
 const net = require('node:net');
+const http = require('node:http');
+const https = require('node:https');
 const cors = require('cors')({ origin: true });
+
+// Maximum accepted user broadcast footage duration (10 minutes)
+const MAX_BROADCAST_VIDEO_DURATION_SEC = 600;
+
+/**
+ * Posts JSON over HTTP/HTTPS with a custom socket timeout, bypassing Node's
+ * built-in fetch (undici) 300-second default headersTimeout.
+ */
+function postJsonLongTimeout(targetUrl, bodyString, timeoutMs = 510000) {
+  return new Promise((resolve, reject) => {
+    const parsed = new URL(targetUrl);
+    const transport = parsed.protocol === 'http:' ? http : https;
+    const payloadBuf = Buffer.from(bodyString, 'utf8');
+
+    const req = transport.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || (parsed.protocol === 'http:' ? 80 : 443),
+        path: `${parsed.pathname}${parsed.search}`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': payloadBuf.length,
+        },
+        timeout: timeoutMs,
+      },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          resolve({
+            status: res.statusCode || 500,
+            ok: (res.statusCode || 500) >= 200 && (res.statusCode || 500) < 300,
+            text,
+          });
+        });
+      }
+    );
+
+    req.on('timeout', () => {
+      req.destroy(new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s waiting for broadcast server response`));
+    });
+    req.on('error', (err) => reject(err));
+    req.write(payloadBuf);
+    req.end();
+  });
+}
 
 // Initialize Firebase Admin
 if (!admin.apps.length) {
@@ -1400,6 +1451,22 @@ OUTPUT STRICT JSON ONLY:
           return res.status(400).json({ error: 'Missing YouTube authorization credentials.' });
         }
 
+        const declaredDuration = Number(fields.sourceDuration || 0);
+        const clipDurationsList = Array.isArray(body.clipDurations)
+          ? body.clipDurations.map((d) => Number(d || 0))
+          : [];
+        const totalClipDuration = clipDurationsList.reduce((sum, d) => sum + (Number.isFinite(d) ? d : 0), 0);
+        if (
+          (Number.isFinite(declaredDuration) && declaredDuration > MAX_BROADCAST_VIDEO_DURATION_SEC) ||
+          clipDurationsList.some((d) => Number.isFinite(d) && d > MAX_BROADCAST_VIDEO_DURATION_SEC) ||
+          totalClipDuration > MAX_BROADCAST_VIDEO_DURATION_SEC
+        ) {
+          return res.status(400).json({
+            error: 'VIDEO_DURATION_EXCEEDS_10_MIN',
+            details: `Videos longer than 10 minutes (${MAX_BROADCAST_VIDEO_DURATION_SEC} seconds) are not accepted. Please trim your footage to 10 minutes or less before publishing.`,
+          });
+        }
+
         try {
           const jobDoc = {
             jobId,
@@ -1807,21 +1874,35 @@ OUTPUT STRICT JSON ONLY:
             videoInputs.push({ path: outroVideoPath, role: 'outro' });
           }
 
-          // Probe each video input for duration, audio stream, and strict Full HD 1080p resolution guard
+          // Probe each video input for duration, audio stream, and strict Full HD 1080p + 10-minute (600s) guards
+          let totalUserClipsDuration = 0;
           for (const vi of videoInputs) {
             vi.duration = await getVideoDuration(vi.path);
             vi.hasAudio = await probeHasAudio(vi.path);
             vi.dims = await getVideoDimensions(vi.path);
             const longEdge = Math.max(vi.dims.width || 0, vi.dims.height || 0);
             const shortEdge = Math.min(vi.dims.width || 0, vi.dims.height || 0);
-            if (vi.role && vi.role.startsWith('clip_') && (longEdge > 1920 || shortEdge > 1080)) {
-              console.warn(`[composeVideo] Rejecting oversized clip [${vi.role}]: ${vi.dims.width}x${vi.dims.height} (>1080p)`);
-              cleanFiles(filesToClean);
-              await purgeTempStorageFiles().catch(() => {});
-              return activeRes.status(400).json({
-                error: 'RESOLUTION_EXCEEDS_1080P',
-                details: `Uploaded footage (${vi.dims.width}x${vi.dims.height}) exceeds the maximum supported Full HD 1080p limit (1920x1080 landscape or 1080x1920 vertical). Please upload 1080p or 720p footage.`,
-              });
+            if (vi.role && vi.role.startsWith('clip_')) {
+              const clipDur = Number(vi.duration) || 0;
+              totalUserClipsDuration += clipDur;
+              if (clipDur > MAX_BROADCAST_VIDEO_DURATION_SEC + 0.5 || totalUserClipsDuration > MAX_BROADCAST_VIDEO_DURATION_SEC + 0.5) {
+                console.warn(`[composeVideo] Rejecting footage exceeding 10-minute (600s) limit [${vi.role}]: clip=${clipDur.toFixed(1)}s, total=${totalUserClipsDuration.toFixed(1)}s`);
+                cleanFiles(filesToClean);
+                await purgeTempStorageFiles().catch(() => {});
+                return activeRes.status(400).json({
+                  error: 'VIDEO_DURATION_EXCEEDS_10_MIN',
+                  details: `Videos longer than 10 minutes (${MAX_BROADCAST_VIDEO_DURATION_SEC} seconds) are not accepted (received ${Math.round(totalUserClipsDuration)}s). Please trim your footage to 10 minutes or less.`,
+                });
+              }
+              if (longEdge > 1920 || shortEdge > 1080) {
+                console.warn(`[composeVideo] Rejecting oversized clip [${vi.role}]: ${vi.dims.width}x${vi.dims.height} (>1080p)`);
+                cleanFiles(filesToClean);
+                await purgeTempStorageFiles().catch(() => {});
+                return activeRes.status(400).json({
+                  error: 'RESOLUTION_EXCEEDS_1080P',
+                  details: `Uploaded footage (${vi.dims.width}x${vi.dims.height}) exceeds the maximum supported Full HD 1080p limit (1920x1080 landscape or 1080x1920 vertical). Please upload 1080p or 720p footage.`,
+                });
+              }
             }
             command.input(vi.path);
             console.log(`[composeVideo] Input [${vi.role}] ${vi.dims.width}x${vi.dims.height}, duration: ${vi.duration.toFixed(1)}s, hasAudio: ${vi.hasAudio}`);
@@ -2202,8 +2283,28 @@ OUTPUT STRICT JSON ONLY:
                     console.warn('[composeVideo] Could not persist to Firestore:', fsErr.message);
                   }
 
+                  // Also record published videoId onto the queue job document so a caller timeout can never lose it
+                  if (fields.jobId) {
+                    try {
+                      await admin.firestore().collection('youtube_broadcast_queue').doc(String(fields.jobId)).set(
+                        {
+                          status: 'PUBLISHED',
+                          progress: 100,
+                          stageMessage: 'Published Public on YouTube!',
+                          videoId: ytResult.videoId,
+                          youtubeUrl: ytResult.youtubeUrl,
+                          error: admin.firestore.FieldValue.delete(),
+                          completedAt: new Date().toISOString(),
+                        },
+                        { merge: true }
+                      );
+                    } catch (qSyncErr) {
+                      console.warn('[composeVideo] Could not sync queue job status:', qSyncErr.message);
+                    }
+                  }
+
                   cleanFiles(filesToClean);
-                  return res.status(200).json({
+                  return activeRes.status(200).json({
                     status: 'published',
                     videoId: ytResult.videoId,
                     youtubeUrl: ytResult.youtubeUrl,
@@ -2756,6 +2857,7 @@ exports.processBroadcastQueueJob = onDocumentCreated(
         'https://asia-south1-alfa-news-service-test-project.cloudfunctions.net/composeVideo';
       const composePayload = JSON.stringify({
         ...fields,
+        jobId,
         clipUrl_0: assetUrls.clipUrl_0 || fields.clipUrl_0,
         clipUrl_1: assetUrls.clipUrl_1 || fields.clipUrl_1,
         clipUrl_2: assetUrls.clipUrl_2 || fields.clipUrl_2,
@@ -2780,35 +2882,62 @@ exports.processBroadcastQueueJob = onDocumentCreated(
         directPublish: 'true',
       });
 
-      let resp;
+      let resp = null;
       let rawRespText = '';
       let data = {};
+      let invokeErr = null;
       for (let attempt = 1; attempt <= 2; attempt++) {
-        resp = await fetch(composeEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: composePayload,
-          signal: AbortSignal.timeout(450000),
-        });
-        rawRespText = await resp.text().catch(() => '');
-        data = {};
+        invokeErr = null;
         try {
-          data = rawRespText ? JSON.parse(rawRespText) : {};
-        } catch {}
+          resp = await postJsonLongTimeout(composeEndpoint, composePayload, 510000);
+          rawRespText = resp.text || '';
+          data = {};
+          try {
+            data = rawRespText ? JSON.parse(rawRespText) : {};
+          } catch {}
 
-        const isTransientGateway = resp.status === 502 || resp.status === 503 || resp.status === 504;
-        if (!isTransientGateway || attempt === 2) {
+          // Only retry 503 (transient cold-start/capacity rejection before processing starts);
+          // never retry 502/504 blindly because composeVideo may already be rendering/uploading.
+          if (resp.status !== 503 || attempt === 2) {
+            break;
+          }
+          console.warn(`[processBroadcastQueueJob] Transient HTTP 503 for ${jobId}, retrying once...`);
+          await new Promise((r) => setTimeout(r, 2500));
+        } catch (netErr) {
+          invokeErr = netErr;
           break;
         }
-        console.warn(`[processBroadcastQueueJob] Transient HTTP ${resp.status} for ${jobId}, retrying once...`);
-        await new Promise((r) => setTimeout(r, 2500));
       }
 
-      if (!resp.ok || data.status !== 'published' || !data.videoId) {
+      // If the HTTP connection failed/timed out, check whether composeVideo already finished & wrote videoId
+      if (invokeErr || !resp || !resp.ok || data.status !== 'published' || !data.videoId) {
+        try {
+          const latestJobSnap = await jobRef.get();
+          const latestJob = latestJobSnap.exists ? latestJobSnap.data() : null;
+          if (latestJob && latestJob.videoId) {
+            data = {
+              status: 'published',
+              videoId: latestJob.videoId,
+              youtubeUrl: latestJob.youtubeUrl || `https://www.youtube.com/watch?v=${latestJob.videoId}`,
+            };
+            resp = { ok: true, status: 200 };
+            invokeErr = null;
+            console.log(`[processBroadcastQueueJob] Recovered videoId ${data.videoId} from Firestore for ${jobId}`);
+          }
+        } catch (recoveryErr) {
+          console.warn(`[processBroadcastQueueJob] Recovery check warning for ${jobId}:`, recoveryErr.message);
+        }
+      }
+
+      if (invokeErr) {
+        throw invokeErr;
+      }
+
+      if (!resp || !resp.ok || data.status !== 'published' || !data.videoId) {
         const fallbackText = rawRespText && !data.details && !data.error
           ? `: ${rawRespText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)}`
           : '';
-        throw new Error(data.details || data.error || `Server broadcast failed (HTTP ${resp.status})${fallbackText}`);
+        throw new Error(data.details || data.error || `Server broadcast failed (HTTP ${resp ? resp.status : 'unknown'})${fallbackText}`);
       }
 
       // Wait for YouTube SD processing to complete before marking job PUBLISHED

@@ -58,7 +58,12 @@ import {
   PolicyComplianceResult,
 } from '../../services/aiVideoEditorialService';
 import { ThumbnailGeneratorService } from '../../services/thumbnailGeneratorService';
-import { isWithinFullHd1080p, getDefaultPlatformYouTubeClientId } from '../../config/videoServiceConfig';
+import {
+  isWithinFullHd1080p,
+  isWithinMaxBroadcastDuration,
+  MAX_BROADCAST_VIDEO_DURATION_SEC,
+  getDefaultPlatformYouTubeClientId,
+} from '../../config/videoServiceConfig';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
 import { isUnlimitedPdfAdmin } from '../../services/editionPdfQuotaService';
 import { VideoCompositorService } from '../../services/videoCompositorService';
@@ -746,6 +751,29 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       return;
     }
 
+    if (!isWithinMaxBroadcastDuration(meta.durationSec)) {
+      URL.revokeObjectURL(previewUrl);
+      const mins = Math.floor(meta.durationSec / 60);
+      const secs = meta.durationSec % 60;
+      setErrorMessage(
+        `Clip "${file.name}" (${mins}m ${secs}s) exceeds the maximum allowed 10-minute (600s) broadcast duration. Videos longer than 10 minutes are not accepted.`
+      );
+      return;
+    }
+
+    const otherClipsDuration = clipsRef.current.reduce((sum, clip, idx) => {
+      if (idx === slotIndex || !clip) return sum;
+      return sum + (clip.durationSec || 0);
+    }, 0);
+    const combinedDuration = otherClipsDuration + meta.durationSec;
+    if (!isWithinMaxBroadcastDuration(combinedDuration)) {
+      URL.revokeObjectURL(previewUrl);
+      setErrorMessage(
+        `Adding "${file.name}" (${meta.durationSec}s) brings total footage to ${combinedDuration}s, exceeding the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum broadcast limit. Please keep combined footage within 10 minutes.`
+      );
+      return;
+    }
+
     setClips((prev) => {
       const next = [...prev];
       const existing = next[slotIndex];
@@ -896,6 +924,12 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       setErrorMessage('Please upload at least one field footage clip in Slot 1.');
       return;
     }
+    if (!isWithinMaxBroadcastDuration(totalFootageDuration)) {
+      setErrorMessage(
+        `Total uploaded footage (${totalFootageDuration}s) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Please trim or remove clips before continuing.`
+      );
+      return;
+    }
     if (!newsText.trim() || newsText.trim().length < 15) {
       setErrorMessage('Please enter a news story manuscript (at least 15 characters).');
       return;
@@ -1035,6 +1069,12 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   // STEP 2 ACTION A: Add Reviewed Broadcast to Background Queue
   const handleAddToQueue = async () => {
     if (!preparedPackage || activeClips.length === 0) return;
+    if (!isWithinMaxBroadcastDuration(totalFootageDuration)) {
+      setErrorMessage(
+        `Total uploaded footage (${totalFootageDuration}s) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Videos longer than 10 minutes are not accepted.`
+      );
+      return;
+    }
     if (!account.isConnected) {
       setErrorMessage('Please connect your YouTube Channel in Channel Settings before queueing broadcasts.');
       return;
@@ -1137,6 +1177,12 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   const handlePublishPublicNow = async () => {
     if (activeClips.length === 0) {
       setErrorMessage('Please upload at least one field footage clip in Slot 1.');
+      return;
+    }
+    if (!isWithinMaxBroadcastDuration(totalFootageDuration)) {
+      setErrorMessage(
+        `Total uploaded footage (${totalFootageDuration}s) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Videos longer than 10 minutes are not accepted.`
+      );
       return;
     }
     if (!account.isConnected) {
@@ -1819,7 +1865,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                           Upload Primary Field Footage (Slot 1)
                         </span>
                         <span className="text-xs text-neutral-400">
-                          MP4, MOV, or WebM &bull; Max Full HD 1080p (1920×1080 or 1080×1920)
+                          MP4, MOV, or WebM &bull; Max 10 min (600s) &bull; Max Full HD 1080p (1920×1080 or 1080×1920)
                         </span>
                         <input
                           type="file"

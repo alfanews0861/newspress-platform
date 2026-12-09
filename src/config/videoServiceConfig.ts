@@ -20,6 +20,7 @@ export const DEFAULT_PRODUCTION_ORIGIN = 'https://youpress.in';
 
 export const MAX_BROADCAST_CLIP_LONG_EDGE = 1920;
 export const MAX_BROADCAST_CLIP_SHORT_EDGE = 1080;
+export const MAX_BROADCAST_VIDEO_DURATION_SEC = 600;
 
 export function isPreviewOrLocalOrigin(origin: string): boolean {
   const lower = origin.toLowerCase();
@@ -101,4 +102,14 @@ export function isWithinFullHd1080p(width: number, height: number): boolean {
   const longEdge = Math.max(width, height);
   const shortEdge = Math.min(width, height);
   return longEdge <= MAX_BROADCAST_CLIP_LONG_EDGE && shortEdge <= MAX_BROADCAST_CLIP_SHORT_EDGE;
+}
+
+/**
+ * Validates that a video clip or combined footage duration does not exceed 10 minutes (600 seconds).
+ */
+export function isWithinMaxBroadcastDuration(durationSec: number): boolean {
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    return true;
+  }
+  return durationSec <= MAX_BROADCAST_VIDEO_DURATION_SEC;
 }
