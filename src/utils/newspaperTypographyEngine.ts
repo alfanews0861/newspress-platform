@@ -100,7 +100,7 @@ export const SPECIAL_BLOCK_TEMPLATES: SpecialBlockTemplateStyle[] = [
     headlineColor: '#0f172a',
     subheadlineColor: '#7f1d1d',
     accentRuleColor: '#991b1b',
-    columnRuleColor: '#cbd5e1',
+    columnRuleColor: 'transparent',
   },
   {
     // 2. Classic Subtle Newsprint Tint Box (whisper-light flat tint, hairline perimeter, zero gradients)
@@ -113,7 +113,7 @@ export const SPECIAL_BLOCK_TEMPLATES: SpecialBlockTemplateStyle[] = [
     headlineColor: '#0f172a',
     subheadlineColor: '#334155',
     accentRuleColor: '#991b1b',
-    columnRuleColor: '#cbd5e1',
+    columnRuleColor: 'transparent',
   },
   {
     // 3. Top & Bottom Classic Heavy Press Rules (open sides, authoritative Eenadu/Sakshi pullout)
@@ -126,7 +126,7 @@ export const SPECIAL_BLOCK_TEMPLATES: SpecialBlockTemplateStyle[] = [
     headlineColor: '#991b1b',
     subheadlineColor: '#334155',
     accentRuleColor: '#991b1b',
-    columnRuleColor: '#cbd5e1',
+    columnRuleColor: 'transparent',
   },
   {
     // 4. Classic Dark-Header Editorial Box (crisp charcoal header band, pure white print body)
@@ -140,7 +140,7 @@ export const SPECIAL_BLOCK_TEMPLATES: SpecialBlockTemplateStyle[] = [
     headlineColor: '#ffffff',
     subheadlineColor: '#334155',
     accentRuleColor: '#991b1b',
-    columnRuleColor: '#cbd5e1',
+    columnRuleColor: 'transparent',
   },
   {
     // 5. Classic Navy-Rule Box (crisp hairline border with restrained navy top rule)
@@ -152,7 +152,7 @@ export const SPECIAL_BLOCK_TEMPLATES: SpecialBlockTemplateStyle[] = [
     headlineColor: '#0f172a',
     subheadlineColor: '#1e3a8a',
     accentRuleColor: '#1e3a8a',
-    columnRuleColor: '#cbd5e1',
+    columnRuleColor: 'transparent',
   },
 ];
 
@@ -366,32 +366,32 @@ export function getHeadlineFontForScript(script: IndicScriptCode, variantIndex: 
 }
 
 /**
- * Returns crisp, readable body prose font stacks for all Indian languages & English.
- * Uses Noto Sans Telugu for Telugu body copy to guarantee intact vowel signs & crisp spacing.
+ * Returns crisp, rounded/circular body prose font stacks for all Indian languages & English.
+ * Strictly enforces Mallanna for Telugu body text and Baloo 2 / Nunito rounded families for other languages.
  */
 export function getBodyFontForScript(script: IndicScriptCode): string {
   switch (script) {
     case 'te':
-      return "'Noto Sans Telugu', sans-serif";
+      return "'Mallanna', sans-serif";
     case 'hi':
-      return "'Mukta', 'Noto Sans Devanagari', sans-serif";
+      return "'Baloo 2', 'Mukta', sans-serif";
     case 'ta':
-      return "'Catamaran', 'Noto Sans Tamil', sans-serif";
+      return "'Baloo Thambi 2', 'Catamaran', sans-serif";
     case 'kn':
-      return "'Noto Sans Kannada', sans-serif";
+      return "'Baloo Tamma 2', 'Noto Sans Kannada', sans-serif";
     case 'ml':
-      return "'Manjari', 'Noto Sans Malayalam', sans-serif";
+      return "'Baloo Chettan 2', 'Manjari', sans-serif";
     case 'bn':
-      return "'Hind Siliguri', 'Noto Sans Bengali', sans-serif";
+      return "'Baloo Da 2', 'Hind Siliguri', sans-serif";
     case 'gu':
-      return "'Mukta Vaani', 'Noto Sans Gujarati', sans-serif";
+      return "'Baloo Bhai 2', 'Mukta Vaani', sans-serif";
     case 'pa':
-      return "'Mukta Mahee', 'Noto Sans Gurmukhi', sans-serif";
+      return "'Baloo Paaji 2', 'Mukta Mahee', sans-serif";
     case 'or':
-      return "'Noto Sans Oriya', sans-serif";
+      return "'Baloo Bhaina 2', 'Noto Sans Oriya', sans-serif";
     case 'en':
     default:
-      return "'Newsreader', Georgia, serif";
+      return "'Nunito', 'Varela Round', sans-serif";
   }
 }
 
@@ -1648,7 +1648,7 @@ const LATIN_ONSET_CLUSTERS = new Set([
 ]);
 
 function hyphenateLatinWord(core: string): string {
-  if (core.length < 8 || !/^[A-Za-z]+$/.test(core)) return core;
+  if (core.length < 7 || !/^[A-Za-z]+$/.test(core)) return core;
   // Find vowel nuclei positions
   const lower = core.toLowerCase();
   const nuclei: Array<{ start: number; end: number }> = [];
@@ -1662,9 +1662,10 @@ function hyphenateLatinWord(core: string): string {
       i++;
     }
   }
-  if (nuclei.length < 3) return core;
+  if (nuclei.length < 2) return core;
 
   const breaks = new Set<number>();
+  const minEdge = core.length >= 9 ? 3 : 2;
   for (let k = 0; k < nuclei.length - 1; k++) {
     const gapStart = nuclei[k].end;
     const gapEnd = nuclei[k + 1].start;
@@ -1679,7 +1680,7 @@ function hyphenateLatinWord(core: string): string {
       const lastTwo = lower.slice(gapEnd - 2, gapEnd);
       cut = LATIN_ONSET_CLUSTERS.has(lastTwo) ? gapEnd - 2 : gapStart + 1;
     }
-    if (cut >= 3 && cut <= core.length - 3) {
+    if (cut >= minEdge && cut <= core.length - minEdge) {
       breaks.add(cut);
     }
   }
@@ -1711,14 +1712,22 @@ export function hyphenateWordForJustify(word: string): string {
     if (!core || core.length < 4) return word;
 
     const aksharas = segmentIndicAksharas(core);
-    // Require at least 4 aksharas so we keep >= 2 aksharas on the top line and >= 2 on the wrapped line
-    if (aksharas.length < 4) return word;
+    // Allow breaking 4+ akshara words with >= 2 aksharas on each side,
+    // AND allow breaking wide 3-akshara conjunct compounds (>= 8 UTF-16 code units, e.g. రాష్ట్రంలో, ప్రభుత్వం)
+    // after the 2nd akshara so narrow justified columns never stretch huge inter-word rivers.
+    if (aksharas.length < 3) return word;
+    if (aksharas.length === 3) {
+      const lastAkshara = aksharas[2] || '';
+      if (core.length < 8 || lastAkshara.length < 2) return word;
+      if (/[-–—/:.,;!?]/.test(aksharas[1]) || /[-–—/:.,;!?]/.test(lastAkshara)) return word;
+      return `${leadPunct}${aksharas[0]}${aksharas[1]}\u00AD${lastAkshara}${trailPunct}`;
+    }
 
     let out = '';
     for (let idx = 0; idx < aksharas.length; idx++) {
       out += aksharas[idx];
       // Insert soft-hyphen break opportunity after aksharas [1 .. length-3]
-      // (never leave a lonely 1-akshara stub before or after the hyphen)
+      // (keeps >= 2 aksharas before '-' and >= 2 aksharas on the wrapped line)
       if (idx >= 1 && idx <= aksharas.length - 3) {
         const nextAkshara = aksharas[idx + 1] || '';
         // Avoid placing soft hyphen immediately adjacent to an explicit hyphen/punctuation
@@ -1730,9 +1739,9 @@ export function hyphenateWordForJustify(word: string): string {
     return `${leadPunct}${out}${trailPunct}`;
   }
 
-  // Also soft-hyphenate long English/Latin words (>= 8 letters) so English words inside
-  // Telugu/Indic columns (where CSS hyphens: manual is active) break cleanly with '-'.
-  const latinMatch = word.match(/^([^A-Za-z]*)([A-Za-z]{8,})([^A-Za-z]*)$/);
+  // Also soft-hyphenate long English/Latin words (>= 7 letters) so English words inside
+  // Telugu/Indic or English columns (where CSS hyphens: manual is active) break cleanly with '-'.
+  const latinMatch = word.match(/^([^A-Za-z]*)([A-Za-z]{7,})([^A-Za-z]*)$/);
   if (latinMatch) {
     const [, leadPunct, core, trailPunct] = latinMatch;
     return `${leadPunct}${hyphenateLatinWord(core)}${trailPunct}`;

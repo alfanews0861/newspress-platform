@@ -118,21 +118,34 @@ export const PAPER_FORMAT_STANDARDS: Record<StandardPaperFormat, PaperFormatRule
  */
 export const BODY_TYPOGRAPHY_STANDARD = {
   indic: {
-    fontSizePx: 9.4,
-    lineHeight: 1.34,
-    paragraphMarginBottomPx: 4,
-    avgCharsPerLineAt1ColWidth: 26, // ~142px 1-column broadsheet measure
+    // Calibrated for Mallanna (Telugu) and Baloo 2 rounded Indic body fonts:
+    // compact circular x-height reads crisply at 10.4px / 1.30 line-height across 8-col broadsheets
+    fontSizePx: 10.4,
+    lineHeight: 1.30,
+    paragraphMarginBottomPx: 3.5,
+    avgCharsPerLineAt1ColWidth: 27, // ~142px 1-column broadsheet measure
   },
   latin: {
-    fontSizePx: 9.5,
-    lineHeight: 1.35,
-    paragraphMarginBottomPx: 4,
-    avgCharsPerLineAt1ColWidth: 34,
+    // Calibrated for Nunito rounded body font
+    fontSizePx: 9.6,
+    lineHeight: 1.33,
+    paragraphMarginBottomPx: 3.5,
+    avgCharsPerLineAt1ColWidth: 33,
   },
 } as const;
 
 export function getLockedBodyTypography(script: string) {
-  const isIndic = script === 'te' || script === 'hi' || script === 'ta' || script === 'kn' || script === 'ml' || script === 'mr' || script === 'bn';
+  const isIndic =
+    script === 'te' ||
+    script === 'hi' ||
+    script === 'ta' ||
+    script === 'kn' ||
+    script === 'ml' ||
+    script === 'mr' ||
+    script === 'bn' ||
+    script === 'gu' ||
+    script === 'pa' ||
+    script === 'or';
   return isIndic ? BODY_TYPOGRAPHY_STANDARD.indic : BODY_TYPOGRAPHY_STANDARD.latin;
 }
 
@@ -196,17 +209,17 @@ export const NEWSPAPER_DESIGN_RULES = {
   /** Automatically split oversized front-page stories across Page 1 + Page 2 continuation */
   autoSplitFrontPageContinuation: true,
   /** Split threshold (characters of authentic body text) for Page 1 stories */
-  frontPageSplitThresholdChars: 2200,
+  frontPageSplitThresholdChars: 2000,
   /** Approximate characters kept on Page 1 before clean sentence-boundary jump */
-  frontPageKeepChars: 1500,
+  frontPageKeepChars: 1350,
   /** Maximum percentage of stories per page allowed to use heavy colored highlight/card backgrounds */
   maxSpecialBoxSharePercent: 20,
   /** Strictly filter wire/marketplace feed by publication language unless brand is mixed */
   strictBrandLanguageMatch: true,
   /** Ensure zero intermediate pages remain blank across active editions */
   zeroBlankPages: true,
-  /** Maximum aspect-ratio mismatch before switching from 'cover' to aspect-safe 'contain' */
-  maxSafeCoverAspectDistortion: 1.72,
+  /** Maximum aspect-ratio mismatch before constraining smart-crop box height to protect framing */
+  maxSafeCoverAspectDistortion: 1.42,
   /** Zero overlap & 1px max subpixel overflow tolerance */
   overlapTolerancePx: 0,
   overflowTolerancePx: 1,

@@ -97,25 +97,25 @@ export class GridCalculationService {
     );
 
     const fontMap: Record<string, { headline: string; body: string; accent: string }> = {
-      te: { headline: "'Ramabhadra', 'Noto Serif Telugu', serif", body: "'Mallanna', 'Noto Sans Telugu', sans-serif", accent: "'Ramabhadra', serif" },
-      hi: { headline: "'Rozha One', 'Noto Serif Devanagari', serif", body: "'Mukta', 'Noto Sans Devanagari', sans-serif", accent: "'Rozha One', serif" },
-      ta: { headline: "'Noto Serif Tamil', 'Catamaran', serif", body: "'Catamaran', 'Noto Sans Tamil', sans-serif", accent: "'Noto Serif Tamil', serif" },
-      kn: { headline: "'Noto Serif Kannada', 'Noto Sans Kannada', serif", body: "'Noto Sans Kannada', sans-serif", accent: "'Noto Serif Kannada', serif" },
-      ml: { headline: "'Noto Serif Malayalam', 'Manjari', serif", body: "'Manjari', 'Noto Sans Malayalam', sans-serif", accent: "'Noto Serif Malayalam', serif" },
-      bn: { headline: "'Noto Serif Bengali', 'Hind Siliguri', serif", body: "'Hind Siliguri', 'Noto Sans Bengali', sans-serif", accent: "'Noto Serif Bengali', serif" },
-      gu: { headline: "'Rasa', 'Noto Serif Gujarati', serif", body: "'Mukta Vaani', 'Noto Sans Gujarati', sans-serif", accent: "'Rasa', serif" },
-      pa: { headline: "'Noto Serif Gurmukhi', sans-serif", body: "'Mukta Mahee', sans-serif", accent: "'Noto Serif Gurmukhi', serif" },
-      or: { headline: "'Noto Serif Oriya', sans-serif", body: "'Noto Sans Oriya', sans-serif", accent: "'Noto Serif Oriya', serif" },
-      en: { headline: "'Playfair Display', 'Newsreader', Georgia, serif", body: "'Newsreader', Georgia, serif", accent: "'Cinzel', serif" },
+      te: { headline: "'Ramabhadra', 'Noto Serif Telugu', serif", body: "'Mallanna', sans-serif", accent: "'Ramabhadra', serif" },
+      hi: { headline: "'Rozha One', 'Noto Serif Devanagari', serif", body: "'Baloo 2', 'Mukta', sans-serif", accent: "'Rozha One', serif" },
+      ta: { headline: "'Noto Serif Tamil', 'Catamaran', serif", body: "'Baloo Thambi 2', 'Catamaran', sans-serif", accent: "'Noto Serif Tamil', serif" },
+      kn: { headline: "'Noto Serif Kannada', 'Noto Sans Kannada', serif", body: "'Baloo Tamma 2', 'Noto Sans Kannada', sans-serif", accent: "'Noto Serif Kannada', serif" },
+      ml: { headline: "'Noto Serif Malayalam', 'Manjari', serif", body: "'Baloo Chettan 2', 'Manjari', sans-serif", accent: "'Noto Serif Malayalam', serif" },
+      bn: { headline: "'Noto Serif Bengali', 'Hind Siliguri', serif", body: "'Baloo Da 2', 'Hind Siliguri', sans-serif", accent: "'Noto Serif Bengali', serif" },
+      gu: { headline: "'Rasa', 'Noto Serif Gujarati', serif", body: "'Baloo Bhai 2', 'Mukta Vaani', sans-serif", accent: "'Rasa', serif" },
+      pa: { headline: "'Noto Serif Gurmukhi', sans-serif", body: "'Baloo Paaji 2', 'Mukta Mahee', sans-serif", accent: "'Noto Serif Gurmukhi', serif" },
+      or: { headline: "'Noto Serif Oriya', sans-serif", body: "'Baloo Bhaina 2', 'Noto Sans Oriya', sans-serif", accent: "'Noto Serif Oriya', serif" },
+      en: { headline: "'Playfair Display', 'Newsreader', Georgia, serif", body: "'Nunito', 'Varela Round', sans-serif", accent: "'Cinzel', serif" },
     };
     const resolvedFontSet = fontMap[isTelugu ? 'te' : lang] || fontMap.en;
 
     const typography = {
       headlineFont: brand?.defaultFonts?.headlineFont || resolvedFontSet.headline,
-      bodyFont: brand?.defaultFonts?.bodyFont || resolvedFontSet.body,
+      bodyFont: isTelugu ? "'Mallanna', sans-serif" : brand?.defaultFonts?.bodyFont || resolvedFontSet.body,
       accentFont: brand?.defaultFonts?.accentFont || resolvedFontSet.accent,
-      baseFontSizePt: paperSize === 'a4' ? 9.5 : 10.5,
-      lineHeights: { headline: 1.25, body: 1.4, caption: 1.2 },
+      baseFontSizePt: paperSize === 'a4' ? 9.6 : 10.4,
+      lineHeights: { headline: 1.24, body: 1.30, caption: 1.2 },
     };
 
     const sectionStyles: Record<string, SectionStyle> = isTelugu

@@ -406,20 +406,119 @@ function applyAspectSafePhotoHeight(
   const natH = photoImg.naturalHeight || 0;
   const boxW = photoImg.parentElement?.clientWidth || photoImg.clientWidth || 0;
   let resolvedH = Math.round(targetMaxH);
-  let defaultFocus = '50% 14%';
+  let defaultFocus = '50% 18%';
 
   if (natW > 0 && natH > 0 && boxW > 40) {
     const natAspect = natW / natH;
     const aspectH = Math.round((boxW * natH) / natW);
-    defaultFocus = natAspect <= 1.15 ? '50% 10%' : '50% 18%';
+    defaultFocus = natAspect <= 1.15 ? '50% 14%' : '50% 22%';
 
-    const maxCoverRatio = allowFillGrowth ? 1.75 : 1.35;
+    // Strictly bound photo container height around its natural aspect ratio so smart-crop cover
+    // NEVER stretches and never excessively slices faces/subjects horizontally or vertically
+    const maxCoverRatio = allowFillGrowth ? 1.42 : 1.26;
+    const minCoverRatio = 0.72;
     const maxCoverSafeH = Math.max(aspectH, Math.round(aspectH * maxCoverRatio));
-    const minReasonableH = Math.min(84, Math.round(targetMaxH));
-    resolvedH = Math.max(minReasonableH, Math.min(Math.round(targetMaxH), maxCoverSafeH));
+    const minCoverSafeH = Math.max(76, Math.round(aspectH * minCoverRatio));
+    const floorH = Math.min(Math.round(targetMaxH), minCoverSafeH);
+    resolvedH = Math.max(floorH, Math.min(Math.round(targetMaxH), maxCoverSafeH));
+
+    // Compute fast client-side YCbCr skin/face-headroom + edge saliency focal point once per loaded image
+    if (!photoImg.dataset.smartFocus && !photoImg.dataset.computedSmartFocus && photoImg.complete) {
+      try {
+        const sw = 48;
+        const sh = Math.max(24, Math.min(64, Math.round((sw * natH) / natW)));
+        const sc = document.createElement('canvas');
+        sc.width = sw;
+        sc.height = sh;
+        const sctx = sc.getContext('2d', { willReadFrequently: true });
+        if (sctx) {
+          sctx.drawImage(photoImg, 0, 0, sw, sh);
+          const data = sctx.getImageData(0, 0, sw, sh).data;
+          let sumW = 0;
+          let sumX = 0;
+          let sumY = 0;
+          let skinW = 0;
+          let skinX = 0;
+          let skinY = 0;
+          for (let y = 1; y < sh - 1; y++) {
+            const yNorm = y / sh;
+            const headroomBias = yNorm >= 0.08 && yNorm <= 0.56 ? 1.55 : yNorm < 0.08 ? 0.65 : 0.72;
+            for (let x = 1; x < sw - 1; x++) {
+              const idx = (y * sw + x) * 4;
+              const r = data[idx];
+              const g = data[idx + 1];
+              const b = data[idx + 2];
+              const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+              const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+              const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+              const isSkin = cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && luma > 45 && luma < 235;
+              const idxR = (y * sw + (x + 1)) * 4;
+              const idxD = ((y + 1) * sw + x) * 4;
+              const grad =
+                Math.abs(r - data[idxR]) + Math.abs(g - data[idxR + 1]) +
+                Math.abs(r - data[idxD]) + Math.abs(g - data[idxD + 1]);
+              const w = (grad * 0.015 + (isSkin ? 4.5 : 0)) * headroomBias;
+              if (w > 0.05) {
+                sumW += w;
+                sumX += x * w;
+                sumY += y * w;
+              }
+              if (isSkin && yNorm <= 0.62) {
+                const swSkin = headroomBias * 2.2;
+                skinW += swSkin;
+                skinX += x * swSkin;
+                skinY += y * swSkin;
+              }
+            }
+          }
+          let fx = 50;
+          let fy = natAspect <= 1.15 ? 16 : 24;
+          if (skinW >= 18) {
+            fx = Math.round(Math.max(18, Math.min(82, ((skinX / skinW) / sw) * 100)));
+            // Keep generous headroom above detected face centroid
+            fy = Math.round(Math.max(10, Math.min(58, ((skinY / skinW) / sh) * 100 - 8)));
+          } else if (sumW > 1) {
+            fx = Math.round(Math.max(20, Math.min(80, ((sumX / sumW) / sw) * 100)));
+            fy = Math.round(Math.max(12, Math.min(68, ((sumY / sumW) / sh) * 100)));
+          }
+          photoImg.dataset.computedSmartFocus = `${fx}% ${fy}%`;
+        }
+      } catch {
+        // Cross-origin image without CORS headers: keep safe portrait/landscape focal heuristic
+        photoImg.dataset.computedSmartFocus = defaultFocus;
+      }
+    }
   }
 
-  // Always fill 100% of the photo box width edge-to-edge with smart-crop object-cover framing
+  // Prevent portrait/square photos inside wide top banners from turning into head-chopping panoramic slits
+  let constrainedFigW = 0;
+  const figWrap = photoImg.closest('figure') as HTMLElement | null;
+  const hostW = figWrap?.parentElement?.clientWidth || boxW;
+  if (natW > 0 && natH > 0 && hostW > 40) {
+    const natRatio = natW / natH;
+    const renderedRatio = hostW / Math.max(1, resolvedH);
+    if (renderedRatio > natRatio * 1.52) {
+      const idealW = Math.round(resolvedH * natRatio * 1.44);
+      if (idealW >= 105 && idealW < hostW - 18) {
+        constrainedFigW = idealW;
+      }
+      if (natRatio < 0.95) {
+        defaultFocus = '50% 15%';
+      }
+    }
+  }
+  if (figWrap) {
+    if (constrainedFigW > 0) {
+      figWrap.style.width = `${constrainedFigW}px`;
+      figWrap.style.marginLeft = 'auto';
+      figWrap.style.marginRight = 'auto';
+    } else {
+      figWrap.style.width = '100%';
+      figWrap.style.marginLeft = '0';
+      figWrap.style.marginRight = '0';
+    }
+  }
+
   photoImg.style.width = '100%';
   photoImg.style.maxWidth = '100%';
   photoImg.style.marginLeft = '0';
@@ -428,7 +527,7 @@ function applyAspectSafePhotoHeight(
   photoImg.style.maxHeight = `${resolvedH}px`;
   photoImg.style.objectFit = 'cover';
   photoImg.style.backgroundColor = '';
-  const explicitFocus = (photoImg.dataset.smartFocus || '').trim();
+  const explicitFocus = (photoImg.dataset.smartFocus || photoImg.dataset.computedSmartFocus || '').trim();
   photoImg.style.objectPosition = explicitFocus || defaultFocus;
 }
 
@@ -574,8 +673,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
       colEl.style.fontSize = `${baseFontSizePx}px`;
       colEl.style.columnFill = 'auto';
       colEl.style.columnCount = String(enforcedInitialCols);
-      // Classic Indian broadsheet thin hairline column rules between multi-column text streams
-      colEl.style.columnRule = enforcedInitialCols > 1 ? '0.65px solid #cbd5e1' : 'none';
+      // Clean gutter spacing between columns inside a story box (ZERO vertical divider lines inside stories)
+      colEl.style.columnRule = 'none';
 
       if (colEl.clientWidth <= 10) {
         renderNewspaperParagraphsIntoElement(textSpan, hyphenatedSentences.join(' '), false);
@@ -687,10 +786,34 @@ const FittedSingleZoneMultiColStory: React.FC<{
         if (getRemainingSpacePx() > 14) {
           growHeadlineToFillWhitespace(blockRoot, () => fitsCleanly() && colEl.clientHeight >= minBodyFourLinesH, getRemainingSpacePx);
         }
-        // Strictly bounded subtle newspaper leading feathering (max +0.06) to preserve uniform paper-wide rhythm
-        if (getRemainingSpacePx() > 18) {
+        // Step down columnCount for BOTH text-only AND top-banner photo stories when trailing columns are sparse
+        // so we NEVER leave an empty or 2-line final column inside any story box!
+        let activeCols = enforcedInitialCols;
+        const stepFloorCols =
+          colEl.clientWidth <= 350 ? 1 : Math.max(1, Math.min(minColsForWidth, Math.ceil((colEl.clientWidth || 150) / 340)));
+        if (!isPhotoInsideCol && activeCols > stepFloorCols && getRemainingSpacePx() > 38) {
+          for (let tryCols = activeCols - 1; tryCols >= stepFloorCols; tryCols--) {
+            colEl.style.columnCount = String(tryCols);
+            colEl.style.columnRule = 'none';
+            if (fitsCleanly()) {
+              activeCols = tryCols;
+              if (getRemainingSpacePx() <= 30) break;
+            } else {
+              colEl.style.columnCount = String(activeCols);
+              colEl.style.columnRule = 'none';
+              break;
+            }
+          }
+        }
+        // Re-try growing top-banner photo slightly if column step-down still left clean vertical room
+        if (canResizePhoto && getRemainingSpacePx() > 24) {
+          const curPhotoH = photoImg ? Math.round(photoImg.offsetHeight || effectiveBasePhotoH) : effectiveBasePhotoH;
+          tryGrowPhotoToFill(curPhotoH);
+        }
+        // Strictly bounded subtle newspaper leading feathering (max +0.08) to absorb tiny residual vertical slack
+        if (getRemainingSpacePx() > 16) {
           let bestLh = baseLineHeight;
-          for (let step = 1; step <= 3; step++) {
+          for (let step = 1; step <= 4; step++) {
             const tryLh = Math.round((baseLineHeight + step * 0.02) * 100) / 100;
             colEl.style.lineHeight = String(tryLh);
             if (fitsCleanly()) {
@@ -702,24 +825,7 @@ const FittedSingleZoneMultiColStory: React.FC<{
             }
           }
         }
-        // For text-only multi-column blocks with vertical slack, step columnCount down ONLY down to
-        // `minColsForWidth` (never collapsing wide 4-8 col blocks into 1 giant horizontal column!)
-        let activeCols = enforcedInitialCols;
-        if (!photoImg && activeCols > minColsForWidth && getRemainingSpacePx() > 105) {
-          for (let tryCols = activeCols - 1; tryCols >= minColsForWidth; tryCols--) {
-            colEl.style.columnCount = String(tryCols);
-            colEl.style.columnRule = tryCols > 1 ? '0.65px solid #cbd5e1' : 'none';
-            if (fitsCleanly()) {
-              activeCols = tryCols;
-              if (getRemainingSpacePx() <= 90) break;
-            } else {
-              colEl.style.columnCount = String(activeCols);
-              colEl.style.columnRule = activeCols > 1 ? '0.65px solid #cbd5e1' : 'none';
-              break;
-            }
-          }
-        }
-        // Only apply column balancing if balanced columns STILL fit strictly inside cW/cH!
+        // Always balance multi-column text cleanly across all active columns when it fits so NO trailing column void appears!
         if (activeCols > 1) {
           colEl.style.columnFill = 'balance';
           if (!fitsCleanly()) {
@@ -841,14 +947,15 @@ const FittedSingleZoneMultiColStory: React.FC<{
           inset: 0,
           columnCount,
           columnGap,
-          columnRule: columnCount > 1 ? '0.65px solid #cbd5e1' : 'none',
+          columnRule: 'none',
           columnFill: 'auto',
           // Print-grade justified paragraphs with akshara-aware soft hyphenation (no wide word-river gaps)
           textAlign: 'justify',
           textAlignLast: 'left',
           textJustify: 'inter-word',
-          hyphens: isIndicContent ? 'manual' : 'auto',
-          WebkitHyphens: isIndicContent ? 'manual' : 'auto',
+          wordSpacing: '0.01em',
+          hyphens: 'manual',
+          WebkitHyphens: 'manual',
           paddingBottom: pinnedBadge ? '18px' : '3px',
         }}
       >
@@ -1634,13 +1741,14 @@ const FittedTwoZonePhotoStory: React.FC<{
           inset: 0,
           columnCount: firstColCount,
           columnGap: `${gapPx}px`,
-          columnRule: firstColCount > 1 ? '0.65px solid #cbd5e1' : 'none',
+          columnRule: 'none',
           columnFill: 'auto',
           textAlign: 'justify',
           textAlignLast: 'left',
           textJustify: 'inter-word',
-          hyphens: isIndicContent ? 'manual' : 'auto',
-          WebkitHyphens: isIndicContent ? 'manual' : 'auto',
+          wordSpacing: '0.01em',
+          hyphens: 'manual',
+          WebkitHyphens: 'manual',
           paddingBottom: '3px',
         }}
       >
@@ -1664,13 +1772,14 @@ const FittedTwoZonePhotoStory: React.FC<{
           inset: 0,
           columnCount: secondColCount,
           columnGap: `${gapPx}px`,
-          columnRule: secondColCount > 1 ? '0.65px solid #cbd5e1' : 'none',
+          columnRule: 'none',
           columnFill: 'auto',
           textAlign: 'justify',
           textAlignLast: 'left',
           textJustify: 'inter-word',
-          hyphens: isIndicContent ? 'manual' : 'auto',
-          WebkitHyphens: isIndicContent ? 'manual' : 'auto',
+          wordSpacing: '0.01em',
+          hyphens: 'manual',
+          WebkitHyphens: 'manual',
           paddingBottom: pinnedBadge ? '18px' : '3px',
         }}
       >
@@ -1722,10 +1831,8 @@ const FittedTwoZonePhotoStory: React.FC<{
       }}
     >
       {isPhotoRight ? sideColumnGroup : photoColumnGroup}
-      {/* Classic 0.65px hairline broadsheet column divider centered in the 13px gutter between zones */}
-      <div className="shrink-0 h-full flex justify-center" style={{ width: `${gapPx}px` }}>
-        <div className="h-full" style={{ width: '0.65px', backgroundColor: '#cbd5e1' }} />
-      </div>
+      {/* Clean whitespace gutter between photo and text columns inside a story box (no vertical line) */}
+      <div className="shrink-0 h-full" style={{ width: `${gapPx}px` }} />
       {isPhotoRight ? photoColumnGroup : sideColumnGroup}
       {pinnedBadge}
     </div>
@@ -3906,7 +4013,7 @@ export const PageDesignerPage: React.FC = () => {
           const bodyFontFamily =
             blockScript === 'te' || editionBodyScript === 'te'
               ? getBodyFontForScript('te')
-              : selectedBrand.defaultFonts?.bodyFont || getBodyFontForScript(editionBodyScript);
+              : getBodyFontForScript(blockScript !== 'en' ? blockScript : editionBodyScript);
           const subheadFontFamily = bodyFontFamily;
 
           // Dedicated Pocket Cartoon Renderer
@@ -5266,7 +5373,7 @@ export const PageDesignerPage: React.FC = () => {
                 border: '1px solid #0f172a',
                 borderTop: `2.5px solid ${accent}`,
                 backgroundColor: bgSurface,
-                fontFamily: isTelugu ? "'Noto Sans Telugu', 'Mallanna', sans-serif" : "'Georgia', 'Times New Roman', serif",
+                fontFamily: isTelugu ? "'Mallanna', sans-serif" : "'Nunito', sans-serif",
               }}
             >
               <div

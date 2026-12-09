@@ -135,6 +135,69 @@ const REMOTE_DISPLAY_FONTS: Record<string, { fileName: string; urls: string[] }>
       'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/mallanna/Mallanna-Regular.ttf',
     ],
   },
+  VarelaRound: {
+    fileName: 'VarelaRound-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/varelaround/VarelaRound-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/varelaround/VarelaRound-Regular.ttf',
+    ],
+  },
+  Baloo2: {
+    fileName: 'Baloo2-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/baloo2/static/Baloo2-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/baloo2/static/Baloo2-Regular.ttf',
+    ],
+  },
+  BalooThambi2: {
+    fileName: 'BalooThambi2-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/baloothambi2/static/BalooThambi2-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/baloothambi2/static/BalooThambi2-Regular.ttf',
+    ],
+  },
+  BalooTamma2: {
+    fileName: 'BalooTamma2-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/balootamma2/static/BalooTamma2-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/balootamma2/static/BalooTamma2-Regular.ttf',
+    ],
+  },
+  BalooChettan2: {
+    fileName: 'BalooChettan2-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/baloochettan2/static/BalooChettan2-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/baloochettan2/static/BalooChettan2-Regular.ttf',
+    ],
+  },
+  BalooDa2: {
+    fileName: 'BalooDa2-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/balooda2/static/BalooDa2-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/balooda2/static/BalooDa2-Regular.ttf',
+    ],
+  },
+  BalooBhai2: {
+    fileName: 'BalooBhai2-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/baloobhai2/static/BalooBhai2-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/baloobhai2/static/BalooBhai2-Regular.ttf',
+    ],
+  },
+  BalooPaaji2: {
+    fileName: 'BalooPaaji2-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/baloopaaji2/static/BalooPaaji2-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/baloopaaji2/static/BalooPaaji2-Regular.ttf',
+    ],
+  },
+  BalooBhaina2: {
+    fileName: 'BalooBhaina2-Regular.ttf',
+    urls: [
+      'https://raw.githubusercontent.com/google/fonts/main/ofl/baloobhaina2/static/BalooBhaina2-Regular.ttf',
+      'https://cdn.jsdelivr.net/gh/google/fonts@main/ofl/baloobhaina2/static/BalooBhaina2-Regular.ttf',
+    ],
+  },
   PlayfairDisplay: {
     fileName: 'PlayfairDisplay-Bold.ttf',
     urls: [
@@ -233,11 +296,11 @@ async function resolveScriptFontBundle(script: ScriptFamily): Promise<ScriptFont
   const displayMap: Record<string, string> = {};
 
   if (script === 'te') {
-    const teKeys = ['Ramabhadra'];
+    const teKeys = ['Ramabhadra', 'Mallanna', 'VarelaRound'];
     const resolved = await Promise.all(
       teKeys.map(async (k) => {
         const spec = REMOTE_DISPLAY_FONTS[k];
-        const file = await ensureCachedFont(spec.fileName, spec.urls);
+        const file = spec ? await ensureCachedFont(spec.fileName, spec.urls) : null;
         return [k, file] as const;
       })
     );
@@ -246,7 +309,8 @@ async function resolveScriptFontBundle(script: ScriptFamily): Promise<ScriptFont
     }
     const localSerifBold = `${SYSTEM_NOTO_DIR}/NotoSerifTelugu-Bold.ttf`;
     const serifHead = fs.existsSync(localSerifBold) ? localSerifBold : localSerif;
-    const bodyFont = localRegular;
+    // Strictly Mallanna for Telugu body text
+    const bodyFont = displayMap.Mallanna || localRegular;
     const headlineDefault = serifHead || localBold || displayMap.Ramabhadra || localRegular;
     const headlineVariants = [
       serifHead,
@@ -261,19 +325,38 @@ async function resolveScriptFontBundle(script: ScriptFamily): Promise<ScriptFont
       headlineVariants: headlineVariants.length > 0 ? headlineVariants : [localRegular],
       displayMap,
       masthead: serifHead || localBold || displayMap.Ramabhadra || localRegular,
-      latinRegular: sysFallback.regular,
+      latinRegular: displayMap.VarelaRound || sysFallback.regular,
       latinBold: sysFallback.bold,
     };
   }
 
-  // Non-Telugu scripts: use regular-weight serif/sans to avoid Indic synthetic bold clumping,
-  // and Serif Bold for English headlines & masthead.
+  // Non-Telugu scripts: use rounded body TTFs (Baloo 2 suite for Indic scripts, VarelaRound for Latin)
+  const roundedKeyByScript: Record<Exclude<ScriptFamily, 'te'>, string> = {
+    hi: 'Baloo2',
+    ta: 'BalooThambi2',
+    kn: 'BalooTamma2',
+    ml: 'BalooChettan2',
+    bn: 'BalooDa2',
+    gu: 'BalooBhai2',
+    pa: 'BalooPaaji2',
+    or: 'BalooBhaina2',
+    en: 'VarelaRound',
+  };
+  const bodyKey = roundedKeyByScript[script] || 'VarelaRound';
+  const [roundedBodyFile, roundedLatinFile] = await Promise.all([
+    REMOTE_DISPLAY_FONTS[bodyKey]
+      ? ensureCachedFont(REMOTE_DISPLAY_FONTS[bodyKey].fileName, REMOTE_DISPLAY_FONTS[bodyKey].urls)
+      : Promise.resolve(null),
+    bodyKey !== 'VarelaRound' && REMOTE_DISPLAY_FONTS.VarelaRound
+      ? ensureCachedFont(REMOTE_DISPLAY_FONTS.VarelaRound.fileName, REMOTE_DISPLAY_FONTS.VarelaRound.urls)
+      : Promise.resolve(null),
+  ]);
   const enMasthead = fs.existsSync(`${SYSTEM_NOTO_DIR}/NotoSerifDisplay-Bold.ttf`)
     ? `${SYSTEM_NOTO_DIR}/NotoSerifDisplay-Bold.ttf`
     : sysFallback.serifBold;
 
   return {
-    body: localRegular,
+    body: roundedBodyFile || localRegular,
     headlineDefault: script === 'en' ? enMasthead : localSerif || localRegular,
     headlineVariants:
       script === 'en'
@@ -281,7 +364,7 @@ async function resolveScriptFontBundle(script: ScriptFamily): Promise<ScriptFont
         : [localSerif || localRegular, localRegular],
     displayMap,
     masthead: script === 'en' ? enMasthead : localSerif || localBold,
-    latinRegular: sysFallback.regular,
+    latinRegular: roundedLatinFile || (script === 'en' ? roundedBodyFile : null) || sysFallback.regular,
     latinBold: sysFallback.bold,
   };
 }
@@ -532,6 +615,103 @@ function fitTextToCompleteSentencesForPdfKit(
     }
   }
   return words.slice(0, bestW).join(' ').replace(/[,;:\-]+$/, '') + '.';
+}
+
+const PDFKIT_AKSHARA_RE =
+  /(?:[\u0900-\u0D7F](?:[\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D][\u0900-\u0D7F])*[\u0900-\u0903\u093A-\u094F\u0951-\u0957\u0962-\u0963\u0981-\u0983\u09BC\u09BE-\u09CC\u09D7\u0A01-\u0A03\u0A3C\u0A3E-\u0A4C\u0A70-\u0A71\u0A81-\u0A83\u0ABC\u0ABE-\u0ACC\u0B01-\u0B03\u0B3C\u0B3E-\u0B4C\u0B56-\u0B57\u0B82\u0BBE-\u0BCC\u0BD7\u0C00-\u0C04\u0C3E-\u0C4C\u0C55-\u0C56\u0C62-\u0C63\u0C81-\u0C83\u0CBC\u0CBE-\u0CCC\u0CD5-\u0CD6\u0D00-\u0D03\u0D3E-\u0D4C\u0D57]*)/gu;
+
+/**
+ * Splits long Indic & Latin words with a visible '-' at safe akshara/syllable boundaries
+ * whenever a word overflows a justified PDFKit column and would otherwise create wide word rivers.
+ */
+function hyphenateForPdfKitJustify(
+  doc: PDFKit.PDFDocument,
+  rawText: string,
+  colWidth: number,
+  fontPath: string,
+  fontPt: number
+): string {
+  const cleaned = cleanPdfText(rawText);
+  if (!cleaned || colWidth < 40) return cleaned;
+
+  doc.font(fontPath).fontSize(fontPt);
+  const spaceW = doc.widthOfString(' ');
+  const hyphenW = doc.widthOfString('-');
+
+  const splitWordCandidates = (token: string): string[] => {
+    const m = token.match(/^([^\p{L}\p{M}]*)([\p{L}\p{M}]+)([^\p{L}\p{M}]*)$/u);
+    if (!m) return [];
+    const [, lead, core, trail] = m;
+    if (/[\u0900-\u0D7F]/.test(core)) {
+      const aksharas = core.match(PDFKIT_AKSHARA_RE);
+      if (!aksharas || aksharas.length < 4) return [];
+      const splits: string[] = [];
+      for (let i = 2; i <= aksharas.length - 2; i++) {
+        splits.push(`${lead}${aksharas.slice(0, i).join('')}- ${aksharas.slice(i).join('')}${trail}`);
+      }
+      return splits;
+    }
+    if (/^[A-Za-z]{7,}$/.test(core)) {
+      const splits: string[] = [];
+      for (let i = 3; i <= core.length - 3; i++) {
+        splits.push(`${lead}${core.slice(0, i)}- ${core.slice(i)}${trail}`);
+      }
+      return splits;
+    }
+    return [];
+  };
+
+  const paragraphs = cleaned.split(/\n+/).map((p) => p.trim()).filter(Boolean);
+  const safeColW = colWidth * 0.91;
+
+  const processPara = (para: string): string => {
+    const tokens = para.split(/\s+/).filter(Boolean);
+    const out: string[] = [];
+    let lineW = 0;
+
+    for (let idx = 0; idx < tokens.length; idx++) {
+      const tok = tokens[idx];
+      const w = doc.widthOfString(tok);
+      const needed = lineW === 0 ? w : lineW + spaceW + w;
+      if (needed <= safeColW) {
+        out.push(tok);
+        lineW = needed;
+        continue;
+      }
+
+      const avail = lineW === 0 ? safeColW : safeColW - lineW - spaceW;
+      // Only break genuinely long words (> 42% of column width) when substantial line space remains
+      // so PDFKit's internal line wrapper never drifts and renders literal '- ' mid-line!
+      if (w > safeColW * 0.42 && avail > Math.max(safeColW * 0.28, hyphenW * 4)) {
+        const cands = splitWordCandidates(tok);
+        let bestPair: [string, string] | null = null;
+        for (const pairStr of cands) {
+          const sp = pairStr.indexOf(' ');
+          const firstPart = pairStr.slice(0, sp);
+          const secondPart = pairStr.slice(sp + 1);
+          const fw = doc.widthOfString(firstPart);
+          if (fw <= avail * 0.88) {
+            bestPair = [firstPart, secondPart];
+          } else {
+            break;
+          }
+        }
+        if (bestPair) {
+          out.push(bestPair[0]);
+          out.push(bestPair[1]);
+          lineW = doc.widthOfString(bestPair[1]);
+          continue;
+        }
+      }
+
+      out.push(tok);
+      lineW = w;
+    }
+
+    return out.join(' ');
+  };
+
+  return paragraphs.map(processPara).join('\n');
 }
 
 function renderTwoToneHeadlineLine(
@@ -1303,13 +1483,13 @@ export async function compileEditionPagesToPdfBuffer(
         const jumpReserveH = hasJumpBadge ? 15 * sy : 3 * sy;
         const availH = Math.max(0, by + bh - cursorY - jumpReserveH);
 
-        // Typography metrics locked for paper-wide consistency
+        // Typography metrics locked for paper-wide consistency (Mallanna / Baloo 2 / Nunito calibration)
         const blockScript = detectedScript;
         const bodyFontPt = scaleFont(
-          Math.max(8.2, Math.min(11.8, b.bodyFontSize || (blockScript === 'en' ? 9.5 : 9.4)))
+          Math.max(8.6, Math.min(11.8, b.bodyFontSize || (blockScript === 'en' ? 9.6 : 10.4)))
         );
-        const targetBodyLH = b.bodyLineHeight || (blockScript === 'en' ? 1.35 : 1.34);
-        const lineGap = Math.max(1.1, bodyFontPt * targetBodyLH - bodyFontPt);
+        const targetBodyLH = b.bodyLineHeight || (blockScript === 'en' ? 1.33 : 1.30);
+        const lineGap = Math.max(1.0, bodyFontPt * targetBodyLH - bodyFontPt);
         const colGap = 9 * sx;
         const mergedCopy = b.continuedFromPage
           ? { mergedText: sanitizeForeignScriptGlitches(b.bodyContent || '', blockScript) }
@@ -1335,12 +1515,11 @@ export async function compileEditionPagesToPdfBuffer(
           return '';
         })();
         const fullBody = cleanPdfText(`${resolvedDateline}${coreBodyText}`);
-        const baseRenderCols = Math.max(1, Math.min(cols, Math.floor(innerW / (58 * sx)) || 1));
+        const baseRenderCols = Math.max(1, Math.min(cols, Math.floor(innerW / (108 * sx)) || 1));
         const renderCols =
-          baseRenderCols === 3 && fullBody.length < 440 && innerW <= 390 * sx ? 2 : baseRenderCols;
-        const singleColCheckW = (innerW - colGap * (renderCols - 1)) / renderCols;
-        const bodyTextAlign: 'left' | 'justify' =
-          blockScript !== 'en' && (renderCols === 1 || singleColCheckW < 120) ? 'left' : 'justify';
+          baseRenderCols === 3 && fullBody.length < 440 && innerW <= 420 * sx ? 2 : baseRenderCols;
+        // Strictly justified body copy across all columns (with akshara-aware '-' hyphenation)
+        const bodyTextAlign: 'justify' = 'justify';
 
         // Photo & Body Layout (Mode A Two-Zone L-Wrap vs Mode B/C Top/In-Col + Zero-Void Slack Growth)
         const photoPlacement = b.effectivePhotoPlacement || b.imagePlacement || (renderCols >= 2 ? 'left' : 'top');
@@ -1373,11 +1552,11 @@ export async function compileEditionPagesToPdfBuffer(
             const photoZoneW = photoCols * singleColW + (photoCols - 1) * colGap;
             const sideZoneW = sideCols * singleColW + (sideCols - 1) * colGap;
 
-            const minSafeH = Math.min(availH * 0.52, photoZoneW / (natRatio * 1.48));
+            const minSafeH = Math.min(availH * 0.52, photoZoneW / (natRatio * 1.38));
             const maxSafeH = Math.min(
               availH - capH - 2 * sy,
               availH * 0.90,
-              photoZoneW / (natRatio * 0.44)
+              photoZoneW / (natRatio * 0.72)
             );
             let photoH = Math.max(
               minSafeH,
@@ -1444,7 +1623,7 @@ export async function compileEditionPagesToPdfBuffer(
               : 0;
             const modeBMaxPhotoH = Math.min(
               availH * 0.72,
-              innerW / (natRatio * 0.44),
+              innerW / (natRatio * 0.72),
               Math.max(44 * sy, availH - estFullBodyHForModeB * 0.90 - capH - 4 * sy)
             );
             const modeBSlack = Math.max(0, availH - (modeBMaxPhotoH + capH + 4 * sy + estFullBodyHForModeB));
@@ -1458,12 +1637,16 @@ export async function compileEditionPagesToPdfBuffer(
               const sideX = isLeftPhoto ? innerX + photoZoneW + colGap : innerX;
 
               try {
+                // Smart crop framing: preserve upper headroom on portraits / vertically cropped photos
+                const containerRatio = photoZoneW / Math.max(1, photoH);
+                const smartValign: 'center' | undefined =
+                  natRatio < 1.25 || containerRatio > natRatio * 1.08 ? undefined : 'center';
                 doc.save();
                 doc.rect(photoX, cursorY, photoZoneW, photoH).clip();
                 doc.image(photoBuf, photoX, cursorY, {
                   cover: [photoZoneW, photoH],
                   align: 'center',
-                  valign: 'center',
+                  valign: smartValign,
                 });
                 doc.restore();
                 doc.rect(photoX, cursorY, photoZoneW, photoH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
@@ -1477,22 +1660,22 @@ export async function compileEditionPagesToPdfBuffer(
                 }
 
                 const sideZoneH = Math.min(availH, photoH + capH);
-                const sideAlign: 'left' | 'justify' =
-                  blockScript !== 'en' && (sideCols === 1 || sideSingleColW < 120) ? 'left' : bodyTextAlign;
+                const sideAlign: 'justify' = 'justify';
                 if (sideWords && sideZoneH > 14) {
-                  // Balance side columns evenly when multi-column side zone has spare height
-                  const estSideTotalH = doc.heightOfString(sideWords, { width: sideSingleColW, lineGap });
+                  const hyphSideWords = hyphenateForPdfKitJustify(
+                    doc,
+                    sideWords,
+                    sideSingleColW,
+                    fontBundle.body,
+                    bodyFontPt
+                  );
+                  // Balance side columns evenly without vertical column rules inside story box
+                  const estSideTotalH = doc.heightOfString(hyphSideWords, { width: sideSingleColW, lineGap });
                   const balancedSideH =
                     sideCols > 1
                       ? Math.min(sideZoneH, Math.max((estSideTotalH / sideCols) * 1.16 + bodyFontPt * 1.4, bodyFontPt * 4.2))
                       : sideZoneH;
-                  if (sideCols > 1) {
-                    for (let c = 1; c < sideCols; c++) {
-                      const ruleX = sideX + c * sideSingleColW + (c - 0.5) * colGap;
-                      doc.moveTo(ruleX, cursorY + 1).lineTo(ruleX, cursorY + Math.min(sideZoneH - 2, balancedSideH)).lineWidth(0.55).strokeColor('#94a3b8').stroke();
-                    }
-                  }
-                  drawMixedText(doc, sideWords, sideX, cursorY, fontBundle.body, fontBundle.latinRegular, bodyFontPt, '#111827', isIndicDoc, {
+                  drawMixedText(doc, hyphSideWords, sideX, cursorY, fontBundle.body, fontBundle.latinRegular, bodyFontPt, '#111827', isIndicDoc, {
                     width: sideZoneW,
                     height: balancedSideH,
                     columns: sideCols,
@@ -1504,7 +1687,8 @@ export async function compileEditionPagesToPdfBuffer(
 
                 const belowY = cursorY + sideZoneH + 4 * sy;
                 const belowH = Math.max(0, availH - sideZoneH - 4 * sy);
-                if (bottomWords && belowH > 14) {
+                const bottomWordCount = bottomWords ? bottomWords.split(/\s+/).filter(Boolean).length : 0;
+                if (bottomWords && bottomWordCount >= 12 && belowH > 22) {
                   doc.font(fontBundle.body).fontSize(bodyFontPt);
                   const fittedBottom = fitTextToCompleteSentencesForPdfKit(
                     doc,
@@ -1514,18 +1698,19 @@ export async function compileEditionPagesToPdfBuffer(
                     belowH,
                     lineGap
                   );
-                  const estBotTotalH = doc.heightOfString(fittedBottom, { width: fullSingleColW, lineGap });
+                  const hyphBottom = hyphenateForPdfKitJustify(
+                    doc,
+                    fittedBottom,
+                    fullSingleColW,
+                    fontBundle.body,
+                    bodyFontPt
+                  );
+                  const estBotTotalH = doc.heightOfString(hyphBottom, { width: fullSingleColW, lineGap });
                   const balancedBotH =
                     renderCols > 1
                       ? Math.min(belowH, Math.max((estBotTotalH / renderCols) * 1.18 + bodyFontPt * 1.4, bodyFontPt * 3.5))
                       : belowH;
-                  if (renderCols > 1) {
-                    for (let c = 1; c < renderCols; c++) {
-                      const ruleX = innerX + c * fullSingleColW + (c - 0.5) * colGap;
-                      doc.moveTo(ruleX, belowY + 1).lineTo(ruleX, belowY + Math.min(belowH - 2, balancedBotH)).lineWidth(0.55).strokeColor('#94a3b8').stroke();
-                    }
-                  }
-                  drawMixedText(doc, fittedBottom, innerX, belowY, fontBundle.body, fontBundle.latinRegular, bodyFontPt, '#111827', isIndicDoc, {
+                  drawMixedText(doc, hyphBottom, innerX, belowY, fontBundle.body, fontBundle.latinRegular, bodyFontPt, '#111827', isIndicDoc, {
                     width: innerW,
                     height: balancedBotH,
                     columns: renderCols,
@@ -1541,7 +1726,7 @@ export async function compileEditionPagesToPdfBuffer(
             }
           }
 
-          // Mode B / C: Top Photo with aggressive aspect-safe slack growth to eliminate bottom whitespace
+          // Mode B / C: Top Photo with aspect-safe smart crop & slack growth to eliminate bottom whitespace
           if (!drawnTwoZone) {
             const photoW = innerW;
             doc.font(fontBundle.body).fontSize(bodyFontPt);
@@ -1553,7 +1738,7 @@ export async function compileEditionPagesToPdfBuffer(
             const maxSafeH = Math.min(
               availH - minReadableBodyH - capH - 3 * sy,
               availH * 0.72,
-              photoW / (natRatio * 0.44)
+              photoW / (natRatio * 0.72)
             );
             const basePhotoH = b.imageHeight ? b.imageHeight * sy : Math.min(availH * 0.48, photoW / natRatio);
             const spareH = Math.max(0, availH - estFullBodyH * 0.92 - capH - 4 * sy);
@@ -1563,20 +1748,29 @@ export async function compileEditionPagesToPdfBuffer(
             );
 
             try {
+              const rawContainerRatio = photoW / Math.max(1, photoH);
+              const drawW =
+                rawContainerRatio > natRatio * 1.52
+                  ? Math.max(photoW * 0.42, Math.min(photoW, photoH * natRatio * 1.44))
+                  : photoW;
+              const drawX = innerX + (photoW - drawW) / 2;
+              const containerRatio = drawW / Math.max(1, photoH);
+              const smartValign: 'center' | undefined =
+                natRatio < 1.25 || containerRatio > natRatio * 1.08 ? undefined : 'center';
               doc.save();
-              doc.rect(innerX, cursorY, photoW, photoH).clip();
-              doc.image(photoBuf, innerX, cursorY, {
-                cover: [photoW, photoH],
+              doc.rect(drawX, cursorY, drawW, photoH).clip();
+              doc.image(photoBuf, drawX, cursorY, {
+                cover: [drawW, photoH],
                 align: 'center',
-                valign: 'center',
+                valign: smartValign,
               });
               doc.restore();
-              doc.rect(innerX, cursorY, photoW, photoH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
+              doc.rect(drawX, cursorY, drawW, photoH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
               cursorY += photoH + 2 * sy;
 
               if (caption && cursorY + capH < by + bh - jumpReserveH) {
-                drawMixedText(doc, caption, innerX + 2, cursorY, fontBundle.body, fontBundle.latinRegular, capFontPt, '#334155', isIndicDoc, {
-                  width: innerW - 4,
+                drawMixedText(doc, caption, drawX + 2, cursorY, fontBundle.body, fontBundle.latinRegular, capFontPt, '#334155', isIndicDoc, {
+                  width: drawW - 4,
                   height: capH,
                   ellipsis: true,
                 });
@@ -1588,35 +1782,49 @@ export async function compileEditionPagesToPdfBuffer(
           }
         }
 
-        // Standard single-zone body text with crisp 0.55pt hairline column rules & balanced column height
+        // Standard single-zone body text — clean gutters (zero vertical divider lines) + hyphenated justification
         if (!drawnTwoZone) {
           const bodyAvailH = by + bh - cursorY - jumpReserveH;
           if (fullBody && bodyAvailH > 14) {
             doc.font(fontBundle.body).fontSize(bodyFontPt);
-            const singleColW = (innerW - colGap * (renderCols - 1)) / renderCols;
+            // Step down column count if spare vertical room would leave empty trailing columns
+            let effRenderCols = renderCols;
+            while (effRenderCols > 1) {
+              const testSingleW = (innerW - colGap * (effRenderCols - 1)) / effRenderCols;
+              const testTotalH = doc.heightOfString(fullBody, { width: testSingleW, lineGap });
+              const fewerCols = effRenderCols - 1;
+              const fewerSingleW = (innerW - colGap * (fewerCols - 1)) / fewerCols;
+              const fewerH = doc.heightOfString(fullBody, { width: fewerSingleW, lineGap }) / fewerCols;
+              if (testTotalH / effRenderCols < bodyAvailH * 0.72 && fewerH <= bodyAvailH * 0.95) {
+                effRenderCols = fewerCols;
+              } else {
+                break;
+              }
+            }
+            const singleColW = (innerW - colGap * (effRenderCols - 1)) / effRenderCols;
             const fittedBody = fitTextToCompleteSentencesForPdfKit(
               doc,
               fullBody,
               singleColW,
-              renderCols,
+              effRenderCols,
               bodyAvailH,
               lineGap
             );
-            // Balance columns evenly across renderCols so PDFKit never dumps 98% into Col 1 and 2 words into Col 2
-            const estSingleColTotalH = doc.heightOfString(fittedBody, { width: singleColW, lineGap });
-            const balancedBoxH =
-              renderCols > 1
-                ? Math.min(bodyAvailH, Math.max((estSingleColTotalH / renderCols) * 1.18 + bodyFontPt * 1.4, bodyFontPt * 4.2))
-                : bodyAvailH;
-            if (renderCols > 1) {
-              for (let c = 1; c < renderCols; c++) {
-                const ruleX = innerX + c * singleColW + (c - 0.5) * colGap;
-                doc.moveTo(ruleX, cursorY + 1).lineTo(ruleX, cursorY + Math.min(bodyAvailH - 2, balancedBoxH)).lineWidth(0.55).strokeColor('#94a3b8').stroke();
-              }
-            }
-            drawMixedText(
+            const hyphBody = hyphenateForPdfKitJustify(
               doc,
               fittedBody,
+              singleColW,
+              fontBundle.body,
+              bodyFontPt
+            );
+            const estSingleColTotalH = doc.heightOfString(hyphBody, { width: singleColW, lineGap });
+            const balancedBoxH =
+              effRenderCols > 1
+                ? Math.min(bodyAvailH, Math.max((estSingleColTotalH / effRenderCols) * 1.18 + bodyFontPt * 1.4, bodyFontPt * 4.2))
+                : bodyAvailH;
+            drawMixedText(
+              doc,
+              hyphBody,
               innerX,
               cursorY,
               fontBundle.body,
@@ -1627,7 +1835,7 @@ export async function compileEditionPagesToPdfBuffer(
               {
                 width: innerW,
                 height: balancedBoxH,
-                columns: renderCols,
+                columns: effRenderCols,
                 columnGap: colGap,
                 align: bodyTextAlign,
                 lineGap,
