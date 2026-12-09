@@ -22,6 +22,7 @@ import {
   sanitizeForeignScriptGlitches,
   splitIntoJournalisticSentences,
 } from '../utils/newspaperTypographyEngine';
+import { ImageLayoutEngine } from './imageLayoutEngine';
 
 const MM_TO_PT = 2.8346456693;
 const FONT_CACHE_DIR = path.join(os.tmpdir(), 'newspress-pdf-fonts-v2');
@@ -434,7 +435,8 @@ async function loadImageBufferForPdf(
 
 function cleanPdfText(raw?: string): string {
   return String(raw || '')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u00AD]/g, '')
+    .normalize('NFC')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u00AD\uFFFD]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -531,7 +533,8 @@ function drawMixedText(
       const rw = doc.widthOfString(r.text);
       if (curX >= maxRight - 1) break;
       const avail = Number.isFinite(maxRight) ? Math.max(2, maxRight - curX) : undefined;
-      doc.text(r.text, curX, y, {
+      const yOffset = r.isLatin ? fontPt * 0.11 : 0;
+      doc.text(r.text, curX, y + yOffset, {
         width: avail,
         lineBreak: false,
         ellipsis: avail !== undefined && rw > avail,
@@ -733,12 +736,13 @@ function renderTwoToneHeadlineLine(
   if (!trimmed) return 0;
 
   let effPt = fontPt;
-  while (effPt > 8.5 && measureMixedWidth(doc, trimmed, fontPath, latinBoldPath, effPt, isIndicScript) > width - 2) {
-    effPt -= 0.6;
+  while (effPt > 8.5 && measureMixedWidth(doc, trimmed, fontPath, latinBoldPath, effPt, isIndicScript) > width - 4) {
+    effPt -= 0.5;
   }
 
   doc.font(fontPath).fontSize(effPt);
-  const lineH = Math.max(effPt * 1.24, doc.heightOfString(trimmed, { width, lineGap: 1.2 }));
+  const leadingRatio = isIndicScript ? 1.28 : 1.18;
+  const lineH = Math.max(effPt * leadingRatio, doc.heightOfString(trimmed, { width, lineGap: isIndicScript ? 1.6 : 1.2 }));
   const safeContrast =
     contrastInk.toLowerCase() === baseInk.toLowerCase()
       ? (baseInk.toLowerCase() === '#b91c1c' || baseInk.toLowerCase() === '#991b1b' ? '#0f172a' : '#b91c1c')
@@ -748,7 +752,7 @@ function renderTwoToneHeadlineLine(
   drawMixedText(doc, trimmed, x, y, fontPath, latinBoldPath, effPt, ink, isIndicScript, {
     width,
     align,
-    lineGap: 1.2,
+    lineGap: isIndicScript ? 1.6 : 1.2,
   });
   return lineH;
 }
@@ -830,13 +834,18 @@ export async function compileEditionPagesToPdfBuffer(
     }
   }
   const imageBufferMap = new Map<string, Buffer>();
-  const urlList = Array.from(imageUrls).slice(0, 56);
-  await Promise.all(
-    urlList.map(async (url) => {
-      const buf = await loadImageBufferForPdf(url, params.workspaceRoot, params.safeImageFetcher);
-      if (buf) imageBufferMap.set(url, buf);
-    })
-  );
+  const urlList = Array.from(imageUrls).slice(0, 240);
+  // Load in bounded concurrent batches of 16 so every story across all pages (including pages 6-8+) gets its photograph
+  const BATCH_SIZE = 16;
+  for (let i = 0; i < urlList.length; i += BATCH_SIZE) {
+    const batch = urlList.slice(i, i + BATCH_SIZE);
+    await Promise.all(
+      batch.map(async (url) => {
+        const buf = await loadImageBufferForPdf(url, params.workspaceRoot, params.safeImageFetcher);
+        if (buf) imageBufferMap.set(url, buf);
+      })
+    );
+  }
 
   const formatIndianEditionDate = (rawDate: string): string => {
     const trimmed = String(rawDate || '').trim();
@@ -1341,21 +1350,25 @@ export async function compileEditionPagesToPdfBuffer(
         const maxTotalHlH = Math.max(26 * sy, bh * (bh < 130 * sy ? 0.42 : 0.34));
 
         // Pre-fill full-bleed dark header banner background for inverted_header_banner boxes
+        let computedBannerBottomY = 0;
         if (isInvertedBannerBox) {
-          let estBannerH = 7 * sy;
+          let estBannerH = 9 * sy;
           for (let lIdx = 0; lIdx < lines.length; lIdx++) {
             const rawLineSize =
               b.headlineLineSizes?.[lIdx] ||
               b.headlineSize ||
               (colSpan >= 4 ? 28 : colSpan >= 3 ? 22 : colSpan === 2 ? 18 : 14.5);
             const linePt = scaleFont(Math.max(10.5, Math.min(44, rawLineSize)));
-            estBannerH += linePt * 1.24 + 1 * sy;
+            doc.font(hlFontPath).fontSize(linePt);
+            const measuredLineH = doc.heightOfString(lines[lIdx], { width: innerW });
+            estBannerH += Math.max(measuredLineH, linePt * (isIndicDoc ? 1.32 : 1.24)) + 1.5 * sy;
           }
-          const bannerH = Math.min(maxTotalHlH + 8 * sy, estBannerH);
+          const bannerH = Math.min(maxTotalHlH + 16 * sy, estBannerH);
+          computedBannerBottomY = by + bannerH;
           doc.rect(bx + 0.5, by + 0.5, bw - 1, bannerH).fill(special?.headerBannerBg || '#1e293b');
           doc.moveTo(bx + 0.5, by + bannerH).lineTo(bx + bw - 0.5, by + bannerH)
             .lineWidth(1.6).strokeColor(special?.accentRuleColor || '#b45309').stroke();
-          cursorY = by + 3.5 * sy;
+          cursorY = by + 4 * sy;
         }
 
         const hlStartY = cursorY;
@@ -1393,7 +1406,7 @@ export async function compileEditionPagesToPdfBuffer(
           cursorY += renderedH + 1 * sy;
         }
         if (isInvertedBannerBox) {
-          cursorY += 4.5 * sy;
+          cursorY = Math.max(cursorY + 4.5 * sy, computedBannerBottomY + 4 * sy);
         } else if (hlVariant === 'diamond_divider' && !b.subheadline) {
           doc.moveTo(innerX + innerW * 0.35, cursorY + 1 * sy).lineTo(innerX + innerW * 0.65, cursorY + 1 * sy)
             .lineWidth(0.55).strokeColor('#cbd5e1').stroke();
@@ -1483,13 +1496,14 @@ export async function compileEditionPagesToPdfBuffer(
         const jumpReserveH = hasJumpBadge ? 15 * sy : 3 * sy;
         const availH = Math.max(0, by + bh - cursorY - jumpReserveH);
 
-        // Typography metrics locked for paper-wide consistency (Mallanna / Baloo 2 / Nunito calibration)
+        // Typography metrics locked for paper-wide consistency (NotoSansTelugu / Mallanna / Nunito calibration)
         const blockScript = detectedScript;
         const bodyFontPt = scaleFont(
           Math.max(8.6, Math.min(11.8, b.bodyFontSize || (blockScript === 'en' ? 9.6 : 10.4)))
         );
-        const targetBodyLH = b.bodyLineHeight || (blockScript === 'en' ? 1.33 : 1.30);
-        const lineGap = Math.max(1.0, bodyFontPt * targetBodyLH - bodyFontPt);
+        // Generous Telugu line-height (1.34) prevents stacked vattulu & vowel signs from colliding or clipping
+        const targetBodyLH = b.bodyLineHeight || (blockScript === 'en' ? 1.32 : 1.34);
+        const lineGap = Math.max(1.1, bodyFontPt * targetBodyLH - bodyFontPt);
         const colGap = 9 * sx;
         const mergedCopy = b.continuedFromPage
           ? { mergedText: sanitizeForeignScriptGlitches(b.bodyContent || '', blockScript) }
@@ -1518,55 +1532,151 @@ export async function compileEditionPagesToPdfBuffer(
         const baseRenderCols = Math.max(1, Math.min(cols, Math.floor(innerW / (108 * sx)) || 1));
         const renderCols =
           baseRenderCols === 3 && fullBody.length < 440 && innerW <= 420 * sx ? 2 : baseRenderCols;
-        // Strictly justified body copy across all columns (with akshara-aware '-' hyphenation)
-        const bodyTextAlign: 'justify' = 'justify';
 
-        // Photo & Body Layout (Mode A Two-Zone L-Wrap vs Mode B/C Top/In-Col + Zero-Void Slack Growth)
+        // Photo & Body Layout (Phase 3 Smart Image Framing + Zero Silent Text Deletion)
         const photoPlacement = b.effectivePhotoPlacement || b.imagePlacement || (renderCols >= 2 ? 'left' : 'top');
         const photoBuf =
           b.imageUrl && photoPlacement !== 'none' && b.imagePlacement !== 'none'
             ? imageBufferMap.get(b.imageUrl)
             : undefined;
 
+        // Helper: renders a photo with zero distortion, safe cover vs contain selection, and portrait headroom
+        const renderSmartPhotoInFrame = (
+          buf: Buffer,
+          frameX: number,
+          frameY: number,
+          frameW: number,
+          frameH: number,
+          natW: number,
+          natH: number,
+          fitMode: 'cover' | 'contain',
+          orientation: 'landscape' | 'portrait' | 'square' | 'panoramic'
+        ) => {
+          doc.save();
+          doc.rect(frameX, frameY, frameW, frameH).clip();
+          if (fitMode === 'contain') {
+            // Crisp neutral photographic mat so logos, charts, & extreme-aspect photos are NEVER cropped or stretched
+            doc.rect(frameX, frameY, frameW, frameH).fill('#f8fafc');
+            doc.image(buf, frameX + 1.5, frameY + 1.5, {
+              fit: [Math.max(10, frameW - 3), Math.max(10, frameH - 3)],
+              align: 'center',
+              valign: 'center',
+            });
+          } else {
+            // Safe cover: preserve upper headroom for portraits/people so faces are never sliced
+            const containerRatio = frameW / Math.max(1, frameH);
+            const natRatioActual = natW / Math.max(1, natH);
+            const smartValign: 'center' | undefined =
+              orientation === 'portrait' || orientation === 'square' || containerRatio > natRatioActual * 1.06
+                ? undefined
+                : 'center';
+            doc.image(buf, frameX, frameY, {
+              cover: [frameW, frameH],
+              align: 'center',
+              valign: smartValign,
+            });
+          }
+          doc.restore();
+          doc.rect(frameX, frameY, frameW, frameH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
+        };
+
         let drawnTwoZone = false;
         if (photoBuf && availH > 46 * sy) {
-          let natRatio = 1.48;
-          try {
-            const imgMeta = (doc as any).openImage(photoBuf);
-            if (imgMeta?.width && imgMeta?.height) {
-              natRatio = Math.max(0.58, Math.min(2.2, imgMeta.width / imgMeta.height));
+          // Inspect exact natural image dimensions from binary header (or PDFKit openImage fallback)
+          const probedDims = ImageLayoutEngine.inspectImageDimensionsFromBuffer(photoBuf);
+          let natW = probedDims?.width || 1600;
+          let natH = probedDims?.height || 1000;
+          if (!probedDims) {
+            try {
+              const imgMeta = (doc as any).openImage(photoBuf);
+              if (imgMeta?.width && imgMeta?.height) {
+                natW = imgMeta.width;
+                natH = imgMeta.height;
+              }
+            } catch {
+              // keep default 16:10 dimensions
             }
-          } catch {
-            // keep default landscape ratio
           }
+          const natRatio = natW / Math.max(1, natH);
 
           const caption = cleanPdfText(filterAuthenticPhotoCaption(b.imageCaption));
           const capFontPt = scaleFont(7.6);
+          const capGap = 2.5 * sy;
           const capH = caption ? 12.5 * sy : 0;
 
-          // Mode A: Two-Zone L-Wrap when multi-column and placement is left or right
-          if (renderCols >= 2 && (photoPlacement === 'left' || photoPlacement === 'right')) {
-            const photoCols = Math.max(1, Math.min(renderCols - 1, b.photoColumnSpan || (renderCols >= 4 ? 2 : 1)));
+          // Column width threshold for clean justification: Telugu words are long, so narrow ~110pt broadsheet
+          // columns MUST be left-aligned to avoid stretched rivers of whitespace between words.
+          const justifyMinColW = isIndicDoc ? 155 : 112;
+          const isLogoGraphic = ImageLayoutEngine.isLikelyLogoOrGraphic(b.imageUrl, caption, natRatio);
+
+          // Check whether a full-width top banner would create an extreme wide letterbox strip (e.g. 3.3:1 on a 4-5 col story)
+          doc.font(fontBundle.body).fontSize(bodyFontPt);
+          const fullSingleColWCheck = (innerW - colGap * (renderCols - 1)) / renderCols;
+          const estTopBodyHCheck = fullBody
+            ? (doc.heightOfString(fullBody, { width: fullSingleColWCheck, lineGap }) / renderCols) * 1.15 + bodyFontPt * 1.4
+            : 0;
+          const estTopAvailPhotoH = Math.max(44 * sy, Math.min(availH * 0.58, availH - estTopBodyHCheck - capH - capGap - 5 * sy));
+          const wouldBeExtremeWideTopStrip =
+            renderCols >= 3 &&
+            !isLogoGraphic &&
+            fullBody.length >= 140 &&
+            innerW / Math.max(1, estTopAvailPhotoH) > natRatio * 1.28;
+
+          // Mode A: Side-by-Side Broadsheet Photo + Text Flow (used for L-wrap stories AND automatically
+          // promoted whenever a wide 3-5 col story would otherwise create a letterboxed 3:1 top banner!)
+          const minBodyCharsForTwoZone = renderCols >= 5 ? 820 : renderCols === 4 ? 700 : 620;
+          const useSideWrapMode =
+            renderCols >= 2 &&
+            (wouldBeExtremeWideTopStrip ||
+              (fullBody.length >= minBodyCharsForTwoZone &&
+                (photoPlacement === 'left' || photoPlacement === 'right')));
+
+          if (useSideWrapMode) {
+            const effectiveSidePlacement: 'left' | 'right' =
+              photoPlacement === 'right' ? 'right' : 'left';
+            const defaultPhotoCols =
+              renderCols >= 5
+                ? 3
+                : renderCols === 4
+                ? 2
+                : renderCols === 3
+                ? 2
+                : 1;
+            const photoCols = Math.max(
+              1,
+              Math.min(renderCols - 1, b.photoColumnSpan || defaultPhotoCols)
+            );
             const sideCols = renderCols - photoCols;
             const singleColW = (innerW - colGap * (renderCols - 1)) / renderCols;
             const photoZoneW = photoCols * singleColW + (photoCols - 1) * colGap;
             const sideZoneW = sideCols * singleColW + (sideCols - 1) * colGap;
+            const sideSingleColW = (sideZoneW - colGap * (sideCols - 1)) / sideCols;
+            const fullSingleColW = (innerW - colGap * (renderCols - 1)) / renderCols;
 
-            const minSafeH = Math.min(availH * 0.52, photoZoneW / (natRatio * 1.38));
-            const maxSafeH = Math.min(
-              availH - capH - 2 * sy,
+            // Natural photo height fitted cleanly to photoZoneW (zero side letterbox margins!)
+            const naturalSideH = photoZoneW / Math.max(0.65, natRatio);
+            const maxSideH = Math.min(
+              availH - capH - capGap - 4 * sy,
               availH * 0.90,
-              photoZoneW / (natRatio * 0.72)
+              photoZoneW / (natRatio * 0.80)
             );
-            let photoH = Math.max(
-              minSafeH,
-              Math.min(maxSafeH, b.imageHeight ? b.imageHeight * sy : photoZoneW / natRatio)
-            );
+            const smartSideFrame = ImageLayoutEngine.computeSmartImageFraming({
+              naturalWidth: natW,
+              naturalHeight: natH,
+              frameWidthPx: photoZoneW,
+              minHeightPx: Math.min(maxSideH, Math.max(46 * sy, photoZoneW / (natRatio * 1.24))),
+              maxHeightPx: Math.max(46 * sy, maxSideH),
+              targetHeightPx: Math.min(maxSideH, b.imageHeight ? Math.max(b.imageHeight * sy, naturalSideH * 0.92) : naturalSideH),
+              url: b.imageUrl,
+              caption,
+              hasCaption: Boolean(caption),
+              role: b.layoutRole,
+            });
+            let photoH = smartSideFrame.frameHeightPx;
 
             // Compute optimal word split using actual measured body font height
             doc.font(fontBundle.body).fontSize(bodyFontPt);
             const words = fullBody ? fullBody.split(/\s+/) : [];
-            const sideSingleColW = (sideZoneW - colGap * (sideCols - 1)) / sideCols;
 
             const computeSplitIdx = (targetSideH: number): number => {
               if (words.length === 0) return 0;
@@ -1577,7 +1687,7 @@ export async function compileEditionPagesToPdfBuffer(
                 const mid = (lo + hi) >> 1;
                 const cand = words.slice(0, mid).join(' ');
                 const hMeasured = cand
-                  ? doc.heightOfString(cand, { width: sideSingleColW, lineGap }) / sideCols
+                  ? (doc.heightOfString(cand, { width: sideSingleColW, lineGap }) / sideCols) * (sideCols > 1 ? 1.12 : 1.03)
                   : 0;
                 if (hMeasured <= targetSideH * 0.96) {
                   best = mid;
@@ -1589,96 +1699,115 @@ export async function compileEditionPagesToPdfBuffer(
               return best;
             };
 
-            let splitIdx = computeSplitIdx(photoH + capH);
+            let splitIdx = computeSplitIdx(photoH + capH + capGap);
             let bottomWords = words.slice(splitIdx).join(' ');
-            const fullSingleColW = (innerW - colGap * (renderCols - 1)) / renderCols;
-            const estBottomH = bottomWords
-              ? doc.heightOfString(bottomWords, { width: fullSingleColW, lineGap }) / renderCols
+            let estBottomH = bottomWords
+              ? (doc.heightOfString(bottomWords, { width: fullSingleColW, lineGap }) / renderCols) * 1.15 + bodyFontPt * 1.2
               : 0;
-            const bottomAvail = Math.max(0, availH - (photoH + capH + 4 * sy));
-            const slack = bottomAvail - estBottomH;
+            let bottomAvail = Math.max(0, availH - (photoH + capH + capGap + 4 * sy));
 
-            // Absorb empty box bottom aggressively by expanding photo height cleanly inside aspect bounds
-            if (!bottomWords && photoH < maxSafeH) {
-              photoH = Math.max(photoH, Math.min(maxSafeH, availH - capH - 2 * sy));
-              splitIdx = computeSplitIdx(photoH + capH);
-              bottomWords = words.slice(splitIdx).join(' ');
-            } else if (slack > 8 * sy && photoH < maxSafeH) {
-              const targetPhotoH = Math.min(maxSafeH, photoH + slack * 0.95);
-              if (targetPhotoH > photoH + 3 * sy) {
-                photoH = targetPhotoH;
-                splitIdx = computeSplitIdx(photoH + capH);
+            // If full text overflows bottomAvail, shrink photoH within aspect-safe bounds first so 100% of text fits!
+            if (bottomWords && estBottomH > bottomAvail * 0.96) {
+              const minSafePhotoH = Math.max(48 * sy, photoZoneW / (natRatio * 1.26));
+              const neededReduction = estBottomH - bottomAvail + 6 * sy;
+              if (photoH - neededReduction >= minSafePhotoH) {
+                photoH = Math.max(minSafePhotoH, photoH - neededReduction);
+                splitIdx = computeSplitIdx(photoH + capH + capGap);
                 bottomWords = words.slice(splitIdx).join(' ');
+                estBottomH = bottomWords
+                  ? (doc.heightOfString(bottomWords, { width: fullSingleColW, lineGap }) / renderCols) * 1.15 + bodyFontPt * 1.2
+                  : 0;
+                bottomAvail = Math.max(0, availH - (photoH + capH + capGap + 4 * sy));
               }
             }
 
-            // Compare remaining Mode A slack against Mode B (wide top panoramic photo across all columns):
-            // if Mode A still leaves > 22pt blank void and Mode B fills better, promote cleanly to Mode B!
-            const postBottomH = bottomWords
-              ? doc.heightOfString(bottomWords, { width: fullSingleColW, lineGap }) / renderCols
+            // Only fall back to Mode B when we were NOT fixing an extreme-wide top strip AND Mode A overflows/leaves void
+            const sideWordsPreview = words.slice(0, splitIdx).join(' ');
+            const sideActualH = sideWordsPreview
+              ? doc.heightOfString(sideWordsPreview, { width: sideSingleColW, lineGap }) / sideCols
               : 0;
-            const postSlack = Math.max(0, availH - (photoH + capH + 4 * sy)) - postBottomH;
+            const sideHasVoid = !wouldBeExtremeWideTopStrip && photoH - sideActualH > 38 * sy;
+            const bottomOverflows = Boolean(bottomWords && estBottomH > bottomAvail * 1.04);
             const estFullBodyHForModeB = fullBody
-              ? doc.heightOfString(fullBody, { width: fullSingleColW, lineGap }) / renderCols
+              ? (doc.heightOfString(fullBody, { width: fullSingleColW, lineGap }) / renderCols) * 1.15 + bodyFontPt * 1.2
               : 0;
-            const modeBMaxPhotoH = Math.min(
-              availH * 0.72,
-              innerW / (natRatio * 0.72),
-              Math.max(44 * sy, availH - estFullBodyHForModeB * 0.90 - capH - 4 * sy)
-            );
-            const modeBSlack = Math.max(0, availH - (modeBMaxPhotoH + capH + 4 * sy + estFullBodyHForModeB));
+            const modeBFitsCleanly = !wouldBeExtremeWideTopStrip && estFullBodyHForModeB + 54 * sy + capH <= availH;
             const shouldPromoteToTopBanner =
-              renderCols >= 2 && postSlack > 22 * sy && modeBSlack + 10 * sy < postSlack;
+              renderCols >= 2 && modeBFitsCleanly && (sideHasVoid || bottomOverflows);
 
             if (!shouldPromoteToTopBanner) {
+              // If all body text fits beside the photo in fewer side columns, step down side columns cleanly so text fills side zone evenly!
+              let effSideCols = sideCols;
+              if (splitIdx === words.length && effSideCols > 1) {
+                while (effSideCols > 1) {
+                  const fewer = effSideCols - 1;
+                  const fewerW = (sideZoneW - colGap * (fewer - 1)) / fewer;
+                  const fewerH = doc.heightOfString(fullBody, { width: fewerW, lineGap }) / fewer;
+                  if (fewerH <= photoH + capH + capGap) {
+                    effSideCols = fewer;
+                  } else {
+                    break;
+                  }
+                }
+              }
+
+              const finalSideFrame = ImageLayoutEngine.computeSmartImageFraming({
+                naturalWidth: natW,
+                naturalHeight: natH,
+                frameWidthPx: photoZoneW,
+                minHeightPx: Math.max(44 * sy, photoH * 0.92),
+                maxHeightPx: photoH,
+                targetHeightPx: photoH,
+                url: b.imageUrl,
+                caption,
+                hasCaption: Boolean(caption),
+                role: b.layoutRole,
+              });
               const sideWords = words.slice(0, splitIdx).join(' ');
-              const isLeftPhoto = photoPlacement === 'left';
+              const isLeftPhoto = effectiveSidePlacement === 'left';
               const photoX = isLeftPhoto ? innerX : innerX + sideZoneW + colGap;
               const sideX = isLeftPhoto ? innerX + photoZoneW + colGap : innerX;
 
               try {
-                // Smart crop framing: preserve upper headroom on portraits / vertically cropped photos
-                const containerRatio = photoZoneW / Math.max(1, photoH);
-                const smartValign: 'center' | undefined =
-                  natRatio < 1.25 || containerRatio > natRatio * 1.08 ? undefined : 'center';
-                doc.save();
-                doc.rect(photoX, cursorY, photoZoneW, photoH).clip();
-                doc.image(photoBuf, photoX, cursorY, {
-                  cover: [photoZoneW, photoH],
-                  align: 'center',
-                  valign: smartValign,
-                });
-                doc.restore();
-                doc.rect(photoX, cursorY, photoZoneW, photoH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
+                const drawPhotoW = finalSideFrame.frameWidthPx;
+                const drawPhotoX = photoX + (photoZoneW - drawPhotoW) / 2;
+                renderSmartPhotoInFrame(
+                  photoBuf,
+                  drawPhotoX,
+                  cursorY,
+                  drawPhotoW,
+                  photoH,
+                  natW,
+                  natH,
+                  finalSideFrame.fitMode,
+                  finalSideFrame.orientation
+                );
 
                 if (caption) {
-                  drawMixedText(doc, caption, photoX + 2, cursorY + photoH + 1.5 * sy, fontBundle.body, fontBundle.latinRegular, capFontPt, '#334155', isIndicDoc, {
-                    width: photoZoneW - 4,
+                  drawMixedText(doc, caption, drawPhotoX + 2, cursorY + photoH + capGap, fontBundle.body, fontBundle.latinRegular, capFontPt, '#334155', isIndicDoc, {
+                    width: drawPhotoW - 4,
                     height: capH,
                     ellipsis: true,
                   });
                 }
 
-                const sideZoneH = Math.min(availH, photoH + capH);
-                const sideAlign: 'justify' = 'justify';
+                const sideZoneH = Math.min(availH, photoH + capH + capGap);
+                const effSideSingleColW = (sideZoneW - colGap * (effSideCols - 1)) / effSideCols;
+                const sideAlign: 'justify' | 'left' = effSideSingleColW >= justifyMinColW ? 'justify' : 'left';
                 if (sideWords && sideZoneH > 14) {
-                  const hyphSideWords = hyphenateForPdfKitJustify(
-                    doc,
-                    sideWords,
-                    sideSingleColW,
-                    fontBundle.body,
-                    bodyFontPt
-                  );
-                  // Balance side columns evenly without vertical column rules inside story box
-                  const estSideTotalH = doc.heightOfString(hyphSideWords, { width: sideSingleColW, lineGap });
+                  const formattedSide =
+                    sideAlign === 'justify'
+                      ? hyphenateForPdfKitJustify(doc, sideWords, effSideSingleColW, fontBundle.body, bodyFontPt)
+                      : sideWords;
+                  const estSideTotalH = doc.heightOfString(formattedSide, { width: effSideSingleColW, lineGap });
                   const balancedSideH =
-                    sideCols > 1
-                      ? Math.min(sideZoneH, Math.max((estSideTotalH / sideCols) * 1.16 + bodyFontPt * 1.4, bodyFontPt * 4.2))
+                    effSideCols > 1
+                      ? Math.min(sideZoneH, Math.max((estSideTotalH / effSideCols) * 1.15 + bodyFontPt * 1.35, bodyFontPt * 4.0))
                       : sideZoneH;
-                  drawMixedText(doc, hyphSideWords, sideX, cursorY, fontBundle.body, fontBundle.latinRegular, bodyFontPt, '#111827', isIndicDoc, {
+                  drawMixedText(doc, formattedSide, sideX, cursorY, fontBundle.body, fontBundle.latinRegular, bodyFontPt, '#111827', isIndicDoc, {
                     width: sideZoneW,
                     height: balancedSideH,
-                    columns: sideCols,
+                    columns: effSideCols,
                     columnGap: colGap,
                     align: sideAlign,
                     lineGap,
@@ -1687,36 +1816,31 @@ export async function compileEditionPagesToPdfBuffer(
 
                 const belowY = cursorY + sideZoneH + 4 * sy;
                 const belowH = Math.max(0, availH - sideZoneH - 4 * sy);
-                const bottomWordCount = bottomWords ? bottomWords.split(/\s+/).filter(Boolean).length : 0;
-                if (bottomWords && bottomWordCount >= 12 && belowH > 22) {
+                if (bottomWords && belowH > 16) {
                   doc.font(fontBundle.body).fontSize(bodyFontPt);
-                  const fittedBottom = fitTextToCompleteSentencesForPdfKit(
-                    doc,
-                    bottomWords,
-                    fullSingleColW,
-                    renderCols,
-                    belowH,
-                    lineGap
-                  );
-                  const hyphBottom = hyphenateForPdfKitJustify(
-                    doc,
-                    fittedBottom,
-                    fullSingleColW,
-                    fontBundle.body,
-                    bodyFontPt
-                  );
-                  const estBotTotalH = doc.heightOfString(hyphBottom, { width: fullSingleColW, lineGap });
+                  // Preserve 100% of remaining story text (NEVER drop trailing sentences!)
+                  let effLineGap = lineGap;
+                  const botAlign: 'justify' | 'left' = fullSingleColW >= justifyMinColW ? 'justify' : 'left';
+                  const formattedBottom =
+                    botAlign === 'justify'
+                      ? hyphenateForPdfKitJustify(doc, bottomWords, fullSingleColW, fontBundle.body, bodyFontPt)
+                      : bottomWords;
+                  let estBotTotalH = doc.heightOfString(formattedBottom, { width: fullSingleColW, lineGap: effLineGap });
+                  if (estBotTotalH / renderCols > belowH * 0.96) {
+                    effLineGap = Math.max(0.7, bodyFontPt * 0.22);
+                    estBotTotalH = doc.heightOfString(formattedBottom, { width: fullSingleColW, lineGap: effLineGap });
+                  }
                   const balancedBotH =
                     renderCols > 1
-                      ? Math.min(belowH, Math.max((estBotTotalH / renderCols) * 1.18 + bodyFontPt * 1.4, bodyFontPt * 3.5))
+                      ? Math.min(belowH, Math.max((estBotTotalH / renderCols) * 1.16 + bodyFontPt * 1.4, bodyFontPt * 3.5))
                       : belowH;
-                  drawMixedText(doc, hyphBottom, innerX, belowY, fontBundle.body, fontBundle.latinRegular, bodyFontPt, '#111827', isIndicDoc, {
+                  drawMixedText(doc, formattedBottom, innerX, belowY, fontBundle.body, fontBundle.latinRegular, bodyFontPt, '#111827', isIndicDoc, {
                     width: innerW,
                     height: balancedBotH,
                     columns: renderCols,
                     columnGap: colGap,
-                    align: bodyTextAlign,
-                    lineGap,
+                    align: botAlign,
+                    lineGap: effLineGap,
                   });
                 }
                 drawnTwoZone = true;
@@ -1726,47 +1850,59 @@ export async function compileEditionPagesToPdfBuffer(
             }
           }
 
-          // Mode B / C: Top Photo with aspect-safe smart crop & slack growth to eliminate bottom whitespace
+          // Mode B / C: Top Photo with Phase 3 Smart Aspect Framing + Guaranteed 100% Body Text Clearance
           if (!drawnTwoZone) {
             const photoW = innerW;
             doc.font(fontBundle.body).fontSize(bodyFontPt);
             const singleColW = (innerW - colGap * (renderCols - 1)) / renderCols;
             const estFullBodyH = fullBody
-              ? doc.heightOfString(fullBody, { width: singleColW, lineGap }) / renderCols
+              ? (doc.heightOfString(fullBody, { width: singleColW, lineGap }) / renderCols) * (renderCols > 1 ? 1.16 : 1.06) + bodyFontPt * 1.6
               : 0;
-            const minReadableBodyH = fullBody ? Math.min(availH * 0.36, (bodyFontPt + lineGap) * 4.0) : 0;
-            const maxSafeH = Math.min(
-              availH - minReadableBodyH - capH - 3 * sy,
-              availH * 0.72,
-              photoW / (natRatio * 0.72)
-            );
-            const basePhotoH = b.imageHeight ? b.imageHeight * sy : Math.min(availH * 0.48, photoW / natRatio);
-            const spareH = Math.max(0, availH - estFullBodyH * 0.92 - capH - 4 * sy);
-            const photoH = Math.max(
+            // Guarantee generous room for ALL body text so the last sentence NEVER clips at the card bottom!
+            const minReadableBodyH = fullBody
+              ? Math.min(availH * 0.74, Math.max((bodyFontPt + lineGap) * 4.0, estFullBodyH))
+              : 0;
+            const maxSafeH = Math.max(
               44 * sy,
-              Math.min(Math.max(44 * sy, maxSafeH), Math.max(basePhotoH, spareH * 0.96))
+              Math.min(
+                availH - minReadableBodyH - capH - capGap - 4 * sy,
+                availH * 0.62,
+                photoW / (natRatio * 0.78)
+              )
             );
+            const basePhotoH = b.imageHeight ? Math.min(maxSafeH, b.imageHeight * sy) : Math.min(maxSafeH, photoW / natRatio);
+            const spareH = Math.max(44 * sy, availH - estFullBodyH - capH - capGap - 5 * sy);
+            const targetTopH = Math.min(maxSafeH, Math.max(basePhotoH, Math.min(spareH, photoW / natRatio)));
+
+            const topFraming = ImageLayoutEngine.computeSmartImageFraming({
+              naturalWidth: natW,
+              naturalHeight: natH,
+              frameWidthPx: photoW,
+              minHeightPx: Math.min(44 * sy, maxSafeH),
+              maxHeightPx: maxSafeH,
+              targetHeightPx: targetTopH,
+              url: b.imageUrl,
+              caption,
+              hasCaption: Boolean(caption),
+              role: b.layoutRole,
+            });
+            const photoH = topFraming.frameHeightPx;
+            const drawW = Math.min(photoW, topFraming.frameWidthPx);
+            const drawX = innerX + (photoW - drawW) / 2;
 
             try {
-              const rawContainerRatio = photoW / Math.max(1, photoH);
-              const drawW =
-                rawContainerRatio > natRatio * 1.52
-                  ? Math.max(photoW * 0.42, Math.min(photoW, photoH * natRatio * 1.44))
-                  : photoW;
-              const drawX = innerX + (photoW - drawW) / 2;
-              const containerRatio = drawW / Math.max(1, photoH);
-              const smartValign: 'center' | undefined =
-                natRatio < 1.25 || containerRatio > natRatio * 1.08 ? undefined : 'center';
-              doc.save();
-              doc.rect(drawX, cursorY, drawW, photoH).clip();
-              doc.image(photoBuf, drawX, cursorY, {
-                cover: [drawW, photoH],
-                align: 'center',
-                valign: smartValign,
-              });
-              doc.restore();
-              doc.rect(drawX, cursorY, drawW, photoH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
-              cursorY += photoH + 2 * sy;
+              renderSmartPhotoInFrame(
+                photoBuf,
+                drawX,
+                cursorY,
+                drawW,
+                photoH,
+                natW,
+                natH,
+                topFraming.fitMode,
+                topFraming.orientation
+              );
+              cursorY += photoH + capGap;
 
               if (caption && cursorY + capH < by + bh - jumpReserveH) {
                 drawMixedText(doc, caption, drawX + 2, cursorY, fontBundle.body, fontBundle.latinRegular, capFontPt, '#334155', isIndicDoc, {
@@ -1774,7 +1910,9 @@ export async function compileEditionPagesToPdfBuffer(
                   height: capH,
                   ellipsis: true,
                 });
-                cursorY += capH;
+                cursorY += capH + 1.5 * sy;
+              } else {
+                cursorY += 1.5 * sy;
               }
             } catch {
               // skip corrupted image buffer cleanly
@@ -1782,7 +1920,7 @@ export async function compileEditionPagesToPdfBuffer(
           }
         }
 
-        // Standard single-zone body text — clean gutters (zero vertical divider lines) + hyphenated justification
+        // Standard single-zone body text — clean gutters (zero vertical divider lines), 100% text preserved
         if (!drawnTwoZone) {
           const bodyAvailH = by + bh - cursorY - jumpReserveH;
           if (fullBody && bodyAvailH > 14) {
@@ -1795,36 +1933,33 @@ export async function compileEditionPagesToPdfBuffer(
               const fewerCols = effRenderCols - 1;
               const fewerSingleW = (innerW - colGap * (fewerCols - 1)) / fewerCols;
               const fewerH = doc.heightOfString(fullBody, { width: fewerSingleW, lineGap }) / fewerCols;
-              if (testTotalH / effRenderCols < bodyAvailH * 0.72 && fewerH <= bodyAvailH * 0.95) {
+              if (testTotalH / effRenderCols < bodyAvailH * 0.72 && fewerH <= bodyAvailH * 0.92) {
                 effRenderCols = fewerCols;
               } else {
                 break;
               }
             }
             const singleColW = (innerW - colGap * (effRenderCols - 1)) / effRenderCols;
-            const fittedBody = fitTextToCompleteSentencesForPdfKit(
-              doc,
-              fullBody,
-              singleColW,
-              effRenderCols,
-              bodyAvailH,
-              lineGap
-            );
-            const hyphBody = hyphenateForPdfKitJustify(
-              doc,
-              fittedBody,
-              singleColW,
-              fontBundle.body,
-              bodyFontPt
-            );
-            const estSingleColTotalH = doc.heightOfString(hyphBody, { width: singleColW, lineGap });
+            const justifyMinColW = isIndicDoc ? 155 : 112;
+            // Use crisp left alignment on narrow Telugu broadsheet columns so words NEVER stretch apart!
+            const singleZoneAlign: 'justify' | 'left' = singleColW >= justifyMinColW ? 'justify' : 'left';
+            const formattedBody =
+              singleZoneAlign === 'justify'
+                ? hyphenateForPdfKitJustify(doc, fullBody, singleColW, fontBundle.body, bodyFontPt)
+                : fullBody;
+            let effLineGap = lineGap;
+            let estSingleColTotalH = doc.heightOfString(formattedBody, { width: singleColW, lineGap: effLineGap });
+            if (estSingleColTotalH / effRenderCols > bodyAvailH * 0.96) {
+              effLineGap = Math.max(0.7, bodyFontPt * 0.22);
+              estSingleColTotalH = doc.heightOfString(formattedBody, { width: singleColW, lineGap: effLineGap });
+            }
             const balancedBoxH =
               effRenderCols > 1
-                ? Math.min(bodyAvailH, Math.max((estSingleColTotalH / effRenderCols) * 1.18 + bodyFontPt * 1.4, bodyFontPt * 4.2))
+                ? Math.min(bodyAvailH, Math.max((estSingleColTotalH / effRenderCols) * 1.18 + bodyFontPt * 1.6, bodyFontPt * 4.2))
                 : bodyAvailH;
             drawMixedText(
               doc,
-              hyphBody,
+              formattedBody,
               innerX,
               cursorY,
               fontBundle.body,
@@ -1837,8 +1972,8 @@ export async function compileEditionPagesToPdfBuffer(
                 height: balancedBoxH,
                 columns: effRenderCols,
                 columnGap: colGap,
-                align: bodyTextAlign,
-                lineGap,
+                align: singleZoneAlign,
+                lineGap: effLineGap,
               }
             );
           }

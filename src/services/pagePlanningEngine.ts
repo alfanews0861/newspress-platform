@@ -43,6 +43,12 @@ import {
 } from '../config/newspaperDesignStandards';
 
 import { EditionContentEligibilityService } from './editionContentEligibilityService';
+import {
+  NewspaperLayoutOptimizer,
+  countIndicVisualClusters,
+  isValidBookedAdvertisement,
+  EditionOptimizationReport,
+} from './newspaperLayoutOptimizer';
 
 export interface PagePlanningInput {
   edition: NewspaperEdition;
@@ -76,6 +82,7 @@ export interface PagePlanningOutput {
       freeAppTotal: number;
     };
     unplacedMandatoryCount?: number;
+    optimizationReport?: EditionOptimizationReport;
   };
 }
 
@@ -505,20 +512,21 @@ export function measureStoryNaturalHeightPx(params: {
       ? 23.5
       : 19;
 
-  // Telugu/Indic vowel matras & viramas combine onto base consonants (~42% of JS UTF-16 code units are zero/narrow-width marks)
-  const unitPerChar = isIndic ? 0.48 : 0.54;
-  const headlineUnits = Math.max(4, headline.length * unitPerChar);
-  const lineCapUnits = Math.max(6.5, (widthPx - 18) / headlineSizePt);
+  // Telugu/Indic vowel matras & viramas combine onto base consonants; compute both cluster & char width
+  // with safe headline leading (1.28 for Telugu so tall matras & stacked vattulu NEVER clip vertically).
+  const headlineClusters = isIndic ? countIndicVisualClusters(headline) : headline.length * 0.56;
+  const headlineUnits = Math.max(4, isIndic ? headlineClusters * 0.72 : headline.length * 0.54);
+  const lineCapUnits = Math.max(6.2, (widthPx - 20) / headlineSizePt);
   const headlineLines = Math.min(columnSpan === 1 ? 3 : 2, Math.max(1, Math.ceil(headlineUnits / lineCapUnits)));
-  const headlineH = Math.round(headlineLines * headlineSizePt * (isIndic ? 1.22 : 1.15) + 10);
+  const headlineH = Math.round(headlineLines * headlineSizePt * (isIndic ? 1.28 : 1.16) + 12);
 
   const subheadH = subheadline
     ? Math.min(
-        48,
+        52,
         Math.max(
-          18,
-          Math.ceil((subheadline.length * (isIndic ? 4.35 : 5.0)) / Math.max(75, widthPx - 18)) *
-            (isIndic ? 13.5 : 13) +
+          20,
+          Math.ceil((subheadline.length * (isIndic ? 4.6 : 5.1)) / Math.max(75, widthPx - 20)) *
+            (isIndic ? 14.0 : 13.2) +
             8
         )
       )
@@ -544,14 +552,19 @@ export function measureStoryNaturalHeightPx(params: {
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Calibrated UTF-16 density for Mallanna 10.4px / 1.30 (Telugu) & Baloo 2 / Nunito rounded fonts:
-  // ~42% of Telugu UTF-16 code units are combining matras/viramas; Mallanna at 10.4px averages ~3.98px/unit.
-  const charsPerLine = Math.max(11, Math.floor(innerColW / (isIndic ? 3.98 : 4.82)));
-  const wrapSlack = isIndic ? 1.03 : 1.03;
-  const linePx = isIndic ? 13.52 : 12.78;
-  const totalBodyLines = Math.max(5, Math.ceil((effectiveBodyLen / charsPerLine) * wrapSlack));
+  // Akshara-calibrated density for NotoSansTelugu / Mallanna 10.4px / 1.34 (Telugu) & Nunito (Latin):
+  // prevents underestimating Telugu conjunct/matra line wraps that previously caused mid-word bottom clipping!
+  const charsPerLine = Math.max(10, Math.floor(innerColW / (isIndic ? 4.35 : 4.86)));
+  const indicClusters = isIndic ? countIndicVisualClusters(fullBody) + datelineChars * 0.72 : 0;
+  const clustersPerLine = Math.max(8.5, innerColW / 6.55);
+  const wrapSlack = isIndic ? 1.06 : 1.04;
+  const linePx = isIndic ? 13.95 : 12.88;
+  const rawLineCount = isIndic
+    ? Math.max(effectiveBodyLen / charsPerLine, indicClusters / clustersPerLine)
+    : effectiveBodyLen / charsPerLine;
+  const totalBodyLines = Math.max(5, Math.ceil(rawLineCount * wrapSlack));
   // Hard minimum 5 readable body lines per column so 2-3 line truncated stubs can NEVER form
-  const minBodyClearanceH = Math.ceil(5 * linePx) + 4;
+  const minBodyClearanceH = Math.ceil(5 * linePx) + 6;
 
   let bodyAndMediaH = 0;
   let minBodyAndMediaH = 0;
@@ -561,13 +574,16 @@ export function measureStoryNaturalHeightPx(params: {
   const hasAuthenticCaption = Boolean(
     filterAuthenticPhotoCaption((story as any).imageCaption || (story as any).coverImageCaption)
   );
-  const paragraphGapH = Math.max(0, Math.floor(totalBodyLines / 14)) * 2.5;
+  const paragraphGapH = Math.max(0, Math.floor(totalBodyLines / 12)) * 3.0;
 
   if (hasImg) {
     const bodyLen = fullBody.length;
+    // Only use two-zone L-wrap when story text is genuinely substantial enough to fill BOTH side columns
+    // AND under-photo deck without leaving empty white cavities beside the photo (Phase 2 & 5).
+    const minLenForTwoZone = internalCols >= 5 ? 880 : internalCols === 4 ? 760 : 720;
     const isTwoZoneWrap =
-      (internalCols >= 6 && imgPlacement !== 'top' && bodyLen >= 480) ||
-      (internalCols >= 3 && imgPlacement !== 'top' && bodyLen >= 620);
+      (internalCols >= 6 && imgPlacement !== 'top' && bodyLen >= 640) ||
+      (internalCols >= 3 && imgPlacement !== 'top' && bodyLen >= minLenForTwoZone);
     if (!isTwoZoneWrap) {
       // Crisp editorial photo sizing matched to actual copy volume (avoiding pre-baked voids)
       const imgH =
@@ -1172,8 +1188,10 @@ export class PagePlanningEngine {
     const finalAdPlacements: AdvertisementPlacement[] = [];
     let lockedPreservedCount = 0;
 
-    // 2. Place Advertisements first as immovable hard constraints
-    for (const ad of advertisements) {
+    // 2. Place Genuine Booked Advertisements first as immovable hard constraints.
+    //    Phase 5: Automatically collapse unbooked / empty advertisement placeholders so they never leave blank boxes!
+    const validBookedAds = advertisements.filter((ad) => isValidBookedAdvertisement(ad));
+    for (const ad of validBookedAds) {
       const targetPage = pages.find((p) => p.pageId === ad.pageId) || pages[0];
       const pageAds = targetPage.adPlacements || [];
 
@@ -2276,9 +2294,10 @@ export class PagePlanningEngine {
         const len = storyTextLen(entry);
         if (group.columnSpan >= 3) {
           if (group.imgPlacement === 'top') return 'top';
-          // Only use two-zone side photo wrap on substantial stories with enough vertical room;
-          // shorter 3-col stories use panoramic 'top' banner so side columns never stay blank!
-          if (len >= 620 && trackAvailH >= 310) {
+          // Only use two-zone side photo wrap on genuinely substantial stories with enough vertical room;
+          // medium 3-5 col stories use panoramic 'top' banner so side columns NEVER finish early into white cavities!
+          const minTwoZoneChars = group.columnSpan >= 5 ? 880 : group.columnSpan === 4 ? 760 : 720;
+          if (len >= minTwoZoneChars && trackAvailH >= 325) {
             return group.imgPlacement === 'right' ? 'right' : 'left';
           }
           return 'top';
@@ -4570,9 +4589,11 @@ export class PagePlanningEngine {
         }
       }
 
-      // Step C5: Restrained Branded Editorial Promo Color Boxes for Small Residual Bottom Spaces
-      // Strictly capped so real news dominates every page while leftover bottom pockets become crisp
-      // colorful publication promo cards ("చదవండి - చదివించండి") with ZERO >= 1-inch white voids.
+      // Step C5: Phase 5 Intelligent White Space Resolution (Real Stories First -> Zero Ad-Solicitation Placeholders)
+      // 1) First attempt to place a fitting unplaced REAL news article into any >= 96px residual pocket
+      //    so editorial journalism replaces artificial promo boxes wherever stories exist.
+      // 2) Only if no real story fits an unfillable bottom pocket (>= 88px), seal it with at most 2 compact
+      //    editorial almanac/wisdom briefs (NEVER fake "Contact for Ads" or "Subscription" placeholder boxes!).
       const pageSampleForFiller = state.pageDrafts
         .slice(0, 4)
         .map((d) => `${d.entry.story.headline || ''} ${d.entry.story.leadParagraph || ''}`)
@@ -4580,8 +4601,82 @@ export class PagePlanningEngine {
       const isTeluguPage = /[\u0C00-\u0C7F]/.test(pageSampleForFiller);
       const safePaperTitle = (brandName || '').trim() || 'Samhitha Publications';
 
+      // Attempt real-story rescue into any residual >= 112px pocket BEFORE touching editorial fillers
+      const initialResidualPockets = mergePockets(collectFreeColumnIntervals())
+        .filter((pk) => pk.bot - pk.top >= 112 && pk.colSpan >= 1)
+        .sort((a, b) => (b.bot - b.top) * b.colSpan - (a.bot - a.top) * a.colSpan);
+
+      for (const pk of initialResidualPockets) {
+        const pkH = pk.bot - pk.top;
+        const fb = calculateBroadsheetFlushXBounds(grid, pk.colStart, pk.colSpan);
+        const testRect = { x: fb.x, y: pk.top, width: fb.width, height: pkH };
+        if (overlapsAnyOccupied(testRect)) continue;
+
+        const spareCandidates = availablePool
+          .filter(
+            (e) =>
+              !globalUsedStoryIds.has(e.story.articleId) &&
+              !state.usedOnPage.has(e.story.articleId) &&
+              !isDuplicateTopicAlreadyPlaced({ ...e })
+          )
+          .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
+
+        let pickedReal: {
+          entry: ScoredStoryEntry;
+          imgPlace: ArticlePlacement['imagePlacement'];
+          measured: ReturnType<typeof measureStoryNaturalHeightPx>;
+        } | null = null;
+
+        for (const cand of spareCandidates) {
+          const tryModes: ArticlePlacement['imagePlacement'][] =
+            cand.priority.hasImage && pk.colSpan >= 2 && pkH >= 205 ? ['top', 'none'] : ['none'];
+          for (const mode of tryModes) {
+            const m = measureStoryNaturalHeightPx({
+              story: cand.story,
+              columnSpan: pk.colSpan,
+              widthPx: fb.width,
+              role: pk.colSpan >= 3 ? 'STANDARD' : 'BRIEF',
+              imgPlacement: mode,
+              showBullets: false,
+              pageNumber: state.page.pageNumber,
+            });
+            if (m.minRequiredHeight <= pkH) {
+              pickedReal = { entry: cand, imgPlace: mode, measured: m };
+              break;
+            }
+          }
+          if (pickedReal) break;
+        }
+
+        if (pickedReal) {
+          const { entry, imgPlace, measured } = pickedReal;
+          globalUsedStoryIds.add(entry.story.articleId);
+          state.usedOnPage.add(entry.story.articleId);
+          recordPlacedStoryTopic({ ...entry });
+          const placeH = Math.min(pkH, Math.max(measured.minRequiredHeight, pkH - measured.minRequiredHeight <= 60 ? pkH : measured.naturalHeight));
+          state.pageDrafts.push({
+            entry: { ...entry },
+            x: fb.x,
+            y: pk.top,
+            width: fb.width,
+            height: placeH,
+            columnStart: pk.colStart,
+            columnSpan: pk.colSpan,
+            role: pk.colSpan >= 3 ? 'STANDARD' : 'BRIEF',
+            headlineSizePt: measured.headlineSizePt,
+            imgPlacement: imgPlace,
+            imageHeightHint: imgPlace !== 'none' ? measured.recommendedPhotoH : undefined,
+            naturalBaseH: measured.naturalHeight,
+            minRequiredHeight: measured.minRequiredHeight,
+            showBullets: false,
+          });
+          state.obstacleRects.push({ x: fb.x, y: pk.top, width: fb.width, height: placeH });
+        }
+      }
+
+      // Authentic editorial almanac & wisdom snippets ONLY (ZERO "Contact for Ads" or empty ad-solicitation boxes!)
       const brandedFillerCatalog: Array<{
-        kind: 'promo' | 'quote' | 'neeti' | 'almanac';
+        kind: 'quote' | 'neeti' | 'almanac';
         title: string;
         body: string;
         attribution: string;
@@ -4590,99 +4685,98 @@ export class PagePlanningEngine {
       }> = isTeluguPage
         ? [
             {
-              kind: 'promo',
-              title: 'చదవండి – చదివించండి',
-              body: `నిజమైన వార్తలు, లోతైన విశ్లేషణలతో ప్రతి ఉదయం మీ చేతిలో — ${safePaperTitle}`,
-              attribution: `${safePaperTitle} • విశ్వసనీయ దినపత్రిక`,
-              accentHex: '#991b1b',
-              bgHex: '#ffffff',
-            },
-            {
-              kind: 'promo',
-              title: 'ప్రకటనల కోసం సంప్రదించండి',
-              body: `మీ వ్యాపార వృద్ధికి సరైన వేదిక — లక్షలాది పాఠకులకు చేరువయ్యే ${safePaperTitle}`,
-              attribution: `వ్యాపార ప్రకటనల విభాగం • ${safePaperTitle}`,
+              kind: 'quote',
+              title: 'నేటి స్ఫూర్తి వాక్యం',
+              body: '“లేవండి, మేల్కొనండి, గమ్యం చేరేవరకు విశ్రమించకండి. మీ శక్తి మీలోనే ఉంది; ఆత్మవిశ్వాసంతో అడుగు ముందుకు వేయండి.”',
+              attribution: '— స్వామి వివేకానంద',
               accentHex: '#0f172a',
-              bgHex: '#f8fafc',
+              bgHex: '#ffffff',
             },
             {
               kind: 'neeti',
-              title: 'నిజమే మా బలం',
-              body: `ప్రజా సమస్యలు, నిష్పక్షపాత కథనాలు, సమగ్ర సమాచారం కోసం నిత్యం చదవండి — ${safePaperTitle}`,
-              attribution: `${safePaperTitle} • ప్రధాన సంచిక`,
-              accentHex: '#0f172a',
-              bgHex: '#ffffff',
-            },
-            {
-              kind: 'promo',
-              title: 'సబ్‌స్క్రిప్షన్ సమాచారం',
-              body: `ప్రతిరోజూ ఉదయాన్నే మీ ఇంటి వద్దకే — చదవండి, చదివించండి ${safePaperTitle}`,
-              attribution: `పాఠకుల సేవా విభాగం • ${safePaperTitle}`,
-              accentHex: '#991b1b',
+              title: 'నీతి వాక్యం',
+              body: 'విద్య వినయాన్ని ఇస్తుంది; వినయం వల్ల యోగ్యత, యోగ్యత వల్ల ధనం, ధనం వల్ల ధర్మం, ధర్మం వల్ల సుఖం కలుగుతాయి.',
+              attribution: '— భారతీయ సుభాషితం',
+              accentHex: '#1e3a8a',
               bgHex: '#f8fafc',
             },
             {
+              kind: 'quote',
+              title: 'మహనీయుల మాట',
+              body: '“నిద్రలో వచ్చేవి కలలు కావు; మిమ్మల్ని నిద్రపోనివ్వకుండా చేసేదే నిజమైన కల. కష్టపడి పనిచేసే వారికే విజయం సొంతం.”',
+              attribution: '— డా. ఏ.పి.జె. అబ్దుల్ కలాం',
+              accentHex: '#991b1b',
+              bgHex: '#ffffff',
+            },
+            {
               kind: 'almanac',
-              title: 'ప్రజా గొంతుక',
-              body: `మీ ప్రాంతంలోని ముఖ్యమైన వార్తలు, ప్రజా సమస్యలను మా న్యూస్ డెస్క్‌కు పంపండి — ${safePaperTitle}`,
-              attribution: `${safePaperTitle} • న్యూస్ డెస్క్`,
+              title: 'ఆరోగ్య – జీవన సూచన',
+              body: 'ప్రతిరోజూ కనీసం 30 నిమిషాల నడక, సమతుల్య ఆహారం మరియు తగినంత నీరు త్రాగడం ద్వారా రోగనిరోధక శక్తి మెరుగుపడుతుంది.',
+              attribution: '— దినచర్య మార్గదర్శి',
+              accentHex: '#0f172a',
+              bgHex: '#f8fafc',
+            },
+            {
+              kind: 'quote',
+              title: 'ఆలోచనామృతం',
+              body: '“దేశమంటే మట్టి కాదోయ్, దేశమంటే మనుషులోయ్! తోటి మనిషికి సహాయం చేయడమే నిజమైన మానవత్వం.”',
+              attribution: '— గురజాడ అప్పారావు',
               accentHex: '#1e3a8a',
               bgHex: '#ffffff',
             },
             {
-              kind: 'quote',
-              title: 'మంచి మాట',
-              body: `సత్యం, ధైర్యం, ప్రజా ప్రయోజనమే ఉత్తమ జర్నలిజానికి నిజమైన పునాది.`,
-              attribution: `— ${safePaperTitle}`,
+              kind: 'neeti',
+              title: 'సుభాషితం',
+              body: 'మాటకంటే చేత గొప్పది; కోపం కంటే ఓర్పు మిన్న. కష్టకాలంలో కూడా ధైర్యాన్ని కోల్పోని వారే ఉన్నత శిఖరాలను అధిరోహిస్తారు.',
+              attribution: '— నీతి శతకం',
               accentHex: '#0f172a',
               bgHex: '#f8fafc',
             },
           ]
         : [
             {
-              kind: 'promo',
-              title: `READ & SHARE • ${safePaperTitle.toUpperCase()}`,
-              body: `Trusted journalism, independent reporting, and daily coverage delivered every morning.`,
-              attribution: `${safePaperTitle} • Daily Edition`,
-              accentHex: '#991b1b',
+              kind: 'quote',
+              title: 'THOUGHT FOR THE DAY',
+              body: '“Arise, awake, and stop not until the goal is reached. Strength is life; weakness is death.”',
+              attribution: '— Swami Vivekananda',
+              accentHex: '#0f172a',
               bgHex: '#ffffff',
             },
             {
-              kind: 'promo',
-              title: 'ADVERTISE WITH US',
-              body: `Reach thousands of engaged readers across the region through ${safePaperTitle}.`,
-              attribution: `Display & Classifieds Desk • ${safePaperTitle}`,
-              accentHex: '#0f172a',
+              kind: 'neeti',
+              title: 'CIVIC ALMANAC',
+              body: 'An informed citizen is the strongest pillar of democracy. Verify facts and value independent reporting.',
+              attribution: `${safePaperTitle} • Almanac`,
+              accentHex: '#1e3a8a',
               bgHex: '#f8fafc',
             },
             {
-              kind: 'neeti',
-              title: 'READER DESK',
-              body: `Share civic updates, community milestones, and local dispatches with our editorial desk.`,
-              attribution: `${safePaperTitle} • Editorial Desk`,
-              accentHex: '#1e3a8a',
+              kind: 'quote',
+              title: 'WORDS OF WISDOM',
+              body: '“Dream is not that which you see while sleeping; it is something that does not let you sleep.”',
+              attribution: '— Dr. A.P.J. Abdul Kalam',
+              accentHex: '#991b1b',
               bgHex: '#ffffff',
             },
           ];
 
-      // Seal ANY remaining unfillable bottom pocket (>= 88px) — including isolated 1-column bottom holes —
-      // so NO page ever ships with a visible >= 1-inch white void!
+      // Seal ANY remaining unfillable bottom pocket (>= 92px) cleanly — capped strictly at <= 2 compact
+      // editorial snippets (never 4 promo boxes!) unless an unavoidable mandatory >= 96px void remains.
       const residualPockets = mergePockets(collectFreeColumnIntervals())
-        .filter((pk) => pk.bot - pk.top >= 88 && pk.colSpan >= 1)
+        .filter((pk) => pk.bot - pk.top >= 92 && pk.colSpan >= 1)
         .sort((a, b) => (b.bot - b.top) - (a.bot - a.top) || b.colSpan - a.colSpan);
 
-      const maxFillerAreaBudget = Math.round(grid.contentWidth * (state.endY - state.startY) * 0.14);
+      const maxFillerAreaBudget = Math.round(grid.contentWidth * (state.endY - state.startY) * 0.10);
       let usedFillerArea = 0;
 
       for (const pk of residualPockets) {
         const rawPkH = pk.bot - pk.top;
         const isMandatoryVoid = rawPkH >= 96;
-        const maxFillersAllowed = isMandatoryVoid ? 4 : 2;
+        const maxFillersAllowed = isMandatoryVoid ? 2 : 1;
         if (state.fillerPlacements.length >= maxFillersAllowed) break;
-        // Never leave an unsealed white chasm above or below a bottom-anchored filler card!
-        // Only push a filler to pk.bot if ALL columns above it actually extend down cleanly to meet boxTop.
+        // Never leave an unsealed white chasm above or below a bottom-anchored editorial card!
         let boxTop = pk.top;
-        let boxH = Math.min(rawPkH, isMandatoryVoid && pk.colSpan <= 2 ? 235 : 185);
+        let boxH = Math.min(rawPkH, 175);
         if (rawPkH > 165) {
           const desiredH = 128;
           const extraAbove = rawPkH - desiredH;
@@ -4729,20 +4823,20 @@ export class PagePlanningEngine {
         const subCards: { colStart: number; colSpan: number; y: number; h: number }[] =
           pk.colSpan >= 6 && state.fillerPlacements.length === 0
             ? [
-                { colStart: pk.colStart, colSpan: Math.ceil(pk.colSpan / 2), y: boxTop, h: boxH },
-                { colStart: pk.colStart + Math.ceil(pk.colSpan / 2), colSpan: Math.floor(pk.colSpan / 2), y: boxTop, h: boxH },
+                { colStart: pk.colStart, colSpan: Math.ceil(pk.colSpan / 2), y: boxTop, h: Math.min(180, boxH) },
+                { colStart: pk.colStart + Math.ceil(pk.colSpan / 2), colSpan: Math.floor(pk.colSpan / 2), y: boxTop, h: Math.min(180, boxH) },
               ]
             : isMandatoryVoid && pk.bot - (boxTop + boxH) >= 88
             ? [
-                { colStart: pk.colStart, colSpan: pk.colSpan, y: boxTop, h: Math.floor((pk.bot - boxTop) / 2) },
+                { colStart: pk.colStart, colSpan: pk.colSpan, y: boxTop, h: Math.min(180, Math.floor((pk.bot - boxTop) / 2)) },
                 {
                   colStart: pk.colStart,
                   colSpan: pk.colSpan,
-                  y: boxTop + Math.floor((pk.bot - boxTop) / 2),
-                  h: pk.bot - boxTop - Math.floor((pk.bot - boxTop) / 2),
+                  y: boxTop + Math.min(180, Math.floor((pk.bot - boxTop) / 2)),
+                  h: Math.min(180, pk.bot - boxTop - Math.min(180, Math.floor((pk.bot - boxTop) / 2))),
                 },
               ]
-            : [{ colStart: pk.colStart, colSpan: pk.colSpan, y: boxTop, h: isMandatoryVoid && pk.bot - boxTop <= 245 ? pk.bot - boxTop : boxH }];
+            : [{ colStart: pk.colStart, colSpan: pk.colSpan, y: boxTop, h: Math.min(180, isMandatoryVoid && pk.bot - boxTop <= 180 ? pk.bot - boxTop : boxH) }];
 
         const usedFillerTitlesOnPage = new Set<string>(state.fillerPlacements.map((f) => f.title));
         for (let scIdx = 0; scIdx < subCards.length; scIdx++) {
@@ -4930,6 +5024,44 @@ export class PagePlanningEngine {
       }
     }
 
+    // Phase 7: Bounded Iterative Automatic Page Rebalancing & Visual Refinement (max 6 passes)
+    // Eliminates asymmetric L-wrap cavities, oversized image frames, and column-bottom stair-steps
+    // while strictly preserving zero overlaps, zero clipping, and exact target page count.
+    const pageBoundsByNum = new Map<number, { startY: number; endY: number }>();
+    for (const st of pageStates) {
+      pageBoundsByNum.set(st.page.pageNumber, { startY: st.startY, endY: st.endY });
+    }
+    const optimizationReport = NewspaperLayoutOptimizer.runBoundedPageRefinement({
+      pages,
+      grid,
+      getPageBounds: (pNum) =>
+        pageBoundsByNum.get(pNum) || {
+          startY: pNum === 1 ? 210 : 74,
+          endY: pNum === totalPages ? footerTop - 58 : footerTop - 6,
+        },
+      measureMinHeightFn: (blk) => {
+        const m = measureStoryNaturalHeightPx({
+          story: {
+            articleId: blk.newsId,
+            headline: blk.articleTitle,
+            subheadline: blk.subheadline,
+            leadParagraph: blk.leadParagraph || '',
+            bodyContent: blk.bodyContent || '',
+            heroImageUrl: blk.imageUrl,
+            imageCaption: blk.imageCaption,
+          } as NewsArticle,
+          columnSpan: blk.columnSpan,
+          widthPx: blk.width,
+          role: blk.layoutRole,
+          imgPlacement: blk.imagePlacement,
+          showBullets: Boolean(blk.showBullets),
+          pageNumber: pageNumByPageId.get(blk.pageId) || 1,
+        });
+        return m.minRequiredHeight;
+      },
+      maxIterations: 6,
+    });
+
     // Run balance diagnostics per page and dynamically derive each inner page's section header
     // from the ACTUAL dominant stories placed on that page so headers never mismatch content!
     const usedDynamicSectionHeaders = new Set<string>();
@@ -4981,6 +5113,7 @@ export class PagePlanningEngine {
         unplacedMandatoryCount: unplacedStories.filter(
           (u) => EditionContentEligibilityService.classifyStoryTier(u.story, edition.tenantId).publicationTier <= 2
         ).length,
+        optimizationReport,
       },
     };
   }

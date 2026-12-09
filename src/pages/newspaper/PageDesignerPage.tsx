@@ -79,6 +79,7 @@ import { NewspaperMastheadRenderer } from '../../components/newspaper/NewspaperM
 import { GridCalculationService } from '../../services/gridCalculationService';
 import { PagePlanningEngine, getSectionNameForPage } from '../../services/pagePlanningEngine';
 import { PageBalanceService } from '../../services/pageBalanceService';
+import { ImageLayoutEngine } from '../../services/imageLayoutEngine';
 import { EditionPersistenceService } from '../../services/editionPersistenceService';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
 import { EditionPreflightService, PreflightCheckResult } from '../../services/editionPreflightService';
@@ -273,6 +274,8 @@ const AutoFitHeadlineLine: React.FC<{
         style={{
           fontSize: `${baseFontSizePx}px`,
           lineHeight,
+          letterSpacing: '0px',
+          wordSpacing: 'normal',
           transformOrigin: isLeftAligned ? 'left center' : 'center center',
         }}
       >
@@ -490,21 +493,30 @@ function applyAspectSafePhotoHeight(
     }
   }
 
-  // Prevent portrait/square photos inside wide top banners from turning into head-chopping panoramic slits
+  // Phase 3 Smart Image Framing: adapt frame dimensions, preserve aspect ratio, NEVER stretch,
+  // and switch cleanly to object-fit: contain when cropping would slice logos, text, or faces.
   let constrainedFigW = 0;
+  let resolvedFitMode: 'cover' | 'contain' = 'cover';
   const figWrap = photoImg.closest('figure') as HTMLElement | null;
   const hostW = figWrap?.parentElement?.clientWidth || boxW;
   if (natW > 0 && natH > 0 && hostW > 40) {
-    const natRatio = natW / natH;
-    const renderedRatio = hostW / Math.max(1, resolvedH);
-    if (renderedRatio > natRatio * 1.52) {
-      const idealW = Math.round(resolvedH * natRatio * 1.44);
-      if (idealW >= 105 && idealW < hostW - 18) {
-        constrainedFigW = idealW;
-      }
-      if (natRatio < 0.95) {
-        defaultFocus = '50% 15%';
-      }
+    const smart = ImageLayoutEngine.computeSmartImageFraming({
+      naturalWidth: natW,
+      naturalHeight: natH,
+      frameWidthPx: hostW,
+      minHeightPx: Math.min(Math.round(targetMaxH), 76),
+      maxHeightPx: Math.max(Math.round(targetMaxH), allowFillGrowth ? Math.round(targetMaxH * 1.15) : Math.round(targetMaxH)),
+      targetHeightPx: resolvedH,
+      url: photoImg.getAttribute('src') || undefined,
+      caption: figWrap?.querySelector('figcaption')?.textContent || photoImg.alt || undefined,
+    });
+    resolvedH = smart.frameHeightPx;
+    resolvedFitMode = smart.fitMode;
+    if (smart.frameWidthPx < hostW - 14 && smart.frameWidthPx >= 96) {
+      constrainedFigW = smart.frameWidthPx;
+    }
+    if (smart.orientation === 'portrait') {
+      defaultFocus = '50% 14%';
     }
   }
   if (figWrap) {
@@ -525,10 +537,10 @@ function applyAspectSafePhotoHeight(
   photoImg.style.marginRight = '0';
   photoImg.style.height = `${resolvedH}px`;
   photoImg.style.maxHeight = `${resolvedH}px`;
-  photoImg.style.objectFit = 'cover';
-  photoImg.style.backgroundColor = '';
+  photoImg.style.objectFit = resolvedFitMode;
+  photoImg.style.backgroundColor = resolvedFitMode === 'contain' ? '#f8fafc' : '';
   const explicitFocus = (photoImg.dataset.smartFocus || photoImg.dataset.computedSmartFocus || '').trim();
-  photoImg.style.objectPosition = explicitFocus || defaultFocus;
+  photoImg.style.objectPosition = resolvedFitMode === 'contain' ? '50% 50%' : explicitFocus || defaultFocus;
 }
 
 /**
