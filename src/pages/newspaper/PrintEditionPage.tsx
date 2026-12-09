@@ -34,8 +34,7 @@ import { MarketplaceListing } from '../../types/marketplace';
 import { brandManagementService } from '../../services/brandManagementService';
 import { navigateTo } from '../../utils/navigation';
 import { GridCalculationService } from '../../services/gridCalculationService';
-import { PagePlanningEngine } from '../../services/pagePlanningEngine';
-import { measureStoriesInBrowserDom } from '../../services/domLayoutMeasurer';
+import { composeEditionLiveSequentialDtp } from '../../services/liveSequentialDtpEngine';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
 import { EditionAdvertisementService } from '../../services/editionAdvertisementService';
 import { AdvertisementLayoutAdapter } from '../../services/advertisementLayoutAdapter';
@@ -767,27 +766,14 @@ export const PrintEditionPage: React.FC = () => {
           ? `${brand.name} • Printed & Published by ${publisherLabel} • RNI No: ${rniLabel}`
           : `${brand.name} • Printed & Published by ${publisherLabel}`;
 
-        // Step 3: Measure exact rendered typography in browser DOM & compose zero-gap multi-column layout
+        // Step 3: Live Sequential DTP Typesetting (one story at a time into live 8-column skyline)
         setProgress({
           active: true,
-          percent: 42,
-          stage: 'Measuring exact typography & column geometry...',
+          percent: 45,
+          stage: 'Typesetting stories sequentially onto broadsheet columns...',
         });
 
-        const measuredMetrics = await measureStoriesInBrowserDom(
-          stories,
-          targetGrid,
-          brand.language || 'en'
-        ).catch(() => ({}));
-        if (runId !== activeRunIdRef.current) return;
-
-        setProgress({
-          active: true,
-          percent: 50,
-          stage: 'Composing balanced broadsheet sheets...',
-        });
-
-        const planned = PagePlanningEngine.planEditionLayout({
+        const planned = await composeEditionLiveSequentialDtp({
           edition: targetEdition,
           template: targetTemplate,
           stories,
@@ -796,8 +782,8 @@ export const PrintEditionPage: React.FC = () => {
           targetPageCount: brand.pageCount || 4,
           preserveLocks: false,
           brandName: brand.name || 'Daily Press Dispatch',
-          measuredMetrics,
         });
+        if (runId !== activeRunIdRef.current) return;
 
         const isHttpsOrigin =
           typeof window !== 'undefined' && window.location.origin.startsWith('https://');
@@ -902,6 +888,10 @@ export const PrintEditionPage: React.FC = () => {
           pageHeightPx: targetGrid.pageHeight,
           gridMargins: targetGrid.margins,
           gridContentWidth: targetGrid.contentWidth,
+          gridColumnCount: targetGrid.columnCount,
+          gridColumnWidth: targetGrid.columnWidth,
+          gridGutterWidth: targetGrid.gutterWidth,
+          dtpMode: 'live_sequential',
           targetPageCount: brand.pageCount || 4,
           pages: preparedPages,
           smartCropFocusMap: {},

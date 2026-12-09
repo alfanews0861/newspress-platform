@@ -11,7 +11,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallba
 import { createPortal } from 'react-dom';
 import { navigateTo } from '../../utils/navigation';
 import { getWireImageProxyUrl } from '../../utils/urlSafety';
-import { measureStoriesInBrowserDom } from '../../services/domLayoutMeasurer';
+import { composeEditionLiveSequentialDtp } from '../../services/liveSequentialDtpEngine';
 import {
   Lock,
   Unlock,
@@ -2060,6 +2060,7 @@ export const PageDesignerPage: React.FC = () => {
   const [storySearchQuery, setStorySearchQuery] = useState<string>('');
   const [storyCategoryFilter, setStoryCategoryFilter] = useState<string>('all');
   const [smartCropFocusMap, setSmartCropFocusMap] = useState<Record<string, string>>({});
+  const [imageAspectMap, setImageAspectMap] = useState<Record<string, number>>({});
   const [serverPdfState, setServerPdfState] = useState<{
     viewPdf: boolean;
     url: string | null;
@@ -2787,13 +2788,15 @@ export const PageDesignerPage: React.FC = () => {
       return;
     }
 
-    const updatedPlan = PagePlanningEngine.planEditionLayout({
+    const syncInput = {
       edition,
       template: selectedTemplate,
       stories: frequencyFilteredStories,
       advertisements: collectEditionAdvertisements(edition, selectedTemplate, pages),
       targetPageCount: selectedBrand.pageCount || pages.length || 4,
-    });
+      brandName: selectedBrand.name || 'Daily Press Dispatch',
+    };
+    const updatedPlan = PagePlanningEngine.planEditionLayout(syncInput);
 
     setPages(updatedPlan.pages);
     setHistory([JSON.parse(JSON.stringify(updatedPlan.pages))]);
@@ -2820,6 +2823,23 @@ export const PageDesignerPage: React.FC = () => {
       storyCount: updatedPlan.placements.length,
       isNightPressLocked: false,
     });
+
+    // Refine preview with Live Sequential DTP Typesetting once Telugu fonts & images are ready
+    let cancelled = false;
+    void composeEditionLiveSequentialDtp(syncInput)
+      .then((livePlan) => {
+        if (cancelled || !livePlan?.pages?.length) return;
+        setPages(livePlan.pages);
+        setHistory([JSON.parse(JSON.stringify(livePlan.pages))]);
+        setHistoryIndex(0);
+        setDesignerNotice(buildMandatoryOverflowNotice(livePlan.summary, livePlan.pages.length));
+      })
+      .catch(() => {
+        // Keep immediate baseline layout if live browser refinement is interrupted
+      });
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frequencyFilteredStories, edition.editionId, adsSyncTick]);
 
@@ -3008,13 +3028,15 @@ export const PageDesignerPage: React.FC = () => {
       setDesignerNotice(null);
     }
 
-    const initialPlan = PagePlanningEngine.planEditionLayout({
+    const initialInput = {
       edition,
       template: selectedTemplate,
       stories: freshStories,
       advertisements: collectEditionAdvertisements(edition, selectedTemplate, pages),
       targetPageCount: selectedBrand.pageCount || 4,
-    });
+      brandName: selectedBrand.name || 'Daily Press Dispatch',
+    };
+    const initialPlan = PagePlanningEngine.planEditionLayout(initialInput);
 
     setPages(initialPlan.pages);
     setHistory([JSON.parse(JSON.stringify(initialPlan.pages))]);
@@ -3044,6 +3066,24 @@ export const PageDesignerPage: React.FC = () => {
       storyCount: initialPlan.placements.length,
       isNightPressLocked: false,
     });
+
+    // Refine initial preview via Live Sequential DTP Typesetting
+    let cancelledInit = false;
+    void composeEditionLiveSequentialDtp(initialInput)
+      .then((liveInitPlan) => {
+        if (cancelledInit || !liveInitPlan?.pages?.length) return;
+        setPages(liveInitPlan.pages);
+        setHistory([JSON.parse(JSON.stringify(liveInitPlan.pages))]);
+        setHistoryIndex(0);
+        const liveOverflow = buildMandatoryOverflowNotice(liveInitPlan.summary, liveInitPlan.pages.length);
+        if (liveOverflow) setDesignerNotice(liveOverflow);
+      })
+      .catch(() => {
+        // Keep initial layout if interrupted
+      });
+    return () => {
+      cancelledInit = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -3082,67 +3122,34 @@ export const PageDesignerPage: React.FC = () => {
     }) => {
       setLayoutPrepState({
         active: true,
-        progress: 18,
-        stage: 'Analyzing stories & broadsheet column geometry...',
+        progress: 24,
+        stage: 'Typesetting stories sequentially onto broadsheet columns...',
       });
-      await new Promise((r) => setTimeout(r, 25));
+      await new Promise((r) => setTimeout(r, 20));
 
       let plannedPages: NewspaperPage[] | null = null;
-      let focusMap: Record<string, string> = {};
+      const focusMap: Record<string, string> = {};
       let planSummary: ReturnType<typeof PagePlanningEngine.planEditionLayout>['summary'] | undefined;
-
-      const targetGridForMeasure = GridCalculationService.calculatePageGrid(params.targetTemplate);
-      const measuredMetrics = await measureStoriesInBrowserDom(
-        params.stories,
-        targetGridForMeasure,
-        (params.targetEdition as any)?.language || selectedBrand.language || 'en'
-      ).catch(() => ({}));
 
       try {
         setLayoutPrepState({
           active: true,
-          progress: 48,
-          stage: 'Composing print edition on layout server...',
+          progress: 55,
+          stage: 'Wrapping headlines, photographs & body copy live...',
         });
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 7000);
-        const resp = await fetch('/api/newspaper/plan-edition', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            edition: params.targetEdition,
-            template: params.targetTemplate,
-            stories: params.stories,
-            existingPlacements: params.existingPlacements,
-            advertisements: params.advertisements,
-            targetPageCount: params.targetPageCount,
-            preserveLocks: params.preserveLocks,
-            measuredMetrics,
-          }),
-          signal: controller.signal,
+        const liveOutput = await composeEditionLiveSequentialDtp({
+          edition: params.targetEdition,
+          template: params.targetTemplate,
+          stories: params.stories,
+          existingPlacements: params.existingPlacements,
+          advertisements: params.advertisements,
+          targetPageCount: params.targetPageCount,
+          preserveLocks: params.preserveLocks,
+          brandName: selectedBrand.name || 'Daily Press Dispatch',
         });
-        clearTimeout(timer);
-        if (resp.ok) {
-          const data = await resp.json();
-          if (Array.isArray(data?.pages) && data.pages.length > 0) {
-            plannedPages = data.pages;
-            planSummary = data.summary;
-            if (data.smartCropFocusMap && typeof data.smartCropFocusMap === 'object') {
-              focusMap = data.smartCropFocusMap;
-            }
-          }
-        }
+        plannedPages = liveOutput.pages;
+        planSummary = liveOutput.summary;
       } catch {
-        // Express backend unavailable (e.g. static hosting) — fall back to async deferred engine below
-      }
-
-      if (!plannedPages) {
-        setLayoutPrepState({
-          active: true,
-          progress: 62,
-          stage: 'Calibrating column-continuous layout & photo framing...',
-        });
-        await new Promise((r) => setTimeout(r, 20));
         const output = PagePlanningEngine.planEditionLayout({
           edition: params.targetEdition,
           template: params.targetTemplate,
@@ -3151,7 +3158,7 @@ export const PageDesignerPage: React.FC = () => {
           advertisements: params.advertisements,
           targetPageCount: params.targetPageCount,
           preserveLocks: params.preserveLocks,
-          measuredMetrics,
+          brandName: selectedBrand.name || 'Daily Press Dispatch',
         });
         plannedPages = output.pages;
         planSummary = output.summary;
@@ -3369,6 +3376,11 @@ export const PageDesignerPage: React.FC = () => {
           paperFormat: template.format || activeBrand.paperSize || 'broadsheet',
           gridMargins: grid.margins,
           gridContentWidth: grid.contentWidth,
+          gridColumnCount: grid.columnCount,
+          gridColumnWidth: grid.columnWidth,
+          gridGutterWidth: grid.gutterWidth,
+          dtpMode: 'live_sequential',
+          forceFresh: true,
           editionDate: editionIsoDateValue,
           widthMm,
           heightMm,
@@ -4985,6 +4997,24 @@ export const PageDesignerPage: React.FC = () => {
                   );
                 }
 
+                const detectedAspect =
+                  (block.imageUrl ? imageAspectMap[block.imageUrl] : undefined) ||
+                  (typeof (block as any).imageAspectRatio === 'number' ? (block as any).imageAspectRatio : undefined);
+                const usePortraitSidePreview = Boolean(
+                  useTopHeroBanner &&
+                    block.width >= 260 &&
+                    typeof detectedAspect === 'number' &&
+                    detectedAspect < 1.15 &&
+                    uniqueStorySentences.length > 0
+                );
+                const portraitSideImgH = Math.max(
+                  115,
+                  Math.min(
+                    Math.max(150, effectiveBlockHeight - 78),
+                    Math.round((block.width * 0.42) / Math.max(0.55, detectedAspect || 0.85))
+                  )
+                );
+
                 return (
                   <>
                     {/* 1. Multi-Line Main Headline (ALWAYS FIRST!) */}
@@ -4993,68 +5023,141 @@ export const PageDesignerPage: React.FC = () => {
                     {/* 2. Clean Unboxed Subheadline Deck */}
                     {renderSubheadlineElement()}
 
-                    {/* 3. Lead / Wide Story Photo Banner (Below Headline & Subheadline) */}
-                    {useTopHeroBanner && (
-                      <div
-                        data-story-photo-wrap="true"
-                        data-story-photo-top="true"
-                        className="mb-1.5 w-full overflow-hidden shrink-0 flex flex-col border border-slate-400/80 bg-white"
-                        style={{ breakInside: 'avoid' }}
-                      >
-                        <img
-                          data-story-photo="true"
-                          data-base-height={bannerPhotoH}
-                          data-base-max-width="100"
-                          data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || ''}
-                          src={getOptimizedPhotoUrl(block.imageUrl, topPhotoWidthPx)}
-                          alt={effectiveTitleText}
-                          loading="eager"
-                          referrerPolicy="no-referrer"
-                          onError={() => {
-                            handleDesignerImageError(block.imageUrl);
-                          }}
-                          style={{
-                            width: '100%',
-                            maxWidth: '100%',
-                            height: `${bannerPhotoH}px`,
-                            maxHeight: `${bannerPhotoH}px`,
-                            objectFit: 'cover',
-                            objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 12%',
-                          }}
-                          className="w-full block"
-                        />
-                        {authenticImageCaption && (
+                    {usePortraitSidePreview ? (
+                      /* 3A. Portrait / Square Photo Side-by-Side Row (matches Chromium PDF 1:1 with zero white sidebars!) */
+                      <div className="flex-1 min-h-0 flex gap-2.5 items-stretch">
+                        <div
+                          data-story-photo-wrap="true"
+                          className="shrink-0 overflow-hidden flex flex-col border border-slate-400/80 bg-white self-start"
+                          style={{ width: '42%', breakInside: 'avoid' }}
+                        >
+                          <img
+                            data-story-photo="true"
+                            data-base-height={portraitSideImgH}
+                            data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 15%'}
+                            src={getOptimizedPhotoUrl(block.imageUrl, Math.round(block.width * 0.45))}
+                            alt={effectiveTitleText}
+                            loading="eager"
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              handleDesignerImageError(block.imageUrl);
+                            }}
+                            style={{
+                              width: '100%',
+                              height: `${portraitSideImgH}px`,
+                              maxHeight: `${portraitSideImgH}px`,
+                              objectFit: 'cover',
+                              objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 15%',
+                            }}
+                            className="w-full block"
+                          />
+                          {authenticImageCaption && (
+                            <div
+                              className="w-full text-[7.5px] text-slate-700 italic px-1.5 py-0.5 leading-tight font-normal text-left shrink-0 bg-white border-t border-slate-200"
+                              style={{ fontFamily: bodyFontFamily }}
+                            >
+                              {authenticImageCaption}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+                          <FittedSingleZoneMultiColStory
+                            sentences={uniqueStorySentences}
+                            columnCount={1}
+                            columnGap="11px"
+                            baseFontSizePx={uniformBodyFontPx}
+                            baseLineHeight={uniformBodyLineHeight}
+                            fontFamily={bodyFontFamily}
+                            allowFullStoryFit={allowFullStoryFit}
+                            leadingElements={
+                              <>
+                                {inlineCalloutElements}
+                                {renderBulletDeck()}
+                              </>
+                            }
+                            datelineElement={formattedDateline}
+                            trailingElements={inlineContinuedOn}
+                            pinnedBadge={pinnedContinuedOnBadge}
+                            layoutKey={`${block.placementId}-pside-${effectiveBlockHeight}-${block.width}`}
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {/* 3B. Lead / Wide Story Photo Banner (Below Headline & Subheadline) */}
+                        {useTopHeroBanner && (
                           <div
-                            className="w-full text-[7.5px] text-slate-700 italic px-1.5 py-0.5 leading-tight font-normal text-left shrink-0 bg-white border-t border-slate-200"
-                            style={{ fontFamily: bodyFontFamily }}
+                            data-story-photo-wrap="true"
+                            data-story-photo-top="true"
+                            className="mb-1.5 w-full overflow-hidden shrink-0 flex flex-col border border-slate-400/80 bg-white"
+                            style={{ breakInside: 'avoid' }}
                           >
-                            {authenticImageCaption}
+                            <img
+                              data-story-photo="true"
+                              data-base-height={bannerPhotoH}
+                              data-base-max-width="100"
+                              data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || ''}
+                              src={getOptimizedPhotoUrl(block.imageUrl, topPhotoWidthPx)}
+                              alt={effectiveTitleText}
+                              loading="eager"
+                              referrerPolicy="no-referrer"
+                              onLoad={(e) => {
+                                const nw = e.currentTarget.naturalWidth;
+                                const nh = e.currentTarget.naturalHeight;
+                                if (block.imageUrl && nw > 0 && nh > 0 && !imageAspectMap[block.imageUrl]) {
+                                  const ratio = Number((nw / nh).toFixed(3));
+                                  setImageAspectMap((prev) =>
+                                    prev[block.imageUrl!] ? prev : { ...prev, [block.imageUrl!]: ratio }
+                                  );
+                                }
+                              }}
+                              onError={() => {
+                                handleDesignerImageError(block.imageUrl);
+                              }}
+                              style={{
+                                width: '100%',
+                                maxWidth: '100%',
+                                height: `${bannerPhotoH}px`,
+                                maxHeight: `${bannerPhotoH}px`,
+                                objectFit: 'cover',
+                                objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 12%',
+                              }}
+                              className="w-full block"
+                            />
+                            {authenticImageCaption && (
+                              <div
+                                className="w-full text-[7.5px] text-slate-700 italic px-1.5 py-0.5 leading-tight font-normal text-left shrink-0 bg-white border-t border-slate-200"
+                                style={{ fontFamily: bodyFontFamily }}
+                              >
+                                {authenticImageCaption}
+                              </div>
+                            )}
                           </div>
                         )}
-                      </div>
-                    )}
 
-                    {/* 4. SINGLE UNIFIED MULTI-COLUMN STREAM across all columns */}
-                    <FittedSingleZoneMultiColStory
-                      sentences={uniqueStorySentences}
-                      columnCount={effectiveInternalCols}
-                      columnGap="13px"
-                      baseFontSizePx={uniformBodyFontPx}
-                      baseLineHeight={uniformBodyLineHeight}
-                      fontFamily={bodyFontFamily}
-                      allowFullStoryFit={allowFullStoryFit}
-                      leadingElements={
-                        <>
-                          {inColPhotoFigure}
-                          {inlineCalloutElements}
-                          {renderBulletDeck()}
-                        </>
-                      }
-                      datelineElement={formattedDateline}
-                      trailingElements={inlineContinuedOn}
-                      pinnedBadge={pinnedContinuedOnBadge}
-                      layoutKey={`${block.placementId}-${effectiveBlockHeight}-${block.width}`}
-                    />
+                        {/* 4. SINGLE UNIFIED MULTI-COLUMN STREAM across all columns */}
+                        <FittedSingleZoneMultiColStory
+                          sentences={uniqueStorySentences}
+                          columnCount={effectiveInternalCols}
+                          columnGap="13px"
+                          baseFontSizePx={uniformBodyFontPx}
+                          baseLineHeight={uniformBodyLineHeight}
+                          fontFamily={bodyFontFamily}
+                          allowFullStoryFit={allowFullStoryFit}
+                          leadingElements={
+                            <>
+                              {inColPhotoFigure}
+                              {inlineCalloutElements}
+                              {renderBulletDeck()}
+                            </>
+                          }
+                          datelineElement={formattedDateline}
+                          trailingElements={inlineContinuedOn}
+                          pinnedBadge={pinnedContinuedOnBadge}
+                          layoutKey={`${block.placementId}-${effectiveBlockHeight}-${block.width}`}
+                        />
+                      </>
+                    )}
                   </>
                 );
               })()}
