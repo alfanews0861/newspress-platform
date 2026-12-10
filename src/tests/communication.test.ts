@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Phase 21 — Notifications, Internal Messaging & Suggestions/Roadmap Tests
+ * Verifies zero hardcoded demo data, real-time dispatch, and strict per-user isolation.
  */
 
 import { NotificationCenterService } from '../services/notificationCenterService';
@@ -25,19 +26,30 @@ async function runCommunicationTests() {
   console.log('STARTING PHASE 21 COMMUNICATION & ROADMAP TESTS');
   console.log('================================================================');
 
+  NotificationCenterService.resetForTests();
+  InternalMessagingService.resetForTests();
+
   const tenantId = 'tenant-phase21-test';
   const userA = 'user-alpha-editor';
   const userB = 'user-beta-reporter';
+  const userC = 'user-gamma-outsider';
 
-  // 1. Seeded editorial & print edition notifications
+  // 1. New user starts clean with ZERO fake hardcoded notifications or messages
   NotificationCenterService.ensureSeeded(tenantId, userA);
-  let items = NotificationCenterService.getForUser(userA, tenantId);
-  assert(items.length >= 2, 'Seeded notifications must populate for user.');
+  InternalMessagingService.ensureSeeded(tenantId, userA, 'Alpha Editor');
   assert(
-    items.some((n) => n.category === 'editorial') && items.some((n) => n.category === 'edition'),
-    'Seeded notifications must cover both editorial and edition alerts.'
+    NotificationCenterService.getForUser(userA, tenantId).length === 0,
+    'New user must start with 0 fake/demo notifications.'
   );
-  console.log('✓ Test 1 Passed: Seeded editorial & print edition notifications');
+  assert(
+    InternalMessagingService.getChannels(tenantId, userA).length === 0,
+    'New user must start with 0 fake/demo desk channels.'
+  );
+  assert(
+    InternalMessagingService.getTotalUnreadDirectCount(tenantId, userA) === 0,
+    'New user must start with 0 fake/demo unread messages.'
+  );
+  console.log('✓ Test 1 Passed: Zero fake/hardcoded notifications or messages for new accounts');
 
   // 2. NotificationService & NotificationProviderService bridge into NotificationCenterService
   await NotificationService.createNotification({
@@ -55,21 +67,25 @@ async function runCommunicationTests() {
     title: 'Story Approved for Front Page',
     message: 'Metro Rail Phase 2 expansion report cleared copy desk.',
   });
-  items = NotificationCenterService.getForUser(userA, tenantId);
+  const itemsA = NotificationCenterService.getForUser(userA, tenantId);
   assert(
-    items.some((n) => n.type === 'edition_finalized' && n.category === 'edition'),
+    itemsA.some((n) => n.type === 'edition_finalized' && n.category === 'edition'),
     'Production edition_finalized alert must bridge into NotificationCenterService as edition category.'
   );
   assert(
-    items.some((n) => n.type === 'NEWS_APPROVED' && n.category === 'editorial'),
+    itemsA.some((n) => n.type === 'NEWS_APPROVED' && n.category === 'editorial'),
     'Editorial NEWS_APPROVED alert must bridge into NotificationCenterService as editorial category.'
   );
-  console.log('✓ Test 2 Passed: NotificationService & NotificationProviderService bridge');
+  assert(
+    NotificationCenterService.getForUser(userC, tenantId).length === 0,
+    'User A notifications must NEVER be visible to User C.'
+  );
+  console.log('✓ Test 2 Passed: NotificationService bridge & strict recipient isolation');
 
   // 3. Read / Unread state transitions
   const beforeUnread = NotificationCenterService.getUnreadCount(userA, tenantId);
-  assert(beforeUnread > 0, 'User must have unread alerts before marking read.');
-  const firstUnread = items.find((n) => !n.read);
+  assert(beforeUnread === 2, 'User A must have 2 unread alerts before marking read.');
+  const firstUnread = itemsA.find((n) => !n.read);
   assert(Boolean(firstUnread), 'Unread notification must exist.');
   await NotificationCenterService.markAsRead(firstUnread!.notificationId);
   assert(
@@ -84,10 +100,6 @@ async function runCommunicationTests() {
   console.log('✓ Test 3 Passed: Read/unread tracking & markAllAsRead');
 
   // 4. Internal Desk Channels & inline story/edition links
-  InternalMessagingService.ensureSeeded(tenantId, userA, 'Aarav Sharma');
-  const channels = InternalMessagingService.getChannels(tenantId, userA);
-  assert(channels.length >= 3, 'Default desk channels must be seeded.');
-
   const customChannel = await InternalMessagingService.createChannel({
     tenantId,
     name: 'State Bureau Desk',
@@ -100,7 +112,7 @@ async function runCommunicationTests() {
     channelId: customChannel.channelId,
     tenantId,
     senderId: userA,
-    senderName: 'Aarav Sharma',
+    senderName: 'Alpha Editor',
     senderRole: 'Editor-in-Chief',
     body: 'Please verify election commission bulletin quotes before 5 PM.',
     linkedEntityType: 'story',
@@ -114,7 +126,11 @@ async function runCommunicationTests() {
     ),
     'Channel message with linked story must persist.'
   );
-  console.log('✓ Test 4 Passed: Editorial desk channels and inline story references');
+  assert(
+    InternalMessagingService.getChannels(tenantId, userC).length === 0,
+    'Non-member User C must NOT see channels they do not belong to.'
+  );
+  console.log('✓ Test 4 Passed: Real editorial desk channels, inline story links, and member isolation');
 
   // 5. 1-to-1 Direct Messages & automatic unread notification dispatch
   const expectedThreadId = buildDirectThreadId(tenantId, userA, userB);
@@ -127,10 +143,10 @@ async function runCommunicationTests() {
   const thread = await InternalMessagingService.getOrCreateDirectThread({
     tenantId,
     currentUserId: userA,
-    currentUserName: 'Aarav Sharma',
+    currentUserName: 'Alpha Editor',
     currentUserRole: 'Editor-in-Chief',
     peerUserId: userB,
-    peerUserName: 'Meera Nair',
+    peerUserName: 'Beta Reporter',
     peerUserRole: 'Field Correspondent',
   });
   assert(thread.threadId === expectedThreadId, 'Thread ID must match deterministic ID.');
@@ -139,7 +155,7 @@ async function runCommunicationTests() {
     threadId: thread.threadId,
     tenantId,
     senderId: userA,
-    senderName: 'Aarav Sharma',
+    senderName: 'Alpha Editor',
     recipientId: userB,
     body: 'Can you share high-res photos for the morning edition?',
     linkedEntityType: 'edition',
@@ -148,7 +164,11 @@ async function runCommunicationTests() {
   });
 
   const userBUnreadDMs = InternalMessagingService.getTotalUnreadDirectCount(tenantId, userB);
-  assert(userBUnreadDMs >= 1, 'Recipient unread DM count must increment.');
+  assert(userBUnreadDMs === 1, 'Recipient unread DM count must increment to 1.');
+  assert(
+    InternalMessagingService.getDirectThreads(tenantId, userC).length === 0,
+    'Outsider User C must NEVER see 1-to-1 DM threads between User A and User B.'
+  );
 
   const userBAlerts = NotificationCenterService.getForUser(userB, tenantId);
   assert(
@@ -161,7 +181,7 @@ async function runCommunicationTests() {
     InternalMessagingService.getTotalUnreadDirectCount(tenantId, userB) === 0,
     'markDirectThreadRead must reset unread count for viewer.'
   );
-  console.log('✓ Test 5 Passed: 1-to-1 DMs, unread badge count, and notification dispatch');
+  console.log('✓ Test 5 Passed: 1-to-1 DMs, unread badge count, isolation, and notification dispatch');
 
   // 6. Product Suggestions & Feature Requests Roadmap Board
   const initialRoadmap = await FeedbackRoadmapService.listRoadmapItems();
@@ -173,7 +193,7 @@ async function runCommunicationTests() {
     impact: 'daily_workflow',
     title: 'Keyboard Shortcut Overlay for Page Fitting',
     description: 'Display quick copy-fitting shortcuts inside the layout desk.',
-    authorDisplayName: 'Aarav Sharma',
+    authorDisplayName: 'Alpha Editor',
     authorOrganization: 'Capital Daily',
     authorUserId: userA,
   });

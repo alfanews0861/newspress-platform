@@ -23,10 +23,7 @@ import { DataTable } from '../../components/ui/DataTable';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
 import { usePermission } from '../../hooks/usePermission';
-import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
-import { PlanCatalogService } from '../../services/planCatalogService';
 import { NewsroomStaffService } from '../../services/newsroomStaffService';
-import { formatCurrency } from '../../utils/formatters';
 
 import { PublishingPlanSection } from './PublishingPlanSection';
 import { YouTubeChannelSettingsSection } from './YouTubeChannelSettingsSection';
@@ -126,8 +123,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
     { id: 'team_plan', label: 'Team & Plan', icon: <CreditCard className="w-4 h-4 text-[#1a73e8]" /> },
   ];
 
-  const { subscription } = SubscriptionEntitlementService.getOrCreateSubscription(currentTenant.tenantId);
-  const activePlan = PlanCatalogService.getPlan(subscription.planId);
   const staffMembers = NewsroomStaffService.getTenantMembers(currentTenant.tenantId);
 
   const members = [
@@ -250,22 +245,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
       {/* Tab 4: Team & Plan */}
       {activeTab === 'team_plan' && (
         <div className="space-y-5">
-          <Card title="Current Plan">
-            <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="space-y-1">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-bold text-black">
-                    {activePlan?.name || subscription.planId}
-                  </h3>
-                  <StatusBadge status={subscription.status} />
-                </div>
-                <p className="text-xs text-[#1f1f1f] tabular-nums">
-                  {formatCurrency((subscription.price || 0) * 100)} / {subscription.billingInterval === 'ANNUAL' ? 'year' : 'month'} · {members.length} active member{members.length === 1 ? '' : 's'}
-                </p>
-              </div>
-            </div>
-          </Card>
-
           <PublishingPlanSection />
 
           <Card title="Team Members">

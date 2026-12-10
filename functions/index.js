@@ -38,7 +38,7 @@ const MAX_BROADCAST_VIDEO_SIZE_BYTES = MAX_BROADCAST_VIDEO_SIZE_MB * 1024 * 1024
  * Posts JSON over HTTP/HTTPS with a custom socket timeout, bypassing Node's
  * built-in fetch (undici) 300-second default headersTimeout.
  */
-function postJsonLongTimeout(targetUrl, bodyString, timeoutMs = 510000) {
+function postJsonLongTimeout(targetUrl, bodyString, timeoutMs = 510000, extraHeaders = {}) {
   return new Promise((resolve, reject) => {
     const parsed = new URL(targetUrl);
     const transport = parsed.protocol === 'http:' ? http : https;
@@ -54,6 +54,7 @@ function postJsonLongTimeout(targetUrl, bodyString, timeoutMs = 510000) {
         headers: {
           'Content-Type': 'application/json',
           'Content-Length': payloadBuf.length,
+          ...extraHeaders,
         },
         timeout: timeoutMs,
       },
@@ -86,6 +87,16 @@ if (!admin.apps.length) {
     storageBucket: 'alfa-news-service-test-project.firebasestorage.app',
   });
 }
+
+// Production Billing, Razorpay Payment Gateway & Entitlement Cloud Function
+const {
+  billingApi,
+  verifyPaidCloudFunctionRequest,
+  recordCloudFunctionConsumption,
+  verifyCallerIdentity,
+  getBillingDb,
+} = require('./billingApi');
+exports.billingApi = billingApi;
 
 // Global Default OAuth Credentials for YouTube Publishing
 const DEFAULT_CLIENT_ID = process.env.VITE_YOUTUBE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID || '';
@@ -1259,6 +1270,11 @@ exports.composeVideo = onRequest(
         req.query.action === 'draft_from_video' ||
         req.query.action === 'broadcast_package'
       ) {
+        const deskGuard = await verifyPaidCloudFunctionRequest(req, 'desk');
+        if (!deskGuard.ok) {
+          return res.status(deskGuard.status).json(deskGuard.body);
+        }
+
         let body = {};
         if (typeof req.body === 'string') {
           try { body = JSON.parse(req.body); } catch (e) {}
@@ -1364,6 +1380,9 @@ Return STRICT JSON: {"isCompliant": boolean, "scorePercent": number, "statusMess
           if (raw) {
             try {
               const parsed = JSON.parse(raw);
+              if (!deskGuard.caller.isPlatformAdmin) {
+                await recordCloudFunctionConsumption(deskGuard.caller.uid, deskGuard.entitlement.tenantId, 'desk');
+              }
               return res.status(200).json({
                 headline: parsed.headline || '',
                 story: parsed.story || '',
@@ -1429,6 +1448,9 @@ OUTPUT STRICT JSON ONLY:
           if (raw) {
             try {
               const parsed = JSON.parse(raw);
+              if (!deskGuard.caller.isPlatformAdmin) {
+                await recordCloudFunctionConsumption(deskGuard.caller.uid, deskGuard.entitlement.tenantId, 'desk');
+              }
               return res.status(200).json({ package: parsed });
             } catch {}
           }
@@ -1438,6 +1460,11 @@ OUTPUT STRICT JSON ONLY:
 
       // Action: Enqueue Background Broadcast Job (Browser-Close Safe)
       if (req.query.action === 'enqueue_broadcast') {
+        const videoQueueGuard = await verifyPaidCloudFunctionRequest(req, 'video');
+        if (!videoQueueGuard.ok) {
+          return res.status(videoQueueGuard.status).json(videoQueueGuard.body);
+        }
+
         let body = {};
         if (typeof req.body === 'string') {
           try { body = JSON.parse(req.body); } catch (e) {}
@@ -1484,10 +1511,20 @@ OUTPUT STRICT JSON ONLY:
         }
 
         try {
+          const verifiedUid = videoQueueGuard.caller.uid;
+          const resolvedTenantId =
+            fields.tenantId && fields.tenantId !== 'tenant_default'
+              ? String(fields.tenantId).slice(0, 128)
+              : videoQueueGuard.entitlement.tenantId || `tenant_${verifiedUid}`;
+          const internalAuthToken = crypto.randomBytes(32).toString('hex');
+
           const jobDoc = {
             jobId,
-            tenantId: fields.tenantId || 'tenant_default',
-            userId: body.userId || 'studio_user',
+            tenantId: resolvedTenantId,
+            userId: verifiedUid,
+            createdBy: verifiedUid,
+            createdByEmail: videoQueueGuard.caller.email || '',
+            internalAuthToken,
             title: fields.youtubeTitle || 'NewsPress Broadcast',
             channelTitle: fields.channelTitle || 'Connected Channel',
             language: fields.language || 'te',
@@ -1496,12 +1533,23 @@ OUTPUT STRICT JSON ONLY:
             progress: 10,
             stageMessage: 'Queued on broadcast server. Processing will continue even if you close the browser.',
             createdAt: new Date().toISOString(),
-            fields,
+            fields: {
+              ...fields,
+              tenantId: resolvedTenantId,
+              createdBy: verifiedUid,
+            },
             assetUrls,
           };
 
           await admin.firestore().collection('youtube_broadcast_queue').doc(jobId).set(jobDoc);
-          console.log(`[composeVideo] Enqueued background broadcast job ${jobId} for "${jobDoc.title}"`);
+          if (!videoQueueGuard.caller.isPlatformAdmin) {
+            await recordCloudFunctionConsumption(
+              videoQueueGuard.caller.uid,
+              videoQueueGuard.entitlement.tenantId,
+              'video'
+            );
+          }
+          console.log(`[composeVideo] Enqueued background broadcast job ${jobId} for "${jobDoc.title}" (uid=${verifiedUid})`);
           return res.status(202).json({
             status: 'queued',
             jobId,
@@ -1514,24 +1562,31 @@ OUTPUT STRICT JSON ONLY:
         }
       }
 
-      // Action: Fetch Broadcast Queue Status for Video Log (Publicly safe, strips OAuth tokens)
+      // Action: Fetch Broadcast Queue Status for Video Log (Strict Per-User Isolation; Platform Admins see all)
       if (req.query.action === 'queue_status') {
         try {
-          const tenantId = req.query.tenantId;
+          const caller = await verifyCallerIdentity(req);
+          if (!caller) {
+            return res.status(401).json({ error: 'Authentication required.', code: 'AUTH_REQUIRED', jobs: [] });
+          }
+
           const snap = await admin
             .firestore()
             .collection('youtube_broadcast_queue')
             .orderBy('createdAt', 'desc')
-            .limit(25)
+            .limit(caller.isPlatformAdmin ? 60 : 50)
             .get();
 
           const jobs = [];
           snap.forEach((docSnap) => {
             const d = docSnap.data();
-            if (!tenantId || !d.tenantId || d.tenantId === tenantId || d.tenantId === 'tenant_default') {
+            const ownerUid = d.userId || d.createdBy || '';
+            const isOwner = Boolean(ownerUid && ownerUid === caller.uid);
+            if (caller.isPlatformAdmin || isOwner) {
               jobs.push({
                 jobId: d.jobId || docSnap.id,
-                tenantId: d.tenantId || 'tenant_default',
+                tenantId: d.tenantId || '',
+                userId: ownerUid,
                 title: d.title || 'NewsPress Broadcast',
                 channelTitle: d.channelTitle || '',
                 language: d.language || 'te',
@@ -1629,6 +1684,10 @@ OUTPUT STRICT JSON ONLY:
       // Health check or direct TTS GET endpoint
       if (req.method === 'GET') {
         if (req.query.action === 'tts' || req.query.text) {
+          const ttsGuard = await verifyPaidCloudFunctionRequest(req, 'video');
+          if (!ttsGuard.ok) {
+            return res.status(ttsGuard.status).json(ttsGuard.body);
+          }
           const text = req.query.text || '';
           const lang = req.query.lang || 'te';
           const speaker = req.query.speaker || 'Fenrir';
@@ -1652,6 +1711,50 @@ OUTPUT STRICT JSON ONLY:
 
       if (req.method !== 'POST') {
         return res.status(405).json({ error: 'Method Not Allowed' });
+      }
+
+      // Authorize either via verified internal background queue worker token OR direct paid user Bearer token
+      let composeUserId = '';
+      let composeTenantId = '';
+      const workerTokenHeader = String(req.headers['x-newspress-worker-token'] || '').trim();
+      const bodyJobId =
+        req.body && typeof req.body === 'object' && typeof req.body.jobId === 'string'
+          ? req.body.jobId.trim()
+          : '';
+      let workerAuthorized = false;
+
+      if (workerTokenHeader && bodyJobId) {
+        try {
+          const queuedSnap = await admin
+            .firestore()
+            .collection('youtube_broadcast_queue')
+            .doc(bodyJobId)
+            .get();
+          if (queuedSnap.exists) {
+            const qData = queuedSnap.data() || {};
+            const storedToken = String(qData.internalAuthToken || '');
+            if (
+              storedToken.length >= 32 &&
+              storedToken.length === workerTokenHeader.length &&
+              crypto.timingSafeEqual(Buffer.from(storedToken), Buffer.from(workerTokenHeader))
+            ) {
+              workerAuthorized = true;
+              composeUserId = String(qData.userId || qData.createdBy || '');
+              composeTenantId = String(qData.tenantId || '');
+            }
+          }
+        } catch (wkErr) {
+          console.warn('[composeVideo] Worker token verification warning:', wkErr.message);
+        }
+      }
+
+      if (!workerAuthorized) {
+        const composeGuard = await verifyPaidCloudFunctionRequest(req, 'video');
+        if (!composeGuard.ok) {
+          return res.status(composeGuard.status).json(composeGuard.body);
+        }
+        composeUserId = composeGuard.caller.uid;
+        composeTenantId = composeGuard.entitlement.tenantId || `tenant_${composeGuard.caller.uid}`;
       }
 
       const tmpDir = os.tmpdir();
@@ -2291,11 +2394,17 @@ OUTPUT STRICT JSON ONLY:
                     privacyStatus: 'public',
                   });
 
-                  // Persist broadcast record to Firestore so it is never lost even if browser crashed/closed
+                  // Persist broadcast record to Firestore with verified owner UID so user/admin isolation is strict
                   try {
+                    const resolvedOwnerUid = composeUserId || fields.createdBy || '';
+                    const resolvedRecTenantId =
+                      (fields.tenantId && fields.tenantId !== 'tenant_default' ? fields.tenantId : '') ||
+                      composeTenantId ||
+                      (resolvedOwnerUid ? `tenant_${resolvedOwnerUid}` : '');
                     const record = {
                       videoId: ytResult.videoId,
-                      tenantId: fields.tenantId || 'tenant_default',
+                      tenantId: resolvedRecTenantId,
+                      createdBy: resolvedOwnerUid,
                       youtubeUrl: ytResult.youtubeUrl,
                       embedUrl: `https://www.youtube.com/embed/${ytResult.videoId}`,
                       title: ytResult.title,
@@ -2311,8 +2420,9 @@ OUTPUT STRICT JSON ONLY:
                       thumbnailUrl: `https://img.youtube.com/vi/${ytResult.videoId}/hqdefault.jpg`,
                       sourceDuration: fields.sourceDuration ? parseInt(fields.sourceDuration, 10) : 0,
                     };
-                    await admin.firestore().collection('youtube_broadcasts').doc(ytResult.videoId).set(record, { merge: true });
-                    console.log(`[composeVideo] Persisted broadcast record ${ytResult.videoId} to Firestore!`);
+                    const appDb = getBillingDb();
+                    await appDb.collection('youtube_broadcasts').doc(ytResult.videoId).set(record, { merge: true });
+                    console.log(`[composeVideo] Persisted broadcast record ${ytResult.videoId} to Firestore (uid=${resolvedOwnerUid})!`);
                   } catch (fsErr) {
                     console.warn('[composeVideo] Could not persist to Firestore:', fsErr.message);
                   }
@@ -2920,10 +3030,13 @@ exports.processBroadcastQueueJob = onDocumentCreated(
       let rawRespText = '';
       let data = {};
       let invokeErr = null;
+      const workerHeaders = job.internalAuthToken
+        ? { 'x-newspress-worker-token': String(job.internalAuthToken) }
+        : {};
       for (let attempt = 1; attempt <= 2; attempt++) {
         invokeErr = null;
         try {
-          resp = await postJsonLongTimeout(composeEndpoint, composePayload, 510000);
+          resp = await postJsonLongTimeout(composeEndpoint, composePayload, 510000, workerHeaders);
           rawRespText = resp.text || '';
           data = {};
           try {
@@ -5087,6 +5200,10 @@ exports.renderEditionPdf = onRequest(
     cors(req, res, async () => {
       if (req.method !== 'POST') {
         return res.status(405).json({ error: 'Method Not Allowed' });
+      }
+      const pdfGuard = await verifyPaidCloudFunctionRequest(req, 'edition');
+      if (!pdfGuard.ok) {
+        return res.status(pdfGuard.status).json(pdfGuard.body);
       }
       try {
         const {
@@ -7765,6 +7882,14 @@ exports.renderEditionPdf = onRequest(
             pdfUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${downloadToken}`;
           } catch {
             // Non-fatal if bucket write fails
+          }
+
+          if (!pdfGuard.caller.isPlatformAdmin) {
+            await recordCloudFunctionConsumption(
+              pdfGuard.caller.uid,
+              pdfGuard.entitlement.tenantId,
+              'edition'
+            );
           }
 
           const shouldOmitBase64 = Boolean(pdfUrl) && pdfBuffer.byteLength > 14 * 1024 * 1024;

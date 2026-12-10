@@ -559,7 +559,7 @@ export const BillingAdminPage = (): ReactElement => {
                   <option value="PAY_AS_YOU_GO">Pay As You Go (Wallet)</option>
                   <option value="STANDARD">Newsroom Pro (₹2,999/mo)</option>
                   <option value="BROADCAST_PRO">Broadcast Pro (₹3,499/mo)</option>
-                  <option value="PREMIUM">Media House Max (₹6,499/mo)</option>
+                  <option value="PREMIUM">Media House Max (₹9,999/mo)</option>
                 </select>
               </div>
 

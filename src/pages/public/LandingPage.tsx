@@ -346,8 +346,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch">
-            {PlanCatalogService.getActivePlans().map((plan) => {
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-stretch">
+            {PlanCatalogService.getActivePlans()
+              .filter((p) => p.planId !== 'BASIC')
+              .map((plan) => {
               const isPayg = plan.planId === 'PAY_AS_YOU_GO';
               const isTrial = plan.planId === 'BASIC';
               const theme = getPlanGoogleTheme(plan.planId);
@@ -369,7 +371,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 : isPayg
                 ? 'Recharge ₹499 Wallet'
                 : `Choose ${plan.name}`;
-              const route = isTrial ? '/login' : '/finance/billing';
+              const route = '/finance/billing';
 
               return (
                 <div

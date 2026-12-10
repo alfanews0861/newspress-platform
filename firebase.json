@@ -94,6 +94,55 @@
         }
       },
       {
+        "source": "/api/payments/**",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/billing/**",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/create-order",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/verify-payment",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/trial-quota",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/trial-quota/**",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/newspaper/generation-quota",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

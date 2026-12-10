@@ -55,15 +55,20 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
   const profileRef = useRef<HTMLDivElement>(null);
 
   const activeUserId = firebaseUser?.uid || user?.uid || 'guest';
-  const activeTenantId = currentTenant?.tenantId || 'default';
+  const activeTenantId =
+    currentTenant?.tenantId &&
+    currentTenant.tenantId !== 'tenant-primary' &&
+    currentTenant.tenantId !== 'tenant_default'
+      ? currentTenant.tenantId
+      : activeUserId !== 'guest'
+      ? `tenant_${activeUserId}`
+      : 'default';
 
   useEffect(() => {
-    if (!user) return;
-    InternalMessagingService.ensureSeeded(
-      activeTenantId,
-      activeUserId,
-      user.displayName || 'Newsroom Member'
-    );
+    if (!user || activeUserId === 'guest') {
+      setUnreadMessagesCount(0);
+      return;
+    }
     const refreshUnread = () => {
       setUnreadMessagesCount(
         InternalMessagingService.getTotalUnreadDirectCount(activeTenantId, activeUserId)

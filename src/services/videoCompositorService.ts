@@ -13,6 +13,7 @@ import { storage } from './firebase';
 import { ref, uploadBytesResumable, getDownloadURL, getBlob, deleteObject } from 'firebase/storage';
 import { marketplaceService } from './marketplaceService';
 import { newsSubmissionService } from './newsSubmissionService';
+import { authFetch } from '../utils/authFetch';
 import {
   getComposeVideoBaseUrl,
   getDirectCloudComposeBaseUrl,
@@ -463,7 +464,7 @@ export class VideoCompositorService {
         onProgress?.(45, progressMsg);
         const endpoint = cloudServiceUrl;
 
-        const resp = await fetch(endpoint, {
+        const resp = await authFetch(endpoint, {
           method: 'POST',
           body: formData,
           signal: AbortSignal.timeout(timeoutMs),
@@ -787,7 +788,7 @@ export class VideoCompositorService {
 
     const timeoutMs = 660000; // 11 minutes to safely accommodate 10-minute speech packages without client timeout
     try {
-      const resp = await fetch(cloudServiceUrl, {
+      const resp = await authFetch(cloudServiceUrl, {
         method: 'POST',
         body: formData,
         signal: AbortSignal.timeout(timeoutMs),
@@ -1048,7 +1049,7 @@ export class VideoCompositorService {
       onProgress?.(94, 'Dispatching job to background broadcast queue...');
       const cloudServiceUrl = getComposeVideoBaseUrl();
 
-      const resp = await fetch(`${cloudServiceUrl}?action=enqueue_broadcast`, {
+      const resp = await authFetch(`${cloudServiceUrl}?action=enqueue_broadcast`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1088,6 +1089,8 @@ export class VideoCompositorService {
    */
   static async fetchServerQueueJobs(tenantId?: string): Promise<Array<{
     jobId: string;
+    tenantId?: string;
+    userId?: string;
     title: string;
     channelTitle?: string;
     status: 'QUEUED' | 'PROCESSING' | 'PUBLISHED' | 'FAILED';
@@ -1102,7 +1105,7 @@ export class VideoCompositorService {
     try {
       const cloudServiceUrl = getComposeVideoBaseUrl();
       const qs = tenantId ? `&tenantId=${encodeURIComponent(tenantId)}` : '';
-      const resp = await fetch(`${cloudServiceUrl}?action=queue_status${qs}`);
+      const resp = await authFetch(`${cloudServiceUrl}?action=queue_status${qs}`);
       if (resp.ok) {
         const data = await resp.json();
         return Array.isArray(data.jobs) ? data.jobs : [];

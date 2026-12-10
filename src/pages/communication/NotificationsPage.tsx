@@ -64,7 +64,14 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
   const { currentTenant } = useTenant();
 
   const activeUserId = firebaseUser?.uid || user?.uid || 'guest';
-  const activeTenantId = currentTenant?.tenantId || 'default';
+  const activeTenantId =
+    currentTenant?.tenantId &&
+    currentTenant.tenantId !== 'tenant-primary' &&
+    currentTenant.tenantId !== 'tenant_default'
+      ? currentTenant.tenantId
+      : activeUserId !== 'guest'
+      ? `tenant_${activeUserId}`
+      : 'default';
 
   const [items, setItems] = useState<UnifiedNotification[]>([]);
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
@@ -76,13 +83,23 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({ onNavigate
   const [prefsSavedNotice, setPrefsSavedNotice] = useState(false);
 
   useEffect(() => {
-    NotificationCenterService.ensureSeeded(activeTenantId, activeUserId);
+    if (activeUserId === 'guest') {
+      setItems([]);
+      return;
+    }
     setPrefs(NotificationCenterService.getPreferences(activeUserId));
     const unsub = NotificationCenterService.subscribe(() => {
       setItems(NotificationCenterService.getForUser(activeUserId, activeTenantId));
     });
-    return () => unsub();
-  }, [activeTenantId, activeUserId]);
+    const unsubFs = NotificationCenterService.attachRealtimeListener(
+      firebaseUser?.uid,
+      activeTenantId
+    );
+    return () => {
+      unsub();
+      unsubFs();
+    };
+  }, [activeTenantId, activeUserId, firebaseUser?.uid]);
 
   const navigate = (path: string) => {
     if (onNavigate) {

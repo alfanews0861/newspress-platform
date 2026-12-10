@@ -19,24 +19,31 @@ import {
   Download,
   CheckCircle2,
   AlertTriangle,
-  Building2,
   Trash2,
-  Sparkles,
   ChevronRight,
   QrCode,
-  Check,
   Clock,
   Play,
   Video,
+  Wallet,
 } from 'lucide-react';
 import { BroadcastHistoryPanel } from '../../components/editorial/BroadcastHistoryPanel';
 import { UserPortalService } from '../../services/userPortalService';
 import { GoogleProfileOnboardingModal } from '../../components/auth/GoogleProfileOnboardingModal';
+import { PublisherBillingPage } from '../finance/PublisherBillingPage';
+import { useAuth } from '../../hooks/useAuth';
+import { useTenant } from '../../hooks/useTenant';
+import { PlanCatalogService } from '../../services/planCatalogService';
+import { InvoiceService } from '../../services/invoiceService';
+import {
+  fetchRazorpayConfig,
+  openRazorpayCheckout,
+  type RazorpayClientConfig,
+} from '../../services/payment/razorpayCheckoutClient';
+import type { Invoice } from '../../types/billing';
 import type {
   UserPortalProfile,
   UserPortalTabKey,
-  SubscriptionPlanInfo,
-  CreditWalletInfo,
   DigitalEPaperItem,
   ReporterDispatchItem,
   YouTubeAutomationConfig,
@@ -44,14 +51,42 @@ import type {
 
 export type { UserPortalTabKey };
 
+const VALID_PORTAL_TABS: UserPortalTabKey[] = [
+  'profile',
+  'plan',
+  'credits',
+  'paper',
+  'reporter',
+  'youtube',
+  'broadcasts',
+  'legal',
+];
+
+function resolvePortalTabFromUrl(fallback: UserPortalTabKey): UserPortalTabKey {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const tabParam = params.get('tab') as UserPortalTabKey | null;
+    if (tabParam && VALID_PORTAL_TABS.includes(tabParam)) {
+      return tabParam;
+    }
+  } catch {
+    // Ignore malformed search query
+  }
+  return fallback;
+}
+
 interface UserPortalPageProps {
   initialTab?: UserPortalTabKey;
   onNavigate?: (path: string) => void;
 }
 
 export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'profile', onNavigate }) => {
+  const { user, entitlement, hasPaidAccess, isPlatformAdmin, refreshEntitlement } = useAuth();
+  const { currentTenant } = useTenant();
+
   // Query param & prop tab sync
-  const [activeTab, setActiveTab] = useState<UserPortalTabKey>(initialTab);
+  const [activeTab, setActiveTab] = useState<UserPortalTabKey>(() => resolvePortalTabFromUrl(initialTab));
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -59,47 +94,139 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
 
   // Master State
   const [profile, setProfile] = useState<UserPortalProfile>(UserPortalService.getProfile());
-  const [plan, setPlan] = useState<SubscriptionPlanInfo>(UserPortalService.getSubscriptionPlan());
-  const [wallet, setWallet] = useState<CreditWalletInfo>(UserPortalService.getCreditWallet());
   const [papers, setPapers] = useState<DigitalEPaperItem[]>(UserPortalService.getDigitalEPapers());
   const [dispatches, setDispatches] = useState<ReporterDispatchItem[]>(UserPortalService.getReporterDispatches());
   const [youtubeConfig, setYoutubeConfig] = useState<YouTubeAutomationConfig>(UserPortalService.getYouTubeSettings());
+  const [billingInvoices, setBillingInvoices] = useState<Invoice[]>([]);
+  const [gatewayConfig, setGatewayConfig] = useState<RazorpayClientConfig | null>(null);
 
   // UI Modals & Actions
   const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
-  const [isRechargeModalOpen, setIsRechargeModalOpen] = useState(false);
   const [isDispatchModalOpen, setIsDispatchModalOpen] = useState(false);
   const [isDeleteAccountModalOpen, setIsDeleteAccountModalOpen] = useState(false);
-  const [selectedPackCredits, setSelectedPackCredits] = useState<number>(1500);
-  const [selectedPackPrice, setSelectedPackPrice] = useState<number>(499);
-  const [rechargeUpiRef, setRechargeUpiRef] = useState('');
+  const [walletTopupInr, setWalletTopupInr] = useState<string>('499');
+  const [walletCheckoutLoading, setWalletCheckoutLoading] = useState(false);
+  const [walletCheckoutError, setWalletCheckoutError] = useState<string | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
 
-  // Sync with URL search params on mount
+  const activePlanRecord = entitlement?.planId
+    ? PlanCatalogService.getPlan(entitlement.planId)
+    : undefined;
+  const paygPlan = PlanCatalogService.getPlan('PAY_AS_YOU_GO');
+  const displayPlanName = isPlatformAdmin
+    ? 'Platform Admin (Unlimited)'
+    : hasPaidAccess
+    ? activePlanRecord?.name || entitlement?.planId || 'Active Plan'
+    : 'Preview Mode (Payment Required)';
+  const verifiedWalletInr = entitlement?.walletBalanceInr ?? 0;
+
+  // Sync with browser Back/Forward, programmatic navigation, and storage updates
   useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const tabParam = params.get('tab') as UserPortalTabKey;
-    if (tabParam && ['profile', 'plan', 'credits', 'paper', 'reporter', 'youtube', 'broadcasts', 'legal'].includes(tabParam)) {
-      setActiveTab(tabParam);
-    }
+    const syncFromUrl = () => {
+      setActiveTab(resolvePortalTabFromUrl('profile'));
+    };
+    window.addEventListener('popstate', syncFromUrl);
+    window.addEventListener('navigate', syncFromUrl);
 
     const unsub = UserPortalService.subscribe(() => {
       setProfile(UserPortalService.getProfile());
-      setPlan(UserPortalService.getSubscriptionPlan());
-      setWallet(UserPortalService.getCreditWallet());
       setPapers(UserPortalService.getDigitalEPapers());
       setDispatches(UserPortalService.getReporterDispatches());
       setYoutubeConfig(UserPortalService.getYouTubeSettings());
     });
 
+    fetchRazorpayConfig().then(setGatewayConfig);
+
     return () => {
+      window.removeEventListener('popstate', syncFromUrl);
+      window.removeEventListener('navigate', syncFromUrl);
       unsub();
     };
   }, []);
 
+  // Reload user-scoped portal state whenever the authenticated user changes
+  useEffect(() => {
+    setProfile(UserPortalService.getProfile());
+    setPapers(UserPortalService.getDigitalEPapers());
+    setDispatches(UserPortalService.getReporterDispatches());
+    setYoutubeConfig(UserPortalService.getYouTubeSettings());
+  }, [user?.uid]);
+
+  useEffect(() => {
+    if (currentTenant?.tenantId) {
+      setBillingInvoices(InvoiceService.getTenantInvoices(currentTenant.tenantId));
+    }
+  }, [currentTenant?.tenantId, entitlement]);
+
+  const handleSelectTab = (tabId: UserPortalTabKey) => {
+    setActiveTab(tabId);
+    const nextUrl = tabId === 'profile' ? '/user/portal' : `/user/portal?tab=${tabId}`;
+    if (onNavigate) {
+      onNavigate(nextUrl);
+    } else if (typeof window !== 'undefined') {
+      try {
+        window.history.pushState({ path: nextUrl }, '', nextUrl);
+      } catch {
+        // Ignore sandboxed history errors
+      }
+    }
+  };
+
+  const handleVerifiedWalletTopUp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amountInr = Math.round(Number(walletTopupInr));
+    if (!Number.isFinite(amountInr) || amountInr < 499) {
+      setWalletCheckoutError('Minimum Pay As You Go wallet top-up is ₹499 (+ 18% GST).');
+      return;
+    }
+
+    setWalletCheckoutLoading(true);
+    setWalletCheckoutError(null);
+    try {
+      const tenantId = currentTenant?.tenantId || (user?.uid ? `tenant_${user.uid}` : 'default_tenant');
+      const result = await openRazorpayCheckout({
+        amountInr,
+        currency: 'INR',
+        tenantId,
+        purpose: 'WALLET_TOPUP',
+        description: `Pay As You Go Prepaid Wallet Recharge (₹${amountInr} + 18% GST)`,
+        customerName: user?.displayName || profile.displayName || 'Publisher',
+        customerEmail: user?.email || profile.email || undefined,
+        preferUpi: true,
+        notes: {
+          source: 'user_portal_wallet',
+          tenantId,
+        },
+      });
+
+      const now = new Date();
+      const periodEnd = new Date(now.getTime() + 365 * 86400 * 1000);
+      const inv = InvoiceService.createInvoice({
+        tenantId,
+        subscriptionId: `sub_${tenantId}`,
+        provider: 'RAZORPAY',
+        planId: 'PAY_AS_YOU_GO',
+        planName: 'Prepaid Wallet Recharge',
+        amount: amountInr,
+        currency: result.currency || 'INR',
+        billingPeriodStart: now.toISOString(),
+        billingPeriodEnd: periodEnd.toISOString(),
+      });
+      InvoiceService.markInvoicePaid(tenantId, inv.invoiceId, now.toISOString());
+      setBillingInvoices(InvoiceService.getTenantInvoices(tenantId));
+
+      await refreshEntitlement();
+      showNotification(`₹${amountInr.toLocaleString('en-IN')} prepaid wallet credit verified via Razorpay (Payment ID: ${result.paymentId}).`);
+    } catch (err: any) {
+      setWalletCheckoutError(err?.message || 'Razorpay wallet recharge did not complete.');
+    } finally {
+      setWalletCheckoutLoading(false);
+    }
+  };
+
   const showNotification = (msg: string) => {
     setActionSuccessMsg(msg);
-    setTimeout(() => setActionSuccessMsg(null), 3500);
+    setTimeout(() => setActionSuccessMsg(null), 4000);
   };
 
   const tabs = [
@@ -122,7 +249,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
             Account &amp; Wallet
           </h1>
           <p className="text-xs sm:text-sm text-[#5f6368] dark:text-[#9aa0a6] mt-0.5 truncate">
-            {profile.displayName} · {plan.name}
+            {profile.displayName || user?.displayName || user?.email || 'Publisher Account'} · {displayPlanName}
           </p>
         </div>
 
@@ -149,21 +276,21 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
         <div className="p-3.5 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] min-w-0">
           <div className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">Profile</div>
           <div className="text-sm font-semibold text-[#202124] dark:text-white truncate mt-1">
-            {profile.displayName}
+            {profile.displayName || user?.displayName || user?.email || 'Publisher'}
           </div>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] min-w-0">
           <div className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">Plan</div>
           <div className="text-sm font-semibold text-[#202124] dark:text-white truncate mt-1">
-            {plan.name}
+            {displayPlanName}
           </div>
         </div>
 
         <div className="p-3.5 rounded-2xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] min-w-0">
-          <div className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">Credits</div>
-          <div className="text-sm font-semibold text-[#1a73e8] dark:text-[#8ab4f8] tabular-nums mt-1">
-            {wallet.currentBalance.toLocaleString()}
+          <div className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">Prepaid Wallet</div>
+          <div className="text-sm font-semibold text-[#1a73e8] dark:text-[#8ab4f8] font-mono tabular-nums mt-1">
+            ₹{verifiedWalletInr.toLocaleString('en-IN')}
           </div>
         </div>
 
@@ -184,7 +311,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setActiveTab(tab.id as UserPortalTabKey)}
+                onClick={() => handleSelectTab(tab.id as UserPortalTabKey)}
                 className={`min-h-[44px] flex items-center gap-2 px-3.5 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
                     ? 'border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8]'
@@ -320,262 +447,209 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
       )}
 
       {/* =========================================================================
-         TAB 2: USER PLAN & SUBSCRIPTION
+         TAB 2: USER PLAN & SUBSCRIPTION (UNIFIED AUTHORITATIVE COMMERCIAL CATALOG)
          ========================================================================= */}
       {activeTab === 'plan' && (
-        <div className="space-y-6">
-          {/* Active Plan Overview Card */}
-          <div className="bg-linear-to-r from-blue-700 via-indigo-700 to-purple-800 rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6 relative z-10">
-              <div>
-                <span className="px-3 py-1 rounded-full bg-white/20 text-xs font-bold uppercase tracking-wider">
-                  Active Subscription
-                </span>
-                <h2 className="text-2xl sm:text-3xl font-extrabold mt-2">{plan.name}</h2>
-                <div className="flex items-center gap-4 mt-4 text-xs text-blue-200">
-                  <div>Price: <strong className="text-white text-base font-bold">₹{plan.pricePerMonthINR}</strong> / month</div>
-                  <div>•</div>
-                  <div>Renewal: <strong className="text-white">{new Date(plan.renewalDate).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}</strong></div>
-                  <div>•</div>
-                  <div>Monthly Quota: <strong className="text-white font-mono">{plan.monthlyCreditQuota} Credits</strong></div>
-                </div>
-              </div>
-
-              <div className="bg-white/10 backdrop-blur-md p-4 rounded-2xl border border-white/20 text-center shrink-0">
-                <div className="text-xs text-blue-200">Subscription Status</div>
-                <div className="text-xl font-bold text-emerald-300 uppercase mt-0.5">{plan.status}</div>
-                <button
-                  onClick={() => showNotification('GST Tax Invoice downloaded successfully!')}
-                  className="mt-3 px-3.5 py-1.5 bg-white text-blue-800 rounded-xl text-xs font-bold hover:bg-blue-50 transition-colors cursor-pointer flex items-center gap-1.5 mx-auto"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>GST Invoice</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* 4-Tier Plan Comparison Matrix */}
-          <div className="space-y-3">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-              Select Subscription Tier
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              {[
-                {
-                  id: 'free_reader' as const,
-                  name: 'Free Reader',
-                  price: 0,
-                  credits: 200,
-                  features: ['Browse Digital ePaper Daily', 'Read Headlines & Summaries'],
-                },
-                {
-                  id: 'reporter_pro' as const,
-                  name: 'Reporter Pro',
-                  price: 499,
-                  credits: 2500,
-                  popular: true,
-                  features: [
-                    'Digital Press ID Card with QR',
-                    'Wire Submissions & Plagiarism Check',
-                    'Direct UPI Royalties on BroadSheets',
-                    'Broadcast News Reel Creator',
-                  ],
-                },
-                {
-                  id: 'publisher_standard' as const,
-                  name: 'Publisher Standard',
-                  price: 2499,
-                  credits: 10000,
-                  features: [
-                    'Multi-Edition Web Offset Night Press',
-                    'Bureau Distribution & Stringer Roster',
-                    'YouTube Studio Channel Auto-Publish',
-                    'Full Section 194J TDS Ledger',
-                  ],
-                },
-                {
-                  id: 'enterprise_network' as const,
-                  name: 'Enterprise Media',
-                  price: 9999,
-                  credits: 50000,
-                  features: [
-                    'Custom Domain & Masthead Branding',
-                    'Dedicated MeitY Tier-4 Cloud Server',
-                    '24x7 Statutory Legal Hotline',
-                    'Neural Voice News Anchors',
-                  ],
-                },
-              ].map((p) => {
-                const isCurrent = plan.planId === p.id;
-                return (
-                  <div
-                    key={p.id}
-                    className={`p-5 rounded-3xl border-2 flex flex-col justify-between transition-all bg-white dark:bg-slate-900 ${
-                      isCurrent
-                        ? 'border-blue-600 ring-2 ring-blue-500/20'
-                        : p.popular
-                        ? 'border-purple-300 dark:border-purple-800'
-                        : 'border-slate-200 dark:border-slate-800'
-                    }`}
-                  >
-                    <div>
-                      {p.popular && (
-                        <span className="text-[10px] font-bold uppercase tracking-wider text-purple-600 bg-purple-50 dark:bg-purple-950 px-2.5 py-0.5 rounded-full inline-block mb-2">
-                          Most Popular
-                        </span>
-                      )}
-                      <h4 className="text-base font-bold text-slate-900 dark:text-white">{p.name}</h4>
-                      <div className="mt-3">
-                        <span className="text-2xl font-extrabold text-slate-900 dark:text-white">₹{p.price}</span>
-                        <span className="text-xs text-slate-500"> / month</span>
-                      </div>
-                      <div className="mt-2 text-xs font-semibold text-amber-600 dark:text-amber-400 font-mono">
-                        {p.credits.toLocaleString()} Credits / mo
-                      </div>
-
-                      <ul className="mt-4 space-y-2 text-xs text-slate-600 dark:text-slate-400">
-                        {p.features.map((feat, idx) => (
-                          <li key={idx} className="flex items-start gap-1.5">
-                            <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
-                            <span>{feat}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-
-                    <div className="mt-6 pt-4 border-t border-slate-100 dark:border-slate-800">
-                      {isCurrent ? (
-                        <button
-                          disabled
-                          className="w-full py-2 bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-bold border border-emerald-200"
-                        >
-                          Active Plan
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => {
-                            UserPortalService.upgradePlan(p.id);
-                            showNotification(`Successfully upgraded to ${p.name}!`);
-                          }}
-                          className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
-                        >
-                          Switch to Plan
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </div>
+        <PublisherBillingPage embedded />
       )}
 
       {/* =========================================================================
-         TAB 3: BALANCE CREDITS & WALLET
+         TAB 3: PREPAID WALLET & METERED USAGE (PAY AS YOU GO)
          ========================================================================= */}
       {activeTab === 'credits' && (
         <div className="space-y-6">
+          {gatewayConfig && !gatewayConfig.configured && (
+            <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                Online Razorpay wallet recharge requires valid <code className="font-mono font-semibold">RAZORPAY_KEY_ID</code> and{' '}
+                <code className="font-mono font-semibold">RAZORPAY_KEY_SECRET</code> configured on the server.
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Wallet Overview */}
-            <div className="bg-linear-to-br from-amber-500 via-amber-600 to-orange-600 rounded-3xl p-6 sm:p-7 text-white shadow-xl flex flex-col justify-between">
+            {/* Verified Prepaid Wallet Card */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 flex flex-col justify-between space-y-5">
               <div>
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-amber-100">Live Credit Wallet</span>
-                  <Coins className="w-6 h-6 text-amber-200" />
+                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Verified Prepaid Wallet
+                  </span>
+                  <Wallet className="w-5 h-5 text-[#1a73e8] dark:text-blue-400" />
                 </div>
-                <div className="text-3xl sm:text-4xl font-extrabold mt-3 font-mono">
-                  {wallet.currentBalance.toLocaleString()}
+                <div className="text-3xl font-bold text-slate-900 dark:text-white mt-2 font-mono tabular-nums">
+                  ₹{verifiedWalletInr.toLocaleString('en-IN')}
                 </div>
-                <div className="text-xs text-amber-100 mt-1">Available Service Credits</div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  {isPlatformAdmin
+                    ? 'Platform Administrator · Unlimited workspace allowance'
+                    : hasPaidAccess
+                    ? `Active Plan: ${displayPlanName}`
+                    : 'Minimum ₹499 (+ 18% GST) wallet recharge unlocks Pay As You Go'}
+                </p>
+              </div>
 
-                <div className="mt-5 space-y-1.5 text-xs text-amber-100 border-t border-white/20 pt-4">
-                  <div className="flex justify-between">
-                    <span>Lifetime Purchased:</span>
-                    <strong className="font-mono">{wallet.lifetimePurchased} Credits</strong>
+              <form onSubmit={handleVerifiedWalletTopUp} className="space-y-3 pt-4 border-t border-slate-200 dark:border-slate-800">
+                <div>
+                  <label htmlFor="portal-wallet-amount" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                    Top-Up Amount (INR, excl. 18% GST)
+                  </label>
+                  <input
+                    id="portal-wallet-amount"
+                    type="number"
+                    min={499}
+                    step={1}
+                    value={walletTopupInr}
+                    onChange={(e) => {
+                      setWalletTopupInr(e.target.value);
+                      setWalletCheckoutError(null);
+                    }}
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
+                    required
+                  />
+                  <div className="flex items-center gap-1.5 mt-2">
+                    {[499, 1000, 2500].map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setWalletTopupInr(String(preset));
+                          setWalletCheckoutError(null);
+                        }}
+                        className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                          Number(walletTopupInr) === preset
+                            ? 'bg-[#1a73e8] text-white border-[#1a73e8]'
+                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                        }`}
+                      >
+                        ₹{preset}
+                      </button>
+                    ))}
                   </div>
-                  <div className="flex justify-between">
-                    <span>Lifetime Consumed:</span>
-                    <strong className="font-mono">{wallet.lifetimeConsumed} Credits</strong>
+                </div>
+
+                {walletCheckoutError && (
+                  <p className="text-xs text-rose-600 dark:text-rose-400">{walletCheckoutError}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={walletCheckoutLoading}
+                  className="w-full min-h-[40px] px-4 py-2 bg-[#1a73e8] hover:bg-[#1557b0] disabled:opacity-60 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
+                >
+                  {walletCheckoutLoading
+                    ? 'Opening Razorpay...'
+                    : `Pay ₹${Math.round(Math.max(499, Number(walletTopupInr) || 499) * 1.18).toLocaleString('en-IN')} incl. GST`}
+                </button>
+              </form>
+            </div>
+
+            {/* Official Pay As You Go Metered Rate Card */}
+            <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 flex flex-col justify-between space-y-5">
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                      Pay As You Go Metered Rates
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Zero fixed monthly rental. Wallet balance is deducted only when you generate output.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('plan')}
+                    className="text-xs font-semibold text-[#1a73e8] dark:text-blue-400 hover:underline cursor-pointer whitespace-nowrap self-start sm:self-auto"
+                  >
+                    Compare Monthly Plans →
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
+                    <div className="text-xs font-medium text-slate-600 dark:text-slate-300">Newspaper Print Edition</div>
+                    <div className="text-xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1.5">
+                      ₹{paygPlan?.meteredRates?.editionInr ?? 79}
+                      <span className="text-xs font-sans font-normal text-slate-500"> / edition</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                      Compiled press-ready print PDF &amp; digital ePaper.
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
+                    <div className="text-xs font-medium text-slate-600 dark:text-slate-300">1080p YouTube Bulletin</div>
+                    <div className="text-xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1.5">
+                      ₹{paygPlan?.meteredRates?.videoInr ?? 39}
+                      <span className="text-xs font-sans font-normal text-slate-500"> / video</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                      Full HD broadcast news video with 24kHz studio audio.
+                    </p>
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800">
+                    <div className="text-xs font-medium text-slate-600 dark:text-slate-300">Editorial Desk Operation</div>
+                    <div className="text-xl font-bold text-slate-900 dark:text-white font-mono tabular-nums mt-1.5">
+                      ₹{paygPlan?.meteredRates?.editorialOpInr ?? 3}
+                      <span className="text-xs font-sans font-normal text-slate-500"> / op</span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                      Headline desk, story copy-fitting &amp; language desk.
+                    </p>
                   </div>
                 </div>
               </div>
 
-              <button
-                onClick={() => setIsRechargeModalOpen(true)}
-                className="mt-6 w-full py-3 bg-white hover:bg-amber-50 text-amber-900 rounded-2xl text-xs font-bold cursor-pointer transition-colors shadow-md flex items-center justify-center gap-2"
-              >
-                <Coins className="w-4 h-4 text-amber-600" />
-                <span>Recharge Credits Pack</span>
-              </button>
-            </div>
-
-            {/* Credit Cost Guide */}
-            <div className="lg:col-span-2 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-4">
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Credit Consumption Matrix
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Transparent service credit costs across Alfa New Gen automated cloud pipelines:
-              </p>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-4 rounded-2xl bg-blue-50/60 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50">
-                  <div className="text-xs font-bold text-blue-900 dark:text-blue-300">Story Editorial Desk</div>
-                  <div className="text-xl font-extrabold text-blue-600 font-mono mt-1">50 <span className="text-xs font-normal">Credits</span></div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Headline synthesis, plagiarism check &amp; translation.</p>
-                </div>
-                <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/50">
-                  <div className="text-xs font-bold text-emerald-900 dark:text-emerald-300">ePaper Print Plate</div>
-                  <div className="text-xl font-extrabold text-emerald-600 font-mono mt-1">100 <span className="text-xs font-normal">Credits</span></div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Standard-resolution vector print PDF rendering (72 DPI).</p>
-                </div>
-                <div className="p-4 rounded-2xl bg-red-50/60 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50">
-                  <div className="text-xs font-bold text-red-900 dark:text-red-300">Broadcast YouTube News Reel</div>
-                  <div className="text-xl font-extrabold text-red-600 font-mono mt-1">150 <span className="text-xs font-normal">Credits</span></div>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Television news anchor &amp; broadcast motion graphics video.</p>
-                </div>
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <span>All recharges are verified server-side via Razorpay HMAC signature.</span>
+                <span className="font-mono tabular-nums">Min Top-Up: ₹499 + 18% GST</span>
               </div>
             </div>
           </div>
 
-          {/* Credit Transactions Ledger */}
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 shadow-sm space-y-4">
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Wallet Transaction Ledger
+          {/* Verified Payment & Invoice Ledger */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+              Verified Payment &amp; Recharge History
             </h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
-                    <th className="pb-3 font-semibold">Description</th>
-                    <th className="pb-3 font-semibold">Category</th>
-                    <th className="pb-3 font-semibold">Amount</th>
-                    <th className="pb-3 font-semibold">Balance After</th>
-                    <th className="pb-3 font-semibold">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-                  {wallet.transactions.map((tx) => (
-                    <tr key={tx.id} className="text-slate-700 dark:text-slate-300">
-                      <td className="py-3 font-medium">
-                        <div>{tx.description}</div>
-                        {tx.referenceId && <div className="text-[10px] font-mono text-slate-400">{tx.referenceId}</div>}
-                      </td>
-                      <td className="py-3 uppercase text-[10px] font-bold text-slate-500">{tx.category}</td>
-                      <td className="py-3 font-bold font-mono">
-                        <span className={tx.type === 'credit' ? 'text-emerald-600' : 'text-red-600'}>
-                          {tx.type === 'credit' ? `+${tx.amount}` : `-${tx.amount}`}
-                        </span>
-                      </td>
-                      <td className="py-3 font-mono font-semibold text-slate-900 dark:text-white">{tx.balanceAfter}</td>
-                      <td className="py-3 text-slate-400">{new Date(tx.timestamp).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</td>
+            {billingInvoices.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-4">
+                No verified payments recorded yet. Use the Razorpay recharge form above or select a commercial plan in the Plan tab.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+                      <th className="pb-3 font-semibold">Invoice #</th>
+                      <th className="pb-3 font-semibold">Description</th>
+                      <th className="pb-3 font-semibold text-right">Subtotal</th>
+                      <th className="pb-3 font-semibold text-right">GST (18%)</th>
+                      <th className="pb-3 font-semibold text-right">Total Paid</th>
+                      <th className="pb-3 font-semibold text-right">Date</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                    {billingInvoices.map((inv) => (
+                      <tr key={inv.invoiceId} className="text-slate-700 dark:text-slate-300">
+                        <td className="py-3 font-mono font-medium text-slate-900 dark:text-white">{inv.invoiceNumber}</td>
+                        <td className="py-3">{inv.lineItems?.[0]?.description || 'Workspace Billing'}</td>
+                        <td className="py-3 font-mono tabular-nums text-right">₹{inv.subtotal.toLocaleString('en-IN')}</td>
+                        <td className="py-3 font-mono tabular-nums text-right text-slate-500">₹{inv.tax.toLocaleString('en-IN')}</td>
+                        <td className="py-3 font-mono tabular-nums font-semibold text-right text-slate-900 dark:text-white">
+                          ₹{inv.total.toLocaleString('en-IN')}
+                        </td>
+                        <td className="py-3 font-mono tabular-nums text-right text-slate-500">
+                          {new Date(inv.issuedAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -898,6 +972,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
          ========================================================================= */}
       {activeTab === 'broadcasts' && (
         <BroadcastHistoryPanel
+          tenantId={currentTenant?.tenantId}
           onCreateNew={() => onNavigate?.('/newsroom/youtube-studio')}
         />
       )}
@@ -967,100 +1042,6 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
         </div>
       )}
 
-      {/* =========================================================================
-         MODAL 1: RECHARGE CREDITS PACK
-         ========================================================================= */}
-      {isRechargeModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg shadow-2xl p-6 space-y-5 animate-in fade-in zoom-in-95 duration-200">
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-amber-600 uppercase">
-                <Coins className="w-4 h-4" />
-                <span>Instant Credit Recharge Pack</span>
-              </div>
-              <button
-                onClick={() => setIsRechargeModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="space-y-3">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase">
-                Select Credit Pack
-              </label>
-              <div className="grid grid-cols-2 gap-2.5">
-                {[
-                  { credits: 500, price: 199, label: 'Basic Pack' },
-                  { credits: 1500, price: 499, label: 'Pro Pack (Best Value)' },
-                  { credits: 3500, price: 999, label: 'Publisher Pack' },
-                  { credits: 10000, price: 2499, label: 'Agency Pack' },
-                ].map((pack) => (
-                  <div
-                    key={pack.credits}
-                    onClick={() => {
-                      setSelectedPackCredits(pack.credits);
-                      setSelectedPackPrice(pack.price);
-                    }}
-                    className={`p-3 rounded-2xl border-2 text-left cursor-pointer transition-all ${
-                      selectedPackCredits === pack.credits
-                        ? 'border-amber-600 bg-amber-50 dark:bg-amber-950/40'
-                        : 'border-slate-200 dark:border-slate-800'
-                    }`}
-                  >
-                    <div className="text-sm font-extrabold text-slate-900 dark:text-white font-mono">
-                      {pack.credits.toLocaleString()} <span className="text-xs font-normal">Credits</span>
-                    </div>
-                    <div className="text-xs font-bold text-amber-600">₹{pack.price}</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">{pack.label}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span>Total Amount to Pay:</span>
-                <strong className="text-base font-bold text-slate-900 dark:text-white">₹{selectedPackPrice}</strong>
-              </div>
-              <div className="text-[11px] text-slate-500">
-                UPI Reference / Transaction ID:
-              </div>
-              <input
-                type="text"
-                value={rechargeUpiRef}
-                onChange={(e) => setRechargeUpiRef(e.target.value)}
-                placeholder="UPI-ALFA-XXXXXX"
-                className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white"
-              />
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-2">
-              <button
-                onClick={() => setIsRechargeModalOpen(false)}
-                className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={() => {
-                  UserPortalService.rechargeWallet(
-                    selectedPackCredits,
-                    selectedPackPrice,
-                    rechargeUpiRef || `UPI-${Date.now().toString().slice(-6)}`
-                  );
-                  setIsRechargeModalOpen(false);
-                  showNotification(`${selectedPackCredits} credits added to your wallet successfully!`);
-                }}
-                className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
-              >
-                Recharge Now
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* =========================================================================
          MODAL 2: SUBMIT FIELD NEWS DISPATCH

@@ -66,15 +66,23 @@ export const InternalMessagesPage: React.FC<InternalMessagesPageProps> = ({ onNa
   const { user, firebaseUser } = useAuth();
   const { currentTenant } = useTenant();
 
-  const activeUserId = firebaseUser?.uid || user?.uid || 'user-editor-chief';
+  const activeUserId = firebaseUser?.uid || user?.uid || 'guest';
   const activeUserName = user?.displayName || 'Newsroom Editor';
   const activeUserRole = user?.platformRole !== 'none' ? 'Platform Admin' : 'Editorial Staff';
-  const activeTenantId = currentTenant?.tenantId || 'default';
+  const activeTenantId =
+    currentTenant?.tenantId &&
+    currentTenant.tenantId !== 'tenant-primary' &&
+    currentTenant.tenantId !== 'tenant_default'
+      ? currentTenant.tenantId
+      : activeUserId !== 'guest'
+      ? `tenant_${activeUserId}`
+      : 'default';
 
   const [, setRefreshTick] = useState(0);
   const [sidebarTab, setSidebarTab] = useState<'all' | 'channels' | 'direct'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTarget, setActiveTarget] = useState<ActiveTarget | null>(null);
+  const [directoryContacts, setDirectoryContacts] = useState<NewsroomContactPerson[]>([]);
 
   const [composerText, setComposerText] = useState('');
   const [attachOpen, setAttachOpen] = useState(false);
@@ -99,7 +107,7 @@ export const InternalMessagesPage: React.FC<InternalMessagesPageProps> = ({ onNa
   };
 
   useEffect(() => {
-    InternalMessagingService.ensureSeeded(activeTenantId, activeUserId, activeUserName);
+    if (activeUserId === 'guest') return;
     const bump = () => setRefreshTick((t) => t + 1);
     bump();
 
@@ -109,7 +117,15 @@ export const InternalMessagesPage: React.FC<InternalMessagesPageProps> = ({ onNa
       activeTenantId
     );
 
+    let cancelled = false;
+    InternalMessagingService.loadDirectoryContactsFromFirestore(activeTenantId, activeUserId).then(
+      (contacts) => {
+        if (!cancelled) setDirectoryContacts(contacts);
+      }
+    );
+
     return () => {
+      cancelled = true;
       unsubStore();
       unsubFs();
     };
@@ -117,10 +133,6 @@ export const InternalMessagesPage: React.FC<InternalMessagesPageProps> = ({ onNa
 
   const channels = InternalMessagingService.getChannels(activeTenantId, activeUserId);
   const directThreads = InternalMessagingService.getDirectThreads(activeTenantId, activeUserId);
-  const directoryContacts = useMemo(
-    () => InternalMessagingService.getDirectoryContacts(activeTenantId, activeUserId),
-    [activeTenantId, activeUserId]
-  );
 
   // Select ?thread= param or default first channel
   useEffect(() => {
@@ -759,26 +771,48 @@ export const InternalMessagesPage: React.FC<InternalMessagesPageProps> = ({ onNa
             </p>
 
             <div className="max-h-72 overflow-y-auto divide-y divide-[#e0e3e7] dark:divide-[#3c4043] border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl">
-              {directoryContacts.map((person) => (
-                <button
-                  key={person.userId}
-                  type="button"
-                  onClick={() => void handleStartDirectMessage(person)}
-                  className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-[#f8fafd] dark:hover:bg-[#2e3135] text-left transition-colors cursor-pointer"
-                >
-                  <div className="w-8 h-8 rounded-full bg-[#e8f0fe] dark:bg-[#173054] text-[#1a73e8] dark:text-[#8ab4f8] flex items-center justify-center text-xs font-bold shrink-0">
-                    {getInitials(person.displayName)}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa] truncate">
-                      {person.displayName}
+              {directoryContacts.length === 0 ? (
+                <div className="p-6 text-center space-y-2.5">
+                  <Users className="w-7 h-7 text-[#5f6368] mx-auto" />
+                  <p className="text-xs font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                    No newsroom colleagues added yet
+                  </p>
+                  <p className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
+                    Invite reporters or editors in Reporters &amp; Team to start real-time 1-to-1 messaging.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setShowNewDmModal(false);
+                      navigate('/reporters');
+                    }}
+                  >
+                    Manage Reporters &amp; Team
+                  </Button>
+                </div>
+              ) : (
+                directoryContacts.map((person) => (
+                  <button
+                    key={person.userId}
+                    type="button"
+                    onClick={() => void handleStartDirectMessage(person)}
+                    className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-[#f8fafd] dark:hover:bg-[#2e3135] text-left transition-colors cursor-pointer"
+                  >
+                    <div className="w-8 h-8 rounded-full bg-[#e8f0fe] dark:bg-[#173054] text-[#1a73e8] dark:text-[#8ab4f8] flex items-center justify-center text-xs font-bold shrink-0">
+                      {getInitials(person.displayName)}
                     </div>
-                    <div className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] truncate">
-                      {person.roleLabel} · {person.department}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa] truncate">
+                        {person.displayName}
+                      </div>
+                      <div className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] truncate">
+                        {person.roleLabel} · {person.department}
+                      </div>
                     </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                ))
+              )}
             </div>
           </div>
         </div>

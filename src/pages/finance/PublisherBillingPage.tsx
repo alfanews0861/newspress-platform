@@ -57,7 +57,11 @@ interface UsageMeterSummary {
   isUnlimitedAdmin?: boolean;
 }
 
-export const PublisherBillingPage: React.FC = () => {
+export interface PublisherBillingPageProps {
+  embedded?: boolean;
+}
+
+export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embedded = false }) => {
   const { currentTenant } = useTenant();
   const { user, entitlement, hasPaidAccess, isPlatformAdmin, refreshEntitlement } = useAuth();
 
@@ -141,11 +145,57 @@ export const PublisherBillingPage: React.FC = () => {
   }
 
   const isAdminUser = isPlatformAdmin || isUnlimitedPdfAdmin(user);
-  const currentPlanRecord = subscription
-    ? PlanCatalogService.getPlan(subscription.planId)
-    : undefined;
   const isUnpaidAccount = !isAdminUser && !hasPaidAccess;
-  const isFreeTrialActive = !isUnpaidAccount && subscription?.planId === 'BASIC';
+  const authoritativePlanId = isUnpaidAccount
+    ? 'BASIC'
+    : (entitlement?.planId || subscription?.planId || 'BASIC');
+  const currentPlanRecord = PlanCatalogService.getPlan(authoritativePlanId as any);
+  const isFreeTrialActive = !isUnpaidAccount && authoritativePlanId === 'BASIC';
+  const displayedMonthlyPrice = isUnpaidAccount
+    ? 0
+    : currentPlanRecord?.price ?? subscription?.price ?? 0;
+
+  const effectiveEditionUsage: UsageMeterSummary = isUnpaidAccount
+    ? { used: 0, limit: 0, remaining: 0, isLifetimeCap: true }
+    : entitlement?.usage
+    ? {
+        used: entitlement.usage.editionsUsed,
+        limit: entitlement.usage.editionsLimit,
+        remaining:
+          entitlement.usage.editionsLimit === -1
+            ? 999999
+            : Math.max(0, entitlement.usage.editionsLimit - entitlement.usage.editionsUsed),
+        isUnlimitedAdmin: isAdminUser,
+      }
+    : editionUsage;
+
+  const effectiveVideoUsage: UsageMeterSummary = isUnpaidAccount
+    ? { used: 0, limit: 0, remaining: 0, isLifetimeCap: true }
+    : entitlement?.usage
+    ? {
+        used: entitlement.usage.videosUsed,
+        limit: entitlement.usage.videosLimit,
+        remaining:
+          entitlement.usage.videosLimit === -1
+            ? 999999
+            : Math.max(0, entitlement.usage.videosLimit - entitlement.usage.videosUsed),
+        isUnlimitedAdmin: isAdminUser,
+      }
+    : videoUsage;
+
+  const effectiveDeskOpUsage: UsageMeterSummary = isUnpaidAccount
+    ? { used: 0, limit: 0, remaining: 0, isLifetimeCap: true }
+    : entitlement?.usage
+    ? {
+        used: entitlement.usage.deskOpsUsed,
+        limit: entitlement.usage.deskOpsLimit,
+        remaining:
+          entitlement.usage.deskOpsLimit === -1
+            ? 999999
+            : Math.max(0, entitlement.usage.deskOpsLimit - entitlement.usage.deskOpsUsed),
+        isUnlimitedAdmin: isAdminUser,
+      }
+    : deskOpUsage;
 
   const getEffectivePlanAmountInr = (plan: PlanRecord): number => {
     if (plan.planId === 'PAY_AS_YOU_GO') {
@@ -527,8 +577,12 @@ export const PublisherBillingPage: React.FC = () => {
     );
   };
 
+  const commercialPlans = plans.filter(
+    (p) => p.planId !== 'BASIC' || (hasPaidAccess && subscription?.planId === 'BASIC')
+  );
+
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-8 font-sans">
+    <div className={embedded ? 'space-y-7 font-sans' : 'p-6 max-w-7xl mx-auto space-y-8 font-sans'}>
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
@@ -609,12 +663,16 @@ export const PublisherBillingPage: React.FC = () => {
                 )}
               </div>
               <h2 className="text-2xl font-bold text-slate-900 dark:text-white">
-                {currentPlanRecord?.name || subscription.planId}
+                {isUnpaidAccount
+                  ? 'No Active Commercial Plan'
+                  : currentPlanRecord?.name || subscription.planId}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                {isFreeTrialActive
+                {isUnpaidAccount
+                  ? 'Select Pay As You Go (₹499 wallet) or a monthly/annual publishing plan below to activate full workspace access.'
+                  : isFreeTrialActive
                   ? isAdminUser
-                    ? 'Platform Administrator account · Unlimited Free Trial across editions, YouTube bulletins, and editorial desk operations'
+                    ? 'Platform Administrator account · Unlimited access across editions, YouTube bulletins, and editorial desk operations'
                     : `Evaluation Window: ${new Date(subscription.currentPeriodStart).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} · Strict lifetime cap of 2 editions & 2 YouTube bulletins`
                   : `Billing Cycle: ${new Date(subscription.currentPeriodStart).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })} — ${new Date(subscription.currentPeriodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}`}
               </p>
@@ -623,19 +681,19 @@ export const PublisherBillingPage: React.FC = () => {
             <div className="flex items-center gap-6 text-right">
               <div>
                 <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                  {subscription.planId === 'PAY_AS_YOU_GO'
+                  {!isUnpaidAccount && authoritativePlanId === 'PAY_AS_YOU_GO'
                     ? 'Prepaid Wallet Model'
                     : 'Monthly Subscription'}
                 </span>
                 <span className="text-2xl font-bold text-slate-900 dark:text-white font-mono tabular-nums">
-                  ₹{subscription.price.toLocaleString('en-IN')}{' '}
+                  ₹{displayedMonthlyPrice.toLocaleString('en-IN')}{' '}
                   <span className="text-xs text-slate-500 dark:text-slate-400 font-sans">
-                    {subscription.price > 0 ? '/ mo + GST' : ''}
+                    {displayedMonthlyPrice > 0 ? '/ mo + GST' : ''}
                   </span>
                 </span>
               </div>
 
-              {subscription.planId !== 'BASIC' &&
+              {!isUnpaidAccount && authoritativePlanId !== 'BASIC' &&
                 (subscription.cancelAtPeriodEnd ? (
                   <div className="text-left bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/80 p-3 rounded-xl text-xs text-amber-800 dark:text-amber-300">
                     Cancels on {new Date(subscription.currentPeriodEnd).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
@@ -675,28 +733,28 @@ export const PublisherBillingPage: React.FC = () => {
             {renderMeterCard({
               label: 'Newspaper Editions',
               icon: <FileText className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
-              meter: editionUsage,
+              meter: effectiveEditionUsage,
               unitNoun: 'editions',
               meteredRateLabel: '₹79 per compiled print edition',
             })}
             {renderMeterCard({
               label: 'YouTube Bulletins',
               icon: <Youtube className="w-4 h-4 text-red-600 dark:text-red-400" />,
-              meter: videoUsage,
+              meter: effectiveVideoUsage,
               unitNoun: 'videos',
               meteredRateLabel: '₹39 per 1080p broadcast video',
             })}
             {renderMeterCard({
               label: 'Editorial Desk Ops',
               icon: <Sparkles className="w-4 h-4 text-[#1a73e8] dark:text-blue-400" />,
-              meter: deskOpUsage,
+              meter: effectiveDeskOpUsage,
               unitNoun: 'operations',
               meteredRateLabel: '₹3 per editorial desk operation',
             })}
             {renderMeterCard({
               label: 'News Dispatches',
               icon: <Layers className="w-4 h-4 text-slate-600 dark:text-slate-400" />,
-              meter: newsUsage,
+              meter: isUnpaidAccount ? { used: 0, limit: 0, remaining: 0, isLifetimeCap: true } : newsUsage,
               unitNoun: 'dispatches',
               meteredRateLabel: 'Included with active wallet',
             })}
@@ -767,9 +825,9 @@ export const PublisherBillingPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch">
-          {plans.map((plan) => {
-            const isCurrent = hasPaidAccess && subscription?.planId === plan.planId;
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 items-stretch">
+          {commercialPlans.map((plan) => {
+            const isCurrent = hasPaidAccess && authoritativePlanId === plan.planId;
             const isPayg = plan.planId === 'PAY_AS_YOU_GO';
             const isTrial = plan.planId === 'BASIC';
             const isBroadcast = plan.planId === 'BROADCAST_PRO';
@@ -937,8 +995,8 @@ export const PublisherBillingPage: React.FC = () => {
                         : isTrial
                         ? 'Paid Plan Required'
                         : isPayg
-                        ? 'Activate ₹499 Wallet'
-                        : `Activate ${plan.name}`}
+                        ? 'Pay & Activate ₹499 Wallet'
+                        : `Pay & Activate ${plan.name}`}
                     </Button>
                   </div>
                 </div>
@@ -1275,7 +1333,9 @@ export const PublisherBillingPage: React.FC = () => {
                   disabled={processingPayment}
                   className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
                 >
-                  {processingPayment ? 'Processing...' : 'Confirm & Authorize'}
+                  {processingPayment
+                    ? 'Opening Razorpay...'
+                    : `Pay ₹${totalDue.toLocaleString('en-IN')} via Razorpay`}
                 </Button>
               </div>
             </div>

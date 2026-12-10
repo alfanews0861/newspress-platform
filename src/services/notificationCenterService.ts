@@ -4,7 +4,7 @@
  *
  * NewsPress Real-Time Notification Center Service
  * Unifies editorial workflow alerts, print edition status alerts, internal messages,
- * and feedback roadmap updates with Firestore real-time sync and local fallback.
+ * and feedback roadmap updates with Firestore real-time sync and user-scoped local cache.
  */
 
 import {
@@ -16,7 +16,6 @@ import {
   updateDoc,
   deleteDoc,
   where,
-  orderBy,
   limit,
   writeBatch,
 } from 'firebase/firestore';
@@ -30,8 +29,8 @@ import {
 import { handleFirestoreError, OperationType } from '../utils/firestoreError';
 import { readLocalJson, writeLocalJson } from '../utils/localStore';
 
-const LOCAL_NOTIFS_KEY = 'newspress_unified_notifications_v1';
-const LOCAL_PREFS_KEY = 'newspress_notification_prefs_v1';
+const LOCAL_NOTIFS_KEY = 'newspress_unified_notifications_v2';
+const LOCAL_PREFS_KEY = 'newspress_notification_prefs_v2';
 
 const DEFAULT_PREFS: NotificationPreferences = {
   editorialAlerts: true,
@@ -45,6 +44,11 @@ type NotificationListener = (items: UnifiedNotification[]) => void;
 function sanitizeId(raw: string): string {
   const cleaned = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
   return cleaned || `notif_${Date.now()}`;
+}
+
+function getScopedStorageKey(baseKey: string, explicitUid?: string): string {
+  const uid = explicitUid || auth?.currentUser?.uid || '';
+  return uid ? `${baseKey}__uid_${uid}` : `${baseKey}__guest`;
 }
 
 export function inferCategoryFromType(type: string): NotificationCategory {
@@ -93,13 +97,39 @@ export function resolveActionUrl(type: string, entityId?: string): string {
 class NotificationCenterStore {
   private items: Map<string, UnifiedNotification> = new Map();
   private listeners: Set<NotificationListener> = new Set();
-  private seededTenants: Set<string> = new Set();
+  private activeScopeUid: string | null = null;
 
   constructor() {
-    const saved = readLocalJson<UnifiedNotification[]>(LOCAL_NOTIFS_KEY, []);
+    this.loadForCurrentScope();
+    // Clean up any legacy unscoped v1 seed cache so old fake notifications never linger
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem('newspress_unified_notifications_v1');
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }
+
+  public syncScopeForUser(uid?: string): void {
+    const fbUid = auth?.currentUser?.uid;
+    if (typeof window === 'undefined' || !fbUid) return;
+    const resolved = fbUid || uid || '__guest__';
+    if (this.activeScopeUid === resolved) return;
+    this.activeScopeUid = resolved;
+    this.loadForCurrentScope(resolved === '__guest__' ? undefined : resolved);
+    this.notifyListeners();
+  }
+
+  private loadForCurrentScope(explicitUid?: string): void {
+    this.items.clear();
+    const saved = readLocalJson<UnifiedNotification[]>(
+      getScopedStorageKey(LOCAL_NOTIFS_KEY, explicitUid),
+      []
+    );
     if (Array.isArray(saved)) {
       saved.forEach((n) => {
-        if (n?.notificationId) {
+        if (n?.notificationId && !n.notificationId.startsWith('notif_seed_')) {
           this.items.set(n.notificationId, n);
         }
       });
@@ -108,7 +138,11 @@ class NotificationCenterStore {
 
   private persistLocal(): void {
     const sorted = this.getAllSorted().slice(0, 200);
-    writeLocalJson(LOCAL_NOTIFS_KEY, sorted);
+    const scopeUid =
+      this.activeScopeUid && this.activeScopeUid !== '__guest__'
+        ? this.activeScopeUid
+        : auth?.currentUser?.uid;
+    writeLocalJson(getScopedStorageKey(LOCAL_NOTIFS_KEY, scopeUid), sorted);
   }
 
   private notifyListeners(): void {
@@ -149,96 +183,28 @@ class NotificationCenterStore {
     }
   }
 
-  public replaceFirestoreRecords(records: UnifiedNotification[]): void {
+  /**
+   * Authoritatively replaces remote notifications for the active user from Firestore snapshot.
+   */
+  public replaceFirestoreRecords(recipientUid: string, records: UnifiedNotification[]): void {
+    // Remove previous records belonging to this recipient so deleted/empty snapshots stay accurate
+    for (const [id, existing] of this.items.entries()) {
+      if (existing.recipientUserId === recipientUid) {
+        this.items.delete(id);
+      }
+    }
     records.forEach((r) => {
-      this.items.set(r.notificationId, r);
+      if (r?.notificationId && !r.notificationId.startsWith('notif_seed_')) {
+        this.items.set(r.notificationId, r);
+      }
     });
-    this.persistLocal();
-    this.notifyListeners();
-  }
-
-  public ensureSeededForWorkspace(tenantId: string, userId: string): void {
-    if (!tenantId || !userId) return;
-    const key = `${tenantId}_${userId}`;
-    if (this.seededTenants.has(key)) return;
-    this.seededTenants.add(key);
-
-    const existing = this.getAllSorted().filter(
-      (n) => n.tenantId === tenantId && (n.recipientUserId === userId || n.recipientUserId === 'tenant_all')
-    );
-    if (existing.length > 0) return;
-
-    const now = Date.now();
-    const mkIso = (minsAgo: number) => new Date(now - minsAgo * 60_000).toISOString();
-
-    const initialAlerts: UnifiedNotification[] = [
-      {
-        notificationId: sanitizeId(`notif_seed_ed_${tenantId}_1`),
-        tenantId,
-        recipientUserId: userId,
-        category: 'edition',
-        type: 'edition_finalized',
-        title: 'Morning Main Edition Ready for Press',
-        message: 'Page 1–12 preflight checks passed with zero overflow warnings. Print PDF package is ready for dispatch.',
-        actionUrl: '/newspaper/editions',
-        entityId: 'ed-morning-main',
-        read: false,
-        createdAt: mkIso(14),
-        updatedAt: mkIso(14),
-      },
-      {
-        notificationId: sanitizeId(`notif_seed_news_${tenantId}_2`),
-        tenantId,
-        recipientUserId: userId,
-        category: 'editorial',
-        type: 'NEWS_SUBMITTED',
-        title: 'Story Submitted to City Desk Queue',
-        message: 'Metro Rail Phase-2 commissioning report submitted by Senior Reporter for copy desk review.',
-        actionUrl: '/newsroom/editorial-queue',
-        entityId: 'story-metro-phase2',
-        read: false,
-        createdAt: mkIso(42),
-        updatedAt: mkIso(42),
-      },
-      {
-        notificationId: sanitizeId(`notif_seed_edit_${tenantId}_3`),
-        tenantId,
-        recipientUserId: userId,
-        category: 'editorial',
-        type: 'EDITOR_COMMENT_ADDED',
-        title: 'Copy Desk Note on Lead Feature',
-        message: 'Managing Editor requested an updated district infographic caption before front-page lock.',
-        actionUrl: '/newsroom/news',
-        entityId: 'story-lead-feature',
-        read: false,
-        createdAt: mkIso(95),
-        updatedAt: mkIso(95),
-      },
-      {
-        notificationId: sanitizeId(`notif_seed_prod_${tenantId}_4`),
-        tenantId,
-        recipientUserId: userId,
-        category: 'edition',
-        type: 'production_ready',
-        title: 'Print Production Preflight Passed',
-        message: 'CMYK color profile & embedded font verification completed for City Supplement.',
-        actionUrl: '/production/operations',
-        entityId: 'prod-city-supp',
-        read: true,
-        readAt: mkIso(180),
-        createdAt: mkIso(210),
-        updatedAt: mkIso(180),
-      },
-    ];
-
-    initialAlerts.forEach((a) => this.items.set(a.notificationId, a));
     this.persistLocal();
     this.notifyListeners();
   }
 
   public clearForTests(): void {
     this.items.clear();
-    this.seededTenants.clear();
+    this.activeScopeUid = null;
     this.notifyListeners();
   }
 }
@@ -250,14 +216,25 @@ export class NotificationCenterService {
     return store.subscribe(listener);
   }
 
-  public static ensureSeeded(tenantId: string, userId: string): void {
-    store.ensureSeededForWorkspace(tenantId, userId);
+  /**
+   * Kept as a backwards-compatible no-op. Production workspaces start clean with zero fake/demo alerts.
+   */
+  public static ensureSeeded(_tenantId: string, userId: string): void {
+    store.syncScopeForUser(userId);
   }
 
   public static getForUser(userId: string, tenantId?: string): UnifiedNotification[] {
+    if (!userId || userId === 'guest') return [];
+    store.syncScopeForUser(userId);
     return store.getAllSorted().filter((n) => {
-      const matchesUser = !userId || n.recipientUserId === userId || n.recipientUserId === 'tenant_all';
-      const matchesTenant = !tenantId || n.tenantId === tenantId;
+      if (n.notificationId.startsWith('notif_seed_')) return false;
+      const matchesUser = n.recipientUserId === userId;
+      const matchesTenant =
+        !tenantId ||
+        tenantId === 'default' ||
+        tenantId === 'tenant-primary' ||
+        !n.tenantId ||
+        n.tenantId === tenantId;
       return matchesUser && matchesTenant;
     });
   }
@@ -267,33 +244,38 @@ export class NotificationCenterService {
   }
 
   public static getPreferences(userId: string): NotificationPreferences {
-    const all = readLocalJson<Record<string, NotificationPreferences>>(LOCAL_PREFS_KEY, {});
+    const all = readLocalJson<Record<string, NotificationPreferences>>(
+      getScopedStorageKey(LOCAL_PREFS_KEY, userId),
+      {}
+    );
     return all[userId] || { ...DEFAULT_PREFS };
   }
 
   public static savePreferences(userId: string, prefs: NotificationPreferences): void {
-    const all = readLocalJson<Record<string, NotificationPreferences>>(LOCAL_PREFS_KEY, {});
+    const key = getScopedStorageKey(LOCAL_PREFS_KEY, userId);
+    const all = readLocalJson<Record<string, NotificationPreferences>>(key, {});
     all[userId] = prefs;
-    writeLocalJson(LOCAL_PREFS_KEY, all);
+    writeLocalJson(key, all);
   }
 
   /**
-   * Attaches real-time Firestore listener strictly when Firebase is configured and authenticated.
+   * Attaches real-time Firestore listener strictly for the signed-in user's notifications.
+   * Uses a single-field equality filter (no composite index required) and sorts newest-first in memory.
    */
   public static attachRealtimeListener(
     firebaseUid: string | null | undefined,
-    tenantId: string
+    _tenantId: string
   ): () => void {
     if (!isFirebaseConfigured || !db || !firebaseUid || !auth?.currentUser?.uid) {
       return () => {};
     }
 
     const activeUid = auth.currentUser.uid;
+    store.syncScopeForUser(activeUid);
     const colPath = 'notifications';
     const q = query(
       collection(db, colPath),
       where('recipientUserId', '==', activeUid),
-      orderBy('createdAt', 'desc'),
       limit(60)
     );
 
@@ -302,10 +284,8 @@ export class NotificationCenterService {
       (snap) => {
         const docs: UnifiedNotification[] = snap.docs
           .map((d) => d.data() as UnifiedNotification)
-          .filter((d) => !tenantId || d.tenantId === tenantId);
-        if (docs.length > 0) {
-          store.replaceFirestoreRecords(docs);
-        }
+          .filter((d) => d?.recipientUserId === activeUid);
+        store.replaceFirestoreRecords(activeUid, docs);
       },
       (err) => {
         const msg = err?.message || String(err);
@@ -313,7 +293,7 @@ export class NotificationCenterService {
           try {
             handleFirestoreError(err, OperationType.LIST, colPath);
           } catch {
-            // Logged structured context; UI stays operational with cached local notifications
+            // Logged structured context; UI remains operational
           }
         }
       }
@@ -332,7 +312,7 @@ export class NotificationCenterService {
   }): Promise<UnifiedNotification> {
     const now = new Date().toISOString();
     const activeFbUid = auth?.currentUser?.uid;
-    const recipient = input.recipientUserId || activeFbUid || 'tenant_all';
+    const recipient = input.recipientUserId || activeFbUid || '';
     const category = input.category || inferCategoryFromType(input.type);
     const notificationId = sanitizeId(
       `notif_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`
@@ -340,8 +320,8 @@ export class NotificationCenterService {
 
     const record: UnifiedNotification = {
       notificationId,
-      tenantId: String(input.tenantId || 'default').slice(0, 128),
-      recipientUserId: String(recipient).slice(0, 128),
+      tenantId: String(input.tenantId || (recipient ? `tenant_${recipient}` : 'default')).slice(0, 128),
+      recipientUserId: String(recipient || 'unknown').slice(0, 128),
       category,
       type: String(input.type || 'editorial_update').slice(0, 64),
       title: String(input.title || 'Editorial Update').slice(0, 180),
@@ -353,7 +333,11 @@ export class NotificationCenterService {
       updatedAt: now,
     };
 
-    // Respect user notification preferences when dispatching in browser
+    if (!recipient) {
+      return record;
+    }
+
+    // Respect user notification preferences when dispatching for the active browser user
     const prefs = this.getPreferences(record.recipientUserId);
     if (
       (category === 'editorial' && !prefs.editorialAlerts) ||
@@ -364,7 +348,11 @@ export class NotificationCenterService {
       return record;
     }
 
-    store.upsertLocal(record);
+    // Only write into local in-memory/browser cache if this alert is for the currently signed-in user
+    // (or in non-browser/unit test mode where Firebase auth is not active).
+    if (!activeFbUid || record.recipientUserId === activeFbUid) {
+      store.upsertLocal(record);
+    }
 
     if (isFirebaseConfigured && db && activeFbUid && record.recipientUserId !== 'tenant_all') {
       const docPath = `notifications/${notificationId}`;
@@ -425,7 +413,7 @@ export class NotificationCenterService {
           try {
             handleFirestoreError(err, OperationType.UPDATE, docPath);
           } catch {
-            // Non-blocking for local seeded items
+            // Non-blocking
           }
         }
       }
@@ -449,16 +437,13 @@ export class NotificationCenterService {
     if (isFirebaseConfigured && db && auth?.currentUser?.uid) {
       try {
         const batch = writeBatch(db);
-        unread
-          .filter((n) => !n.notificationId.startsWith('notif_seed_'))
-          .slice(0, 50)
-          .forEach((n) => {
-            batch.update(doc(db, 'notifications', n.notificationId), {
-              read: true,
-              readAt: now,
-              updatedAt: now,
-            });
+        unread.slice(0, 50).forEach((n) => {
+          batch.update(doc(db, 'notifications', n.notificationId), {
+            read: true,
+            readAt: now,
+            updatedAt: now,
           });
+        });
         await batch.commit();
       } catch {
         // Local state already updated
@@ -468,7 +453,7 @@ export class NotificationCenterService {
 
   public static async removeNotification(notificationId: string): Promise<void> {
     store.removeLocal(notificationId);
-    if (isFirebaseConfigured && db && auth?.currentUser?.uid && !notificationId.startsWith('notif_seed_')) {
+    if (isFirebaseConfigured && db && auth?.currentUser?.uid) {
       try {
         await deleteDoc(doc(db, 'notifications', notificationId));
       } catch {

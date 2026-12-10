@@ -7,7 +7,7 @@
  * pre-reviewed package support, footage re-attach recovery, and Firestore sync.
  */
 
-import { doc, setDoc, collection, query, orderBy, deleteDoc, onSnapshot } from 'firebase/firestore';
+import { doc, setDoc, collection, query, orderBy, where, deleteDoc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { isFirebaseConfigured } from '../config/firebase';
 import { sanitizeFirestore } from '../utils/sanitizeFirestore';
@@ -25,6 +25,17 @@ import { VOICE_ACTORS, YouTubeBroadcastRecord } from '../types/youtube';
 
 const QUEUE_STORAGE_KEY = 'newspress_youtube_video_queue_v1';
 const FIRESTORE_COLLECTION = 'youtube_video_queue';
+const PLATFORM_ADMIN_EMAILS = ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
+
+function isCurrentUserPlatformAdmin(): boolean {
+  const email = (auth?.currentUser?.email || '').trim().toLowerCase();
+  return Boolean(email && PLATFORM_ADMIN_EMAILS.includes(email));
+}
+
+function getScopedQueueStorageKey(): string {
+  const uid = auth?.currentUser?.uid;
+  return uid ? `${QUEUE_STORAGE_KEY}__uid_${uid}` : `${QUEUE_STORAGE_KEY}__guest`;
+}
 
 const PRIORITY_WEIGHTS: Record<YouTubeVideoPriority, number> = {
   P1_FLASH_BREAKING: 1,
@@ -46,6 +57,8 @@ let _isWorkerLoopRunning = false;
 let _workerTimer: ReturnType<typeof setInterval> | null = null;
 let _workerPaused = false;
 let _maxConcurrentJobs = 2;
+let _firestoreUnsub: (() => void) | null = null;
+let _authListenerRegistered = false;
 
 export class YouTubeQueueService {
   static resetStore(): void {
@@ -58,7 +71,7 @@ export class YouTubeQueueService {
     }
     _isWorkerLoopRunning = false;
     try {
-      localStorage.removeItem(QUEUE_STORAGE_KEY);
+      localStorage.removeItem(getScopedQueueStorageKey());
     } catch {}
     this.notifyListeners();
   }
@@ -95,14 +108,36 @@ export class YouTubeQueueService {
   }
 
   static init(): void {
+    this.bindForCurrentUser();
+
+    if (!_authListenerRegistered && auth?.onAuthStateChanged) {
+      _authListenerRegistered = true;
+      auth.onAuthStateChanged(() => {
+        this.bindForCurrentUser();
+      });
+    }
+  }
+
+  private static bindForCurrentUser(): void {
+    if (_firestoreUnsub) {
+      _firestoreUnsub();
+      _firestoreUnsub = null;
+    }
+    _jobs.clear();
     this.loadFromStorage();
     this.recalculateQueuePositions();
     this.startWorker();
+    this.notifyListeners();
 
-    if (isFirebaseConfigured && db && auth?.currentUser) {
+    const currentUser = auth?.currentUser;
+    if (isFirebaseConfigured && db && currentUser) {
       try {
-        const q = query(collection(db, FIRESTORE_COLLECTION), orderBy('createdAt', 'desc'));
-        onSnapshot(
+        const isAdmin = isCurrentUserPlatformAdmin();
+        const q = isAdmin
+          ? query(collection(db, FIRESTORE_COLLECTION), orderBy('createdAt', 'desc'))
+          : query(collection(db, FIRESTORE_COLLECTION), where('userId', '==', currentUser.uid));
+
+        _firestoreUnsub = onSnapshot(
           q,
           (snapshot) => {
             snapshot.docChanges().forEach((change) => {
@@ -171,10 +206,18 @@ export class YouTubeQueueService {
       });
     }
 
+    const activeUid = params.userId || auth?.currentUser?.uid || '';
+    const safeTenantId =
+      params.tenantId && params.tenantId !== 'tenant_default'
+        ? params.tenantId
+        : activeUid
+        ? `tenant_${activeUid}`
+        : '';
+
     const job: YouTubeVideoJob = {
       jobId,
-      tenantId: params.tenantId || 'tenant_default',
-      userId: params.userId || auth?.currentUser?.uid || 'studio_user',
+      tenantId: safeTenantId,
+      userId: activeUid,
       userName: params.userName || 'Broadcast Desk',
       title: params.title || 'Breaking News Broadcast',
       newsLocation: params.payload.newsLocation || '',
@@ -298,8 +341,16 @@ export class YouTubeQueueService {
 
   static getAllJobs(tenantId?: string): YouTubeVideoJob[] {
     let list = Array.from(_jobs.values());
-    if (tenantId) {
-      list = list.filter((j) => j.tenantId === tenantId || j.tenantId === 'tenant_default');
+    const isAdmin = isCurrentUserPlatformAdmin();
+    const currentUid = auth?.currentUser?.uid || '';
+
+    if (!isAdmin) {
+      const safeTenantId = tenantId && tenantId !== 'tenant_default' ? tenantId : '';
+      list = list.filter((j) => {
+        if (currentUid && j.userId === currentUid) return true;
+        if (!j.userId && safeTenantId && j.tenantId === safeTenantId) return true;
+        return false;
+      });
     }
 
     return list.sort((a, b) => {
@@ -735,7 +786,7 @@ export class YouTubeQueueService {
         ...j,
         payload: { ...j.payload, activeClipsFiles: undefined },
       }));
-      localStorage.setItem(QUEUE_STORAGE_KEY, JSON.stringify(serializableJobs));
+      localStorage.setItem(getScopedQueueStorageKey(), JSON.stringify(serializableJobs));
     } catch (e) {
       console.warn('[YouTubeQueueService] Failed to save queue to localStorage:', e);
     }
@@ -744,7 +795,7 @@ export class YouTubeQueueService {
   private static loadFromStorage(): void {
     if (typeof localStorage === 'undefined') return;
     try {
-      const stored = localStorage.getItem(QUEUE_STORAGE_KEY);
+      const stored = localStorage.getItem(getScopedQueueStorageKey());
       if (stored) {
         const parsed = JSON.parse(stored) as YouTubeVideoJob[];
         if (Array.isArray(parsed)) {

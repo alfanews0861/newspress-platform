@@ -341,13 +341,12 @@ export class AIVideoEditorialService {
       ];
       for (const endpoint of endpoints) {
         try {
-          const isLocalApi = endpoint.startsWith('/api/');
-          const resp = await (isLocalApi ? authFetch : fetch)(endpoint, {
+          const resp = await authFetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ newsText: cleanText }),
           });
-          if (isLocalApi && (resp.status === 401 || resp.status === 402)) {
+          if (resp.status === 401 || resp.status === 402) {
             const errData = await resp.json().catch(() => ({}));
             throw new Error(errData?.error || 'Active paid subscription required for editorial compliance checks.');
           }
@@ -396,13 +395,12 @@ export class AIVideoEditorialService {
     ];
     for (const endpoint of endpoints) {
       try {
-        const isLocalApi = endpoint.startsWith('/api/');
-        const resp = await (isLocalApi ? authFetch : fetch)(endpoint, {
+        const resp = await authFetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ language, mediaPart }),
         });
-        if (isLocalApi && (resp.status === 401 || resp.status === 402)) {
+        if (resp.status === 401 || resp.status === 402) {
           const errData = await resp.json().catch(() => ({}));
           throw new Error(errData?.error || 'Active paid subscription required for video drafting.');
         }
@@ -456,8 +454,7 @@ export class AIVideoEditorialService {
       ];
       for (const endpoint of endpoints) {
         try {
-          const isLocalApi = endpoint.startsWith('/api/');
-          const resp = await (isLocalApi ? authFetch : fetch)(endpoint, {
+          const resp = await authFetch(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -468,7 +465,7 @@ export class AIVideoEditorialService {
             }),
           });
 
-          if (isLocalApi && (resp.status === 401 || resp.status === 402)) {
+          if (resp.status === 401 || resp.status === 402) {
             const errData = await resp.json().catch(() => ({}));
             throw new Error(errData?.error || 'Active paid subscription required for broadcast script packaging.');
           }
@@ -774,7 +771,11 @@ export class AIVideoEditorialService {
     // 2. Secondary: Regional Cloud Function TTS fallback
     try {
       const endpoint = `${getComposeVideoBaseUrl()}?action=tts&lang=${encodeURIComponent(language)}&text=${encodeURIComponent(scriptText)}&speaker=${encodeURIComponent(googleVoice)}&rate=${rate}&style=${encodeURIComponent(styleDirective)}`;
-      const res = await fetch(endpoint);
+      const res = await authFetch(endpoint);
+      if (res.status === 401 || res.status === 402) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error || 'Active paid subscription required for studio voice narration.');
+      }
       if (res.ok) {
         const audioBlob = await res.blob();
         if (audioBlob.size > 2000) {
@@ -782,7 +783,10 @@ export class AIVideoEditorialService {
           return { audioBlob, audioUrl, durationEstimateSec };
         }
       }
-    } catch (e) {
+    } catch (e: any) {
+      if (e?.message && /subscription|payment|sign in/i.test(e.message)) {
+        throw e;
+      }
       console.warn('[VoiceOver] Cloud Run TTS fallback unavailable:', e);
     }
 

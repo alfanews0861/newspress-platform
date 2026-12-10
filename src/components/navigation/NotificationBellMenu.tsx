@@ -74,10 +74,20 @@ export const NotificationBellMenu: React.FC<NotificationBellMenuProps> = ({ onNa
   const containerRef = useRef<HTMLDivElement>(null);
 
   const activeUserId = firebaseUser?.uid || user?.uid || 'guest';
-  const activeTenantId = currentTenant?.tenantId || 'default';
+  const activeTenantId =
+    currentTenant?.tenantId &&
+    currentTenant.tenantId !== 'tenant-primary' &&
+    currentTenant.tenantId !== 'tenant_default'
+      ? currentTenant.tenantId
+      : activeUserId !== 'guest'
+      ? `tenant_${activeUserId}`
+      : 'default';
 
   useEffect(() => {
-    NotificationCenterService.ensureSeeded(activeTenantId, activeUserId);
+    if (activeUserId === 'guest') {
+      setAllItems([]);
+      return;
+    }
     const unsubStore = NotificationCenterService.subscribe(() => {
       setAllItems(NotificationCenterService.getForUser(activeUserId, activeTenantId));
     });

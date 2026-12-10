@@ -27,6 +27,8 @@ import {
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { YouTubeService } from '../../services/youtubeService';
+import { useAuth } from '../../hooks/useAuth';
+import { useTenant } from '../../hooks/useTenant';
 import {
   YouTubeBroadcastRecord,
   SUPPORTED_INDIAN_LANGUAGES,
@@ -43,6 +45,11 @@ export const BroadcastHistoryPanel: React.FC<BroadcastHistoryPanelProps> = ({
   onCreateNew,
   refreshSignal = 0,
 }) => {
+  const { user, isPlatformAdmin } = useAuth();
+  const { currentTenant } = useTenant();
+  const effectiveTenantId = tenantId || currentTenant?.tenantId;
+  const effectiveUserId = user?.uid;
+
   const [records, setRecords] = useState<YouTubeBroadcastRecord[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -57,14 +64,18 @@ export const BroadcastHistoryPanel: React.FC<BroadcastHistoryPanelProps> = ({
   const loadHistory = useCallback(async () => {
     setIsLoading(true);
     try {
-      const list = await YouTubeService.getAllBroadcastRecords(tenantId);
+      const list = await YouTubeService.getAllBroadcastRecords({
+        tenantId: effectiveTenantId,
+        userId: effectiveUserId,
+        isPlatformAdmin,
+      });
       setRecords(list);
     } catch (err) {
       console.error('[BroadcastHistoryPanel] Failed to load history:', err);
     } finally {
       setIsLoading(false);
     }
-  }, [tenantId]);
+  }, [effectiveTenantId, effectiveUserId, isPlatformAdmin]);
 
   useEffect(() => {
     loadHistory();
@@ -170,6 +181,12 @@ export const BroadcastHistoryPanel: React.FC<BroadcastHistoryPanelProps> = ({
               <option value="ready">Ready</option>
               <option value="processing">Processing</option>
             </select>
+
+            {isPlatformAdmin && (
+              <span className="px-2.5 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800 text-[11px] font-semibold text-[#1a73e8] dark:text-blue-300 whitespace-nowrap">
+                Admin View · All Users ({records.length})
+              </span>
+            )}
 
             <Button
               size="sm"

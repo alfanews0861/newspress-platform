@@ -136,17 +136,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               <div className="space-y-0.5">
                 {section.visibleItems.map((item) => {
+                  const currentBase = currentPath.split('?')[0].replace(/\/+$/, '') || '/';
+                  const currentTab = new URLSearchParams(
+                    currentPath.includes('?') ? currentPath.split('?')[1] : ''
+                  ).get('tab');
+                  const itemTab = item.href.includes('?')
+                    ? new URLSearchParams(item.href.split('?')[1]).get('tab')
+                    : null;
+
                   const isActive =
                     item.href === '/dashboard'
-                      ? currentPath === '/dashboard' || currentPath === '/overview'
+                      ? currentBase === '/dashboard' || currentBase === '/overview'
                       : item.href === '/marketplace'
-                      ? currentPath === '/marketplace' ||
-                        (currentPath.startsWith('/marketplace/') && !currentPath.startsWith('/marketplace/my-listings'))
+                      ? currentBase === '/marketplace' ||
+                        (currentBase.startsWith('/marketplace/') && !currentBase.startsWith('/marketplace/my-listings'))
                       : item.href === '/newspaper/print-edition'
-                      ? currentPath.startsWith('/newspaper/print-edition') ||
-                        currentPath.startsWith('/newspaper/page-designer')
+                      ? currentBase.startsWith('/newspaper/print-edition') ||
+                        currentBase.startsWith('/newspaper/page-designer')
                       : item.href === '/settings'
-                      ? currentPath.startsWith('/settings') || currentPath.startsWith('/newspaper/brands')
+                      ? currentBase.startsWith('/settings') || currentBase.startsWith('/newspaper/brands')
+                      : item.href === '/user/portal'
+                      ? (currentBase === '/user/portal' || currentBase === '/user' || currentBase === '/user/account' || currentBase === '/profile') &&
+                        (!currentTab || currentTab === 'profile')
+                      : item.href.startsWith('/user/portal?tab=')
+                      ? (currentBase === '/user/portal' && currentTab === itemTab) ||
+                        (itemTab === 'plan' && (currentBase === '/user/plan' || currentBase === '/finance/billing')) ||
+                        (itemTab === 'credits' && (currentBase === '/user/credits' || currentBase === '/user/wallet')) ||
+                        (itemTab === 'paper' && (currentBase === '/user/paper' || currentBase === '/user/epaper')) ||
+                        (itemTab === 'reporter' && currentBase === '/user/reporter')
                       : currentPath.startsWith(item.href);
 
                   const icon = ICON_MAP[item.id] || <FileText className="w-4 h-4" />;

@@ -3,15 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * NewsPress Internal Messaging Service
- * Supports 1-to-1 Direct Messages and Editorial Desk Channels with inline Story/Edition links,
- * real-time Firestore listeners, local persistence fallback, and automatic unread notifications.
+ * Real Firestore-backed 1-to-1 Direct Messages and Editorial Desk Channels
+ * with inline Story/Edition links, strict per-user cache isolation, and live unread notifications.
  */
 
 import {
   collection,
   doc,
+  getDocs,
   onSnapshot,
-  orderBy,
   query,
   setDoc,
   updateDoc,
@@ -34,16 +34,31 @@ import { NotificationCenterService } from './notificationCenterService';
 import { handleFirestoreError, OperationType } from '../utils/firestoreError';
 import { readLocalJson, writeLocalJson } from '../utils/localStore';
 
-const LOCAL_CHANNELS_KEY = 'newspress_internal_channels_v1';
-const LOCAL_CHANNEL_MSGS_KEY = 'newspress_internal_channel_msgs_v1';
-const LOCAL_DM_THREADS_KEY = 'newspress_direct_threads_v1';
-const LOCAL_DM_MSGS_KEY = 'newspress_direct_thread_msgs_v1';
+const LOCAL_CHANNELS_KEY = 'newspress_internal_channels_v2';
+const LOCAL_CHANNEL_MSGS_KEY = 'newspress_internal_channel_msgs_v2';
+const LOCAL_DM_THREADS_KEY = 'newspress_direct_threads_v2';
+const LOCAL_DM_MSGS_KEY = 'newspress_direct_thread_msgs_v2';
+
+const LEGACY_DEMO_USER_IDS = new Set([
+  'user-editor-chief',
+  'user-news-editor',
+  'user-rohan-kulkarni',
+  'user-kavita-deshmukh',
+  'user-vikram-mehta',
+  'user-aarav-sharma',
+  'user-meera-nair',
+]);
 
 type MessagingChangeListener = () => void;
 
 function sanitizeId(raw: string): string {
   const cleaned = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
   return cleaned || `id_${Date.now()}`;
+}
+
+function getScopedStorageKey(baseKey: string, explicitUid?: string): string {
+  const uid = explicitUid || auth?.currentUser?.uid || '';
+  return uid ? `${baseKey}__uid_${uid}` : `${baseKey}__guest`;
 }
 
 export function buildDirectThreadId(tenantId: string, uidA: string, uidB: string): string {
@@ -57,23 +72,77 @@ class InternalMessagingStore {
   public directThreads: Map<string, DirectMessageThread> = new Map();
   public directMessages: Map<string, DirectThreadMessage[]> = new Map();
   private listeners: Set<MessagingChangeListener> = new Set();
-  private seededTenants: Set<string> = new Set();
+  private activeScopeUid: string | null = null;
 
   constructor() {
-    const ch = readLocalJson<InternalChannel[]>(LOCAL_CHANNELS_KEY, []);
-    ch.forEach((c) => c?.channelId && this.channels.set(c.channelId, c));
+    this.loadForCurrentScope();
+    // Clean up legacy unscoped v1 demo caches so old fake threads never linger
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.removeItem('newspress_internal_channels_v1');
+        window.localStorage.removeItem('newspress_internal_channel_msgs_v1');
+        window.localStorage.removeItem('newspress_direct_threads_v1');
+        window.localStorage.removeItem('newspress_direct_thread_msgs_v1');
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }
 
-    const chMsgs = readLocalJson<Record<string, InternalChannelMessage[]>>(LOCAL_CHANNEL_MSGS_KEY, {});
+  public syncScopeForUser(uid?: string): void {
+    const fbUid = auth?.currentUser?.uid;
+    if (typeof window === 'undefined' || !fbUid) return;
+    const resolved = fbUid || uid || '__guest__';
+    if (this.activeScopeUid === resolved) return;
+    this.activeScopeUid = resolved;
+    this.loadForCurrentScope(resolved === '__guest__' ? undefined : resolved);
+    this.emit(false);
+  }
+
+  private loadForCurrentScope(explicitUid?: string): void {
+    this.channels.clear();
+    this.channelMessages.clear();
+    this.directThreads.clear();
+    this.directMessages.clear();
+
+    const ch = readLocalJson<InternalChannel[]>(
+      getScopedStorageKey(LOCAL_CHANNELS_KEY, explicitUid),
+      []
+    );
+    ch.forEach((c) => {
+      if (c?.channelId) this.channels.set(c.channelId, c);
+    });
+
+    const chMsgs = readLocalJson<Record<string, InternalChannelMessage[]>>(
+      getScopedStorageKey(LOCAL_CHANNEL_MSGS_KEY, explicitUid),
+      {}
+    );
     Object.entries(chMsgs).forEach(([cid, list]) => {
       if (Array.isArray(list)) this.channelMessages.set(cid, list);
     });
 
-    const threads = readLocalJson<DirectMessageThread[]>(LOCAL_DM_THREADS_KEY, []);
-    threads.forEach((t) => t?.threadId && this.directThreads.set(t.threadId, t));
+    const threads = readLocalJson<DirectMessageThread[]>(
+      getScopedStorageKey(LOCAL_DM_THREADS_KEY, explicitUid),
+      []
+    );
+    threads.forEach((t) => {
+      if (
+        t?.threadId &&
+        !LEGACY_DEMO_USER_IDS.has(t.participantA) &&
+        !LEGACY_DEMO_USER_IDS.has(t.participantB)
+      ) {
+        this.directThreads.set(t.threadId, t);
+      }
+    });
 
-    const dmMsgs = readLocalJson<Record<string, DirectThreadMessage[]>>(LOCAL_DM_MSGS_KEY, {});
+    const dmMsgs = readLocalJson<Record<string, DirectThreadMessage[]>>(
+      getScopedStorageKey(LOCAL_DM_MSGS_KEY, explicitUid),
+      {}
+    );
     Object.entries(dmMsgs).forEach(([tid, list]) => {
-      if (Array.isArray(list)) this.directMessages.set(tid, list);
+      if (Array.isArray(list) && this.directThreads.has(tid)) {
+        this.directMessages.set(tid, list);
+      }
     });
   }
 
@@ -84,8 +153,10 @@ class InternalMessagingStore {
     };
   }
 
-  public emit(): void {
-    this.persist();
+  public emit(shouldPersist = true): void {
+    if (shouldPersist) {
+      this.persist();
+    }
     this.listeners.forEach((cb) => {
       try {
         cb();
@@ -96,179 +167,39 @@ class InternalMessagingStore {
   }
 
   private persist(): void {
-    writeLocalJson(LOCAL_CHANNELS_KEY, Array.from(this.channels.values()));
+    const scopeUid =
+      this.activeScopeUid && this.activeScopeUid !== '__guest__'
+        ? this.activeScopeUid
+        : auth?.currentUser?.uid;
+
+    writeLocalJson(
+      getScopedStorageKey(LOCAL_CHANNELS_KEY, scopeUid),
+      Array.from(this.channels.values())
+    );
     const chMsgsObj: Record<string, InternalChannelMessage[]> = {};
     this.channelMessages.forEach((v, k) => {
       chMsgsObj[k] = v.slice(-100);
     });
-    writeLocalJson(LOCAL_CHANNEL_MSGS_KEY, chMsgsObj);
+    writeLocalJson(getScopedStorageKey(LOCAL_CHANNEL_MSGS_KEY, scopeUid), chMsgsObj);
 
-    writeLocalJson(LOCAL_DM_THREADS_KEY, Array.from(this.directThreads.values()));
+    writeLocalJson(
+      getScopedStorageKey(LOCAL_DM_THREADS_KEY, scopeUid),
+      Array.from(this.directThreads.values())
+    );
     const dmMsgsObj: Record<string, DirectThreadMessage[]> = {};
     this.directMessages.forEach((v, k) => {
       dmMsgsObj[k] = v.slice(-100);
     });
-    writeLocalJson(LOCAL_DM_MSGS_KEY, dmMsgsObj);
+    writeLocalJson(getScopedStorageKey(LOCAL_DM_MSGS_KEY, scopeUid), dmMsgsObj);
   }
 
-  public ensureSeeded(tenantId: string, currentUserId: string, currentUserName: string): void {
-    if (!tenantId || !currentUserId) return;
-    const seedKey = `${tenantId}_${currentUserId}`;
-    if (this.seededTenants.has(seedKey)) return;
-    this.seededTenants.add(seedKey);
-
-    const existingChannels = Array.from(this.channels.values()).filter((c) => c.tenantId === tenantId);
-    const nowMs = Date.now();
-    const isoAgo = (mins: number) => new Date(nowMs - mins * 60_000).toISOString();
-
-    if (existingChannels.length === 0) {
-      const defaultChannels: InternalChannel[] = [
-        {
-          channelId: sanitizeId(`ch_${tenantId}_editorial`),
-          tenantId,
-          name: 'Editorial Desk',
-          slug: 'editorial-desk',
-          description: 'Front-page story sign-offs, headline copy fitting, and breaking assignments.',
-          deskType: 'editorial',
-          createdBy: currentUserId,
-          memberIds: [currentUserId, 'user-editor-chief', 'user-news-editor', 'user-aarav-sharma'],
-          lastMessagePreview: 'Lead Metro Rail story cleared fact-check; ready for front-page slot.',
-          lastMessageAt: isoAgo(18),
-          createdAt: isoAgo(720),
-          updatedAt: isoAgo(18),
-        },
-        {
-          channelId: sanitizeId(`ch_${tenantId}_production`),
-          tenantId,
-          name: 'Print Production Desk',
-          slug: 'print-production',
-          description: 'Page layout locks, preflight PDF verification, and rotary press dispatch cutoff.',
-          deskType: 'production',
-          createdBy: currentUserId,
-          memberIds: [currentUserId, 'user-editor-chief', 'user-rohan-kulkarni'],
-          lastMessagePreview: 'Pages 1-8 PDF proof verified. Press cutoff remains 10:00 PM IST.',
-          lastMessageAt: isoAgo(45),
-          createdAt: isoAgo(720),
-          updatedAt: isoAgo(45),
-        },
-        {
-          channelId: sanitizeId(`ch_${tenantId}_city`),
-          tenantId,
-          name: 'City & Bureau Desk',
-          slug: 'city-bureau',
-          description: 'Regional correspondents, civic beats, and field photo dispatches.',
-          deskType: 'city',
-          createdBy: currentUserId,
-          memberIds: [currentUserId, 'user-news-editor', 'user-meera-nair', 'user-kavita-deshmukh'],
-          lastMessagePreview: 'Updated municipal budget charts uploaded to media bin.',
-          lastMessageAt: isoAgo(130),
-          createdAt: isoAgo(720),
-          updatedAt: isoAgo(130),
-        },
-      ];
-
-      defaultChannels.forEach((c) => {
-        this.channels.set(c.channelId, c);
-      });
-
-      const edChId = defaultChannels[0].channelId;
-      this.channelMessages.set(edChId, [
-        {
-          messageId: sanitizeId(`cmsg_${edChId}_1`),
-          channelId: edChId,
-          tenantId,
-          senderId: 'user-news-editor',
-          senderName: 'Meera Nair',
-          senderRole: 'Senior News Editor',
-          body: 'Good morning desk — please prioritize the Civic Infrastructure dispatch for the 4-column lead slot today.',
-          linkedEntityType: 'story',
-          linkedEntityId: 'story-civic-infra',
-          linkedEntityTitle: 'Civic Infrastructure Budget Approved for Metro Corridors',
-          memberIds: defaultChannels[0].memberIds,
-          createdAt: isoAgo(65),
-        },
-        {
-          messageId: sanitizeId(`cmsg_${edChId}_2`),
-          channelId: edChId,
-          tenantId,
-          senderId: 'user-editor-chief',
-          senderName: 'Aarav Sharma',
-          senderRole: 'Editor-in-Chief',
-          body: 'Lead Metro Rail story cleared fact-check; ready for front-page slot.',
-          linkedEntityType: 'edition',
-          linkedEntityId: 'ed-morning-main',
-          linkedEntityTitle: 'Morning Main Edition — Page 1',
-          memberIds: defaultChannels[0].memberIds,
-          createdAt: isoAgo(18),
-        },
-      ]);
-
-      const prodChId = defaultChannels[1].channelId;
-      this.channelMessages.set(prodChId, [
-        {
-          messageId: sanitizeId(`cmsg_${prodChId}_1`),
-          channelId: prodChId,
-          tenantId,
-          senderId: 'user-rohan-kulkarni',
-          senderName: 'Rohan Kulkarni',
-          senderRole: 'Print Production Lead',
-          body: 'Pages 1-8 PDF proof verified. Press cutoff remains 10:00 PM IST.',
-          linkedEntityType: 'edition',
-          linkedEntityId: 'ed-morning-main',
-          linkedEntityTitle: 'Morning Main Edition',
-          memberIds: defaultChannels[1].memberIds,
-          createdAt: isoAgo(45),
-        },
-      ]);
-    }
-
-    // Seed one starter 1-to-1 DM thread if user has none
-    const userThreads = Array.from(this.directThreads.values()).filter(
-      (t) => t.tenantId === tenantId && (t.participantA === currentUserId || t.participantB === currentUserId)
-    );
-    if (userThreads.length === 0) {
-      const peerId = currentUserId === 'user-editor-chief' ? 'user-news-editor' : 'user-editor-chief';
-      const peerName = currentUserId === 'user-editor-chief' ? 'Meera Nair' : 'Aarav Sharma';
-      const peerRole = currentUserId === 'user-editor-chief' ? 'Senior News Editor' : 'Editor-in-Chief';
-      const threadId = buildDirectThreadId(tenantId, currentUserId, peerId);
-      const isUserA = sanitizeId(currentUserId) < sanitizeId(peerId);
-
-      const thread: DirectMessageThread = {
-        threadId,
-        tenantId,
-        participantA: isUserA ? currentUserId : peerId,
-        participantB: isUserA ? peerId : currentUserId,
-        participantAName: isUserA ? currentUserName : peerName,
-        participantBName: isUserA ? peerName : currentUserName,
-        participantARole: isUserA ? 'Newsroom Member' : peerRole,
-        participantBRole: isUserA ? peerRole : 'Newsroom Member',
-        lastMessagePreview: 'Please share the finalized headline update before 6 PM.',
-        lastMessageAt: isoAgo(32),
-        unreadCountA: isUserA ? 1 : 0,
-        unreadCountB: isUserA ? 0 : 1,
-        createdAt: isoAgo(240),
-        updatedAt: isoAgo(32),
-      };
-      this.directThreads.set(threadId, thread);
-      this.directMessages.set(threadId, [
-        {
-          messageId: sanitizeId(`dmsg_${threadId}_1`),
-          threadId,
-          tenantId,
-          senderId: peerId,
-          recipientId: currentUserId,
-          senderName: peerName,
-          body: 'Please share the finalized headline update before 6 PM so we can lock Page 1.',
-          linkedEntityType: 'edition',
-          linkedEntityId: 'ed-morning-main',
-          linkedEntityTitle: 'Morning Main Edition',
-          read: false,
-          createdAt: isoAgo(32),
-        },
-      ]);
-    }
-
-    this.persist();
+  public resetForTests(): void {
+    this.channels.clear();
+    this.channelMessages.clear();
+    this.directThreads.clear();
+    this.directMessages.clear();
+    this.activeScopeUid = null;
+    this.emit(false);
   }
 }
 
@@ -279,10 +210,16 @@ export class InternalMessagingService {
     return msgStore.subscribe(listener);
   }
 
-  public static ensureSeeded(tenantId: string, userId: string, userName: string): void {
-    msgStore.ensureSeeded(tenantId, userId, userName);
+  /**
+   * Backwards-compatible no-op. Production workspaces start clean with zero fake/demo threads or channels.
+   */
+  public static ensureSeeded(_tenantId: string, userId: string, _userName: string): void {
+    msgStore.syncScopeForUser(userId);
   }
 
+  /**
+   * Returns real workspace colleagues from local NewsroomStaffService (no hardcoded dummy contacts).
+   */
   public static getDirectoryContacts(
     tenantId: string,
     excludeUserId?: string
@@ -292,7 +229,7 @@ export class InternalMessagingService {
     const staff = NewsroomStaffService.getTenantMembers(tenantId);
     const reporters = NewsroomStaffService.getTenantReporters(tenantId);
     staff.forEach((m) => {
-      if (m.userId === excludeUserId) return;
+      if (!m.userId || m.userId === excludeUserId || LEGACY_DEMO_USER_IDS.has(m.userId)) return;
       const rep = reporters.find((r) => r.userId === m.userId);
       contactsMap.set(m.userId, {
         userId: m.userId,
@@ -302,51 +239,80 @@ export class InternalMessagingService {
       });
     });
 
-    const standardDirectory: NewsroomContactPerson[] = [
-      {
-        userId: 'user-editor-chief',
-        displayName: 'Aarav Sharma',
-        roleLabel: 'Editor-in-Chief',
-        department: 'Editorial Desk',
-      },
-      {
-        userId: 'user-news-editor',
-        displayName: 'Meera Nair',
-        roleLabel: 'Senior News Editor',
-        department: 'City & Bureau Desk',
-      },
-      {
-        userId: 'user-rohan-kulkarni',
-        displayName: 'Rohan Kulkarni',
-        roleLabel: 'Print Production Lead',
-        department: 'Print Production Desk',
-      },
-      {
-        userId: 'user-kavita-deshmukh',
-        displayName: 'Kavita Deshmukh',
-        roleLabel: 'Special Correspondent',
-        department: 'Investigative Desk',
-      },
-      {
-        userId: 'user-vikram-mehta',
-        displayName: 'Vikram Mehta',
-        roleLabel: 'Broadcast Desk Producer',
-        department: 'Television News Studio',
-      },
-    ];
+    return Array.from(contactsMap.values());
+  }
 
-    standardDirectory.forEach((c) => {
-      if (c.userId !== excludeUserId && !contactsMap.has(c.userId)) {
-        contactsMap.set(c.userId, c);
-      }
+  /**
+   * Loads real team members and invited reporters for the workspace from Firestore.
+   */
+  public static async loadDirectoryContactsFromFirestore(
+    tenantId: string,
+    excludeUserId?: string
+  ): Promise<NewsroomContactPerson[]> {
+    const contactsMap = new Map<string, NewsroomContactPerson>();
+    this.getDirectoryContacts(tenantId, excludeUserId).forEach((c) => {
+      contactsMap.set(c.userId, c);
     });
+
+    if (!isFirebaseConfigured || !db || !auth?.currentUser?.uid || !tenantId) {
+      return Array.from(contactsMap.values());
+    }
+
+    try {
+      const [tmSnap, nmSnap] = await Promise.all([
+        getDocs(query(collection(db, 'tenantMembers'), where('tenantId', '==', tenantId), limit(50))).catch(
+          () => null
+        ),
+        getDocs(query(collection(db, 'newsroomMembers'), where('tenantId', '==', tenantId), limit(50))).catch(
+          () => null
+        ),
+      ]);
+
+      tmSnap?.forEach((docSnap) => {
+        const d = docSnap.data() as Record<string, any>;
+        const uid = String(d.userId || d.uid || '');
+        if (!uid || uid === excludeUserId || LEGACY_DEMO_USER_IDS.has(uid)) return;
+        contactsMap.set(uid, {
+          userId: uid,
+          displayName: String(d.displayName || d.name || d.email || 'Team Member'),
+          roleLabel: String(d.organizationRole || d.role || 'Newsroom Member').replace(/_/g, ' '),
+          department: String(d.department || 'Editorial Desk'),
+        });
+      });
+
+      nmSnap?.forEach((docSnap) => {
+        const d = docSnap.data() as Record<string, any>;
+        const uid = String(d.userId || d.uid || '');
+        if (!uid || uid === excludeUserId || LEGACY_DEMO_USER_IDS.has(uid)) return;
+        if (!contactsMap.has(uid)) {
+          contactsMap.set(uid, {
+            userId: uid,
+            displayName: String(d.displayName || d.byline || d.designation || 'Newsroom Staff'),
+            roleLabel: String(d.designation || d.role || 'Reporter').replace(/_/g, ' '),
+            department: String(d.department || 'Newsroom'),
+          });
+        }
+      });
+    } catch {
+      // Fall back to local staff directory if Firestore query unavailable
+    }
 
     return Array.from(contactsMap.values());
   }
 
   public static getChannels(tenantId: string, userId: string): InternalChannel[] {
+    if (!userId || userId === 'guest') return [];
+    msgStore.syncScopeForUser(userId);
     return Array.from(msgStore.channels.values())
-      .filter((c) => c.tenantId === tenantId && (!userId || c.memberIds.includes(userId) || c.createdBy === userId))
+      .filter((c) => {
+        const isMember = c.memberIds.includes(userId) || c.createdBy === userId;
+        const matchesTenant =
+          !tenantId ||
+          tenantId === 'default' ||
+          tenantId === 'tenant-primary' ||
+          c.tenantId === tenantId;
+        return isMember && matchesTenant;
+      })
       .sort((a, b) => {
         const ta = new Date(a.lastMessageAt || a.updatedAt).getTime();
         const tb = new Date(b.lastMessageAt || b.updatedAt).getTime();
@@ -361,8 +327,18 @@ export class InternalMessagingService {
   }
 
   public static getDirectThreads(tenantId: string, userId: string): DirectMessageThread[] {
+    if (!userId || userId === 'guest') return [];
+    msgStore.syncScopeForUser(userId);
     return Array.from(msgStore.directThreads.values())
-      .filter((t) => t.tenantId === tenantId && (t.participantA === userId || t.participantB === userId))
+      .filter((t) => {
+        const isParticipant = t.participantA === userId || t.participantB === userId;
+        const matchesTenant =
+          !tenantId ||
+          tenantId === 'default' ||
+          tenantId === 'tenant-primary' ||
+          t.tenantId === tenantId;
+        return isParticipant && matchesTenant;
+      })
       .sort((a, b) => {
         const ta = new Date(a.lastMessageAt || a.updatedAt).getTime();
         const tb = new Date(b.lastMessageAt || b.updatedAt).getTime();
@@ -396,24 +372,30 @@ export class InternalMessagingService {
     if (!cleanName) throw new Error('Channel name is required.');
 
     const now = new Date().toISOString();
-    const slug = cleanName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 80) || 'desk-channel';
-    const channelId = sanitizeId(`ch_${input.tenantId}_${slug}_${Date.now().toString(36)}`);
+    const slug =
+      cleanName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 80) || 'desk-channel';
+    const effectiveUid = auth?.currentUser?.uid || input.createdBy;
+    const safeTenantId =
+      input.tenantId && input.tenantId !== 'tenant-primary' && input.tenantId !== 'tenant_default'
+        ? input.tenantId
+        : `tenant_${effectiveUid}`;
+    const channelId = sanitizeId(`ch_${safeTenantId}_${slug}_${Date.now().toString(36)}`);
     const uniqueMembers = Array.from(
-      new Set([input.createdBy, ...(input.memberIds || [])].filter(Boolean))
+      new Set([effectiveUid, ...(input.memberIds || [])].filter(Boolean))
     ).slice(0, 50);
 
     const channel: InternalChannel = {
       channelId,
-      tenantId: input.tenantId.slice(0, 128),
+      tenantId: safeTenantId.slice(0, 128),
       name: cleanName,
       slug,
       description: input.description?.trim().slice(0, 300) || undefined,
       deskType: input.deskType,
-      createdBy: input.createdBy,
+      createdBy: effectiveUid,
       memberIds: uniqueMembers,
       createdAt: now,
       updatedAt: now,
@@ -444,7 +426,7 @@ export class InternalMessagingService {
           try {
             handleFirestoreError(err, OperationType.CREATE, path);
           } catch {
-            // Non-blocking fallback
+            // Logged structured context
           }
         }
       }
@@ -472,13 +454,14 @@ export class InternalMessagingService {
 
     const now = new Date().toISOString();
     const messageId = sanitizeId(`cmsg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
-    const memberIds = Array.from(new Set([...channel.memberIds, input.senderId])).slice(0, 50);
+    const senderUid = auth?.currentUser?.uid || input.senderId;
+    const memberIds = Array.from(new Set([...channel.memberIds, senderUid])).slice(0, 50);
 
     const msg: InternalChannelMessage = {
       messageId,
       channelId: input.channelId,
-      tenantId: input.tenantId,
-      senderId: input.senderId,
+      tenantId: channel.tenantId || input.tenantId,
+      senderId: senderUid,
       senderName: input.senderName.slice(0, 120),
       senderRole: input.senderRole?.slice(0, 64),
       body: text,
@@ -533,7 +516,7 @@ export class InternalMessagingService {
           try {
             handleFirestoreError(err, OperationType.CREATE, msgPath);
           } catch {
-            // Non-blocking fallback
+            // Logged structured context
           }
         }
       }
@@ -604,7 +587,7 @@ export class InternalMessagingService {
           try {
             handleFirestoreError(err, OperationType.CREATE, path);
           } catch {
-            // Non-blocking fallback
+            // Logged structured context
           }
         }
       }
@@ -632,12 +615,13 @@ export class InternalMessagingService {
 
     const now = new Date().toISOString();
     const messageId = sanitizeId(`dmsg_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
+    const senderUid = auth?.currentUser?.uid || input.senderId;
 
     const msg: DirectThreadMessage = {
       messageId,
       threadId: input.threadId,
-      tenantId: input.tenantId,
-      senderId: input.senderId,
+      tenantId: thread.tenantId || input.tenantId,
+      senderId: senderUid,
       recipientId: input.recipientId,
       senderName: input.senderName.slice(0, 120),
       body: text,
@@ -665,18 +649,6 @@ export class InternalMessagingService {
       updatedAt: now,
     });
     msgStore.emit();
-
-    // Dispatch real-time unread DM notification for recipient
-    await NotificationCenterService.dispatch({
-      tenantId: input.tenantId,
-      recipientUserId: input.recipientId,
-      category: 'message',
-      type: 'DIRECT_MESSAGE_RECEIVED',
-      title: `New message from ${input.senderName}`,
-      message: text.slice(0, 140),
-      actionUrl: `/messages?thread=${encodeURIComponent(input.threadId)}`,
-      entityId: input.threadId,
-    });
 
     if (isFirebaseConfigured && db && auth?.currentUser?.uid) {
       const msgPath = `directThreads/${input.threadId}/messages/${messageId}`;
@@ -711,11 +683,23 @@ export class InternalMessagingService {
           try {
             handleFirestoreError(err, OperationType.CREATE, msgPath);
           } catch {
-            // Non-blocking fallback
+            // Logged structured context
           }
         }
       }
     }
+
+    // Dispatch real-time unread DM notification strictly to the recipient
+    await NotificationCenterService.dispatch({
+      tenantId: thread.tenantId || input.tenantId,
+      recipientUserId: input.recipientId,
+      category: 'message',
+      type: 'DIRECT_MESSAGE_RECEIVED',
+      title: `New message from ${input.senderName}`,
+      message: text.slice(0, 140),
+      actionUrl: `/messages?thread=${encodeURIComponent(input.threadId)}`,
+      entityId: input.threadId,
+    });
 
     return msg;
   }
@@ -758,12 +742,13 @@ export class InternalMessagingService {
     }
   }
 
-  public static attachRealtimeListeners(userId: string | null | undefined, tenantId: string): () => void {
+  public static attachRealtimeListeners(userId: string | null | undefined, _tenantId: string): () => void {
     if (!isFirebaseConfigured || !db || !userId || !auth?.currentUser?.uid) {
       return () => {};
     }
 
     const activeUid = auth.currentUser.uid;
+    msgStore.syncScopeForUser(activeUid);
     const unsubs: Array<() => void> = [];
 
     const chQuery = query(
@@ -775,12 +760,20 @@ export class InternalMessagingService {
       onSnapshot(
         chQuery,
         (snap) => {
+          const remoteIds = new Set<string>();
           snap.docs.forEach((d) => {
             const ch = d.data() as InternalChannel;
-            if (ch.tenantId === tenantId) {
+            if (ch?.channelId) {
+              remoteIds.add(ch.channelId);
               msgStore.channels.set(ch.channelId, ch);
             }
           });
+          // Keep channels synced with Firestore snapshot
+          for (const existingId of Array.from(msgStore.channels.keys())) {
+            if (!remoteIds.has(existingId)) {
+              msgStore.channels.delete(existingId);
+            }
+          }
           msgStore.emit();
         },
         (err) => {
@@ -795,6 +788,16 @@ export class InternalMessagingService {
       )
     );
 
+    const dmThreadsA = new Map<string, DirectMessageThread>();
+    const dmThreadsB = new Map<string, DirectMessageThread>();
+
+    const syncMergedThreads = () => {
+      msgStore.directThreads.clear();
+      dmThreadsA.forEach((t, id) => msgStore.directThreads.set(id, t));
+      dmThreadsB.forEach((t, id) => msgStore.directThreads.set(id, t));
+      msgStore.emit();
+    };
+
     const dmAQuery = query(
       collection(db, 'directThreads'),
       where('participantA', '==', activeUid),
@@ -804,15 +807,22 @@ export class InternalMessagingService {
       onSnapshot(
         dmAQuery,
         (snap) => {
+          dmThreadsA.clear();
           snap.docs.forEach((d) => {
             const t = d.data() as DirectMessageThread;
-            if (t.tenantId === tenantId) {
-              msgStore.directThreads.set(t.threadId, t);
-            }
+            if (t?.threadId) dmThreadsA.set(t.threadId, t);
           });
-          msgStore.emit();
+          syncMergedThreads();
         },
-        () => {}
+        (err) => {
+          if (err?.message?.includes('permission-denied')) {
+            try {
+              handleFirestoreError(err, OperationType.LIST, 'directThreads');
+            } catch {
+              // Logged
+            }
+          }
+        }
       )
     );
 
@@ -825,15 +835,22 @@ export class InternalMessagingService {
       onSnapshot(
         dmBQuery,
         (snap) => {
+          dmThreadsB.clear();
           snap.docs.forEach((d) => {
             const t = d.data() as DirectMessageThread;
-            if (t.tenantId === tenantId) {
-              msgStore.directThreads.set(t.threadId, t);
-            }
+            if (t?.threadId) dmThreadsB.set(t.threadId, t);
           });
-          msgStore.emit();
+          syncMergedThreads();
         },
-        () => {}
+        (err) => {
+          if (err?.message?.includes('permission-denied')) {
+            try {
+              handleFirestoreError(err, OperationType.LIST, 'directThreads');
+            } catch {
+              // Logged
+            }
+          }
+        }
       )
     );
 
@@ -847,17 +864,26 @@ export class InternalMessagingService {
       return () => {};
     }
     const path = `internalChannels/${channelId}/messages`;
-    const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(100));
+    // No composite index required; sorted chronologically in getChannelMessages()
+    const q = query(collection(db, path), limit(100));
     return onSnapshot(
       q,
       (snap) => {
-        if (!snap.empty) {
-          const remote = snap.docs.map((d) => d.data() as InternalChannelMessage);
-          msgStore.channelMessages.set(channelId, remote);
-          msgStore.emit();
-        }
+        const remote = snap.docs
+          .map((d) => d.data() as InternalChannelMessage)
+          .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        msgStore.channelMessages.set(channelId, remote);
+        msgStore.emit();
       },
-      () => {}
+      (err) => {
+        if (err?.message?.includes('permission-denied')) {
+          try {
+            handleFirestoreError(err, OperationType.LIST, path);
+          } catch {
+            // Logged
+          }
+        }
+      }
     );
   }
 
@@ -866,17 +892,30 @@ export class InternalMessagingService {
       return () => {};
     }
     const path = `directThreads/${threadId}/messages`;
-    const q = query(collection(db, path), orderBy('createdAt', 'asc'), limit(100));
+    // No composite index required; sorted chronologically in getDirectMessages()
+    const q = query(collection(db, path), limit(100));
     return onSnapshot(
       q,
       (snap) => {
-        if (!snap.empty) {
-          const remote = snap.docs.map((d) => d.data() as DirectThreadMessage);
-          msgStore.directMessages.set(threadId, remote);
-          msgStore.emit();
-        }
+        const remote = snap.docs
+          .map((d) => d.data() as DirectThreadMessage)
+          .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+        msgStore.directMessages.set(threadId, remote);
+        msgStore.emit();
       },
-      () => {}
+      (err) => {
+        if (err?.message?.includes('permission-denied')) {
+          try {
+            handleFirestoreError(err, OperationType.LIST, path);
+          } catch {
+            // Logged
+          }
+        }
+      }
     );
+  }
+
+  public static resetForTests(): void {
+    msgStore.resetForTests();
   }
 }

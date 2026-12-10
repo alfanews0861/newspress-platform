@@ -28,6 +28,11 @@ const STORAGE_KEYS = {
   YOUTUBE: 'youpress_user_youtube_v2',
 };
 
+function getScopedPortalKey(baseKey: string): string {
+  const uid = auth?.currentUser?.uid;
+  return uid ? `${baseKey}__uid_${uid}` : `${baseKey}__guest`;
+}
+
 function buildBlankProfile(): ExtendedUserProfile {
   const fbUser = auth?.currentUser || null;
   const now = new Date().toISOString();
@@ -69,20 +74,18 @@ function buildBlankProfile(): ExtendedUserProfile {
 
 const DEFAULT_PLAN: UserSubscriptionPlan = {
   planId: 'free_reader',
-  name: 'Free Starter Plan',
+  name: 'No Active Plan',
   pricePerMonthINR: 0,
   billingCycle: 'monthly',
-  status: 'active',
+  status: 'cancelled',
   startDate: new Date().toISOString(),
-  renewalDate: new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
+  renewalDate: new Date().toISOString(),
   monthlyCreditQuota: 0,
   features: [
-    'Digital Newsroom Workspace',
-    'Print Edition Composer & Preview',
-    'Broadcast Studio Access',
+    'Select Pay As You Go or a Commercial Plan to activate workspace',
   ],
-  maxEditions: 2,
-  maxReporters: 1,
+  maxEditions: 0,
+  maxReporters: 0,
   hasYouTubeAutomation: false,
 };
 
@@ -126,14 +129,14 @@ export class UserPortalService {
     const blank = buildBlankProfile();
     if (typeof window === 'undefined') return blank;
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.PROFILE);
+      const data = localStorage.getItem(getScopedPortalKey(STORAGE_KEYS.PROFILE));
       if (data) {
         const parsed = JSON.parse(data) as ExtendedUserProfile;
         return {
           ...blank,
           ...parsed,
-          uid: parsed.uid || blank.uid,
-          email: parsed.email || blank.email,
+          uid: blank.uid || parsed.uid,
+          email: blank.email || parsed.email,
           displayName: parsed.displayName || blank.displayName,
           photoURL: parsed.photoURL || blank.photoURL,
         };
@@ -148,7 +151,7 @@ export class UserPortalService {
     if (typeof window === 'undefined') return;
     try {
       const updated = { ...profile, updatedAt: new Date().toISOString() };
-      localStorage.setItem(STORAGE_KEYS.PROFILE, JSON.stringify(updated));
+      localStorage.setItem(getScopedPortalKey(STORAGE_KEYS.PROFILE), JSON.stringify(updated));
       window.dispatchEvent(new CustomEvent('alfanewgen_user_profile_updated', { detail: updated }));
     } catch (e) {
       console.warn('Error saving user profile:', e);
@@ -174,137 +177,27 @@ export class UserPortalService {
   }
 
   /**
-   * Subscription Plan
+   * Subscription Plan (Deprecated local fallback — authoritative state is read via AuthContext entitlement & PlanCatalogService)
    */
   static getPlan(): UserSubscriptionPlan {
-    if (typeof window === 'undefined') return DEFAULT_PLAN;
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.PLAN);
-      if (data) return JSON.parse(data);
-    } catch (e) {
-      console.warn('Error reading plan:', e);
-    }
     return DEFAULT_PLAN;
   }
 
-  static upgradePlan(planId: UserSubscriptionPlan['planId']): UserSubscriptionPlan {
-    const planCatalog: Record<UserSubscriptionPlan['planId'], Partial<UserSubscriptionPlan>> = {
-      free_reader: {
-        planId: 'free_reader',
-        name: 'Free Reader Tier',
-        pricePerMonthINR: 0,
-        monthlyCreditQuota: 200,
-        features: ['Browse Digital ePaper Daily', 'Read Headlines & Video Summaries'],
-        maxEditions: 1,
-        maxReporters: 1,
-        hasYouTubeAutomation: false,
-      },
-      reporter_pro: {
-        planId: 'reporter_pro',
-        name: 'Reporter Pro & Stringer Desk',
-        pricePerMonthINR: 499,
-        monthlyCreditQuota: 2500,
-        features: [
-          'Digital Press ID Card with QR Verification',
-          'Unlimited Wire Story Submissions with Plagiarism Check',
-          'Direct UPI Royalties on Published BroadSheets',
-          'High-Resolution ePaper BroadSheet Downloads',
-          'Broadcast News-to-Video Reel Creator (10 videos/mo)',
-          'Full Legal Intermediary Safe Harbor & Statutory Protection',
-        ],
-        maxEditions: 5,
-        maxReporters: 3,
-        hasYouTubeAutomation: true,
-      },
-      publisher_standard: {
-        planId: 'publisher_standard',
-        name: 'Publisher Standard Broadsheet Scale',
-        pricePerMonthINR: 2499,
-        monthlyCreditQuota: 10000,
-        features: [
-          'Multi-Edition Web Offset Night Press Lock (8-Col broadsheet)',
-          'Automated Bureau Distribution & Stringer Roster',
-          'Integrated YouTube Studio & Channel Auto-Syndication',
-          'Full Section 194J TDS Ledger & Tax Withholding Statements',
-          'Unlimited High-Resolution Vector Print PDFs',
-        ],
-        maxEditions: 15,
-        maxReporters: 25,
-        hasYouTubeAutomation: true,
-      },
-      enterprise_network: {
-        planId: 'enterprise_network',
-        name: 'Enterprise Media Network & TV Broadcaster',
-        pricePerMonthINR: 9999,
-        monthlyCreditQuota: 50000,
-        features: [
-          'Custom Multi-Tenant Domain & Masthead Branding',
-          'Dedicated MeitY Tier-4 Cloud Server Cluster',
-          '24x7 Statutory Legal & Grievance Representation Hotline',
-          'Custom Neural Indic Voice Cloning for News Anchors',
-        ],
-        maxEditions: 99,
-        maxReporters: 200,
-        hasYouTubeAutomation: true,
-      },
-    };
-
-    const current = this.getPlan();
-    const updated: UserSubscriptionPlan = {
-      ...current,
-      ...(planCatalog[planId] || planCatalog.reporter_pro),
-      startDate: new Date().toISOString(),
-      renewalDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-    };
-
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEYS.PLAN, JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent('alfanewgen_user_plan_updated', { detail: updated }));
-    }
-    return updated;
+  static upgradePlan(_planId: UserSubscriptionPlan['planId']): UserSubscriptionPlan {
+    console.warn('Direct localStorage plan switching is disabled. Use verified Razorpay checkout via PublisherBillingPage.');
+    return DEFAULT_PLAN;
   }
 
   /**
-   * Credit Wallet Management
+   * Credit Wallet Management (Authoritative balance is stored server-side on entitlement.walletBalanceInr)
    */
   static getWallet(): UserCreditWallet {
-    if (typeof window === 'undefined') return DEFAULT_WALLET;
-    try {
-      const data = localStorage.getItem(STORAGE_KEYS.WALLET);
-      if (data) return JSON.parse(data);
-    } catch (e) {
-      console.warn('Error reading wallet:', e);
-    }
     return DEFAULT_WALLET;
   }
 
-  static rechargeWallet(amountCredits: number, priceINR: number, upiRef: string): UserCreditWallet {
-    const wallet = this.getWallet();
-    const newBalance = wallet.currentBalance + amountCredits;
-    const newTx: UserCreditTransaction = {
-      id: `tx_${Date.now()}`,
-      type: 'credit',
-      amount: amountCredits,
-      balanceAfter: newBalance,
-      description: `Recharge Pack (₹${priceINR}) - Added ${amountCredits} Credits`,
-      category: 'recharge',
-      timestamp: new Date().toISOString(),
-      referenceId: upiRef,
-    };
-
-    const updated: UserCreditWallet = {
-      ...wallet,
-      currentBalance: newBalance,
-      lifetimePurchased: wallet.lifetimePurchased + amountCredits,
-      lastRechargeAt: new Date().toISOString(),
-      transactions: [newTx, ...wallet.transactions],
-    };
-
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEYS.WALLET, JSON.stringify(updated));
-      window.dispatchEvent(new CustomEvent('alfanewgen_wallet_updated', { detail: updated }));
-    }
-    return updated;
+  static rechargeWallet(_amountCredits: number, _priceINR: number, _upiRef: string): UserCreditWallet {
+    console.warn('Direct localStorage wallet recharge is disabled. Use verified Razorpay WALLET_TOPUP checkout.');
+    return DEFAULT_WALLET;
   }
 
   static debitCredits(amountCredits: number, description: string, descriptionTe: string, category: UserCreditTransaction['category']): boolean {
@@ -332,7 +225,7 @@ export class UserPortalService {
     };
 
     if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEYS.WALLET, JSON.stringify(updated));
+      localStorage.setItem(getScopedPortalKey(STORAGE_KEYS.WALLET), JSON.stringify(updated));
       window.dispatchEvent(new CustomEvent('alfanewgen_wallet_updated', { detail: updated }));
     }
     return true;
@@ -344,7 +237,7 @@ export class UserPortalService {
   static getPapers(): UserPaperBookmark[] {
     if (typeof window === 'undefined') return DEFAULT_PAPERS;
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.PAPERS);
+      const data = localStorage.getItem(getScopedPortalKey(STORAGE_KEYS.PAPERS));
       if (data) {
         const parsed = JSON.parse(data) as UserPaperBookmark[];
         return [...parsed]
@@ -414,7 +307,7 @@ export class UserPortalService {
 
     if (typeof window !== 'undefined') {
       try {
-        localStorage.setItem(STORAGE_KEYS.PAPERS, JSON.stringify(updated));
+        localStorage.setItem(getScopedPortalKey(STORAGE_KEYS.PAPERS), JSON.stringify(updated));
         window.dispatchEvent(new CustomEvent('alfanewgen_papers_updated'));
       } catch (e) {
         console.warn('Error saving generated paper archive:', e);
@@ -429,7 +322,7 @@ export class UserPortalService {
   static getDispatches(): UserReporterDispatch[] {
     if (typeof window === 'undefined') return DEFAULT_DISPATCHES;
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.DISPATCHES);
+      const data = localStorage.getItem(getScopedPortalKey(STORAGE_KEYS.DISPATCHES));
       if (data) return JSON.parse(data);
     } catch (e) {
       console.warn('Error reading dispatches:', e);
@@ -448,7 +341,7 @@ export class UserPortalService {
     };
     const updated = [newRecord, ...list];
     if (typeof window !== 'undefined') {
-      localStorage.setItem(STORAGE_KEYS.DISPATCHES, JSON.stringify(updated));
+      localStorage.setItem(getScopedPortalKey(STORAGE_KEYS.DISPATCHES), JSON.stringify(updated));
       window.dispatchEvent(new CustomEvent('alfanewgen_dispatches_updated', { detail: updated }));
     }
     return newRecord;
@@ -460,7 +353,7 @@ export class UserPortalService {
   static getYouTubeSettings(): UserYouTubeSettingsConfig {
     if (typeof window === 'undefined') return DEFAULT_YOUTUBE;
     try {
-      const data = localStorage.getItem(STORAGE_KEYS.YOUTUBE);
+      const data = localStorage.getItem(getScopedPortalKey(STORAGE_KEYS.YOUTUBE));
       if (data) return JSON.parse(data);
     } catch (e) {
       console.warn('Error reading youtube settings:', e);
@@ -471,7 +364,7 @@ export class UserPortalService {
   static saveYouTubeSettings(settings: UserYouTubeSettingsConfig): void {
     if (typeof window === 'undefined') return;
     try {
-      localStorage.setItem(STORAGE_KEYS.YOUTUBE, JSON.stringify(settings));
+      localStorage.setItem(getScopedPortalKey(STORAGE_KEYS.YOUTUBE), JSON.stringify(settings));
       window.dispatchEvent(new CustomEvent('alfanewgen_youtube_updated', { detail: settings }));
     } catch (e) {
       console.warn('Error saving youtube settings:', e);
@@ -483,7 +376,7 @@ export class UserPortalService {
    */
   static requestAccountDeletion(): { success: boolean; message: string } {
     if (typeof window !== 'undefined') {
-      localStorage.setItem('alfanewgen_account_deletion_requested', new Date().toISOString());
+      localStorage.setItem(getScopedPortalKey('alfanewgen_account_deletion_requested'), new Date().toISOString());
     }
     return {
       success: true,

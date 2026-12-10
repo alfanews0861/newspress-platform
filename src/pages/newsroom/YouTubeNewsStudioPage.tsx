@@ -271,7 +271,13 @@ const THEME_OPTIONS: Array<{
 
 export const YouTubeNewsStudioPage: React.FC = () => {
   const { currentTenant } = useTenant();
-  const { user } = useAuth();
+  const { user, isPlatformAdmin } = useAuth();
+  const resolvedTenantId =
+    currentTenant?.tenantId && currentTenant.tenantId !== 'tenant_default'
+      ? currentTenant.tenantId
+      : user?.uid
+      ? `tenant_${user.uid}`
+      : '';
 
   // Studio top-level navigation & queue drawer
   const [activeView, setActiveView] = useState<'studio' | 'history'>('studio');
@@ -382,19 +388,24 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const refreshServerQueue = useCallback(async () => {
-    const jobs = await VideoCompositorService.fetchServerQueueJobs(currentTenant?.tenantId);
+    const jobs = await VideoCompositorService.fetchServerQueueJobs(resolvedTenantId || undefined);
     setServerQueueJobs(jobs);
 
-    // Sync any newly published server queue jobs into local Broadcast History so they always appear in the table below
+    // Sync any newly published server queue jobs owned by the active user into local Broadcast History
     let addedNew = false;
-    const existing = YouTubeService.getStoredBroadcastRecords(currentTenant?.tenantId);
+    const existing = YouTubeService.getStoredBroadcastRecords({
+      tenantId: resolvedTenantId || undefined,
+      userId: user?.uid,
+      isPlatformAdmin,
+    });
     const existingIds = new Set(existing.map((r) => r.videoId));
     for (const j of jobs) {
-      if (j.status === 'PUBLISHED' && j.videoId && !existingIds.has(j.videoId)) {
+      const isOwnedByCurrentUser = Boolean(user?.uid && (!j.userId || j.userId === user.uid));
+      if (j.status === 'PUBLISHED' && j.videoId && !existingIds.has(j.videoId) && isOwnedByCurrentUser) {
         await YouTubeService.saveBroadcastRecord({
           videoId: j.videoId,
-          tenantId: currentTenant?.tenantId || 'tenant_default',
-          createdBy: user?.uid || 'studio_editor',
+          tenantId: (j.tenantId && j.tenantId !== 'tenant_default' ? j.tenantId : resolvedTenantId) || '',
+          createdBy: j.userId || user?.uid || '',
           youtubeUrl: j.youtubeUrl || `https://www.youtube.com/watch?v=${j.videoId}`,
           embedUrl: `https://www.youtube.com/embed/${j.videoId}`,
           title: j.title,
@@ -413,7 +424,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       setHistoryRefreshSignal((n) => n + 1);
     }
     return jobs;
-  }, [currentTenant?.tenantId, user?.uid, account.channelTitle]);
+  }, [resolvedTenantId, user?.uid, isPlatformAdmin, account.channelTitle]);
 
   useEffect(() => {
     refreshServerQueue();
@@ -506,27 +517,31 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   // Subscribe to Broadcast Queue counts & fetch Broadcast History count
   useEffect(() => {
     const unsubscribe = YouTubeQueueService.subscribe(() => {
-      const stats = YouTubeQueueService.getQueueStats(currentTenant?.tenantId);
+      const stats = YouTubeQueueService.getQueueStats(resolvedTenantId || undefined);
       setQueuePendingCount(stats.queuedCount + (stats.scheduledCount || 0) + stats.processingCount);
       if (stats.publishedCount > 0) {
         setHistoryRefreshSignal((n) => n + 1);
       }
     });
     return () => unsubscribe();
-  }, [currentTenant?.tenantId]);
+  }, [resolvedTenantId]);
 
   useEffect(() => {
-    YouTubeService.getAllBroadcastRecords(currentTenant?.tenantId)
+    YouTubeService.getAllBroadcastRecords({
+      tenantId: resolvedTenantId || undefined,
+      userId: user?.uid,
+      isPlatformAdmin,
+    })
       .then((list) => setHistoryCount(list.length))
       .catch(() => {});
-  }, [currentTenant?.tenantId, historyRefreshSignal]);
+  }, [resolvedTenantId, user?.uid, isPlatformAdmin, historyRefreshSignal]);
 
   // Load recent newsroom / marketplace stories for quick pick
   useEffect(() => {
     let active = true;
     const gathered: NewsroomQuickStory[] = [];
     try {
-      const subs = newsSubmissionService.getAllArticles(currentTenant?.tenantId || 'tenant_default');
+      const subs = newsSubmissionService.getAllArticles(resolvedTenantId || '');
       for (const item of (subs || []).slice(0, 8)) {
         gathered.push({
           id: item.articleId,
@@ -1418,8 +1433,8 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       const targetOrientation = primaryClip?.isVertical ? 'vertical' : 'horizontal';
 
       const queuedJob = await VideoCompositorService.enqueueBroadcastToServerQueue({
-        tenantId: currentTenant?.tenantId || 'tenant_default',
-        userId: user?.uid || 'studio_user',
+        tenantId: resolvedTenantId,
+        userId: user?.uid || '',
         videoClips: activeClips.map((c) => c.file),
         mainVideoBlob: activeClips[0].file,
         targetOrientation,

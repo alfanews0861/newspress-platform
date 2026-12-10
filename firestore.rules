@@ -1941,7 +1941,13 @@ service cloud.firestore {
         isValidNotificationRecord(request.resource.data) && (
           isPlatformAdmin() ||
           request.resource.data.recipientUserId == request.auth.uid ||
-          isTenantMember(request.resource.data.tenantId)
+          isTenantMember(request.resource.data.tenantId) ||
+          (request.resource.data.category == 'message' &&
+           'entityId' in request.resource.data &&
+           isValidId(request.resource.data.entityId) &&
+           exists(/databases/$(database)/documents/directThreads/$(request.resource.data.entityId)) &&
+           (get(/databases/$(database)/documents/directThreads/$(request.resource.data.entityId)).data.participantA == request.auth.uid ||
+            get(/databases/$(database)/documents/directThreads/$(request.resource.data.entityId)).data.participantB == request.auth.uid))
         );
       allow update: if isSignedIn() &&
         isValidId(notificationId) &&
@@ -1978,7 +1984,8 @@ service cloud.firestore {
         request.auth.uid in request.resource.data.memberIds &&
         isValidInternalChannel(request.resource.data) && (
           isPlatformAdmin() ||
-          isTenantMember(request.resource.data.tenantId)
+          isTenantMember(request.resource.data.tenantId) ||
+          request.resource.data.tenantId == ('tenant_' + request.auth.uid)
         );
       allow update: if isSignedIn() &&
         isValidId(channelId) &&
@@ -1995,7 +2002,8 @@ service cloud.firestore {
         );
       allow delete: if isSignedIn() && isValidId(channelId) && (
         isPlatformAdmin() ||
-        isTenantAdmin(resource.data.tenantId)
+        isTenantAdmin(resource.data.tenantId) ||
+        resource.data.createdBy == request.auth.uid
       );
 
       match /messages/{messageId} {
@@ -2005,9 +2013,9 @@ service cloud.firestore {
           isTenantMember(get(/databases/$(database)/documents/internalChannels/$(channelId)).data.tenantId)
         );
         allow list: if isSignedIn() && isValidId(channelId) &&
-          resource.data.channelId == channelId && (
+          exists(/databases/$(database)/documents/internalChannels/$(channelId)) && (
           isPlatformAdmin() ||
-          request.auth.uid in resource.data.memberIds
+          request.auth.uid in get(/databases/$(database)/documents/internalChannels/$(channelId)).data.memberIds
         );
         allow create: if isSignedIn() &&
           isValidId(channelId) &&
@@ -2070,10 +2078,10 @@ service cloud.firestore {
           get(/databases/$(database)/documents/directThreads/$(threadId)).data.participantB == request.auth.uid
         );
         allow list: if isSignedIn() && isValidId(threadId) &&
-          resource.data.threadId == threadId && (
+          exists(/databases/$(database)/documents/directThreads/$(threadId)) && (
           isPlatformAdmin() ||
-          resource.data.senderId == request.auth.uid ||
-          resource.data.recipientId == request.auth.uid
+          get(/databases/$(database)/documents/directThreads/$(threadId)).data.participantA == request.auth.uid ||
+          get(/databases/$(database)/documents/directThreads/$(threadId)).data.participantB == request.auth.uid
         );
         allow create: if isSignedIn() &&
           isValidId(threadId) &&

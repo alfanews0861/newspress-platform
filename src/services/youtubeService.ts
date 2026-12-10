@@ -16,7 +16,7 @@ import {
   setPersistence,
   inMemoryPersistence,
 } from 'firebase/auth';
-import { doc, setDoc, getDocs, collection, query, orderBy, limit } from 'firebase/firestore';
+import { doc, setDoc, getDocs, collection, query, orderBy, limit, where } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { firebaseConfig, isFirebaseConfigured } from '../config/firebase';
 import { sanitizeFirestore } from '../utils/sanitizeFirestore';
@@ -42,6 +42,15 @@ const ACCOUNT_STORAGE_KEY = 'newspress_youtube_connected_account_v1';
 const ACCOUNTS_LIST_STORAGE_KEY = 'newspress_youtube_connected_accounts_list_v1';
 const BROADCAST_HISTORY_STORAGE_KEY = 'newspress_youtube_broadcast_history_v1';
 const GOOGLE_OAUTH_CLIENT_ID_PATTERN = /^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/;
+
+function getActiveUid(overrideUid?: string): string {
+  return (overrideUid || auth?.currentUser?.uid || '').trim();
+}
+
+function getUserScopedKey(baseKey: string, overrideUid?: string): string {
+  const uid = getActiveUid(overrideUid);
+  return uid ? `${baseKey}__uid_${uid}` : baseKey;
+}
 
 function computeNextYouTubeQuotaResetIso(): string {
   // YouTube Data API daily quota resets at midnight Pacific Time (approx 08:00 UTC / 13:30 IST)
@@ -487,7 +496,8 @@ export class YouTubeService {
    */
   static getSettings(): YouTubeChannelBrandingSettings {
     try {
-      const stored = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
+      const stored = localStorage.getItem(scopedKey);
       if (stored) {
         const parsed = JSON.parse(stored);
         return {
@@ -519,7 +529,7 @@ export class YouTubeService {
       },
     };
     try {
-      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(storable));
+      localStorage.setItem(getUserScopedKey(SETTINGS_STORAGE_KEY), JSON.stringify(storable));
     } catch (e) {
       console.error('Failed to save YouTube settings:', e);
     }
@@ -527,11 +537,11 @@ export class YouTubeService {
   }
 
   /**
-   * Retrieves currently connected YouTube account.
+   * Retrieves currently connected YouTube account (strictly scoped to the signed-in user).
    */
   static getConnectedAccount(): YouTubeConnectedAccount {
     try {
-      const stored = localStorage.getItem(ACCOUNT_STORAGE_KEY);
+      const stored = localStorage.getItem(getUserScopedKey(ACCOUNT_STORAGE_KEY));
       if (stored) {
         return JSON.parse(stored);
       }
@@ -539,18 +549,18 @@ export class YouTubeService {
       console.warn('Failed to parse YouTube account from storage:', e);
     }
 
-    // If no stored account, return disconnected state
+    // If no stored account for this user, return disconnected state
     return {
       isConnected: false,
     };
   }
 
   /**
-   * Retrieves all connected YouTube channels (multi-channel support for users managing multiple channels).
+   * Retrieves all connected YouTube channels for the currently signed-in user.
    */
   static getConnectedAccountsList(): YouTubeConnectedAccount[] {
     try {
-      const stored = localStorage.getItem(ACCOUNTS_LIST_STORAGE_KEY);
+      const stored = localStorage.getItem(getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY));
       if (stored) {
         const list = JSON.parse(stored);
         if (Array.isArray(list) && list.length > 0) return list;
@@ -561,7 +571,7 @@ export class YouTubeService {
   }
 
   /**
-   * Saves or disconnects YouTube account and keeps the multi-channel registry synchronized.
+   * Saves or disconnects YouTube account and keeps the user's multi-channel registry synchronized.
    */
   static saveConnectedAccount(account: YouTubeConnectedAccount): void {
     try {
@@ -579,7 +589,7 @@ export class YouTubeService {
       }
       sanitized.hasRefreshToken = Boolean(sanitized.refreshToken || sanitized.hasRefreshToken);
 
-      localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(sanitized));
+      localStorage.setItem(getUserScopedKey(ACCOUNT_STORAGE_KEY), JSON.stringify(sanitized));
       if (sanitized.isConnected && sanitized.channelId) {
         const list = this.getConnectedAccountsList().map((c) => {
           const copy = { ...c };
@@ -592,7 +602,7 @@ export class YouTubeService {
         } else {
           list.push(sanitized);
         }
-        localStorage.setItem(ACCOUNTS_LIST_STORAGE_KEY, JSON.stringify(list));
+        localStorage.setItem(getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY), JSON.stringify(list));
       }
       this.notifyAccountUpdated(sanitized);
     } catch (e) {
@@ -946,8 +956,8 @@ export class YouTubeService {
       newlyConnected[0];
 
     try {
-      localStorage.setItem(ACCOUNTS_LIST_STORAGE_KEY, JSON.stringify(mergedList));
-      localStorage.setItem(ACCOUNT_STORAGE_KEY, JSON.stringify(activeAccount));
+      localStorage.setItem(getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY), JSON.stringify(mergedList));
+      localStorage.setItem(getUserScopedKey(ACCOUNT_STORAGE_KEY), JSON.stringify(activeAccount));
       this.notifyAccountUpdated(activeAccount);
     } catch (e) {
       console.error('Failed to persist selected YouTube channels:', e);
@@ -1347,18 +1357,20 @@ export class YouTubeService {
    * Disconnects a specific YouTube channel or clears all channels.
    */
   static disconnectYouTubeChannel(channelId?: string): void {
+    const accountKey = getUserScopedKey(ACCOUNT_STORAGE_KEY);
+    const listKey = getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY);
     if (!channelId) {
-      localStorage.removeItem(ACCOUNT_STORAGE_KEY);
-      localStorage.removeItem(ACCOUNTS_LIST_STORAGE_KEY);
+      localStorage.removeItem(accountKey);
+      localStorage.removeItem(listKey);
       this.notifyAccountUpdated({ isConnected: false });
       return;
     }
     const list = this.getConnectedAccountsList().filter((c) => c.channelId !== channelId);
-    localStorage.setItem(ACCOUNTS_LIST_STORAGE_KEY, JSON.stringify(list));
+    localStorage.setItem(listKey, JSON.stringify(list));
     if (list.length > 0) {
       this.saveConnectedAccount(list[0]);
     } else {
-      localStorage.removeItem(ACCOUNT_STORAGE_KEY);
+      localStorage.removeItem(accountKey);
       this.notifyAccountUpdated({ isConnected: false });
     }
   }
@@ -1598,21 +1610,33 @@ export class YouTubeService {
   }
 
   /**
-   * Saves a published broadcast record to local storage and Firestore.
-   * Ensures resilience against browser crash or tab closing.
+   * Saves a published broadcast record to user-scoped local storage and Firestore.
+   * Always stamps the verified authenticated UID so users only ever see their own logs.
    */
   static async saveBroadcastRecord(record: YouTubeBroadcastRecord): Promise<void> {
     try {
+      const activeUid = getActiveUid(record.createdBy);
+      const safeTenantId =
+        record.tenantId && record.tenantId !== 'tenant_default'
+          ? record.tenantId
+          : activeUid
+          ? `tenant_${activeUid}`
+          : '';
       const enriched: YouTubeBroadcastRecord = {
         ...record,
         privacyStatus: 'public',
-        tenantId: record.tenantId || 'tenant_default',
-        createdBy: record.createdBy || auth?.currentUser?.uid || 'studio_user',
+        tenantId: safeTenantId,
+        createdBy: activeUid || 'studio_user',
       };
-      const existing = this.getStoredBroadcastRecords();
+      const storageKey = getUserScopedKey(BROADCAST_HISTORY_STORAGE_KEY, activeUid);
+      const existing = this.getStoredBroadcastRecords({
+        userId: activeUid,
+        tenantId: safeTenantId,
+        isPlatformAdmin: false,
+      });
       const filtered = existing.filter((r) => r.videoId !== enriched.videoId);
       const updated = [enriched, ...filtered].slice(0, 60);
-      localStorage.setItem(BROADCAST_HISTORY_STORAGE_KEY, JSON.stringify(updated));
+      localStorage.setItem(storageKey, JSON.stringify(updated));
 
       if (isFirebaseConfigured && db && auth?.currentUser) {
         try {
@@ -1634,51 +1658,113 @@ export class YouTubeService {
   }
 
   /**
-   * Returns locally cached broadcast records instantly.
+   * Returns locally cached broadcast records strictly isolated by signed-in UID.
    */
-  static getStoredBroadcastRecords(tenantId?: string): YouTubeBroadcastRecord[] {
+  static getStoredBroadcastRecords(
+    scope?: string | { tenantId?: string; userId?: string; isPlatformAdmin?: boolean }
+  ): YouTubeBroadcastRecord[] {
     try {
-      const data = localStorage.getItem(BROADCAST_HISTORY_STORAGE_KEY);
+      const normalized =
+        typeof scope === 'string'
+          ? { tenantId: scope, userId: getActiveUid(), isPlatformAdmin: false }
+          : {
+              tenantId: scope?.tenantId,
+              userId: getActiveUid(scope?.userId),
+              isPlatformAdmin: Boolean(scope?.isPlatformAdmin),
+            };
+
+      const uid = normalized.userId;
+      if (!uid && !normalized.isPlatformAdmin) return [];
+
+      const storageKey = getUserScopedKey(BROADCAST_HISTORY_STORAGE_KEY, uid);
+      const data = localStorage.getItem(storageKey);
       const list: YouTubeBroadcastRecord[] = data ? JSON.parse(data) : [];
-      if (!tenantId) return list;
-      return list.filter((r) => !r.tenantId || r.tenantId === tenantId || r.tenantId === 'tenant_default');
+      if (!Array.isArray(list)) return [];
+
+      if (normalized.isPlatformAdmin) {
+        return list;
+      }
+
+      return list.filter((r) => {
+        if (!r || !r.videoId) return false;
+        if (r.createdBy && r.createdBy === uid) return true;
+        if (!r.createdBy && normalized.tenantId && normalized.tenantId !== 'tenant_default' && r.tenantId === normalized.tenantId) {
+          return true;
+        }
+        return false;
+      });
     } catch {
       return [];
     }
   }
 
   /**
-   * Retrieves all processed broadcast records across Firestore and local storage.
+   * Retrieves broadcast records with strict multi-tenant & per-user isolation:
+   * - Regular users ONLY receive broadcasts created by their own UID (never Admin or other users' logs).
+   * - Platform Administrators receive ALL published broadcasts across every user.
    */
-  static async getAllBroadcastRecords(tenantId?: string): Promise<YouTubeBroadcastRecord[]> {
-    const local = this.getStoredBroadcastRecords(tenantId);
+  static async getAllBroadcastRecords(
+    scope?: string | { tenantId?: string; userId?: string; isPlatformAdmin?: boolean }
+  ): Promise<YouTubeBroadcastRecord[]> {
+    const normalized =
+      typeof scope === 'string'
+        ? { tenantId: scope, userId: getActiveUid(), isPlatformAdmin: false }
+        : {
+            tenantId: scope?.tenantId,
+            userId: getActiveUid(scope?.userId),
+            isPlatformAdmin: Boolean(scope?.isPlatformAdmin),
+          };
+
+    const effectiveUid = normalized.userId;
+    const isAdmin = normalized.isPlatformAdmin;
+    const local = this.getStoredBroadcastRecords(normalized);
+
     if (!isFirebaseConfigured || !db || !auth?.currentUser) {
       return local;
     }
+    if (!isAdmin && !effectiveUid) {
+      return [];
+    }
+
     try {
-      const q = query(collection(db, 'youtube_broadcasts'), orderBy('publishedAt', 'desc'), limit(50));
-      const snap = await getDocs(q);
       const remoteRecords: YouTubeBroadcastRecord[] = [];
-      snap.forEach((d) => {
-        const item = d.data() as YouTubeBroadcastRecord;
-        if (item.videoId) {
-          if (!tenantId || !item.tenantId || item.tenantId === tenantId || item.tenantId === 'tenant_default') {
+      if (isAdmin) {
+        const q = query(collection(db, 'youtube_broadcasts'), orderBy('publishedAt', 'desc'), limit(100));
+        const snap = await getDocs(q);
+        snap.forEach((d) => {
+          const item = d.data() as YouTubeBroadcastRecord;
+          if (item?.videoId) {
             remoteRecords.push(item);
           }
-        }
-      });
-      if (remoteRecords.length > 0) {
-        const idMap = new Map<string, YouTubeBroadcastRecord>();
-        for (const r of local) idMap.set(r.videoId, r);
-        for (const r of remoteRecords) idMap.set(r.videoId, r);
-        const merged = Array.from(idMap.values()).sort(
-          (a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime()
+        });
+      } else {
+        // Strict per-user Firestore query matching firestore.rules (resource.data.createdBy == request.auth.uid)
+        const userQuery = query(
+          collection(db, 'youtube_broadcasts'),
+          where('createdBy', '==', effectiveUid),
+          limit(60)
         );
-        localStorage.setItem(BROADCAST_HISTORY_STORAGE_KEY, JSON.stringify(merged));
-        return merged;
+        const snap = await getDocs(userQuery);
+        snap.forEach((d) => {
+          const item = d.data() as YouTubeBroadcastRecord;
+          if (item?.videoId && item.createdBy === effectiveUid) {
+            remoteRecords.push(item);
+          }
+        });
       }
+
+      const idMap = new Map<string, YouTubeBroadcastRecord>();
+      for (const r of local) idMap.set(r.videoId, r);
+      for (const r of remoteRecords) idMap.set(r.videoId, r);
+      const merged = Array.from(idMap.values()).sort(
+        (a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime()
+      );
+      if (effectiveUid) {
+        localStorage.setItem(getUserScopedKey(BROADCAST_HISTORY_STORAGE_KEY, effectiveUid), JSON.stringify(merged));
+      }
+      return merged;
     } catch (err) {
-      console.warn('Failed to fetch broadcast records from Firestore, using local cache:', err);
+      console.warn('Failed to fetch broadcast records from Firestore, using user-scoped cache:', err);
     }
     return local;
   }

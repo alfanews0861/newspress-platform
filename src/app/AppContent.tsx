@@ -431,8 +431,13 @@ export const AppContent: React.FC = () => {
       case '/user':
       case '/user/portal':
       case '/user/account':
-      case '/profile':
-        return <UserPortalPage initialTab="profile" onNavigate={navigateTo} />;
+      case '/profile': {
+        const queryStr = currentPath.includes('?') ? currentPath.split('?')[1] : '';
+        const tabParam = new URLSearchParams(queryStr).get('tab');
+        const validTabs = ['profile', 'plan', 'credits', 'paper', 'reporter', 'youtube', 'broadcasts', 'legal'];
+        const resolvedTab = (tabParam && validTabs.includes(tabParam) ? tabParam : 'profile') as any;
+        return <UserPortalPage initialTab={resolvedTab} onNavigate={navigateTo} />;
+      }
       case '/user/plan':
         return <UserPortalPage initialTab="plan" onNavigate={navigateTo} />;
       case '/user/credits':
