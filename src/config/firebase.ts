@@ -25,9 +25,26 @@ const getEnvVar = (name: string): string => {
   return '';
 };
 
+const resolveAuthDomain = (): string => {
+  const configured = getEnvVar('VITE_FIREBASE_AUTH_DOMAIN') || appletConfig.authDomain || 'youpress.in';
+  if (typeof window !== 'undefined' && window.location?.hostname) {
+    const host = window.location.hostname.toLowerCase();
+    if (host === 'youpress.in' || host === 'www.youpress.in') {
+      return 'youpress.in';
+    }
+    if (
+      host === 'alfa-news-service-test-project.web.app' ||
+      host === 'alfa-news-service-test-project.firebaseapp.com'
+    ) {
+      return host;
+    }
+  }
+  return configured;
+};
+
 export const firebaseConfig: FirebaseClientConfig = {
   apiKey: getEnvVar('VITE_FIREBASE_API_KEY') || appletConfig.apiKey || '',
-  authDomain: getEnvVar('VITE_FIREBASE_AUTH_DOMAIN') || appletConfig.authDomain || '',
+  authDomain: resolveAuthDomain(),
   projectId: getEnvVar('VITE_FIREBASE_PROJECT_ID') || appletConfig.projectId || '',
   storageBucket: getEnvVar('VITE_FIREBASE_STORAGE_BUCKET') || appletConfig.storageBucket || '',
   messagingSenderId: getEnvVar('VITE_FIREBASE_MESSAGING_SENDER_ID') || appletConfig.messagingSenderId || '',

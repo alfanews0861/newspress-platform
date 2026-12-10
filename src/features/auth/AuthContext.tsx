@@ -79,38 +79,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   const [entitlement, setEntitlement] = useState<ClientEntitlementState | null>(null);
   const [isEntitlementLoading, setIsEntitlementLoading] = useState<boolean>(false);
 
-  // Sync auth state
+  // Sync auth state on initial mount
   useEffect(() => {
+    let mounted = true;
+    AuthService.consumeRedirectResult().catch((err) => {
+      console.warn('Google redirect sign-in check:', err);
+    });
+
     const unsubscribe = AuthService.onAuthStateChanged(async (fbUser) => {
+      if (!mounted) return;
       setFirebaseUser(fbUser);
       try {
         const hyd = await AuthService.hydrateSession(fbUser, activeTenantId, simulatedUserId);
-        setSession(hyd);
+        if (mounted) {
+          setSession(hyd);
+        }
       } catch (err) {
         console.error('Failed to hydrate session:', err);
       } finally {
-        setIsLoading(false);
+        if (mounted) {
+          setIsLoading(false);
+        }
       }
     });
 
-    return () => unsubscribe();
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
   }, []);
 
-  // Re-hydrate if activeTenantId or simulatedUserId changes
+  // Re-hydrate if activeTenantId, simulatedUserId, or firebaseUser changes without unmounting LoginPage
   useEffect(() => {
+    if (!firebaseUser) {
+      setSession(null);
+      return;
+    }
     let isCurrent = true;
-    setIsLoading(true);
 
     AuthService.hydrateSession(firebaseUser, activeTenantId, simulatedUserId)
       .then((hyd) => {
         if (isCurrent) {
           setSession(hyd);
-          setIsLoading(false);
         }
       })
       .catch((err) => {
         console.error('Session update error:', err);
-        if (isCurrent) setIsLoading(false);
       });
 
     return () => {
@@ -217,39 +231,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   }, [isLoading, refreshEntitlement]);
 
   const loginWithEmail = async (email: string, pass: string) => {
-    setIsLoading(true);
-    try {
-      const fbUser = await AuthService.signInWithEmail(email, pass);
-      setSimulatedUserId('');
-      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
-      setFirebaseUser(fbUser);
-    } finally {
-      setIsLoading(false);
+    const fbUser = await AuthService.signInWithEmail(email, pass);
+    setSimulatedUserId('');
+    writeLocalString(AUTH_SIMULATED_USER_KEY, '');
+    setFirebaseUser(fbUser);
+    if (fbUser) {
+      const hyd = await AuthService.hydrateSession(fbUser, activeTenantId, '');
+      setSession(hyd);
     }
   };
 
   const registerWithEmail = async (email: string, pass: string, displayName: string) => {
-    setIsLoading(true);
-    try {
-      const fbUser = await AuthService.signUpWithEmail(email, pass, displayName);
-      setSimulatedUserId('');
-      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
-      setFirebaseUser(fbUser);
-    } finally {
-      setIsLoading(false);
+    const fbUser = await AuthService.signUpWithEmail(email, pass, displayName);
+    setSimulatedUserId('');
+    writeLocalString(AUTH_SIMULATED_USER_KEY, '');
+    setFirebaseUser(fbUser);
+    if (fbUser) {
+      const hyd = await AuthService.hydrateSession(fbUser, activeTenantId, '');
+      setSession(hyd);
     }
   };
 
   const loginWithGoogle = async () => {
-    setIsLoading(true);
-    try {
-      const fbUser = await AuthService.signInWithGoogle();
-      setSimulatedUserId('');
-      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
-      setFirebaseUser(fbUser);
-    } finally {
-      setIsLoading(false);
-    }
+    const fbUser = await AuthService.signInWithGoogle();
+    if (!fbUser) return;
+    setSimulatedUserId('');
+    writeLocalString(AUTH_SIMULATED_USER_KEY, '');
+    setFirebaseUser(fbUser);
+    const hyd = await AuthService.hydrateSession(fbUser, activeTenantId, '');
+    setSession(hyd);
   };
 
   const logout = async () => {

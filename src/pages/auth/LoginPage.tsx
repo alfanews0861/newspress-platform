@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mail, Lock, CheckCircle2 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
@@ -19,7 +19,7 @@ export interface LoginPageProps {
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
-  const { loginWithEmail, registerWithEmail, loginWithGoogle } = useAuth();
+  const { user, firebaseUser, loginWithEmail, registerWithEmail, loginWithGoogle } = useAuth();
 
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [email, setEmail] = useState('');
@@ -32,11 +32,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
     name: '',
     email: '',
   });
+  const isSubmittingRef = useRef(false);
+
+  useEffect(() => {
+    if (!user || isSubmittingRef.current || isOnboardingOpen) {
+      return;
+    }
+    const userProfile = UserPortalService.getProfile();
+    const isGoogleProvider = Boolean(
+      firebaseUser?.providerData?.some((p) => p.providerId === 'google.com')
+    );
+    if (isGoogleProvider && (!userProfile.onboardingCompleted || !userProfile.phoneNumber)) {
+      setPendingGoogleUser({
+        name: firebaseUser?.displayName || userProfile.displayName || user.displayName || 'NewsPress User',
+        email: firebaseUser?.email || userProfile.email || user.email || '',
+      });
+      setIsOnboardingOpen(true);
+    } else {
+      onSuccess();
+    }
+  }, [user, firebaseUser, isOnboardingOpen, onSuccess]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setIsSubmitting(true);
+    isSubmittingRef.current = true;
     try {
       if (mode === 'signin') {
         await loginWithEmail(email, password);
@@ -48,6 +69,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
       const msg = err instanceof Error ? err.message : 'Sign-in failed';
       setError(msg);
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -55,14 +77,18 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
   const handleGoogleSignIn = async () => {
     setError(null);
     setIsSubmitting(true);
+    isSubmittingRef.current = true;
     try {
       await loginWithGoogle();
       const fbUser = auth?.currentUser;
+      if (!fbUser) {
+        return;
+      }
       const userProfile = UserPortalService.getProfile();
       if (!userProfile.onboardingCompleted || !userProfile.phoneNumber) {
         setPendingGoogleUser({
-          name: fbUser?.displayName || userProfile.displayName || 'NewsPress User',
-          email: fbUser?.email || userProfile.email || '',
+          name: fbUser.displayName || userProfile.displayName || 'NewsPress User',
+          email: fbUser.email || userProfile.email || '',
         });
         setIsOnboardingOpen(true);
       } else {
@@ -72,6 +98,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
       const msg = err instanceof Error ? err.message : 'Google sign-in failed. Please try again.';
       setError(msg);
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };

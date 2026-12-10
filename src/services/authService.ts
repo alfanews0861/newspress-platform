@@ -7,6 +7,8 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut as fbSignOut,
   onAuthStateChanged,
   User as FirebaseUser,
@@ -101,7 +103,7 @@ export class AuthService {
   }
 
   /**
-   * Sign in with Google OAuth popup.
+   * Sign in with Google OAuth popup (falls back to redirect if popups are blocked).
    */
   static async signInWithGoogle(): Promise<FirebaseUser | null> {
     if (!isFirebaseConfigured || !auth || !googleAuthProvider) {
@@ -111,8 +113,46 @@ export class AuthService {
       const cred = await signInWithPopup(auth, googleAuthProvider);
       return cred.user;
     } catch (err: unknown) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/popup-blocked') {
+        await signInWithRedirect(auth, googleAuthProvider);
+        return null;
+      }
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new AuthError(
+          'Google sign-in window was closed before completing login. Please try again.',
+          'GOOGLE_SIGN_IN_CANCELLED',
+          { code },
+          err
+        );
+      }
+      if (code === 'auth/unauthorized-domain') {
+        throw new AuthError(
+          'This domain is not authorized for Google Sign-In. Please verify Firebase Authorized Domains.',
+          'GOOGLE_SIGN_IN_UNAUTHORIZED_DOMAIN',
+          { code },
+          err
+        );
+      }
       const message = err instanceof Error ? err.message : 'Google sign-in failed';
-      throw new AuthError(message, 'GOOGLE_SIGN_IN_FAILED', {}, err);
+      throw new AuthError(message, 'GOOGLE_SIGN_IN_FAILED', { code }, err);
+    }
+  }
+
+  /**
+   * Consume a pending Google OAuth redirect result if signInWithRedirect was used.
+   */
+  static async consumeRedirectResult(): Promise<FirebaseUser | null> {
+    if (!isFirebaseConfigured || !auth) {
+      return null;
+    }
+    try {
+      const result = await getRedirectResult(auth);
+      return result?.user ?? null;
+    } catch (err: unknown) {
+      const code = (err as { code?: string } | null)?.code || '';
+      const message = err instanceof Error ? err.message : 'Google redirect sign-in failed';
+      throw new AuthError(message, 'GOOGLE_REDIRECT_FAILED', { code }, err);
     }
   }
 
