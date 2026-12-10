@@ -11,6 +11,11 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallba
 import { createPortal } from 'react-dom';
 import { navigateTo } from '../../utils/navigation';
 import { getWireImageProxyUrl } from '../../utils/urlSafety';
+import {
+  analyzeImageFaceSafe,
+  computeFaceSafeFrame,
+  type FaceSafeImageAnalysis,
+} from '../../utils/faceSafeImageFraming';
 import { composeEditionLiveSequentialDtp } from '../../services/liveSequentialDtpEngine';
 import {
   Lock,
@@ -1946,6 +1951,19 @@ export const PageDesignerPage: React.FC = () => {
   const [storySearchQuery, setStorySearchQuery] = useState<string>('');
   const [storyCategoryFilter, setStoryCategoryFilter] = useState<string>('all');
   const [imageAspectMap, setImageAspectMap] = useState<Record<string, number>>({});
+  const [imageAnalysisMap, setImageAnalysisMap] = useState<Record<string, FaceSafeImageAnalysis>>({});
+  const handleDesignerImageLoad = useCallback((url: string | undefined, imgEl: HTMLImageElement) => {
+    if (!url || !imgEl) return;
+    const nw = imgEl.naturalWidth;
+    const nh = imgEl.naturalHeight;
+    if (nw > 16 && nh > 16) {
+      const ratio = Number((nw / nh).toFixed(3));
+      setImageAspectMap((prev) => (prev[url] ? prev : { ...prev, [url]: ratio }));
+      void analyzeImageFaceSafe(imgEl).then((analysis) => {
+        setImageAnalysisMap((prev) => (prev[url] ? prev : { ...prev, [url]: analysis }));
+      });
+    }
+  }, []);
   const [serverPdfState, setServerPdfState] = useState<{
     viewPdf: boolean;
     url: string | null;
@@ -3268,7 +3286,12 @@ export const PageDesignerPage: React.FC = () => {
           pageWidthPx: grid.pageWidth,
           pageHeightPx: grid.pageHeight,
           pages: enrichedPages,
-          smartCropFocusMap: {},
+          smartCropFocusMap: Object.fromEntries(
+            Object.entries(imageAnalysisMap).map(([url, meta]) => [
+              url,
+              `${meta.defaultFocusX}% ${meta.defaultFocusY}%`,
+            ])
+          ),
           imprintText,
         }),
       });
@@ -4744,6 +4767,12 @@ export const PageDesignerPage: React.FC = () => {
                   : Math.min(maxSafePhotoRoom, 240, Math.max(94, Math.round(effectiveBlockHeight * 0.48)));
 
                 const authenticImageCaption = filterAuthenticPhotoCaption(block.imageCaption);
+                const blockImgAnalysis = block.imageUrl ? imageAnalysisMap[block.imageUrl] : undefined;
+                const inColPhotoW = Math.max(96, Math.round(block.width / Math.max(1, effectiveInternalCols)));
+                const inColFrame = blockImgAnalysis
+                  ? computeFaceSafeFrame(blockImgAnalysis, inColPhotoW, inColPhotoH, 84, Math.max(inColPhotoH, 240))
+                  : null;
+                const inColFinalH = inColFrame ? inColFrame.safeHeightPx : inColPhotoH;
                 const inColPhotoFigure = useInColumnFloatPhoto ? (
                   <figure
                     data-story-photo-wrap="true"
@@ -4752,22 +4781,26 @@ export const PageDesignerPage: React.FC = () => {
                   >
                     <img
                       data-story-photo="true"
-                      data-base-height={inColPhotoH}
+                      data-base-height={inColFinalH}
                       data-base-max-width="100"
-                      src={getOptimizedPhotoUrl(block.imageUrl, Math.round(block.width / Math.max(1, effectiveInternalCols)))}
+                      src={getOptimizedPhotoUrl(block.imageUrl, inColPhotoW)}
                       alt={effectiveTitleText}
                       loading="eager"
+                      crossOrigin={proxiedImageUrls.has(block.imageUrl || '') || (block.imageUrl || '').startsWith('data:') || (block.imageUrl || '').includes('firebasestorage.googleapis.com') ? 'anonymous' : undefined}
                       referrerPolicy="no-referrer"
+                      onLoad={(e) => {
+                        handleDesignerImageLoad(block.imageUrl, e.currentTarget);
+                      }}
                       onError={() => {
                         handleDesignerImageError(block.imageUrl);
                       }}
                       style={{
                         width: '100%',
                         maxWidth: '100%',
-                        height: `${inColPhotoH}px`,
-                        maxHeight: `${inColPhotoH}px`,
-                        objectFit: 'contain',
-                        objectPosition: '50% 50%',
+                        height: `${inColFinalH}px`,
+                        maxHeight: `${inColFinalH}px`,
+                        objectFit: inColFrame ? inColFrame.objectFit : 'cover',
+                        objectPosition: inColFrame ? inColFrame.objectPosition : '50% 18%',
                       }}
                       className="w-full block"
                     />
@@ -4797,6 +4830,10 @@ export const PageDesignerPage: React.FC = () => {
                       )
                     )
                   );
+                  const twoZoneFrame = blockImgAnalysis
+                    ? computeFaceSafeFrame(blockImgAnalysis, photoZoneWidthPx, twoZonePhotoH, 96, Math.max(twoZonePhotoH, maxTwoZoneStartH))
+                    : null;
+                  const twoZoneFinalH = twoZoneFrame ? twoZoneFrame.safeHeightPx : twoZonePhotoH;
                   const twoZonePhotoFigure = (
                     <figure
                       data-story-photo-wrap="true"
@@ -4804,22 +4841,26 @@ export const PageDesignerPage: React.FC = () => {
                     >
                       <img
                         data-story-photo="true"
-                        data-base-height={twoZonePhotoH}
+                        data-base-height={twoZoneFinalH}
                         data-base-max-width="100"
                         src={getOptimizedPhotoUrl(block.imageUrl, photoZoneWidthPx)}
                         alt={effectiveTitleText}
                         loading="eager"
+                        crossOrigin={proxiedImageUrls.has(block.imageUrl || '') || (block.imageUrl || '').startsWith('data:') || (block.imageUrl || '').includes('firebasestorage.googleapis.com') ? 'anonymous' : undefined}
                         referrerPolicy="no-referrer"
+                        onLoad={(e) => {
+                          handleDesignerImageLoad(block.imageUrl, e.currentTarget);
+                        }}
                         onError={() => {
                           handleDesignerImageError(block.imageUrl);
                         }}
                         style={{
                           width: '100%',
                           maxWidth: '100%',
-                          height: `${twoZonePhotoH}px`,
-                          maxHeight: `${twoZonePhotoH}px`,
-                          objectFit: 'contain',
-                          objectPosition: '50% 50%',
+                          height: `${twoZoneFinalH}px`,
+                          maxHeight: `${twoZoneFinalH}px`,
+                          objectFit: twoZoneFrame ? twoZoneFrame.objectFit : 'cover',
+                          objectPosition: twoZoneFrame ? twoZoneFrame.objectPosition : '50% 18%',
                         }}
                         className="w-full block"
                       />
@@ -4907,17 +4948,28 @@ export const PageDesignerPage: React.FC = () => {
                             src={getOptimizedPhotoUrl(block.imageUrl, Math.round(block.width / Math.max(2, effectiveColumnCount)))}
                             alt={effectiveTitleText}
                             loading="eager"
+                            crossOrigin={proxiedImageUrls.has(block.imageUrl || '') || (block.imageUrl || '').startsWith('data:') || (block.imageUrl || '').includes('firebasestorage.googleapis.com') ? 'anonymous' : undefined}
                             referrerPolicy="no-referrer"
+                            onLoad={(e) => {
+                              handleDesignerImageLoad(block.imageUrl, e.currentTarget);
+                            }}
                             onError={() => {
                               handleDesignerImageError(block.imageUrl);
                             }}
-                            style={{
-                              width: '100%',
-                              height: `${portraitSideImgH}px`,
-                              maxHeight: `${portraitSideImgH}px`,
-                              objectFit: 'contain',
-                              objectPosition: '50% 50%',
-                            }}
+                            style={(() => {
+                              const pW = Math.max(92, Math.round(block.width / Math.max(2, effectiveColumnCount)) - 8);
+                              const pFrame = blockImgAnalysis
+                                ? computeFaceSafeFrame(blockImgAnalysis, pW, portraitSideImgH, 96, Math.max(portraitSideImgH, 240))
+                                : null;
+                              const pH = pFrame ? pFrame.safeHeightPx : portraitSideImgH;
+                              return {
+                                width: '100%',
+                                height: `${pH}px`,
+                                maxHeight: `${pH}px`,
+                                objectFit: pFrame ? pFrame.objectFit : 'cover',
+                                objectPosition: pFrame ? pFrame.objectPosition : '50% 16%',
+                              };
+                            })()}
                             className="w-full block"
                           />
                           {authenticImageCaption && (
@@ -4968,28 +5020,28 @@ export const PageDesignerPage: React.FC = () => {
                               src={getOptimizedPhotoUrl(block.imageUrl, topPhotoWidthPx)}
                               alt={effectiveTitleText}
                               loading="eager"
+                              crossOrigin={proxiedImageUrls.has(block.imageUrl || '') || (block.imageUrl || '').startsWith('data:') || (block.imageUrl || '').includes('firebasestorage.googleapis.com') ? 'anonymous' : undefined}
                               referrerPolicy="no-referrer"
                               onLoad={(e) => {
-                                const nw = e.currentTarget.naturalWidth;
-                                const nh = e.currentTarget.naturalHeight;
-                                if (block.imageUrl && nw > 0 && nh > 0 && !imageAspectMap[block.imageUrl]) {
-                                  const ratio = Number((nw / nh).toFixed(3));
-                                  setImageAspectMap((prev) =>
-                                    prev[block.imageUrl!] ? prev : { ...prev, [block.imageUrl!]: ratio }
-                                  );
-                                }
+                                handleDesignerImageLoad(block.imageUrl, e.currentTarget);
                               }}
                               onError={() => {
                                 handleDesignerImageError(block.imageUrl);
                               }}
-                              style={{
-                                width: '100%',
-                                maxWidth: '100%',
-                                height: `${bannerPhotoH}px`,
-                                maxHeight: `${bannerPhotoH}px`,
-                                objectFit: 'contain',
-                                objectPosition: '50% 50%',
-                              }}
+                              style={(() => {
+                                const bFrame = blockImgAnalysis
+                                  ? computeFaceSafeFrame(blockImgAnalysis, topPhotoWidthPx, bannerPhotoH, 84, Math.max(bannerPhotoH, maxSafePhotoRoom))
+                                  : null;
+                                const bH = bFrame ? bFrame.safeHeightPx : bannerPhotoH;
+                                return {
+                                  width: '100%',
+                                  maxWidth: '100%',
+                                  height: `${bH}px`,
+                                  maxHeight: `${bH}px`,
+                                  objectFit: bFrame ? bFrame.objectFit : 'cover',
+                                  objectPosition: bFrame ? bFrame.objectPosition : '50% 18%',
+                                };
+                              })()}
                               className="w-full block"
                             />
                             {authenticImageCaption && (

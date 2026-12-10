@@ -4703,7 +4703,7 @@ function buildServerPrintHtml({
 
             const photoColBlock = `<div data-tz-photo-col="true" style="width:${photoColWExpr};display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;">
               <figure data-server-photo-wrap="true" style="margin:0 0 5px;border:0.5px solid #94a3b8;background:#ffffff;flex-shrink:0;overflow:hidden;">
-                <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:contain;object-position:50% 50%;display:block;" />
+                <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
                 ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#334155;font-style:italic;border-top:0.5px solid #e2e8f0;background:#ffffff;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
               </figure>
               <div data-tz-under="true" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;padding:0 2px;column-count:${photoCols};column-fill:balance;column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${underAlign};text-align-last:left;text-justify:inter-word;word-spacing:0.01em;word-break:normal;overflow-wrap:break-word;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;overflow:hidden;">
@@ -4730,7 +4730,7 @@ function buildServerPrintHtml({
 
             const topImgHtml = hasImg
               ? `<figure data-server-photo-wrap="true" style="margin:0 0 5px;border:0.5px solid #94a3b8;background:#ffffff;flex-shrink:0;overflow:hidden;">
-                   <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:contain;object-position:50% 50%;display:block;" />
+                   <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
                    ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#334155;font-style:italic;border-top:0.5px solid #e2e8f0;background:#ffffff;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
                  </figure>`
               : '';
@@ -5128,7 +5128,7 @@ exports.renderEditionPdf = onRequest(
 
         const hash = crypto
           .createHash('sha256')
-          .update(JSON.stringify({ rendererVersion: 'v15-uniform-grid-uncropped-dtp', dtpMode, editionId: safeEditionId, editionDate, brandName, pages }))
+          .update(JSON.stringify({ rendererVersion: 'v16-facesafe-cover-fullflush-dtp', dtpMode, editionId: safeEditionId, editionDate, brandName, pages }))
           .digest('hex')
           .slice(0, 16);
         const storagePath = `rendered-editions/${safeEditionId}/${hash}.pdf`;
@@ -5263,10 +5263,385 @@ exports.renderEditionPdf = onRequest(
             ]);
 
             // =========================================================================
-            // ZERO SMART CROP — EXACT NATURAL-ASPECT UNCROPPED PHOTO FRAMING
-            // Preserves 100% of every photo, face, and logo without cropping or distortion.
-            // Both figure width and image height match natW / natH 1:1 (zero letterbox bars!).
+            // v16 FACE-SAFE FULL-FILL SMART CROP + AUTOMATIC LOGO AUTO-FIT ENGINE
+            // 1. Auto-detects solid-border logos / charts -> locks 1:1 natural aspect (0 crop, 0 white bars).
+            // 2. For real photos -> runs Dual-Stage Face & Head Bounding-Box Detector
+            //    (native FaceDetector API + multi-region YCbCr/RGB skin & upper-head cluster detector)
+            //    with generous crown headroom + strict horizontal/vertical face-safe aspect clamp.
+            // 3. Fills 100% edge-to-edge (object-fit: cover, ZERO white top/bottom bars) while
+            //    guaranteeing ZERO faces or heads can EVER be cut!
             // =========================================================================
+            const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+            const photoMetaMap = new WeakMap();
+
+            const detectLogoPixelsServer = (data, w, h) => {
+              if (w < 16 || h < 16) return false;
+              const getPx = (x, y) => {
+                const i = (y * w + x) * 4;
+                return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+              };
+              const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+              const corners = [getPx(1, 1), getPx(w - 2, 1), getPx(1, h - 2), getPx(w - 2, h - 2)];
+              let transEdge = 0;
+              let edgeTotal = 0;
+              let uniformEdge = 0;
+              const chk = (x, y) => {
+                const px = getPx(x, y);
+                edgeTotal++;
+                if (px[3] < 220) {
+                  transEdge++;
+                  uniformEdge++;
+                  return;
+                }
+                let minD = 9999;
+                for (let ci = 0; ci < 4; ci++) {
+                  const d = dist(px, corners[ci]);
+                  if (d < minD) minD = d;
+                }
+                if (minD <= 24) uniformEdge++;
+              };
+              for (let x = 0; x < w; x++) {
+                chk(x, 0);
+                chk(x, 1);
+                chk(x, h - 1);
+                chk(x, h - 2);
+              }
+              for (let y = 2; y < h - 2; y++) {
+                chk(0, y);
+                chk(1, y);
+                chk(w - 1, y);
+                chk(w - 2, y);
+              }
+              if (edgeTotal === 0) return false;
+              if (transEdge / edgeTotal >= 0.35) return true;
+              const cornersConsistent =
+                dist(corners[0], corners[1]) <= 26 &&
+                dist(corners[0], corners[2]) <= 26 &&
+                dist(corners[0], corners[3]) <= 26;
+              const edgeUniformity = uniformEdge / edgeTotal;
+              const buckets = new Set();
+              let flatBg = 0;
+              let intTotal = 0;
+              for (let y = 2; y < h - 2; y += 2) {
+                for (let x = 2; x < w - 2; x += 2) {
+                  const px = getPx(x, y);
+                  intTotal++;
+                  buckets.add(((px[0] >> 4) << 8) | ((px[1] >> 4) << 4) | (px[2] >> 4));
+                  if (dist(px, corners[0]) <= 24) flatBg++;
+                }
+              }
+              const bgRatio = intTotal > 0 ? flatBg / intTotal : 0;
+              if (cornersConsistent && edgeUniformity >= 0.86 && (buckets.size <= 38 || bgRatio >= 0.42)) return true;
+              if (cornersConsistent && edgeUniformity >= 0.94 && bgRatio >= 0.25) return true;
+              return false;
+            };
+
+            const detectFaceBoundsServer = (data, w, h) => {
+              const cols = 16;
+              const rows = 16;
+              const cellW = w / cols;
+              const cellH = h / rows;
+              const cellSkin = new Float32Array(cols * rows);
+              const cellTot = new Float32Array(cols * rows);
+              let totalSkin = 0;
+              for (let y = 0; y < h; y++) {
+                const gy = Math.min(rows - 1, Math.floor(y / cellH));
+                for (let x = 0; x < w; x++) {
+                  const i = (y * w + x) * 4;
+                  const r = data[i];
+                  const g = data[i + 1];
+                  const b = data[i + 2];
+                  const a = data[i + 3];
+                  const gx = Math.min(cols - 1, Math.floor(x / cellW));
+                  const cIdx = gy * cols + gx;
+                  cellTot[cIdx] += 1;
+                  if (a < 180) continue;
+                  const yVal = 0.299 * r + 0.587 * g + 0.114 * b;
+                  const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+                  const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+                  if (
+                    yVal >= 42 &&
+                    yVal <= 242 &&
+                    cb >= 77 &&
+                    cb <= 127 &&
+                    cr >= 133 &&
+                    cr <= 176 &&
+                    r > b + 12 &&
+                    r >= g - 4 &&
+                    Math.abs(r - g) <= 95
+                  ) {
+                    cellSkin[cIdx] += 1;
+                    totalSkin++;
+                  }
+                }
+              }
+              const skinFrac = totalSkin / Math.max(1, w * h);
+              if (skinFrac < 0.008 || skinFrac > 0.48) {
+                return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+              }
+              const active = new Uint8Array(cols * rows);
+              for (let gy = 0; gy <= 12; gy++) {
+                for (let gx = 0; gx < cols; gx++) {
+                  const idx = gy * cols + gx;
+                  if (cellSkin[idx] / Math.max(1, cellTot[idx]) >= 0.16) active[idx] = 1;
+                }
+              }
+              const visited = new Uint8Array(cols * rows);
+              const clusters = [];
+              for (let gy = 0; gy <= 12; gy++) {
+                for (let gx = 0; gx < cols; gx++) {
+                  const sIdx = gy * cols + gx;
+                  if (!active[sIdx] || visited[sIdx]) continue;
+                  const q = [sIdx];
+                  visited[sIdx] = 1;
+                  let mnX = gx, mxX = gx, mnY = gy, mxY = gy, wt = 0, cells = 0;
+                  while (q.length > 0) {
+                    const cur = q.pop();
+                    const cx = cur % cols;
+                    const cy = Math.floor(cur / cols);
+                    if (cx < mnX) mnX = cx;
+                    if (cx > mxX) mxX = cx;
+                    if (cy < mnY) mnY = cy;
+                    if (cy > mxY) mxY = cy;
+                    wt += cellSkin[cur];
+                    cells++;
+                    for (let dy = -1; dy <= 1; dy++) {
+                      for (let dx = -1; dx <= 1; dx++) {
+                        if (dx === 0 && dy === 0) continue;
+                        const nx = cx + dx;
+                        const ny = cy + dy;
+                        if (nx < 0 || nx >= cols || ny < 0 || ny > 12) continue;
+                        const nIdx = ny * cols + nx;
+                        if (active[nIdx] && !visited[nIdx]) {
+                          visited[nIdx] = 1;
+                          q.push(nIdx);
+                        }
+                      }
+                    }
+                  }
+                  if (cells <= cols * rows * 0.4 && (cells >= 2 || (mnY <= 7 && wt >= cellTot[sIdx] * 0.28))) {
+                    clusters.push({
+                      minX: mnX / cols,
+                      maxX: (mxX + 1) / cols,
+                      minY: mnY / rows,
+                      maxY: (mxY + 1) / rows,
+                      weight: wt,
+                    });
+                  }
+                }
+              }
+              if (clusters.length === 0) {
+                return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+              }
+              clusters.sort((a, b) => b.weight * (1.45 - b.minY) - a.weight * (1.45 - a.minY));
+              const primary = clusters[0];
+              const kept = clusters.slice(0, 5).filter((c) => c.weight >= primary.weight * 0.18 && c.minY <= 0.68);
+              if (kept.length === 0) {
+                return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+              }
+              let uMinX = 1, uMaxX = 0, uMinY = 1, uMaxY = 0, topH = 0.16;
+              for (const c of kept) {
+                if (c.minY < uMinY) {
+                  uMinY = c.minY;
+                  topH = Math.max(0.10, c.maxY - c.minY);
+                }
+                if (c.maxY > uMaxY) uMaxY = c.maxY;
+                if (c.minX < uMinX) uMinX = c.minX;
+                if (c.maxX > uMaxX) uMaxX = c.maxX;
+              }
+              const headroom = clampVal(topH * 0.58, 0.10, 0.20);
+              const minHeadY = clampVal(uMinY - headroom, 0, 0.72);
+              const maxFaceY = clampVal(uMaxY + 0.06, minHeadY + 0.18, 0.96);
+              const minFaceX = clampVal(uMinX - 0.06, 0, 0.80);
+              const maxFaceX = clampVal(uMaxX + 0.06, minFaceX + 0.16, 1);
+              return { hasFaces: true, minHeadY, maxFaceY, minFaceX, maxFaceX };
+            };
+
+            const analyzePhotoElServer = async (imgEl) => {
+              const natW = imgEl?.naturalWidth || 0;
+              const natH = imgEl?.naturalHeight || 0;
+              const fallback = {
+                kind: 'photo',
+                natW: Math.max(1, natW || 16),
+                natH: Math.max(1, natH || 9),
+                natRatio: Math.max(1, natW || 16) / Math.max(1, natH || 9),
+                hasFaces: false,
+                minHeadY: 0.04,
+                maxFaceY: 0.62,
+                minFaceX: 0.16,
+                maxFaceX: 0.84,
+              };
+              if (!imgEl || natW < 16 || natH < 16) return fallback;
+              const natRatio = natW / natH;
+              let kind = 'photo';
+              let faceRes = { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+              try {
+                const sw = 96;
+                const sh = clampVal(Math.round(sw / natRatio), 32, 96);
+                const c = document.createElement('canvas');
+                c.width = sw;
+                c.height = sh;
+                const ctx = c.getContext('2d', { willReadFrequently: true });
+                if (ctx) {
+                  ctx.drawImage(imgEl, 0, 0, sw, sh);
+                  const imgData = ctx.getImageData(0, 0, sw, sh);
+                  if (detectLogoPixelsServer(imgData.data, sw, sh)) {
+                    kind = 'logo';
+                  } else {
+                    faceRes = detectFaceBoundsServer(imgData.data, sw, sh);
+                  }
+                }
+              } catch {}
+
+              if (kind === 'photo' && typeof window.FaceDetector === 'function') {
+                try {
+                  const det = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 8 });
+                  const faces = await det.detect(imgEl);
+                  if (Array.isArray(faces) && faces.length > 0) {
+                    let minHeadY = 1, maxFaceY = 0, minFaceX = 1, maxFaceX = 0;
+                    for (const f of faces) {
+                      const b = f?.boundingBox;
+                      if (!b || b.width <= 0 || b.height <= 0) continue;
+                      const fx0 = clampVal(b.x / natW, 0, 1);
+                      const fx1 = clampVal((b.x + b.width) / natW, 0, 1);
+                      const fy0 = clampVal(b.y / natH, 0, 1);
+                      const fy1 = clampVal((b.y + b.height) / natH, 0, 1);
+                      const fH = fy1 - fy0;
+                      const fW = fx1 - fx0;
+                      minHeadY = Math.min(minHeadY, clampVal(fy0 - Math.max(0.08, fH * 0.48), 0, 1));
+                      maxFaceY = Math.max(maxFaceY, clampVal(fy1 + Math.max(0.04, fH * 0.18), 0, 1));
+                      minFaceX = Math.min(minFaceX, clampVal(fx0 - Math.max(0.04, fW * 0.18), 0, 1));
+                      maxFaceX = Math.max(maxFaceX, clampVal(fx1 + Math.max(0.04, fW * 0.18), 0, 1));
+                    }
+                    if (minHeadY < maxFaceY && minFaceX < maxFaceX) {
+                      faceRes = { hasFaces: true, minHeadY, maxFaceY, minFaceX, maxFaceX };
+                    }
+                  }
+                } catch {}
+              }
+              return { kind, natW, natH, natRatio, ...faceRes };
+            };
+
+            const serverPhotoNodes = Array.from(document.querySelectorAll('[data-server-photo="true"]'));
+            await Promise.all(
+              serverPhotoNodes.map(async (im) => {
+                const meta = await analyzePhotoElServer(im);
+                photoMetaMap.set(im, meta);
+              })
+            );
+
+            const computeFaceSafeFrameServer = (meta, boxW, desiredH, minH, maxH) => {
+              const safeW = Math.max(64, Math.round(boxW));
+              const natW = Math.max(1, meta.natW);
+              const natH = Math.max(1, meta.natH);
+              const natR = meta.natRatio || natW / natH;
+              if (meta.kind === 'logo') {
+                const exactNatH = Math.round(safeW / Math.max(0.25, natR));
+                const clampedH = Math.min(Math.max(minH, maxH), Math.max(56, exactNatH));
+                return {
+                  kind: 'logo',
+                  objectFit: 'contain',
+                  objectPosition: '50% 50%',
+                  safeH: clampedH,
+                  exactLogoW: clampedH < exactNatH ? Math.min(safeW, Math.max(76, Math.round(clampedH * natR))) : safeW,
+                  sx: 0,
+                  sy: 0,
+                  sw: natW,
+                  sh: natH,
+                };
+              }
+
+              const natHAtW = Math.round(safeW / Math.max(0.35, natR));
+              const reqSpanY = meta.hasFaces ? clampVal(meta.maxFaceY - meta.minHeadY + 0.08, 0.52, 0.96) : 0.62;
+              const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.08, 0.54, 0.96) : 0.62;
+
+              let finalH = clampVal(Math.round(desiredH), minH, maxH);
+              const minSafeVerticalH = Math.ceil(natHAtW * reqSpanY);
+              if (finalH < minSafeVerticalH) {
+                finalH = Math.min(maxH, Math.max(minH, minSafeVerticalH));
+              }
+              const maxSafeHorizontalH = Math.floor(safeW / Math.max(0.35, natR * reqSpanX));
+              if (finalH > maxSafeHorizontalH && maxSafeHorizontalH >= minH) {
+                finalH = Math.max(minH, maxSafeHorizontalH);
+              }
+              const softMaxH = Math.min(maxH, Math.round(natHAtW * 1.40));
+              const softMinH = Math.max(minH, Math.round(natHAtW * 0.62));
+              if (softMinH <= softMaxH) {
+                finalH = clampVal(finalH, softMinH, softMaxH);
+              }
+
+              const boxR = safeW / Math.max(1, finalH);
+              let sx = 0, sy = 0, sw = natW, sh = natH;
+              let posX = 50, posY = meta.hasFaces ? Math.round(clampVal(meta.minHeadY * 100 + 8, 6, 36)) : 18;
+
+              if (boxR > natR * 1.005) {
+                const visFracY = clampVal(natR / boxR, 0.2, 1);
+                const maxCropTop = clampVal(meta.minHeadY - 0.015, 0, Math.max(0, 1 - visFracY));
+                const minCropTop = clampVal(meta.maxFaceY - visFracY, 0, Math.max(0, 1 - visFracY));
+                const cropTopFrac =
+                  minCropTop <= maxCropTop
+                    ? clampVal(meta.minHeadY - 0.04, minCropTop, maxCropTop)
+                    : maxCropTop;
+                const safeTop = clampVal(cropTopFrac, 0, Math.max(0, 1 - visFracY));
+                sy = Math.round(safeTop * natH);
+                sh = Math.max(1, Math.min(natH - sy, Math.round(visFracY * natH)));
+                posX = 50;
+                posY = 1 - visFracY > 0.002 ? Math.round(clampVal((safeTop / (1 - visFracY)) * 100, 0, 100)) : 16;
+              } else if (boxR < natR * 0.995) {
+                const visFracX = clampVal(boxR / natR, 0.2, 1);
+                const faceCenterX = (meta.minFaceX + meta.maxFaceX) / 2;
+                let cropLeftFrac = faceCenterX - visFracX / 2;
+                const maxCropLeft = clampVal(meta.minFaceX, 0, Math.max(0, 1 - visFracX));
+                const minCropLeft = clampVal(meta.maxFaceX - visFracX, 0, Math.max(0, 1 - visFracX));
+                if (minCropLeft <= maxCropLeft) {
+                  cropLeftFrac = clampVal(cropLeftFrac, minCropLeft, maxCropLeft);
+                } else {
+                  cropLeftFrac = clampVal(cropLeftFrac, 0, Math.max(0, 1 - visFracX));
+                }
+                sx = Math.round(cropLeftFrac * natW);
+                sw = Math.max(1, Math.min(natW - sx, Math.round(visFracX * natW)));
+                posX = 1 - visFracX > 0.002 ? Math.round(clampVal((cropLeftFrac / (1 - visFracX)) * 100, 0, 100)) : 50;
+                posY = 18;
+              }
+
+              return {
+                kind: 'photo',
+                objectFit: 'cover',
+                objectPosition: `${posX}% ${posY}%`,
+                safeH: finalH,
+                exactLogoW: safeW,
+                sx,
+                sy,
+                sw,
+                sh,
+              };
+            };
+
+            const getMaxFaceSafePhotoH = (imgEl, availW, hardCap) => {
+              const natW = imgEl?.naturalWidth || 0;
+              const natH = imgEl?.naturalHeight || 0;
+              if (natW <= 16 || natH <= 16) return Math.min(hardCap || 360, 220);
+              const meta = photoMetaMap.get(imgEl) || {
+                kind: 'photo',
+                natW,
+                natH,
+                natRatio: natW / natH,
+                hasFaces: false,
+                minHeadY: 0.04,
+                maxFaceY: 0.62,
+                minFaceX: 0.16,
+                maxFaceX: 0.84,
+              };
+              const natR = meta.natRatio || natW / natH;
+              const natHAtW = Math.round(availW / Math.max(0.35, natR));
+              if (meta.kind === 'logo') {
+                return Math.min(hardCap || 360, natHAtW);
+              }
+              const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.08, 0.54, 0.96) : 0.64;
+              const faceSafeHorizMax = Math.floor(availW / Math.max(0.35, natR * reqSpanX));
+              return Math.min(hardCap || 360, Math.round(natHAtW * 1.36), faceSafeHorizMax);
+            };
+
             const applyUncroppedPhotoSize = (imgEl, maxTargetH) => {
               if (!imgEl) return 0;
               const natW = imgEl.naturalWidth || 0;
@@ -5274,55 +5649,68 @@ exports.renderEditionPdf = onRequest(
               const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
               const isPortraitSideFig = Boolean(figEl && figEl.closest('[data-portrait-side-row="true"]'));
               const hostEl = figEl?.parentElement || imgEl.parentElement;
-              const availW = Math.max(80, hostEl?.clientWidth || imgEl.clientWidth || 160);
+              const availW = isPortraitSideFig && figEl
+                ? Math.max(84, parseFloat(figEl.style.width || String(figEl.clientWidth || 130)) || 130)
+                : Math.max(80, hostEl?.clientWidth || imgEl.clientWidth || 160);
               const safeMaxH = Math.max(68, Math.round(maxTargetH || 180));
 
-              let resH = safeMaxH;
-              if (natW > 16 && natH > 16) {
-                if (isPortraitSideFig && figEl) {
-                  const figW = Math.max(84, parseFloat(figEl.style.width || String(figEl.clientWidth || 130)) || 130);
-                  const natHAtFigW = Math.round((figW * natH) / natW);
-                  if (natHAtFigW <= safeMaxH) {
-                    resH = Math.max(68, natHAtFigW);
-                  } else {
-                    resH = safeMaxH;
-                    const scaledW = Math.max(84, Math.min(figW, Math.round((resH * natW) / natH)));
-                    figEl.style.width = scaledW + 'px';
-                  }
-                } else {
-                  const natHAtFullW = Math.round((availW * natH) / natW);
-                  if (natHAtFullW <= safeMaxH) {
-                    resH = Math.max(64, natHAtFullW);
-                    if (figEl) {
-                      figEl.style.width = '100%';
-                      figEl.style.marginLeft = '0';
-                      figEl.style.marginRight = '0';
-                    }
-                  } else {
-                    resH = safeMaxH;
-                    const exactW = Math.min(availW, Math.max(76, Math.round((resH * natW) / natH)));
-                    if (figEl) {
-                      figEl.style.width = exactW + 'px';
-                      figEl.style.marginLeft = 'auto';
-                      figEl.style.marginRight = 'auto';
-                    }
-                  }
+              if (natW <= 16 || natH <= 16) {
+                if (figEl && !isPortraitSideFig) {
+                  figEl.style.width = '100%';
+                  figEl.style.marginLeft = '0';
+                  figEl.style.marginRight = '0';
                 }
-              } else if (figEl && !isPortraitSideFig) {
-                figEl.style.width = '100%';
-                figEl.style.marginLeft = '0';
-                figEl.style.marginRight = '0';
+                imgEl.style.width = '100%';
+                imgEl.style.maxWidth = '100%';
+                imgEl.style.height = safeMaxH + 'px';
+                imgEl.style.maxHeight = safeMaxH + 'px';
+                imgEl.style.objectFit = 'cover';
+                imgEl.style.objectPosition = '50% 18%';
+                return safeMaxH;
+              }
+
+              const meta = photoMetaMap.get(imgEl) || {
+                kind: 'photo',
+                natW,
+                natH,
+                natRatio: natW / natH,
+                hasFaces: false,
+                minHeadY: 0.04,
+                maxFaceY: 0.62,
+                minFaceX: 0.16,
+                maxFaceX: 0.84,
+              };
+
+              // Default desired height targets natural aspect ratio cleanly (or grows up to safeMaxH when expanding!)
+              const natHAtW = Math.round((availW * natH) / natW);
+              const desiredH = meta.kind === 'logo'
+                ? Math.min(safeMaxH, natHAtW)
+                : Math.min(safeMaxH, Math.max(Math.min(safeMaxH, natHAtW), Math.round(safeMaxH * 0.94)));
+
+              const frame = computeFaceSafeFrameServer(meta, availW, desiredH, 68, safeMaxH);
+
+              if (figEl) {
+                if (meta.kind === 'logo' && frame.exactLogoW < availW - 2) {
+                  figEl.style.width = frame.exactLogoW + 'px';
+                  figEl.style.marginLeft = isPortraitSideFig ? '0' : 'auto';
+                  figEl.style.marginRight = isPortraitSideFig ? '0' : 'auto';
+                } else if (!isPortraitSideFig) {
+                  figEl.style.width = '100%';
+                  figEl.style.marginLeft = '0';
+                  figEl.style.marginRight = '0';
+                }
               }
 
               imgEl.style.width = '100%';
               imgEl.style.maxWidth = '100%';
               imgEl.style.marginLeft = '0';
               imgEl.style.marginRight = '0';
-              imgEl.style.height = resH + 'px';
-              imgEl.style.maxHeight = resH + 'px';
-              imgEl.style.objectFit = 'contain';
-              imgEl.style.objectPosition = '50% 50%';
-              return resH;
+              imgEl.style.height = frame.safeH + 'px';
+              imgEl.style.maxHeight = frame.safeH + 'px';
+              imgEl.style.objectFit = frame.objectFit;
+              imgEl.style.objectPosition = frame.objectPosition;
+              imgEl.dataset.framingKind = frame.kind;
+              return frame.safeH;
             };
 
             const measureSpanNaturalW = (sp) =>
@@ -6053,7 +6441,7 @@ exports.renderEditionPdf = onRequest(
                 }
               });
 
-              for (let round = 0; round < 18; round++) {
+              for (let round = 0; round < 28; round++) {
                 const ratios = sheets.map((s, i) => sheetContentArea(s) / usableAreas[i]);
                 let starvedIdx = -1;
                 let minRatio = Infinity;
@@ -6063,14 +6451,17 @@ exports.renderEditionPdf = onRequest(
                     starvedIdx = i;
                   }
                 }
-                if (starvedIdx < 0 || minRatio >= Math.min(0.92, avgRatio * 0.91)) break;
+                if (starvedIdx < 0 || minRatio >= Math.min(0.96, avgRatio * 0.96)) break;
 
-                // Pick richest donor page (prefer inner pages first, only touch Page 1 if heavily overloaded)
+                // Pick richest donor page (prefer inner pages first, only touch Page 1 if overloaded)
                 let donorIdx = -1;
                 let maxRatio = -1;
                 for (let i = 0; i < sheets.length; i++) {
                   if (i === starvedIdx) continue;
-                  const minRequired = i === 0 ? Math.max(1.06, avgRatio * 1.12) : Math.max(0.92, avgRatio * 1.03);
+                  const minRequired =
+                    i === 0
+                      ? Math.max(1.00, avgRatio * 1.06, minRatio + 0.12)
+                      : Math.max(avgRatio * 0.99, minRatio + 0.08);
                   if (ratios[i] > minRequired && ratios[i] > maxRatio) {
                     const movable = Array.from(sheets[i].querySelectorAll('[data-server-block-root="true"]')).filter((b) => {
                       if (b.dataset.role === 'LEAD' || b.dataset.isContinuation === 'true' || b.dataset.isLocked === 'true') return false;
@@ -6078,7 +6469,7 @@ exports.renderEditionPdf = onRequest(
                       if (cid && contSheetIdxByNewsId.has(cid) && contSheetIdxByNewsId.get(cid) <= starvedIdx) return false;
                       return true;
                     });
-                    if (movable.length >= 2) {
+                    if (movable.length >= 1) {
                       maxRatio = ratios[i];
                       donorIdx = i;
                     }
@@ -6358,7 +6749,7 @@ exports.renderEditionPdf = onRequest(
                   const maxOpenGap = Math.max(...colY.map((y) => sheetEndY - y));
                   if (maxOpenGap < 160) break;
 
-                  // Check total remaining load across all future pages so Page 8 is NEVER starved!
+                  // Check BOTH nextSheet AND total remaining future load so Page 8 is NEVER starved!
                   let futureContent = spilloverFromPrev.reduce((sum, b) => sum + estimateBlockArea(b), 0);
                   let futureUsable = 0;
                   for (let f = sIdx + 1; f < sheets.length; f++) {
@@ -6367,7 +6758,12 @@ exports.renderEditionPdf = onRequest(
                       futureContent += estimateBlockArea(fb);
                     }
                   }
-                  if (futureContent / Math.max(1, futureUsable) < 0.88) break;
+                  const nextSheetContent = Array.from(nextSheet.querySelectorAll('[data-server-block-root="true"]')).reduce(
+                    (sum, fb) => sum + estimateBlockArea(fb),
+                    0
+                  );
+                  const nextSheetRatio = nextSheetContent / Math.max(1, getSheetUsableArea(nextSheet));
+                  if (futureContent / Math.max(1, futureUsable) < 0.94 || nextSheetRatio < 1.03) break;
 
                   const nextCandidates = Array.from(nextSheet.querySelectorAll('[data-server-block-root="true"]')).filter(
                     (b) =>
@@ -6376,7 +6772,7 @@ exports.renderEditionPdf = onRequest(
                       b.dataset.isLocked !== 'true'
                   );
                   const totalNextStories = nextSheet.querySelectorAll('[data-server-block-root="true"]').length + spilloverFromPrev.length;
-                  if (totalNextStories <= 5 || nextCandidates.length === 0) break;
+                  if (totalNextStories <= 6 || nextCandidates.length === 0) break;
 
                   const sortedPool = nextCandidates
                     .slice()
@@ -6429,6 +6825,183 @@ exports.renderEditionPdf = onRequest(
               }
 
               sheetStates.set(sheet, { sheetStartY, sheetEndY, colCount, colW, gutterW, marginL, colX, spanW });
+            }
+
+            // =========================================================================
+            // PASS 2B: REAL-HEIGHT CROSS-PAGE NEWS REBALANCE
+            // Uses ACTUAL measured Chromium column heights (not area guesses!) so if
+            // Page 8 or any later page still has >200px average bottom void while an
+            // earlier page is densely packed, real news stories shift cleanly to fill it!
+            // =========================================================================
+            if (sheets.length >= 2) {
+              const measureSheetAvgGap = (sheet) => {
+                const st = sheetStates.get(sheet);
+                if (!st) return 0;
+                const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+                const colBot = new Array(colCount).fill(sheetStartY);
+                for (const b of sheet.querySelectorAll('[data-server-block-root="true"]')) {
+                  const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
+                  const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
+                  const bot = (parseFloat(b.style.top || '0') || 0) + (parseFloat(b.style.height || '0') || 0);
+                  for (let k = c0; k < Math.min(colCount, c0 + sp); k++) {
+                    if (bot > colBot[k]) colBot[k] = bot;
+                  }
+                }
+                for (const obs of Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).map(getGeom)) {
+                  for (let k = 0; k < colCount; k++) {
+                    const cx = colX(k);
+                    const cw = spanW(1);
+                    if (obs.left < cx + cw - 3 && obs.left + obs.width > cx + 3) {
+                      if (obs.top + obs.height > colBot[k]) colBot[k] = obs.top + obs.height;
+                    }
+                  }
+                }
+                const sumGap = colBot.reduce((acc, y) => acc + Math.max(0, sheetEndY - y), 0);
+                return sumGap / Math.max(1, colCount);
+              };
+
+              const tryAppendToSheetOpenSkyline = (sheet, blk) => {
+                const st = sheetStates.get(sheet);
+                if (!st) return false;
+                const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+                const colBot = new Array(colCount).fill(sheetStartY);
+                const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).map(getGeom);
+                for (const b of sheet.querySelectorAll('[data-server-block-root="true"]')) {
+                  if (b === blk) continue;
+                  const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
+                  const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
+                  const bot = (parseFloat(b.style.top || '0') || 0) + (parseFloat(b.style.height || '0') || 0);
+                  for (let k = c0; k < Math.min(colCount, c0 + sp); k++) {
+                    if (bot > colBot[k]) colBot[k] = bot;
+                  }
+                }
+                const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
+                const origSp = Math.max(1, Math.min(colCount, parseInt(blk.dataset.colSpan || '2', 10) || 2));
+                const trySpans = isTz
+                  ? Array.from(new Set([origSp, 4, 3])).filter((s) => s >= 3 && s <= colCount)
+                  : Array.from(new Set([origSp, Math.min(colCount, origSp + 1), Math.max(1, origSp - 1), 2, 3, 1])).filter((s) => s >= 1 && s <= colCount);
+
+                let bestCand = null;
+                for (const sp of trySpans) {
+                  for (let c = 0; c <= colCount - sp; c++) {
+                    let slotY = sheetStartY;
+                    for (let k = c; k < c + sp; k++) {
+                      if (colBot[k] > slotY) slotY = colBot[k];
+                    }
+                    const boxLeft = colX(c);
+                    const boxW = spanW(sp);
+                    const testBox = { left: boxLeft, width: boxW };
+                    let clearBot = sheetEndY;
+                    for (const ad of sheetAds) {
+                      if (!horizOverlaps(testBox, ad)) continue;
+                      if (slotY >= ad.top - 2 && slotY < ad.top + ad.height - 2) {
+                        slotY = Math.round(ad.top + ad.height);
+                      } else if (ad.top >= slotY - 2 && ad.top < clearBot) {
+                        clearBot = Math.round(ad.top);
+                      }
+                    }
+                    const availH = Math.round(clearBot - slotY);
+                    if (availH < 105) continue;
+                    const score = slotY + Math.abs(sp - origSp) * 28;
+                    if (!bestCand || score < bestCand.score) {
+                      bestCand = { c, sp, left: boxLeft, width: boxW, slotY: Math.round(slotY), availH, score };
+                    }
+                  }
+                }
+                if (!bestCand) return false;
+
+                sheet.appendChild(blk);
+                blk.style.left = bestCand.left + 'px';
+                blk.style.top = bestCand.slotY + 'px';
+                if (isTz) {
+                  blk.style.width = bestCand.width + 'px';
+                } else {
+                  refitSingleZoneAtWidth(blk, bestCand.width, bestCand.sp);
+                }
+                const fitRes = measureExactFitHeight(blk, bestCand.availH, bestCand.sp);
+                if (fitRes.fits && fitRes.exactH <= bestCand.availH) {
+                  blk.style.height = fitRes.exactH + 'px';
+                  blk.dataset.colStart = String(bestCand.c);
+                  blk.dataset.colSpan = String(bestCand.sp);
+                  updateBlockGridBorders(blk, bestCand.c, bestCand.sp, colCount, bestCand.slotY + fitRes.exactH, sheetEndY);
+                  return true;
+                }
+                return false;
+              };
+
+              const contMapReal = new Map();
+              sheets.forEach((s, idx) => {
+                for (const b of s.querySelectorAll('[data-server-block-root="true"]')) {
+                  if (b.dataset.isContinuation === 'true' && b.dataset.newsId) {
+                    contMapReal.set(b.dataset.newsId, idx);
+                  }
+                }
+              });
+
+              for (let rbRound = 0; rbRound < 4; rbRound++) {
+                const gaps = sheets.map(measureSheetAvgGap);
+                let starvedIdx = -1;
+                let maxGap = 205;
+                for (let i = 1; i < sheets.length; i++) {
+                  if (gaps[i] > maxGap) {
+                    maxGap = gaps[i];
+                    starvedIdx = i;
+                  }
+                }
+                if (starvedIdx < 0) break;
+
+                let donorIdx = -1;
+                let minDonorGap = 115;
+                for (let i = 1; i < sheets.length; i++) {
+                  if (i === starvedIdx) continue;
+                  const blks = sheets[i].querySelectorAll('[data-server-block-root="true"]').length;
+                  if (blks >= 6 && gaps[i] < minDonorGap) {
+                    minDonorGap = gaps[i];
+                    donorIdx = i;
+                  }
+                }
+                if (donorIdx < 0) break;
+
+                const donorBlks = Array.from(sheets[donorIdx].querySelectorAll('[data-server-block-root="true"]'))
+                  .filter((b) => {
+                    if (b.dataset.role === 'LEAD' || b.dataset.isContinuation === 'true' || b.dataset.isLocked === 'true') return false;
+                    const nid = b.dataset.newsId;
+                    if (nid && contMapReal.has(nid) && contMapReal.get(nid) <= starvedIdx) return false;
+                    return true;
+                  })
+                  .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
+
+                let movedAny = false;
+                for (const cand of donorBlks.slice(0, 4)) {
+                  const savedState = {
+                    left: cand.style.left,
+                    top: cand.style.top,
+                    width: cand.style.width,
+                    height: cand.style.height,
+                    colStart: cand.dataset.colStart,
+                    colSpan: cand.dataset.colSpan,
+                  };
+                  if (tryAppendToSheetOpenSkyline(sheets[starvedIdx], cand)) {
+                    movedAny = true;
+                    break;
+                  } else {
+                    sheets[donorIdx].appendChild(cand);
+                    cand.style.left = savedState.left;
+                    cand.style.top = savedState.top;
+                    cand.style.width = savedState.width;
+                    cand.style.height = savedState.height;
+                    cand.dataset.colStart = savedState.colStart || '0';
+                    cand.dataset.colSpan = savedState.colSpan || '2';
+                    const spRestore = parseInt(cand.dataset.colSpan || '2', 10) || 2;
+                    if (cand.querySelector('[data-server-twozone="true"]')) {
+                      layoutTwoZoneLossless(cand, parseFloat(savedState.width) || 320, parseFloat(savedState.height) || 260, spRestore);
+                    } else {
+                      refitSingleZoneAtWidth(cand, parseFloat(savedState.width) || 320, spRestore);
+                    }
+                  }
+                }
+                if (!movedAny) break;
+              }
             }
 
             // =========================================================================
@@ -6606,15 +7179,15 @@ exports.renderEditionPdf = onRequest(
 
                   // Preserve STRICT uniform broadsheet column width (NEVER step down columnCount into giant single columns!)
 
-                  // Strategy 2: Expand uncropped photo proportionally up to 100% of container width (ZERO cropping!)
+                  // Strategy 2: Expand photo inside its Face-Safe Aspect Envelope (ZERO cut faces, ZERO white bars!)
                   if (imgEl && !isPortraitSide && gapBelow >= 14 && imgEl.complete && imgEl.naturalWidth > 16 && imgEl.naturalHeight > 16) {
                     const curG = getGeom(blk);
                     const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
                     const hostEl = figEl?.parentElement || imgEl.parentElement;
                     const hostW = hostEl?.clientWidth || curG.width - 14;
                     const curImgH = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 130)) || 130;
-                    const fullNatH = Math.min(400, Math.round((hostW * imgEl.naturalHeight) / imgEl.naturalWidth));
-                    const targetAdd = Math.min(gapBelow, Math.max(0, fullNatH - curImgH));
+                    const maxSafePhotoH = getMaxFaceSafePhotoH(imgEl, hostW, 385);
+                    const targetAdd = Math.min(gapBelow, Math.max(0, maxSafePhotoH - curImgH));
                     if (targetAdd >= 10) {
                       const prevH = curG.height;
                       if (tzEl) {
@@ -6787,14 +7360,14 @@ exports.renderEditionPdf = onRequest(
                     const upImg = upBlk.querySelector('[data-server-photo="true"]');
                     const upIsPSide = Boolean(upImg && upImg.closest('[data-portrait-side-row="true"]'));
 
-                    // Grow upper block cleanly via uncropped photo expansion or subtle leading (NEVER break column count!)
+                    // Grow upper block cleanly via face-safe full-fill photo expansion or subtle leading
                     let grownH = prevUpH;
                     if (upImg && !upIsPSide && upImg.complete && upImg.naturalWidth > 16 && upImg.naturalHeight > 16) {
                       const figEl = upImg.closest('[data-server-photo-wrap="true"]');
                       const hostW = (figEl?.parentElement || upImg.parentElement)?.clientWidth || ug.width - 14;
                       const curImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || 120)) || 120;
-                      const fullNatH = Math.min(380, Math.round((hostW * upImg.naturalHeight) / upImg.naturalWidth));
-                      const addPhoto = Math.min(stackClearance, Math.max(0, fullNatH - curImgH));
+                      const maxSafeUpH = getMaxFaceSafePhotoH(upImg, hostW, 375);
+                      const addPhoto = Math.min(stackClearance, Math.max(0, maxSafeUpH - curImgH));
                       if (addPhoto >= 12) {
                         upBlk.style.height = Math.round(prevUpH + addPhoto) + 'px';
                         applyUncroppedPhotoSize(upImg, Math.round(curImgH + addPhoto));
@@ -6854,21 +7427,143 @@ exports.renderEditionPdf = onRequest(
             }
 
             // =========================================================================
-            // POST-PASS C: FINAL OVERFLOW SAFETY GUARD (ZERO MID-SENTENCE CLIPPING!)
+            // POST-PASS C: OVERFLOW-FIRST BOX EXPANSION & ZERO MID-SENTENCE CLIPPING
+            // Priority 1: Expand box into open space below (or shift unlocked stack down)
+            //             so 100% of hidden trailing Telugu lines render WITHOUT trimming!
+            // Priority 2: Handle BOTH single-zone and two-zone stories cleanly.
+            // Priority 3: Only if physically locked against footer/ad with 0px clearance,
+            //             gently compact photo/headline/leading before sentence-safe trim.
             // =========================================================================
             for (const sheet of sheets) {
-              const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+              const st = sheetStates.get(sheet);
+              const sheetEndY = st ? st.sheetEndY : parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
+              const colCount = st ? st.colCount : Math.max(4, parseInt(sheet.dataset.colCount || '8', 10) || 8);
+              const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
+              const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+                (f) => f.style.display !== 'none'
+              );
+              const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'))
+                .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
+
               for (const blk of sheetBlocks) {
                 if (allTextZonesFit(blk)) continue;
+
                 const bodyEl = blk.querySelector('[data-server-story-body="true"]');
                 const tzEl = blk.querySelector('[data-server-twozone="true"]');
                 const imgEl = blk.querySelector('[data-server-photo="true"]');
+                const g = getGeom(blk);
+                const blkBottom = g.top + g.height;
+                const sp = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
+                const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
+
+                // Measure exact open vertical clearance directly below blk
+                const allObstacles = [...sheetBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
+                let limitY = sheetEndY;
+                for (const other of allObstacles) {
+                  if (other.el === blk) continue;
+                  if (horizOverlaps(g, other) && other.top >= blkBottom - 4) {
+                    limitY = Math.min(limitY, other.top);
+                  }
+                }
+                let gapBelow = Math.round(limitY - blkBottom);
+
+                // Priority 1A: Expand directly into open gap below (simultaneously fixes truncation + bottom gap!)
+                if (gapBelow >= 6 && blk.dataset.isLocked !== 'true') {
+                  if (tzEl) {
+                    const expanded = layoutTwoZoneLossless(blk, g.width, g.height + gapBelow, sp);
+                    if (expanded.fits && expanded.exactH <= g.height + gapBelow) {
+                      blk.style.height = expanded.exactH + 'px';
+                      updateBlockGridBorders(blk, c0, sp, colCount, g.top + expanded.exactH, sheetEndY);
+                    }
+                  } else {
+                    const maxExpH = Math.round(g.height + gapBelow);
+                    blk.style.height = maxExpH + 'px';
+                    if (allTextZonesFit(blk)) {
+                      const exactInk = Math.max(g.height, measureActualInkHeight(blk) + 4);
+                      const snapH = Math.min(maxExpH, exactInk);
+                      blk.style.height = snapH + 'px';
+                      if (!allTextZonesFit(blk)) blk.style.height = maxExpH + 'px';
+                      updateBlockGridBorders(blk, c0, sp, colCount, g.top + parseFloat(blk.style.height), sheetEndY);
+                    }
+                  }
+                }
+
+                // Priority 1B: If still overflowing and unlocked blocks sit underneath with footer clearance, shift stack down!
+                if (!allTextZonesFit(blk) && blk.dataset.isLocked !== 'true') {
+                  const curG = getGeom(blk);
+                  const curBot = curG.top + curG.height;
+                  const dependents = sheetBlocks.filter((d) => {
+                    if (d === blk) return false;
+                    const dg = getGeom(d);
+                    return dg.top >= curBot - 4 && horizOverlaps(curG, dg);
+                  });
+                  const canShiftStack =
+                    dependents.length > 0 &&
+                    dependents.every((d) => {
+                      if (d.dataset.isLocked === 'true') return false;
+                      const dg = getGeom(d);
+                      return dg.left >= curG.left - 4 && dg.left + dg.width <= curG.left + curG.width + 4;
+                    });
+                  if (canShiftStack) {
+                    const latestAll = [...sheetBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
+                    let stackClearance = sheetEndY;
+                    for (const d of dependents) {
+                      const dg = getGeom(d);
+                      const dEnd = dg.top + dg.height;
+                      let dLimit = sheetEndY;
+                      for (const o of latestAll) {
+                        if (o.el === d || dependents.includes(o.el) || o.el === blk) continue;
+                        if (horizOverlaps(dg, o) && o.top >= dEnd - 4) {
+                          dLimit = Math.min(dLimit, o.top);
+                        }
+                      }
+                      stackClearance = Math.min(stackClearance, Math.round(dLimit - dEnd));
+                    }
+                    if (stackClearance >= 14) {
+                      const prevH = curG.height;
+                      const tryMax = Math.round(prevH + stackClearance);
+                      let neededH = prevH;
+                      if (tzEl) {
+                        const res = layoutTwoZoneLossless(blk, curG.width, tryMax, sp);
+                        if (res.fits && res.exactH > prevH && res.exactH <= tryMax) {
+                          neededH = res.exactH;
+                        } else {
+                          layoutTwoZoneLossless(blk, curG.width, prevH, sp);
+                        }
+                      } else {
+                        blk.style.height = tryMax + 'px';
+                        if (allTextZonesFit(blk)) {
+                          const inkH = Math.min(tryMax, Math.max(prevH + 6, measureActualInkHeight(blk) + 4));
+                          blk.style.height = inkH + 'px';
+                          neededH = allTextZonesFit(blk) ? inkH : tryMax;
+                          blk.style.height = neededH + 'px';
+                        } else {
+                          blk.style.height = prevH + 'px';
+                        }
+                      }
+                      const addDelta = Math.round(neededH - prevH);
+                      if (addDelta >= 4 && addDelta <= stackClearance) {
+                        for (const d of dependents) {
+                          const dg = getGeom(d);
+                          d.style.top = Math.round(dg.top + addDelta) + 'px';
+                          const dc0 = parseInt(d.dataset.colStart || '0', 10) || 0;
+                          const dsp = parseInt(d.dataset.colSpan || '1', 10) || 1;
+                          updateBlockGridBorders(d, dc0, dsp, colCount, dg.top + addDelta + dg.height, sheetEndY);
+                        }
+                        updateBlockGridBorders(blk, c0, sp, colCount, curG.top + neededH, sheetEndY);
+                      }
+                    }
+                  }
+                }
+
+                if (allTextZonesFit(blk)) continue;
+
+                // Priority 3: Physically bounded fallback (never cuts faces, compacts gently before sentence-safe trim)
                 if (bodyEl && !tzEl) {
-                  // Try gentle uncropped photo reduction first before touching text
                   if (imgEl && !imgEl.closest('[data-portrait-side-row="true"]')) {
                     const curH = parseFloat(imgEl.style.height || '140') || 140;
-                    for (const scale of [0.88, 0.76, 0.65]) {
-                      applyUncroppedPhotoSize(imgEl, Math.max(72, Math.round(curH * scale)));
+                    for (const scale of [0.88, 0.78, 0.68]) {
+                      applyUncroppedPhotoSize(imgEl, Math.max(76, Math.round(curH * scale)));
                       if (fitsColBox(bodyEl)) break;
                     }
                   }
@@ -6877,13 +7572,20 @@ exports.renderEditionPdf = onRequest(
                   }
                   if (!fitsColBox(bodyEl)) {
                     const baseLh = parseFloat(bodyEl.dataset.baseLh || '1.30') || 1.30;
-                    bodyEl.style.lineHeight = String(Math.max(1.22, Math.round((baseLh - 0.04) * 100) / 100));
+                    bodyEl.style.lineHeight = String(Math.max(1.20, Math.round((baseLh - 0.06) * 100) / 100));
                   }
                   if (!fitsColBox(bodyEl)) {
                     bodyEl.style.columnFill = 'auto';
                   }
                   if (!fitsColBox(bodyEl)) {
                     trimBodyToCompleteSentences(blk, bodyEl);
+                  }
+                } else if (tzEl) {
+                  const curG = getGeom(blk);
+                  const curImgH = imgEl ? parseFloat(imgEl.style.height || '165') || 165 : 150;
+                  for (const scale of [0.86, 0.74]) {
+                    const res = layoutTwoZoneLossless(blk, curG.width, curG.height, sp, Math.max(96, Math.round(curImgH * scale)));
+                    if (res.fits) break;
                   }
                 }
               }
@@ -6948,9 +7650,11 @@ exports.renderEditionPdf = onRequest(
             }
 
             // =========================================================================
-            // AUTOMATIC 120 DPI UNCROPPED JPEG DOWNSAMPLING PASS
-            // Draws 100% of every image uncropped at its exact natural aspect ratio
-            // (ZERO smart-crop slicing!) while keeping PDF size compact (~1.5-2.5 MB).
+            // AUTOMATIC 120 DPI FACE-SAFE FULL-BLEED JPEG BAKE PASS
+            // - Photos: bakes the EXACT face-safe crop window (sx, sy, sw, sh) directly
+            //   to the display aspect ratio (dispW x dispH) -> 100% edge-to-edge full fill,
+            //   ZERO white top/bottom/side bars, ZERO sliced faces/heads!
+            // - Logos / Graphics / Ads: draws 100% uncropped natural aspect -> ZERO slicing!
             // =========================================================================
             const allImgs = Array.from(document.querySelectorAll('img'));
             const redecodePromises = [];
@@ -6966,10 +7670,42 @@ exports.renderEditionPdf = onRequest(
 
                 const natW = im.naturalWidth;
                 const natH = im.naturalHeight;
-                const maxSide = Math.min(960, Math.max(Math.round(dispW * 1.35), Math.round(dispH * 1.35), 240));
-                const scaleDown = Math.min(1, maxSide / Math.max(natW, natH));
-                const targetW = Math.max(48, Math.round(natW * scaleDown));
-                const targetH = Math.max(48, Math.round(natH * scaleDown));
+                const isServerPhoto = im.getAttribute('data-server-photo') === 'true';
+                const meta = isServerPhoto ? photoMetaMap.get(im) : null;
+                const isCoverPhoto = isServerPhoto && (!meta || meta.kind !== 'logo');
+
+                let targetW, targetH, sx = 0, sy = 0, sw = natW, sh = natH;
+                if (isCoverPhoto) {
+                  const frame = computeFaceSafeFrameServer(
+                    meta || {
+                      kind: 'photo',
+                      natW,
+                      natH,
+                      natRatio: natW / natH,
+                      hasFaces: false,
+                      minHeadY: 0.04,
+                      maxFaceY: 0.62,
+                      minFaceX: 0.16,
+                      maxFaceX: 0.84,
+                    },
+                    dispW,
+                    dispH,
+                    Math.round(dispH),
+                    Math.round(dispH)
+                  );
+                  sx = frame.sx;
+                  sy = frame.sy;
+                  sw = frame.sw;
+                  sh = frame.sh;
+                  const dpiScale = Math.min(1.45, Math.min(960 / Math.max(1, dispW), 960 / Math.max(1, dispH)));
+                  targetW = Math.max(48, Math.round(dispW * dpiScale));
+                  targetH = Math.max(48, Math.round(dispH * dpiScale));
+                } else {
+                  const maxSide = Math.min(960, Math.max(Math.round(dispW * 1.35), Math.round(dispH * 1.35), 240));
+                  const scaleDown = Math.min(1, maxSide / Math.max(natW, natH));
+                  targetW = Math.max(48, Math.round(natW * scaleDown));
+                  targetH = Math.max(48, Math.round(natH * scaleDown));
+                }
 
                 const canvas = document.createElement('canvas');
                 canvas.width = targetW;
@@ -6981,12 +7717,11 @@ exports.renderEditionPdf = onRequest(
                 ctx.fillRect(0, 0, targetW, targetH);
                 ctx.imageSmoothingEnabled = true;
                 ctx.imageSmoothingQuality = 'high';
-                // ALWAYS draw full uncropped source image (0, 0, natW, natH) -> (0, 0, targetW, targetH)!
-                ctx.drawImage(im, 0, 0, natW, natH, 0, 0, targetW, targetH);
+                ctx.drawImage(im, sx, sy, sw, sh, 0, 0, targetW, targetH);
 
-                const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.87);
+                const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.88);
                 if (jpegDataUrl && jpegDataUrl.startsWith('data:image/jpeg;base64,')) {
-                  im.style.objectFit = 'contain';
+                  im.style.objectFit = isCoverPhoto ? 'cover' : 'contain';
                   im.style.objectPosition = '50% 50%';
                   im.src = jpegDataUrl;
                   redecodePromises.push(

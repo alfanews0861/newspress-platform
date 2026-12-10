@@ -658,8 +658,8 @@ export async function composeEditionLiveSequentialDtp(
         (it.story?.bodyContent || '').length;
       return Math.max(260, txtLen + (it.imageUrl ? 520 : 0));
     };
-    const pageTargetCap = (idx: number) => (idx === 0 ? 0.78 : idx === totalPages - 1 ? 0.90 : 1.0);
-    for (let balIter = 0; balIter < 14; balIter++) {
+    const pageTargetCap = (idx: number) => (idx === 0 ? 0.80 : idx === totalPages - 1 ? 0.94 : 1.0);
+    for (let balIter = 0; balIter < 24; balIter++) {
       const ratios = pageQueues.map((q, idx) => {
         const sumLoad = q.reduce((acc, it) => acc + estItemLoad(it), 0);
         return sumLoad / pageTargetCap(idx);
@@ -670,7 +670,7 @@ export async function composeEditionLiveSequentialDtp(
         if (ratios[i] > ratios[maxIdx]) maxIdx = i;
         if (ratios[i] < ratios[minIdx]) minIdx = i;
       }
-      if (ratios[maxIdx] - ratios[minIdx] < 1100 || pageQueues[maxIdx].length <= 4) break;
+      if (ratios[maxIdx] - ratios[minIdx] < 580 || pageQueues[maxIdx].length <= 5) break;
       const donorQ = pageQueues[maxIdx];
       let pickIdx = -1;
       for (let k = donorQ.length - 1; k >= 0; k--) {
@@ -803,9 +803,9 @@ export async function composeEditionLiveSequentialDtp(
         if (globalReserve.length > 0) {
           return globalReserve.shift() || null;
         }
-        // Pull a non-lead story from the most populated later page so Page p never ends half-empty
+        // Pull a non-lead story ONLY from an over-populated later page (>= 7 stories) so Page 8 never starves
         let bestFutureIdx = -1;
-        let bestFutureLen = 4; // Keep at least 4 stories on future pages
+        let bestFutureLen = 6; // Keep at least 6 stories on future pages
         for (let fIdx = pIdx + 1; fIdx < totalPages; fIdx++) {
           if (pageQueues[fIdx].length > bestFutureLen) {
             bestFutureLen = pageQueues[fIdx].length;
@@ -1205,14 +1205,14 @@ export async function composeEditionLiveSequentialDtp(
         if (gapBelow < 10 || gapBelow > 210) continue;
 
         // Preserve STRICT uniform broadsheet column width (NEVER collapse 2->1 or 3->2 columns!)
-        // Priority 1: Uncropped natural-aspect photo growth up to full container width (ZERO cropping/stretching!)
+        // Priority 1: Face-safe full-fill photo expansion (allows gentle cover growth without slicing faces!)
         const remAfterCols = gapBelow;
-        if (blk.imageUrl && blk.imagePlacement !== 'none' && remAfterCols >= 10 && remAfterCols <= 125) {
+        if (blk.imageUrl && blk.imagePlacement !== 'none' && remAfterCols >= 10 && remAfterCols <= 150) {
           const meta = imageMetaMap.get(blk.imageUrl);
           const natR = meta?.ratio || 1.5;
           const curImgH = blk.imageHeight || 140;
-          const maxNaturalH = Math.min(340, Math.round(blk.width / Math.max(0.55, natR)));
-          const addH = Math.min(remAfterCols, Math.max(0, maxNaturalH - curImgH));
+          const maxFaceSafeH = Math.min(350, Math.round((blk.width / Math.max(0.55, natR)) * 1.28));
+          const addH = Math.min(remAfterCols, Math.max(0, maxFaceSafeH - curImgH));
           if (addH >= 8) {
             blk.imageHeight = curImgH + addH;
             blk.height += addH;
