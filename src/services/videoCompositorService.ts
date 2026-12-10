@@ -10,13 +10,17 @@
 
 import { WatermarkSettings } from '../types/youtube';
 import { storage } from './firebase';
-import { ref, uploadBytesResumable, getDownloadURL, getBlob } from 'firebase/storage';
+import { ref, uploadBytesResumable, getDownloadURL, getBlob, deleteObject } from 'firebase/storage';
 import { marketplaceService } from './marketplaceService';
 import { newsSubmissionService } from './newsSubmissionService';
 import {
   getComposeVideoBaseUrl,
   getDirectCloudComposeBaseUrl,
   MAX_BROADCAST_VIDEO_DURATION_SEC,
+  MAX_BROADCAST_VIDEO_SIZE_BYTES,
+  MAX_BROADCAST_VIDEO_SIZE_MB,
+  isWithinMaxBroadcastSize,
+  formatMegabytes,
 } from '../config/videoServiceConfig';
 
 export interface AdBannerConfig {
@@ -117,15 +121,50 @@ export interface DirectYouTubePublishResult {
 }
 
 // In-Memory Egress & Bandwidth Protection Registry
-const videoUploadCache = new Map<string, { url: string; timestamp: number }>();
+interface CachedStorageUpload {
+  url: string;
+  storagePath: string;
+  timestamp: number;
+}
+const UPLOAD_CACHE_TTL_MS = 15 * 60 * 1000;
+const videoUploadCache = new Map<string, CachedStorageUpload>();
 const attemptHistory = new Map<string, number[]>();
 
 export class VideoCompositorService {
   /**
-   * Clears the video upload cache to force a fresh upload if the user deliberately replaces footage.
+   * Generates a stable content fingerprint for a clip so retries reuse already-uploaded Storage files.
+   */
+  private static getClipFingerprint(clip: Blob, index: number): string {
+    return `${clip.size}_${(clip as File).name || 'clip_' + index}_${(clip as File).lastModified || 0}`;
+  }
+
+  /**
+   * Deletes temporary Firebase Storage paths safely (ignores missing/already-purged objects).
+   */
+  private static async deleteStoragePaths(paths: string[]): Promise<void> {
+    if (!storage || paths.length === 0) return;
+    await Promise.allSettled(
+      paths
+        .filter((p) => typeof p === 'string' && p.length > 0)
+        .map((p) => deleteObject(ref(storage, p)).catch(() => {}))
+    );
+  }
+
+  /**
+   * Clears the in-memory upload cache after server handoff (does not delete Storage files).
    */
   static clearVideoUploadCache(): void {
     videoUploadCache.clear();
+  }
+
+  /**
+   * Deletes any unconsumed cached clip uploads from Firebase Storage (e.g. when user removes a clip,
+   * resets the studio, or leaves before enqueueing) and clears the cache.
+   */
+  static async cleanupUnconsumedUploads(): Promise<void> {
+    const paths = Array.from(videoUploadCache.values()).map((entry) => entry.storagePath);
+    videoUploadCache.clear();
+    await this.deleteStoragePaths(paths);
   }
 
   /**
@@ -170,19 +209,23 @@ export class VideoCompositorService {
   private static async uploadAssetToStorage(
     blob: Blob,
     storagePrefix: string,
-    fingerprint: string
-  ): Promise<string> {
+    fingerprint: string,
+    onByteProgress?: (bytesTransferred: number, totalBytes: number) => void
+  ): Promise<{ url: string; storagePath: string }> {
     if (!storage) {
       throw new Error(`Cloud Storage connection required for media asset (${(blob.size / (1024 * 1024)).toFixed(1)} MB).`);
     }
     const fileExt = blob.type?.includes('quicktime') ? 'mov' : 'mp4';
-    const storageRef = ref(storage, `news_footage/${Date.now()}_${storagePrefix}_${Math.random().toString(36).substring(7)}.${fileExt}`);
+    const storagePath = `news_footage/${Date.now()}_${storagePrefix}_${Math.random().toString(36).substring(7)}.${fileExt}`;
+    const storageRef = ref(storage, storagePath);
     const uploadTask = uploadBytesResumable(storageRef, blob);
 
-    return new Promise<string>((resolve, reject) => {
+    return new Promise<{ url: string; storagePath: string }>((resolve, reject) => {
       uploadTask.on(
         'state_changed',
-        () => {},
+        (snapshot) => {
+          onByteProgress?.(snapshot.bytesTransferred, snapshot.totalBytes || blob.size);
+        },
         (err) => {
           this.reportClientError(`storage_upload:${storagePrefix}`, err, {
             source: 'video_compositor_storage',
@@ -193,8 +236,14 @@ export class VideoCompositorService {
         async () => {
           try {
             const downloadUrl = await getDownloadURL(uploadTask.snapshot.ref);
-            videoUploadCache.set(fingerprint, { url: downloadUrl, timestamp: Date.now() });
-            resolve(downloadUrl);
+            if (fingerprint) {
+              videoUploadCache.set(fingerprint, {
+                url: downloadUrl,
+                storagePath,
+                timestamp: Date.now(),
+              });
+            }
+            resolve({ url: downloadUrl, storagePath });
           } catch (urlErr) {
             this.reportClientError(`storage_get_url:${storagePrefix}`, urlErr, {
               source: 'video_compositor_storage',
@@ -234,20 +283,28 @@ export class VideoCompositorService {
 
     for (let i = 0; i < clipsToProcess.length; i++) {
       const clip = clipsToProcess[i];
-      const fileFingerprint = `${clip.size}_${(clip as File).name || 'clip_' + i}_${(clip as File).lastModified || 0}`;
+      const fileFingerprint = this.getClipFingerprint(clip, i);
       const now = Date.now();
       const cached = videoUploadCache.get(fileFingerprint);
       const needsStorageOffload =
         clip.size > MAX_INLINE_SINGLE_BYTES || inlineBytesTotal + clip.size > MAX_INLINE_TOTAL_BYTES;
 
-      if (cached && now - cached.timestamp < 15 * 60 * 1000) {
+      if (cached && now - cached.timestamp < UPLOAD_CACHE_TTL_MS) {
         console.log(`[VideoCompositorService] Reusing active Cloud Storage URL for clip ${i + 1}:`, cached.url);
         formData.append(`clipUrl_${i}`, cached.url);
         if (i === 0) formData.append('mainVideoUrl', cached.url);
       } else if (needsStorageOffload && storage) {
-        const sizeMB = (clip.size / (1024 * 1024)).toFixed(1);
-        onProgress?.(12 + i * 8, `Transferring Clip ${i + 1} of ${clipsToProcess.length} (${sizeMB} MB)...`);
-        const downloadUrl = await this.uploadAssetToStorage(clip, `clip${i}`, fileFingerprint);
+        const sizeMB = formatMegabytes(clip.size);
+        onProgress?.(12 + i * 8, `Uploading Clip ${i + 1} of ${clipsToProcess.length} (0.0 MB / ${sizeMB} · 0%)...`);
+        let lastUiReport = 0;
+        const { url: downloadUrl } = await this.uploadAssetToStorage(clip, `clip${i}`, fileFingerprint, (transferred, total) => {
+          const ts = Date.now();
+          if (ts - lastUiReport < 250 && transferred < total) return;
+          lastUiReport = ts;
+          const pct = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
+          const mapped = 12 + Math.round(((i + pct / 100) / clipsToProcess.length) * 24);
+          onProgress?.(mapped, `Uploading Clip ${i + 1} of ${clipsToProcess.length}: ${formatMegabytes(transferred)} / ${formatMegabytes(total)} (${pct}%)`);
+        });
         formData.append(`clipUrl_${i}`, downloadUrl);
         if (i === 0) formData.append('mainVideoUrl', downloadUrl);
       } else {
@@ -275,10 +332,10 @@ export class VideoCompositorService {
       } else if (blobProp) {
         const fp = `bumper_${fileField}_${blobProp.size}`;
         const cached = videoUploadCache.get(fp);
-        if (cached && Date.now() - cached.timestamp < 15 * 60 * 1000) {
+        if (cached && Date.now() - cached.timestamp < UPLOAD_CACHE_TTL_MS) {
           formData.append(urlField, cached.url);
         } else if ((blobProp.size > MAX_INLINE_SINGLE_BYTES || inlineBytesTotal + blobProp.size > MAX_INLINE_TOTAL_BYTES) && storage) {
-          const downloadUrl = await this.uploadAssetToStorage(blobProp, fileField, fp);
+          const { url: downloadUrl } = await this.uploadAssetToStorage(blobProp, fileField, fp);
           formData.append(urlField, downloadUrl);
         } else {
           inlineBytesTotal += blobProp.size;
@@ -837,8 +894,18 @@ export class VideoCompositorService {
       throw new Error('Cloud Storage is required for background queue processing.');
     }
 
+    const clipsToProcess = params.videoClips && params.videoClips.length > 0
+      ? params.videoClips.slice(0, 5)
+      : [primaryClip];
+    const totalClipBytes = clipsToProcess.reduce((sum, c) => sum + (c.size || 0), 0);
+    if (!isWithinMaxBroadcastSize(totalClipBytes)) {
+      throw new Error(
+        `Combined footage (${formatMegabytes(totalClipBytes)}) exceeds the ${MAX_BROADCAST_VIDEO_SIZE_MB} MB maximum upload limit. Please compress or trim your clips under ${MAX_BROADCAST_VIDEO_SIZE_MB} MB.`
+      );
+    }
+
     const jobId = `yt_q_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    onProgress?.(68, 'Uploading video clips to secure broadcast queue...');
+    onProgress?.(68, 'Preparing video clips for broadcast queue...');
 
     const formData = new FormData();
     await this.appendWatermarkAndTickersToFormData(formData, {
@@ -853,117 +920,167 @@ export class VideoCompositorService {
     });
 
     const assetUrls: Record<string, string> = {};
-    const clipsToProcess = params.videoClips && params.videoClips.length > 0
-      ? params.videoClips.slice(0, 5)
-      : [primaryClip];
+    const jobSpecificUploadedPaths: string[] = [];
 
-    for (let i = 0; i < clipsToProcess.length; i++) {
-      const clip = clipsToProcess[i];
-      const url = await this.uploadAssetToStorage(clip, `${jobId}_clip${i}`, `${jobId}_clip_${i}`);
-      assetUrls[`clipUrl_${i}`] = url;
-      if (i === 0) assetUrls.mainVideoUrl = url;
-    }
+    try {
+      for (let i = 0; i < clipsToProcess.length; i++) {
+        const clip = clipsToProcess[i];
+        const clipFp = this.getClipFingerprint(clip, i);
+        const cached = videoUploadCache.get(clipFp);
 
-    onProgress?.(82, 'Staging broadcast overlays and audio...');
-    if (params.introVideoUrl && !params.introVideoUrl.startsWith('blob:')) {
-      assetUrls.introVideoUrl = params.introVideoUrl;
-    } else if (params.introVideoBlob) {
-      assetUrls.introVideoUrl = await this.uploadAssetToStorage(params.introVideoBlob, `${jobId}_intro`, `${jobId}_intro`);
-    }
-
-    if (params.outroVideoUrl && !params.outroVideoUrl.startsWith('blob:')) {
-      assetUrls.outroVideoUrl = params.outroVideoUrl;
-    } else if (params.outroVideoBlob) {
-      assetUrls.outroVideoUrl = await this.uploadAssetToStorage(params.outroVideoBlob, `${jobId}_outro`, `${jobId}_outro`);
-    }
-
-    if (voiceOverAudioBlob) {
-      assetUrls.voiceAudio = await this.uploadAssetToStorage(voiceOverAudioBlob, `${jobId}_voice`, `${jobId}_voice`);
-    }
-    if (thumbnailBlob) {
-      assetUrls.youtubeThumbnail = await this.uploadAssetToStorage(thumbnailBlob, `${jobId}_thumb`, `${jobId}_thumb`);
-    }
-    if ((params as any).lowerThirdBannerBlob) {
-      assetUrls.lowerThirdBanner = await this.uploadAssetToStorage(
-        (params as any).lowerThirdBannerBlob,
-        `${jobId}_lowerThirdBanner`,
-        `${jobId}_lowerThirdBanner`
-      );
-    }
-
-    const overlayKeys = [
-      'watermarkLogo',
-      'locationBadge',
-      'headlineStrapBg',
-      'headlineCardsSprite',
-      'headlineBadge',
-      'headlineBannerOverlay',
-      'tickerStrapBg',
-      'tickerTextStrip',
-      'tickerBadge',
-      'tickerOverlay',
-    ];
-    for (const key of overlayKeys) {
-      const val = formData.get(key);
-      if (val && typeof val !== 'string') {
-        assetUrls[key] = await this.uploadAssetToStorage(val as Blob, `${jobId}_${key}`, `${jobId}_${key}`);
+        if (cached && Date.now() - cached.timestamp < UPLOAD_CACHE_TTL_MS) {
+          console.log(`[VideoCompositorService] Reusing cached Storage URL for queue clip ${i + 1}:`, cached.url);
+          const pctDone = 68 + Math.round(((i + 1) / clipsToProcess.length) * 14);
+          onProgress?.(pctDone, `Reused uploaded Clip ${i + 1} of ${clipsToProcess.length} (${formatMegabytes(clip.size)})`);
+          assetUrls[`clipUrl_${i}`] = cached.url;
+          if (i === 0) assetUrls.mainVideoUrl = cached.url;
+        } else {
+          onProgress?.(
+            68 + Math.round((i / clipsToProcess.length) * 14),
+            `Uploading Clip ${i + 1} of ${clipsToProcess.length}: 0.0 MB / ${formatMegabytes(clip.size)} (0%)`
+          );
+          let lastUiReport = 0;
+          const { url } = await this.uploadAssetToStorage(
+            clip,
+            `${jobId}_clip${i}`,
+            clipFp,
+            (transferred, total) => {
+              const ts = Date.now();
+              if (ts - lastUiReport < 250 && transferred < total) return;
+              lastUiReport = ts;
+              const clipPct = total > 0 ? Math.min(100, Math.round((transferred / total) * 100)) : 0;
+              const overallPct = 68 + Math.round(((i + clipPct / 100) / clipsToProcess.length) * 14);
+              onProgress?.(
+                overallPct,
+                `Uploading Clip ${i + 1} of ${clipsToProcess.length}: ${formatMegabytes(transferred)} / ${formatMegabytes(total)} (${clipPct}%)`
+              );
+            }
+          );
+          assetUrls[`clipUrl_${i}`] = url;
+          if (i === 0) assetUrls.mainVideoUrl = url;
+        }
       }
-    }
 
-    const fields: Record<string, string> = {};
-    formData.forEach((val, key) => {
-      if (typeof val === 'string') {
-        fields[key] = val;
+      onProgress?.(82, 'Staging broadcast overlays and audio...');
+      if (params.introVideoUrl && !params.introVideoUrl.startsWith('blob:')) {
+        assetUrls.introVideoUrl = params.introVideoUrl;
+      } else if (params.introVideoBlob) {
+        const up = await this.uploadAssetToStorage(params.introVideoBlob, `${jobId}_intro`, '');
+        assetUrls.introVideoUrl = up.url;
+        jobSpecificUploadedPaths.push(up.storagePath);
       }
-    });
-    if (voiceScriptText) fields.voiceScriptText = voiceScriptText;
-    if (language) fields.language = language;
-    if (clipDurationMode) fields.clipDurationMode = clipDurationMode;
-    if (params.targetOrientation) fields.targetOrientation = params.targetOrientation;
-    if (sourceDuration) fields.sourceDuration = Math.round(sourceDuration).toString();
-    if (speechRate) fields.speechRate = speechRate.toString();
-    if (voiceActorId) fields.voiceActorId = voiceActorId;
-    if (voiceActorGoogleVoice) fields.voiceActorGoogleVoice = voiceActorGoogleVoice;
-    if (emotionalStyle) fields.emotionalStyle = emotionalStyle;
-    if (tenantId) fields.tenantId = tenantId;
-    fields.channelTitle = (params as any).channelTitle || 'Connected Channel';
-    fields.youtubeTitle = youtubeTitle;
-    fields.youtubeDescription = youtubeDescription;
-    fields.youtubeTags = JSON.stringify(youtubeTags || []);
-    fields.youtubePrivacyStatus = 'public';
-    if (youtubeAccessToken) fields.youtubeAccessToken = youtubeAccessToken;
-    if (youtubeRefreshToken) fields.youtubeRefreshToken = youtubeRefreshToken;
-    if (youtubeClientId) fields.youtubeClientId = youtubeClientId;
-    if (youtubeChannelId) fields.youtubeChannelId = youtubeChannelId;
 
-    onProgress?.(94, 'Dispatching job to background broadcast queue...');
-    const cloudServiceUrl = getComposeVideoBaseUrl();
+      if (params.outroVideoUrl && !params.outroVideoUrl.startsWith('blob:')) {
+        assetUrls.outroVideoUrl = params.outroVideoUrl;
+      } else if (params.outroVideoBlob) {
+        const up = await this.uploadAssetToStorage(params.outroVideoBlob, `${jobId}_outro`, '');
+        assetUrls.outroVideoUrl = up.url;
+        jobSpecificUploadedPaths.push(up.storagePath);
+      }
 
-    const resp = await fetch(`${cloudServiceUrl}?action=enqueue_broadcast`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jobId,
-        userId: userId || 'studio_user',
-        fields,
-        assetUrls,
-      }),
-      signal: AbortSignal.timeout(30000),
-    });
+      if (voiceOverAudioBlob) {
+        const up = await this.uploadAssetToStorage(voiceOverAudioBlob, `${jobId}_voice`, '');
+        assetUrls.voiceAudio = up.url;
+        jobSpecificUploadedPaths.push(up.storagePath);
+      }
+      if (thumbnailBlob) {
+        const up = await this.uploadAssetToStorage(thumbnailBlob, `${jobId}_thumb`, '');
+        assetUrls.youtubeThumbnail = up.url;
+        jobSpecificUploadedPaths.push(up.storagePath);
+      }
+      if ((params as any).lowerThirdBannerBlob) {
+        const up = await this.uploadAssetToStorage(
+          (params as any).lowerThirdBannerBlob,
+          `${jobId}_lowerThirdBanner`,
+          ''
+        );
+        assetUrls.lowerThirdBanner = up.url;
+        jobSpecificUploadedPaths.push(up.storagePath);
+      }
 
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || data.status !== 'queued') {
-      throw new Error(data.details || data.error || `Failed to queue broadcast (HTTP ${resp.status})`);
+      const overlayKeys = [
+        'watermarkLogo',
+        'locationBadge',
+        'headlineStrapBg',
+        'headlineCardsSprite',
+        'headlineBadge',
+        'headlineBannerOverlay',
+        'tickerStrapBg',
+        'tickerTextStrip',
+        'tickerBadge',
+        'tickerOverlay',
+      ];
+      for (const key of overlayKeys) {
+        const val = formData.get(key);
+        if (val && typeof val !== 'string') {
+          const up = await this.uploadAssetToStorage(val as Blob, `${jobId}_${key}`, '');
+          assetUrls[key] = up.url;
+          jobSpecificUploadedPaths.push(up.storagePath);
+        }
+      }
+
+      const fields: Record<string, string> = {};
+      formData.forEach((val, key) => {
+        if (typeof val === 'string') {
+          fields[key] = val;
+        }
+      });
+      if (voiceScriptText) fields.voiceScriptText = voiceScriptText;
+      if (language) fields.language = language;
+      if (clipDurationMode) fields.clipDurationMode = clipDurationMode;
+      if (params.targetOrientation) fields.targetOrientation = params.targetOrientation;
+      if (sourceDuration) fields.sourceDuration = Math.round(sourceDuration).toString();
+      if (speechRate) fields.speechRate = speechRate.toString();
+      if (voiceActorId) fields.voiceActorId = voiceActorId;
+      if (voiceActorGoogleVoice) fields.voiceActorGoogleVoice = voiceActorGoogleVoice;
+      if (emotionalStyle) fields.emotionalStyle = emotionalStyle;
+      if (tenantId) fields.tenantId = tenantId;
+      fields.channelTitle = (params as any).channelTitle || 'Connected Channel';
+      fields.youtubeTitle = youtubeTitle;
+      fields.youtubeDescription = youtubeDescription;
+      fields.youtubeTags = JSON.stringify(youtubeTags || []);
+      fields.youtubePrivacyStatus = 'public';
+      if (youtubeAccessToken) fields.youtubeAccessToken = youtubeAccessToken;
+      if (youtubeRefreshToken) fields.youtubeRefreshToken = youtubeRefreshToken;
+      if (youtubeClientId) fields.youtubeClientId = youtubeClientId;
+      if (youtubeChannelId) fields.youtubeChannelId = youtubeChannelId;
+
+      onProgress?.(94, 'Dispatching job to background broadcast queue...');
+      const cloudServiceUrl = getComposeVideoBaseUrl();
+
+      const resp = await fetch(`${cloudServiceUrl}?action=enqueue_broadcast`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          jobId,
+          userId: userId || 'studio_user',
+          clipSizes: clipsToProcess.map((c) => c.size || 0),
+          fields,
+          assetUrls,
+        }),
+        signal: AbortSignal.timeout(30000),
+      });
+
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.status !== 'queued') {
+        throw new Error(data.details || data.error || `Failed to queue broadcast (HTTP ${resp.status})`);
+      }
+
+      this.clearVideoUploadCache();
+      onProgress?.(100, 'Queued for background processing!');
+      return {
+        jobId: data.jobId || jobId,
+        status: 'queued',
+        title: data.title || youtubeTitle,
+        createdAt: data.createdAt || new Date().toISOString(),
+      };
+    } catch (err) {
+      // Clean up per-job temporary assets immediately so failed jobs never leave orphaned Storage files.
+      // Successfully uploaded video clips stay in videoUploadCache (15 min) so an immediate retry skips re-uploading them,
+      // and are purged via cleanupUnconsumedUploads() if the user removes/replaces clips or leaves the studio.
+      await this.deleteStoragePaths(jobSpecificUploadedPaths);
+      throw err;
     }
-
-    this.clearVideoUploadCache();
-    onProgress?.(100, 'Queued for background processing!');
-    return {
-      jobId: data.jobId || jobId,
-      status: 'queued',
-      title: data.title || youtubeTitle,
-      createdAt: data.createdAt || new Date().toISOString(),
-    };
   }
 
   /**

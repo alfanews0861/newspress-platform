@@ -29,8 +29,10 @@ const http = require('node:http');
 const https = require('node:https');
 const cors = require('cors')({ origin: true });
 
-// Maximum accepted user broadcast footage duration (10 minutes)
+// Maximum accepted user broadcast footage duration (10 minutes) and combined file size (100 MB)
 const MAX_BROADCAST_VIDEO_DURATION_SEC = 600;
+const MAX_BROADCAST_VIDEO_SIZE_MB = 100;
+const MAX_BROADCAST_VIDEO_SIZE_BYTES = MAX_BROADCAST_VIDEO_SIZE_MB * 1024 * 1024;
 
 /**
  * Posts JSON over HTTP/HTTPS with a custom socket timeout, bypassing Node's
@@ -1467,6 +1469,20 @@ OUTPUT STRICT JSON ONLY:
           });
         }
 
+        const clipSizesList = Array.isArray(body.clipSizes)
+          ? body.clipSizes.map((s) => Number(s || 0))
+          : [];
+        const totalClipBytes = clipSizesList.reduce((sum, s) => sum + (Number.isFinite(s) ? s : 0), 0);
+        if (
+          clipSizesList.some((s) => Number.isFinite(s) && s > MAX_BROADCAST_VIDEO_SIZE_BYTES) ||
+          totalClipBytes > MAX_BROADCAST_VIDEO_SIZE_BYTES
+        ) {
+          return res.status(400).json({
+            error: 'VIDEO_SIZE_EXCEEDS_100_MB',
+            details: `Combined video footage exceeds the ${MAX_BROADCAST_VIDEO_SIZE_MB} MB maximum upload limit. Please compress or trim your clips under ${MAX_BROADCAST_VIDEO_SIZE_MB} MB.`,
+          });
+        }
+
         try {
           const jobDoc = {
             jobId,
@@ -1762,6 +1778,24 @@ OUTPUT STRICT JSON ONLY:
           cleanFiles(filesToClean);
           await purgeTempStorageFiles().catch(() => {});
           return res.status(400).json({ error: 'Missing required field: no footage clips provided' });
+        }
+
+        const totalUserClipBytes = userClipPaths.reduce((sum, clipPath) => {
+          try {
+            return sum + fs.statSync(clipPath).size;
+          } catch {
+            return sum;
+          }
+        }, 0);
+        if (totalUserClipBytes > MAX_BROADCAST_VIDEO_SIZE_BYTES) {
+          const totalMb = (totalUserClipBytes / (1024 * 1024)).toFixed(1);
+          console.warn(`[composeVideo] Rejecting footage exceeding ${MAX_BROADCAST_VIDEO_SIZE_MB} MB limit: ${totalMb} MB across ${userClipPaths.length} clips`);
+          cleanFiles(filesToClean);
+          await purgeTempStorageFiles().catch(() => {});
+          return res.status(400).json({
+            error: 'VIDEO_SIZE_EXCEEDS_100_MB',
+            details: `Combined video footage (${totalMb} MB) exceeds the ${MAX_BROADCAST_VIDEO_SIZE_MB} MB maximum limit. Please compress or trim your clips under ${MAX_BROADCAST_VIDEO_SIZE_MB} MB.`,
+          });
         }
 
         console.log(`[composeVideo] Assembling ${userClipPaths.length} sequential user news clips...`);

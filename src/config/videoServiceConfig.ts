@@ -21,6 +21,8 @@ export const DEFAULT_PRODUCTION_ORIGIN = 'https://youpress.in';
 export const MAX_BROADCAST_CLIP_LONG_EDGE = 1920;
 export const MAX_BROADCAST_CLIP_SHORT_EDGE = 1080;
 export const MAX_BROADCAST_VIDEO_DURATION_SEC = 600;
+export const MAX_BROADCAST_VIDEO_SIZE_MB = 100;
+export const MAX_BROADCAST_VIDEO_SIZE_BYTES = MAX_BROADCAST_VIDEO_SIZE_MB * 1024 * 1024;
 
 export function isPreviewOrLocalOrigin(origin: string): boolean {
   const lower = origin.toLowerCase();
@@ -112,4 +114,22 @@ export function isWithinMaxBroadcastDuration(durationSec: number): boolean {
     return true;
   }
   return durationSec <= MAX_BROADCAST_VIDEO_DURATION_SEC;
+}
+
+/**
+ * Validates that a video clip or combined footage size does not exceed 100 MB.
+ */
+export function isWithinMaxBroadcastSize(totalBytes: number): boolean {
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) {
+    return true;
+  }
+  return totalBytes <= MAX_BROADCAST_VIDEO_SIZE_BYTES;
+}
+
+/**
+ * Formats byte count as a concise megabyte string (e.g., "42.3 MB").
+ */
+export function formatMegabytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0.0 MB';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

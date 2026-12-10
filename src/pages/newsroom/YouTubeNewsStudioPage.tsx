@@ -61,7 +61,11 @@ import { ThumbnailGeneratorService } from '../../services/thumbnailGeneratorServ
 import {
   isWithinFullHd1080p,
   isWithinMaxBroadcastDuration,
+  isWithinMaxBroadcastSize,
+  formatMegabytes,
   MAX_BROADCAST_VIDEO_DURATION_SEC,
+  MAX_BROADCAST_VIDEO_SIZE_BYTES,
+  MAX_BROADCAST_VIDEO_SIZE_MB,
   getDefaultPlatformYouTubeClientId,
 } from '../../config/videoServiceConfig';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
@@ -345,7 +349,13 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
   const [isPublishing, setIsPublishing] = useState<boolean>(false);
   const [publishStage, setPublishStage] = useState<string>('');
+  const publishStageRef = useRef<string>('');
+  const updatePublishStage = useCallback((stage: string) => {
+    publishStageRef.current = stage;
+    setPublishStage(stage);
+  }, []);
   const [publishProgress, setPublishProgress] = useState<number>(0);
+  const [footageValidationError, setFootageValidationError] = useState<string | null>(null);
   const [publishedResult, setPublishedResult] = useState<YouTubePublishResult | null>(null);
   const [youtubeProcessingState, setYoutubeProcessingState] = useState<
     'idle' | 'checking' | 'processing' | 'processed' | 'background'
@@ -552,7 +562,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     };
   }, [currentTenant?.tenantId]);
 
-  // Cleanup all created object URLs on unmount
+  // Cleanup all created object URLs and any unconsumed temporary Storage uploads on unmount
   useEffect(() => {
     return () => {
       clipsRef.current.forEach((c) => {
@@ -564,11 +574,19 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       if (animatedLogoUrlRef.current) {
         URL.revokeObjectURL(animatedLogoUrlRef.current);
       }
+      VideoCompositorService.cleanupUnconsumedUploads().catch(() => {});
     };
   }, []);
 
   const activeClips = clips.filter((c): c is NewsVideoClipItem => c !== null);
   const totalFootageDuration = activeClips.reduce((acc, c) => acc + (c.durationSec || 0), 0);
+  const totalFootageBytes = activeClips.reduce((acc, c) => acc + (c.sizeBytes || 0), 0);
+  const formatDurationMmSs = (sec: number) => {
+    const safe = Math.max(0, Math.round(sec));
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
+    return `${m}m ${s.toString().padStart(2, '0')}s`;
+  };
   const activeVoiceActor =
     VOICE_ACTORS.find((a) => a.id === voiceActorId) || VOICE_ACTORS[0];
 
@@ -729,7 +747,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     ]
   );
 
-  // Upload footage into Slot 0, 1, or 2 (strictly capped at Full HD 1080p)
+  // Upload footage into Slot 0, 1, or 2 (strictly capped at Full HD 1080p, 10 minutes, and 100 MB combined)
   const handleClipUpload = async (
     slotIndex: number,
     e: React.ChangeEvent<HTMLInputElement>
@@ -738,14 +756,41 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     e.target.value = '';
     if (!file) return;
 
+    const rejectSelection = (msg: string) => {
+      setFootageValidationError(msg);
+      setErrorMessage(msg);
+    };
+
     setErrorMessage(null);
+    setFootageValidationError(null);
     setQueuedJobNotice(null);
+
+    // Immediate file-size guard before decoding video metadata
+    if (!isWithinMaxBroadcastSize(file.size)) {
+      rejectSelection(
+        `Clip "${file.name}" (${formatMegabytes(file.size)}) exceeds the ${MAX_BROADCAST_VIDEO_SIZE_MB} MB maximum size limit. Please compress or trim the video under ${MAX_BROADCAST_VIDEO_SIZE_MB} MB.`
+      );
+      return;
+    }
+
+    const otherClipsBytes = clipsRef.current.reduce((sum, clip, idx) => {
+      if (idx === slotIndex || !clip) return sum;
+      return sum + (clip.sizeBytes || 0);
+    }, 0);
+    const combinedBytes = otherClipsBytes + file.size;
+    if (!isWithinMaxBroadcastSize(combinedBytes)) {
+      rejectSelection(
+        `Adding "${file.name}" (${formatMegabytes(file.size)}) brings the combined size of your clips to ${formatMegabytes(combinedBytes)}, exceeding the ${MAX_BROADCAST_VIDEO_SIZE_MB} MB maximum limit. Please keep all 3 clips within ${MAX_BROADCAST_VIDEO_SIZE_MB} MB total.`
+      );
+      return;
+    }
+
     const previewUrl = URL.createObjectURL(file);
     const meta = await measureVideoMetadata(previewUrl);
 
     if (!isWithinFullHd1080p(meta.width, meta.height)) {
       URL.revokeObjectURL(previewUrl);
-      setErrorMessage(
+      rejectSelection(
         `Clip "${file.name}" (${meta.width}×${meta.height}) exceeds the maximum supported Full HD 1080p resolution (1920×1080 landscape or 1080×1920 vertical). Please record or export footage at 1080p or 720p before uploading.`
       );
       return;
@@ -753,10 +798,8 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
     if (!isWithinMaxBroadcastDuration(meta.durationSec)) {
       URL.revokeObjectURL(previewUrl);
-      const mins = Math.floor(meta.durationSec / 60);
-      const secs = meta.durationSec % 60;
-      setErrorMessage(
-        `Clip "${file.name}" (${mins}m ${secs}s) exceeds the maximum allowed 10-minute (600s) broadcast duration. Videos longer than 10 minutes are not accepted.`
+      rejectSelection(
+        `Clip "${file.name}" (${formatDurationMmSs(meta.durationSec)}) exceeds the maximum allowed 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) broadcast duration. Videos longer than 10 minutes are not accepted.`
       );
       return;
     }
@@ -768,10 +811,14 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     const combinedDuration = otherClipsDuration + meta.durationSec;
     if (!isWithinMaxBroadcastDuration(combinedDuration)) {
       URL.revokeObjectURL(previewUrl);
-      setErrorMessage(
-        `Adding "${file.name}" (${meta.durationSec}s) brings total footage to ${combinedDuration}s, exceeding the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum broadcast limit. Please keep combined footage within 10 minutes.`
+      rejectSelection(
+        `Adding "${file.name}" (${formatDurationMmSs(meta.durationSec)}) brings combined footage to ${formatDurationMmSs(combinedDuration)}, exceeding the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit across all 3 clips.`
       );
       return;
+    }
+
+    if (clipsRef.current[slotIndex]) {
+      VideoCompositorService.cleanupUnconsumedUploads().catch(() => {});
     }
 
     setClips((prev) => {
@@ -796,6 +843,8 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   };
 
   const handleRemoveClip = (slotIndex: number) => {
+    setFootageValidationError(null);
+    VideoCompositorService.cleanupUnconsumedUploads().catch(() => {});
     setClips((prev) => {
       const next = [...prev];
       const existing = next[slotIndex];
@@ -926,7 +975,13 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     }
     if (!isWithinMaxBroadcastDuration(totalFootageDuration)) {
       setErrorMessage(
-        `Total uploaded footage (${totalFootageDuration}s) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Please trim or remove clips before continuing.`
+        `Total uploaded footage (${formatDurationMmSs(totalFootageDuration)}) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Please trim or remove clips before continuing.`
+      );
+      return;
+    }
+    if (!isWithinMaxBroadcastSize(totalFootageBytes)) {
+      setErrorMessage(
+        `Total uploaded footage (${formatMegabytes(totalFootageBytes)}) exceeds the ${MAX_BROADCAST_VIDEO_SIZE_MB} MB maximum limit. Please compress or remove clips before continuing.`
       );
       return;
     }
@@ -1071,7 +1126,13 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     if (!preparedPackage || activeClips.length === 0) return;
     if (!isWithinMaxBroadcastDuration(totalFootageDuration)) {
       setErrorMessage(
-        `Total uploaded footage (${totalFootageDuration}s) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Videos longer than 10 minutes are not accepted.`
+        `Total uploaded footage (${formatDurationMmSs(totalFootageDuration)}) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Videos longer than 10 minutes are not accepted.`
+      );
+      return;
+    }
+    if (!isWithinMaxBroadcastSize(totalFootageBytes)) {
+      setErrorMessage(
+        `Total uploaded footage (${formatMegabytes(totalFootageBytes)}) exceeds the ${MAX_BROADCAST_VIDEO_SIZE_MB} MB maximum limit. Videos over ${MAX_BROADCAST_VIDEO_SIZE_MB} MB are not accepted.`
       );
       return;
     }
@@ -1181,7 +1242,13 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     }
     if (!isWithinMaxBroadcastDuration(totalFootageDuration)) {
       setErrorMessage(
-        `Total uploaded footage (${totalFootageDuration}s) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Videos longer than 10 minutes are not accepted.`
+        `Total uploaded footage (${formatDurationMmSs(totalFootageDuration)}) exceeds the 10-minute (${MAX_BROADCAST_VIDEO_DURATION_SEC}s) maximum limit. Videos longer than 10 minutes are not accepted.`
+      );
+      return;
+    }
+    if (!isWithinMaxBroadcastSize(totalFootageBytes)) {
+      setErrorMessage(
+        `Total uploaded footage (${formatMegabytes(totalFootageBytes)}) exceeds the ${MAX_BROADCAST_VIDEO_SIZE_MB} MB maximum limit. Videos over ${MAX_BROADCAST_VIDEO_SIZE_MB} MB are not accepted.`
       );
       return;
     }
@@ -1224,12 +1291,13 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     }
 
     setErrorMessage(null);
+    setFootageValidationError(null);
     setQueueSuccessNotice(null);
     setQueuedJobNotice(null);
     setPublishedResult(null);
     setIsPublishing(true);
     setPublishProgress(6);
-    setPublishStage('Validating YouTube broadcast authorization...');
+    updatePublishStage('Validating YouTube broadcast authorization...');
 
     try {
       const activeAccessToken = await YouTubeService.getValidAccessToken();
@@ -1248,7 +1316,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       // If no story text was entered, transcribe/draft from uploaded footage behind the scenes
       if (storyText.length < 15) {
         setPublishProgress(14);
-        setPublishStage('Preparing news story from uploaded footage...');
+        updatePublishStage('Preparing news story from uploaded footage...');
         try {
           const drafted = await AIVideoEditorialService.draftStoryFromVideo(
             activeClips[0].file,
@@ -1273,14 +1341,14 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       }
 
       setPublishProgress(22);
-      setPublishStage('Verifying broadcast editorial standards...');
+      updatePublishStage('Verifying broadcast editorial standards...');
       const compliance = await AIVideoEditorialService.verifyEditorialCompliance(storyText);
       if (!compliance.isCompliant && compliance.scorePercent <= 50) {
         throw new Error(`Editorial Advisory: ${compliance.statusMessage}`);
       }
 
       setPublishProgress(32);
-      setPublishStage('Preparing anchor script and YouTube broadcast package...');
+      updatePublishStage('Preparing anchor script and YouTube broadcast package...');
       const broadcastPkg = await AIVideoEditorialService.generateBroadcastPackage({
         newsText: storyText,
         language: selectedLanguage,
@@ -1290,7 +1358,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
       // Synthesize 24kHz anchor narration (fall back to server-side TTS if client route unavailable)
       setPublishProgress(45);
-      setPublishStage(`Recording studio narration (${activeVoiceActor.englishName || activeVoiceActor.name})...`);
+      updatePublishStage(`Recording studio narration (${activeVoiceActor.englishName || activeVoiceActor.name})...`);
       let voiceBlob: Blob | undefined;
       try {
         const voiceOver = await AIVideoEditorialService.synthesizeVoiceOver({
@@ -1309,7 +1377,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
       // Prepare 1280x720 Broadcast Cover (custom upload takes priority; otherwise auto-render)
       setPublishProgress(56);
-      setPublishStage('Preparing 1280×720 broadcast cover...');
+      updatePublishStage('Preparing 1280×720 broadcast cover...');
       let finalThumbBlob = isCustomThumbnailUploaded ? thumbnailBlob : null;
       let finalThumbUrl = isCustomThumbnailUploaded ? thumbnailPreviewUrl : '';
 
@@ -1329,7 +1397,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       }
 
       setPublishProgress(64);
-      setPublishStage('Loading channel intro, outro, and branding assets...');
+      updatePublishStage('Loading channel intro, outro, and branding assets...');
       const { introVideoBlob, outroVideoBlob, animatedLogoBlob, lowerThirdBannerBlob } =
         await YouTubeService.getHydratedIntroOutroBlobs();
 
@@ -1388,7 +1456,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         channelTitle: latestAccount.channelTitle || settings.watermark.text || 'NewsPress 24x7',
         onProgress: (pct, msg) => {
           setPublishProgress((prev) => Math.max(prev, Math.min(98, Math.max(66, pct))));
-          if (msg) setPublishStage(msg);
+          if (msg) updatePublishStage(msg);
         },
       });
 
@@ -1433,7 +1501,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       });
       await refreshServerQueue();
     } catch (err: any) {
-      VideoCompositorService.reportClientError(`publish_public:${publishStage || 'unknown'}`, err, {
+      VideoCompositorService.reportClientError(`publish_public:${publishStageRef.current || 'unknown'}`, err, {
         source: 'youtube_studio_publish',
         tenantId: currentTenant?.tenantId,
         userId: user?.uid,
@@ -1450,6 +1518,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   };
 
   const handleResetStudio = () => {
+    VideoCompositorService.cleanupUnconsumedUploads().catch(() => {});
     clipsRef.current.forEach((c) => {
       if (c?.previewUrl) URL.revokeObjectURL(c.previewUrl);
     });
@@ -1471,6 +1540,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     setYoutubeProcessingState('idle');
     setQueueSuccessNotice(null);
     setErrorMessage(null);
+    setFootageValidationError(null);
     setStudioStep(1);
   };
 
@@ -1835,10 +1905,15 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                         Broadcast Monitor &amp; Footage Sequence
                       </h2>
                       <p className="text-[11px] text-neutral-500">
-                        Up to 3 sequential clips · Max Full HD 1080p (1920×1080 or 1080×1920) · 2K/4K clips are not accepted.
+                        Up to 3 sequential clips · Max 10 min (600s) &amp; {MAX_BROADCAST_VIDEO_SIZE_MB} MB combined · Max Full HD 1080p (1920×1080 or 1080×1920).
                       </p>
                     </div>
                   </div>
+                  {activeClips.length > 0 && (
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 border border-neutral-200 dark:border-neutral-700">
+                      {formatMegabytes(totalFootageBytes)} / {MAX_BROADCAST_VIDEO_SIZE_MB} MB · {formatDurationMmSs(totalFootageDuration)} / 10m 00s
+                    </span>
+                  )}
                 </div>
 
                   {/* Accurate WYSIWYG Broadcast Frame (Adapts to Horizontal 16:9 or Vertical 9:16 based on Slot 1 clip) */}
@@ -1865,7 +1940,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                           Upload Primary Field Footage (Slot 1)
                         </span>
                         <span className="text-xs text-neutral-400">
-                          MP4, MOV, or WebM &bull; Max 10 min (600s) &bull; Max Full HD 1080p (1920×1080 or 1080×1920)
+                          MP4, MOV, or WebM &bull; Max 10 min (600s) &bull; Max {MAX_BROADCAST_VIDEO_SIZE_MB} MB combined &bull; Max Full HD 1080p
                         </span>
                         <input
                           type="file"
@@ -1977,6 +2052,22 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                     </div>
                   </div>
 
+                  {footageValidationError && (
+                    <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex items-start justify-between gap-2">
+                      <div className="flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+                        <span className="font-medium leading-relaxed">{footageValidationError}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFootageValidationError(null)}
+                        className="text-red-500 hover:text-red-700 font-bold shrink-0 cursor-pointer"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  )}
+
                   {/* 3 Sequential Footage Clip Slots */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {[
@@ -2010,7 +2101,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                               </div>
                               <div className="flex items-center justify-between gap-1">
                                 <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                                  {clip.durationSec}s
+                                  {clip.durationSec}s · {formatMegabytes(clip.sizeBytes)}
                                   {clip.width && clip.height ? ` · ${clip.width}×${clip.height}` : ''}
                                 </span>
                                 <div className="flex items-center gap-1">

@@ -20,7 +20,8 @@
     "ignore": [
       "firebase.json",
       "**/.*",
-      "**/node_modules/**"
+      "**/node_modules/**",
+      "assets/aistudio/Samhitha-Publications-2026-12-06__6__377cf6d9.pdf"
     ],
     "headers": [
       {
