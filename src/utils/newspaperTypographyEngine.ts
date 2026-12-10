@@ -1704,39 +1704,11 @@ export function hyphenateWordForJustify(word: string): string {
   // Skip URLs, numbers, currency/alphanumeric tokens (e.g. రూ.2400, 2026లో), or email/handles
   if (/[0-9@]|^https?:\/\//i.test(word)) return word;
 
+  // Indic scripts (Telugu, Hindi, Tamil, Kannada, Malayalam, etc.):
+  // NEVER inject soft hyphens (\u00AD) — splitting Telugu/Indic words with hyphens breaks readability
+  // and violates authentic broadsheet print typesetting. Wrap whole words naturally instead.
   if (/[\u0900-\u0D7F]/.test(word)) {
-    // Preserve leading/trailing punctuation attached to the word
-    const match = word.match(/^([^A-Za-z0-9\u0900-\u0D7F]*)(.*?)([^A-Za-z0-9\u0900-\u0D7F]*)$/);
-    if (!match) return word;
-    const [, leadPunct, core, trailPunct] = match;
-    if (!core || core.length < 4) return word;
-
-    const aksharas = segmentIndicAksharas(core);
-    // Allow breaking 4+ akshara words with >= 2 aksharas on each side,
-    // AND allow breaking wide 3-akshara conjunct compounds (>= 8 UTF-16 code units, e.g. రాష్ట్రంలో, ప్రభుత్వం)
-    // after the 2nd akshara so narrow justified columns never stretch huge inter-word rivers.
-    if (aksharas.length < 3) return word;
-    if (aksharas.length === 3) {
-      const lastAkshara = aksharas[2] || '';
-      if (core.length < 8 || lastAkshara.length < 2) return word;
-      if (/[-–—/:.,;!?]/.test(aksharas[1]) || /[-–—/:.,;!?]/.test(lastAkshara)) return word;
-      return `${leadPunct}${aksharas[0]}${aksharas[1]}\u00AD${lastAkshara}${trailPunct}`;
-    }
-
-    let out = '';
-    for (let idx = 0; idx < aksharas.length; idx++) {
-      out += aksharas[idx];
-      // Insert soft-hyphen break opportunity after aksharas [1 .. length-3]
-      // (keeps >= 2 aksharas before '-' and >= 2 aksharas on the wrapped line)
-      if (idx >= 1 && idx <= aksharas.length - 3) {
-        const nextAkshara = aksharas[idx + 1] || '';
-        // Avoid placing soft hyphen immediately adjacent to an explicit hyphen/punctuation
-        if (!/[-–—/:.,;!?]/.test(aksharas[idx]) && !/[-–—/:.,;!?]/.test(nextAkshara)) {
-          out += '\u00AD';
-        }
-      }
-    }
-    return `${leadPunct}${out}${trailPunct}`;
+    return word;
   }
 
   // Also soft-hyphenate long English/Latin words (>= 7 letters) so English words inside

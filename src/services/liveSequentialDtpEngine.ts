@@ -214,13 +214,9 @@ function getHeadlinePxForRole(role: StoryLayoutRole, colSpan: number, pageNum: n
   return 18.5;
 }
 
-function chooseDefaultInternalCols(colSpan: number, slotW: number, bodyLen: number): number {
-  if (colSpan <= 1) return 1;
-  if (colSpan === 2 && bodyLen < 320 && slotW <= 340) return 1;
-  if (colSpan === 3 && bodyLen < 560) return 2;
-  if (colSpan === 4 && bodyLen < 820) return 3;
-  const minForMeasure = Math.max(1, Math.ceil((slotW - 16) / 310));
-  return Math.max(minForMeasure, Math.min(colSpan, bodyLen < 280 ? 1 : colSpan));
+function chooseDefaultInternalCols(colSpan: number, _slotW: number, _bodyLen: number): number {
+  // STRICT UNIFORM BROADSHEET COLUMN LAW: every K-column story ALWAYS flows in K equal broadsheet columns!
+  return Math.max(1, colSpan);
 }
 
 function chooseCandidateSpans(item: LiveStoryItem, maxAvailSpan: number, pageNum: number, isTopOfPage: boolean): number[] {
@@ -463,15 +459,17 @@ class LiveDomArticleTypesetter {
       );
       mediaAndBodyH = bodyH + 6;
     } else if (isPortraitOrSquare && colSpan >= 2) {
-      // Portrait / square photo in >= 2 col wide slot: place side-by-side so ZERO white sidebars appear!
+      // Portrait / square photo in >= 2 col wide slot: align strictly to 1 broadsheet col photo + (colSpan - 1) text cols!
       portraitSideWrap = true;
       imagePlacement = 'left';
       photoColumnSpan = 1;
-      const photoW = Math.round(Math.max(106, Math.min(innerW * 0.42, 210)));
-      const naturalH = Math.round((photoW / Math.max(0.55, natRatio)) * photoScaleFactor);
-      imageHeightPx = Math.max(104, Math.min(230, naturalH));
-      const sideW = Math.max(110, innerW - photoW - 10);
-      const sideCols = sideW >= 320 ? 2 : 1;
+      const singleColW = Math.max(96, Math.round((innerW - Math.max(0, colSpan - 1) * 12) / Math.max(1, colSpan)));
+      const photoW = singleColW;
+      const safeScale = Math.min(1.0, photoScaleFactor || 1.0);
+      const naturalH = Math.round((photoW / Math.max(0.55, natRatio)) * safeScale);
+      imageHeightPx = Math.max(96, Math.min(230, naturalH));
+      const sideW = Math.max(100, innerW - photoW - 12);
+      const sideCols = Math.max(1, colSpan - 1);
       const sideBodyH = this.measureMultiColTextHeight(
         bodyHtml,
         sideW,
@@ -488,8 +486,9 @@ class LiveDomArticleTypesetter {
       photoColumnSpan = colSpan >= 5 ? 3 : colSpan === 4 ? 2 : 2;
       const sideCols = Math.max(1, internalCols - photoColumnSpan);
       const photoZoneW = Math.max(140, Math.round((innerW * photoColumnSpan) / Math.max(1, internalCols)) - 6);
-      const naturalH = Math.round((photoZoneW / Math.max(1.0, natRatio)) * photoScaleFactor);
-      const minH = colSpan >= 5 ? 145 : 124;
+      const safeScale = Math.min(1.0, photoScaleFactor || 1.0);
+      const naturalH = Math.round((photoZoneW / Math.max(0.75, natRatio)) * safeScale);
+      const minH = Math.min(naturalH, colSpan >= 5 ? 140 : 118);
       const maxH = colSpan >= 5 ? 255 : 225;
       imageHeightPx = Math.max(minH, Math.min(maxH, naturalH));
       const photoTotalH = imageHeightPx + captionH + 6;
@@ -510,12 +509,13 @@ class LiveDomArticleTypesetter {
       const underH = overflowH > 0 ? Math.ceil(overflowH / Math.max(1, internalCols)) + 6 : 0;
       mediaAndBodyH = photoTotalH + underH + 4;
     } else {
-      // Standard Top-Banner / In-Column Landscape Photo + Balanced Body directly below
+      // Standard Top-Banner / In-Column Landscape Photo + Balanced Body directly below (100% uncropped natural ratio)
       imagePlacement = 'top';
       photoColumnSpan = colSpan;
-      const naturalH = Math.round((innerW / Math.max(1.05, natRatio)) * photoScaleFactor);
-      const minH = colSpan === 1 ? 86 : colSpan === 2 ? 110 : 132;
-      const maxH = colSpan === 1 ? 148 : colSpan === 2 ? 185 : 215;
+      const safeScale = Math.min(1.0, photoScaleFactor || 1.0);
+      const naturalH = Math.round((innerW / Math.max(0.75, natRatio)) * safeScale);
+      const minH = Math.min(naturalH, colSpan === 1 ? 76 : colSpan === 2 ? 102 : 122);
+      const maxH = colSpan === 1 ? 154 : colSpan === 2 ? 195 : 225;
       imageHeightPx = Math.max(minH, Math.min(maxH, naturalH));
       const bodyH = this.measureMultiColTextHeight(
         bodyHtml,
@@ -646,6 +646,43 @@ export async function composeEditionLiveSequentialDtp(
       });
     }
     pageQueues.push(queue);
+  }
+
+  // Pre-Composition Cross-Page Content Area Balancer so the final page (e.g. Page 8)
+  // never starves with white space while earlier pages hold excess non-lead stories.
+  if (totalPages >= 2) {
+    const estItemLoad = (it: LiveStoryItem) => {
+      const txtLen =
+        (it.story?.headline || '').length * 2 +
+        (it.story?.leadParagraph || '').length +
+        (it.story?.bodyContent || '').length;
+      return Math.max(260, txtLen + (it.imageUrl ? 520 : 0));
+    };
+    const pageTargetCap = (idx: number) => (idx === 0 ? 0.78 : idx === totalPages - 1 ? 0.90 : 1.0);
+    for (let balIter = 0; balIter < 14; balIter++) {
+      const ratios = pageQueues.map((q, idx) => {
+        const sumLoad = q.reduce((acc, it) => acc + estItemLoad(it), 0);
+        return sumLoad / pageTargetCap(idx);
+      });
+      let maxIdx = 0;
+      let minIdx = 0;
+      for (let i = 1; i < totalPages; i++) {
+        if (ratios[i] > ratios[maxIdx]) maxIdx = i;
+        if (ratios[i] < ratios[minIdx]) minIdx = i;
+      }
+      if (ratios[maxIdx] - ratios[minIdx] < 1100 || pageQueues[maxIdx].length <= 4) break;
+      const donorQ = pageQueues[maxIdx];
+      let pickIdx = -1;
+      for (let k = donorQ.length - 1; k >= 0; k--) {
+        if (donorQ[k].role !== 'LEAD' && !donorQ[k].continuedFromPage) {
+          pickIdx = k;
+          break;
+        }
+      }
+      if (pickIdx < 0) break;
+      const [moved] = donorQ.splice(pickIdx, 1);
+      pageQueues[minIdx].push(moved);
+    }
   }
 
   // Reserve pool from unplaced stories so sparse pages pull REAL news instead of leaving gaps!
@@ -997,11 +1034,15 @@ export async function composeEditionLiveSequentialDtp(
             }
 
             if (rendered.heightPx <= availH) {
-              // Score fit: reward editorial order, exact shelf coverage, and smooth alignment with footer/neighbors
+              // Score fit: reward editorial order, exact shelf coverage, zero outer-column chutes, and smooth alignment
               const leftover = availH - rendered.heightPx;
               let fitScore = 100 - qi * 9;
               if (qi === 0 && (item.role === 'LEAD' || item.continuedFromPage)) fitScore += 40;
-              if (span === runLen) fitScore += 16; // cleanly fills whole open shelf without leaving a 1-col sliver
+              if (span === runLen) fitScore += 20; // cleanly fills whole open shelf without leaving a 1-col sliver
+              // Penalize leaving an isolated 1-column vertical chute at Col 0 or Col 7
+              if (cStart0 + span === runStart + runLen - 1 && runLen >= 2) fitScore -= 18;
+              if (cStart0 === 0 && span === runLen) fitScore += 8;
+              if (cStart0 + span === colCount) fitScore += 6;
               if (leftover <= 45) fitScore += 22; // lands right near footer / ad cleanly!
               else if (leftover >= 120) fitScore += 8; // leaves enough clean room for another real story below!
               else fitScore -= 10; // awkward 55..110px leftover sliver — prefer a slightly better span
@@ -1163,45 +1204,15 @@ export async function composeEditionLiveSequentialDtp(
         const gapBelow = Math.round(limitY - curBottom);
         if (gapBelow < 10 || gapBelow > 210) continue;
 
-        const origStory = sourceStoryMap.get(blk.newsId);
-        // Priority 1: Step down internal columns (`3->2`, `2->1`) so REAL Telugu copy flows deeper into the bottom gap!
-        const curCols = blk.effectiveInternalCols || span;
-        if (origStory && curCols >= 2 && blk.width <= 510 && gapBelow >= 28 && !blk.continuedFromPage) {
-          const itemStub: LiveStoryItem = {
-            articleId: blk.newsId,
-            story: origStory,
-            role: blk.layoutRole,
-            preferredSpan: span,
-            imageUrl: blk.imageUrl,
-            imageCaption: blk.imageCaption,
-            continuedOnPage: blk.continuedOnPage,
-            score: 50,
-          };
-          const deeper = typesetter.typeset({
-            item: itemStub,
-            colSpan: span,
-            slotW: blk.width,
-            pageNum: pNum,
-            brandLanguage,
-            imgMeta: blk.imageUrl ? imageMetaMap.get(blk.imageUrl) : undefined,
-            forcedInternalCols: curCols - 1,
-          });
-          if (deeper.heightPx > blk.height + 12 && blk.y + deeper.heightPx <= limitY) {
-            blk.height = deeper.heightPx;
-            blk.effectiveInternalCols = deeper.internalCols;
-            if (deeper.imageHeightPx > 0) blk.imageHeight = deeper.imageHeightPx;
-            continue;
-          }
-        }
-
-        // Priority 2: Safe aspect-preserving photo growth into remaining clean gap (<= 115px)
-        const remAfterCols = Math.round(limitY - (blk.y + blk.height));
-        if (blk.imageUrl && blk.imagePlacement !== 'none' && remAfterCols >= 10 && remAfterCols <= 115) {
+        // Preserve STRICT uniform broadsheet column width (NEVER collapse 2->1 or 3->2 columns!)
+        // Priority 1: Uncropped natural-aspect photo growth up to full container width (ZERO cropping/stretching!)
+        const remAfterCols = gapBelow;
+        if (blk.imageUrl && blk.imagePlacement !== 'none' && remAfterCols >= 10 && remAfterCols <= 125) {
           const meta = imageMetaMap.get(blk.imageUrl);
           const natR = meta?.ratio || 1.5;
           const curImgH = blk.imageHeight || 140;
-          const maxAspectSafeH = Math.min(340, Math.round((blk.width / Math.max(0.65, natR)) * 1.32));
-          const addH = Math.min(remAfterCols, Math.max(0, maxAspectSafeH - curImgH));
+          const maxNaturalH = Math.min(340, Math.round(blk.width / Math.max(0.55, natR)));
+          const addH = Math.min(remAfterCols, Math.max(0, maxNaturalH - curImgH));
           if (addH >= 8) {
             blk.imageHeight = curImgH + addH;
             blk.height += addH;

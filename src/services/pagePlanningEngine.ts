@@ -549,20 +549,8 @@ export function measureStoryNaturalHeightPx(params: {
     : 0;
 
   const hasImg = Boolean(resolveArticleImage(story)) && imgPlacement !== 'none';
-  // Enforce Maximum Single-Column Measure Law while keeping short stories in fewer, fuller columns (zero empty trailing columns!)
-  const minColsForWidth = columnSpan >= 2 ? Math.max(1, Math.ceil(widthPx / 285)) : 1;
-  const internalCols =
-    columnSpan <= 1
-      ? 1
-      : columnSpan === 2 && fullBody.length < 230 && widthPx <= 295
-      ? 1
-      : columnSpan === 3 && fullBody.length < 520 && widthPx <= 560
-      ? 2
-      : columnSpan === 4 && fullBody.length < 760
-      ? Math.max(minColsForWidth, 3)
-      : fullBody.length < 260
-      ? Math.min(columnSpan, Math.max(minColsForWidth, 2))
-      : Math.max(minColsForWidth, columnSpan);
+  // STRICT UNIFORM BROADSHEET COLUMN LAW: every K-column story flows in K uniform broadsheet columns
+  const internalCols = Math.max(1, columnSpan);
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);

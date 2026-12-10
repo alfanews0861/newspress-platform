@@ -1313,7 +1313,7 @@ export async function compileEditionPagesToPdfBuffer(
         ) * sy;
         const innerX = bx + pad;
         const innerW = Math.max(20, bw - pad * 2);
-        const cols = Math.max(1, Math.min(8, b.effectiveInternalCols || b.columnSpan || 1));
+        const cols = Math.max(1, Math.min(8, b.columnSpan || b.effectiveInternalCols || 1));
         const colSpan = Math.max(1, b.columnSpan || 1);
 
         // Continuation header bar ("Continued from Page X")
@@ -1540,7 +1540,7 @@ export async function compileEditionPagesToPdfBuffer(
             ? imageBufferMap.get(b.imageUrl)
             : undefined;
 
-        // Helper: renders a photo with zero distortion, safe cover vs contain selection, and portrait headroom
+        // Helper: renders a photo 100% uncropped at its exact natural aspect ratio (ZERO smart-crop cover slicing!)
         const renderSmartPhotoInFrame = (
           buf: Buffer,
           frameX: number,
@@ -1549,35 +1549,27 @@ export async function compileEditionPagesToPdfBuffer(
           frameH: number,
           natW: number,
           natH: number,
-          fitMode: 'cover' | 'contain',
-          orientation: 'landscape' | 'portrait' | 'square' | 'panoramic'
+          _fitMode: 'cover' | 'contain',
+          _orientation: 'landscape' | 'portrait' | 'square' | 'panoramic'
         ) => {
-          doc.save();
-          doc.rect(frameX, frameY, frameW, frameH).clip();
-          if (fitMode === 'contain') {
-            // Crisp neutral photographic mat so logos, charts, & extreme-aspect photos are NEVER cropped or stretched
-            doc.rect(frameX, frameY, frameW, frameH).fill('#f8fafc');
-            doc.image(buf, frameX + 1.5, frameY + 1.5, {
-              fit: [Math.max(10, frameW - 3), Math.max(10, frameH - 3)],
-              align: 'center',
-              valign: 'center',
-            });
-          } else {
-            // Safe cover: preserve upper headroom for portraits/people so faces are never sliced
-            const containerRatio = frameW / Math.max(1, frameH);
-            const natRatioActual = natW / Math.max(1, natH);
-            const smartValign: 'center' | undefined =
-              orientation === 'portrait' || orientation === 'square' || containerRatio > natRatioActual * 1.06
-                ? undefined
-                : 'center';
-            doc.image(buf, frameX, frameY, {
-              cover: [frameW, frameH],
-              align: 'center',
-              valign: smartValign,
-            });
+          const safeRatio = Math.max(0.25, Math.min(4.5, natW / Math.max(1, natH)));
+          let drawW = frameW;
+          let drawH = drawW / safeRatio;
+          if (drawH > frameH) {
+            drawH = frameH;
+            drawW = drawH * safeRatio;
           }
+          const drawX = frameX + (frameW - drawW) / 2;
+          const drawY = frameY + (frameH - drawH) / 2;
+          doc.save();
+          doc.rect(drawX, drawY, drawW, drawH).clip();
+          doc.image(buf, drawX, drawY, {
+            fit: [Math.max(10, drawW), Math.max(10, drawH)],
+            align: 'center',
+            valign: 'center',
+          });
           doc.restore();
-          doc.rect(frameX, frameY, frameW, frameH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
+          doc.rect(drawX, drawY, drawW, drawH).lineWidth(0.55).strokeColor('#cbd5e1').stroke();
         };
 
         let drawnTwoZone = false;

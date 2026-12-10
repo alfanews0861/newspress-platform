@@ -80,7 +80,6 @@ import { NewspaperMastheadRenderer } from '../../components/newspaper/NewspaperM
 import { GridCalculationService } from '../../services/gridCalculationService';
 import { PagePlanningEngine, getSectionNameForPage } from '../../services/pagePlanningEngine';
 import { PageBalanceService } from '../../services/pageBalanceService';
-import { ImageLayoutEngine } from '../../services/imageLayoutEngine';
 import { EditionPersistenceService } from '../../services/editionPersistenceService';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
 import { EditionPreflightService, PreflightCheckResult } from '../../services/editionPreflightService';
@@ -397,129 +396,37 @@ function compactHeadlineToFit(
  * - Bounds rendered aspect distortion strictly within [0.78x, 1.32x] of natural ratio.
  * - If a portrait/square photo lands in a wide horizontal slot where full width would
  *   slice vertically past 22%, matches container width to natural aspect ratio cleanly.
- * - Anchors focus to top-head framing ('50% 10%' portrait/square, '50% 14%' landscape)
- *   unless explicit focal coordinates are supplied in dataset.smartFocus.
+ * Uncropped Photo Sizing:
+ * - Strictly preserves 100% of every image/logo at its exact natural aspect ratio (natW / natH).
+ * - ZERO smart crop, ZERO object-fit: cover slicing, ZERO distortion, and ZERO white letterbox bars.
  */
 function applyAspectSafePhotoHeight(
   photoImg: HTMLImageElement,
   targetMaxH: number,
   _maxWidthPct = 100,
-  allowFillGrowth = false
+  _allowFillGrowth = false
 ) {
   const natW = photoImg.naturalWidth || 0;
   const natH = photoImg.naturalHeight || 0;
-  const boxW = photoImg.parentElement?.clientWidth || photoImg.clientWidth || 0;
-  let resolvedH = Math.round(targetMaxH);
-  let defaultFocus = '50% 18%';
-
-  if (natW > 0 && natH > 0 && boxW > 40) {
-    const natAspect = natW / natH;
-    const aspectH = Math.round((boxW * natH) / natW);
-    defaultFocus = natAspect <= 1.15 ? '50% 14%' : '50% 22%';
-
-    // Strictly bound photo container height around its natural aspect ratio so smart-crop cover
-    // NEVER stretches and never excessively slices faces/subjects horizontally or vertically
-    const maxCoverRatio = allowFillGrowth ? 1.42 : 1.26;
-    const minCoverRatio = 0.72;
-    const maxCoverSafeH = Math.max(aspectH, Math.round(aspectH * maxCoverRatio));
-    const minCoverSafeH = Math.max(76, Math.round(aspectH * minCoverRatio));
-    const floorH = Math.min(Math.round(targetMaxH), minCoverSafeH);
-    resolvedH = Math.max(floorH, Math.min(Math.round(targetMaxH), maxCoverSafeH));
-
-    // Compute fast client-side YCbCr skin/face-headroom + edge saliency focal point once per loaded image
-    if (!photoImg.dataset.smartFocus && !photoImg.dataset.computedSmartFocus && photoImg.complete) {
-      try {
-        const sw = 48;
-        const sh = Math.max(24, Math.min(64, Math.round((sw * natH) / natW)));
-        const sc = document.createElement('canvas');
-        sc.width = sw;
-        sc.height = sh;
-        const sctx = sc.getContext('2d', { willReadFrequently: true });
-        if (sctx) {
-          sctx.drawImage(photoImg, 0, 0, sw, sh);
-          const data = sctx.getImageData(0, 0, sw, sh).data;
-          let sumW = 0;
-          let sumX = 0;
-          let sumY = 0;
-          let skinW = 0;
-          let skinX = 0;
-          let skinY = 0;
-          for (let y = 1; y < sh - 1; y++) {
-            const yNorm = y / sh;
-            const headroomBias = yNorm >= 0.08 && yNorm <= 0.56 ? 1.55 : yNorm < 0.08 ? 0.65 : 0.72;
-            for (let x = 1; x < sw - 1; x++) {
-              const idx = (y * sw + x) * 4;
-              const r = data[idx];
-              const g = data[idx + 1];
-              const b = data[idx + 2];
-              const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-              const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-              const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-              const isSkin = cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 && luma > 45 && luma < 235;
-              const idxR = (y * sw + (x + 1)) * 4;
-              const idxD = ((y + 1) * sw + x) * 4;
-              const grad =
-                Math.abs(r - data[idxR]) + Math.abs(g - data[idxR + 1]) +
-                Math.abs(r - data[idxD]) + Math.abs(g - data[idxD + 1]);
-              const w = (grad * 0.015 + (isSkin ? 4.5 : 0)) * headroomBias;
-              if (w > 0.05) {
-                sumW += w;
-                sumX += x * w;
-                sumY += y * w;
-              }
-              if (isSkin && yNorm <= 0.62) {
-                const swSkin = headroomBias * 2.2;
-                skinW += swSkin;
-                skinX += x * swSkin;
-                skinY += y * swSkin;
-              }
-            }
-          }
-          let fx = 50;
-          let fy = natAspect <= 1.15 ? 16 : 24;
-          if (skinW >= 18) {
-            fx = Math.round(Math.max(18, Math.min(82, ((skinX / skinW) / sw) * 100)));
-            // Keep generous headroom above detected face centroid
-            fy = Math.round(Math.max(10, Math.min(58, ((skinY / skinW) / sh) * 100 - 8)));
-          } else if (sumW > 1) {
-            fx = Math.round(Math.max(20, Math.min(80, ((sumX / sumW) / sw) * 100)));
-            fy = Math.round(Math.max(12, Math.min(68, ((sumY / sumW) / sh) * 100)));
-          }
-          photoImg.dataset.computedSmartFocus = `${fx}% ${fy}%`;
-        }
-      } catch {
-        // Cross-origin image without CORS headers: keep safe portrait/landscape focal heuristic
-        photoImg.dataset.computedSmartFocus = defaultFocus;
-      }
-    }
-  }
-
-  // Phase 3 Smart Image Framing: adapt frame dimensions, preserve aspect ratio, NEVER stretch,
-  // and switch cleanly to object-fit: contain when cropping would slice logos, text, or faces.
+  const figWrap = photoImg.closest('[data-story-photo-wrap="true"]') as HTMLElement | null;
+  const hostW =
+    figWrap?.parentElement?.clientWidth ||
+    photoImg.parentElement?.clientWidth ||
+    photoImg.clientWidth ||
+    0;
+  let resolvedH = Math.max(64, Math.round(targetMaxH));
   let constrainedFigW = 0;
-  let resolvedFitMode: 'cover' | 'contain' = 'cover';
-  const figWrap = photoImg.closest('figure') as HTMLElement | null;
-  const hostW = figWrap?.parentElement?.clientWidth || boxW;
+
   if (natW > 0 && natH > 0 && hostW > 40) {
-    const smart = ImageLayoutEngine.computeSmartImageFraming({
-      naturalWidth: natW,
-      naturalHeight: natH,
-      frameWidthPx: hostW,
-      minHeightPx: Math.min(Math.round(targetMaxH), 76),
-      maxHeightPx: Math.max(Math.round(targetMaxH), allowFillGrowth ? Math.round(targetMaxH * 1.15) : Math.round(targetMaxH)),
-      targetHeightPx: resolvedH,
-      url: photoImg.getAttribute('src') || undefined,
-      caption: figWrap?.querySelector('figcaption')?.textContent || photoImg.alt || undefined,
-    });
-    resolvedH = smart.frameHeightPx;
-    resolvedFitMode = smart.fitMode;
-    if (smart.frameWidthPx < hostW - 14 && smart.frameWidthPx >= 96) {
-      constrainedFigW = smart.frameWidthPx;
-    }
-    if (smart.orientation === 'portrait') {
-      defaultFocus = '50% 14%';
+    const natAspect = natW / natH;
+    const naturalFullH = Math.round(hostW / natAspect);
+    resolvedH = Math.max(64, Math.min(Math.round(targetMaxH), naturalFullH));
+    const exactW = Math.min(hostW, Math.round(resolvedH * natAspect));
+    if (exactW < hostW - 6 && exactW >= 72) {
+      constrainedFigW = exactW;
     }
   }
+
   if (figWrap) {
     if (constrainedFigW > 0) {
       figWrap.style.width = `${constrainedFigW}px`;
@@ -538,10 +445,9 @@ function applyAspectSafePhotoHeight(
   photoImg.style.marginRight = '0';
   photoImg.style.height = `${resolvedH}px`;
   photoImg.style.maxHeight = `${resolvedH}px`;
-  photoImg.style.objectFit = resolvedFitMode;
-  photoImg.style.backgroundColor = resolvedFitMode === 'contain' ? '#f8fafc' : '';
-  const explicitFocus = (photoImg.dataset.smartFocus || photoImg.dataset.computedSmartFocus || '').trim();
-  photoImg.style.objectPosition = resolvedFitMode === 'contain' ? '50% 50%' : explicitFocus || defaultFocus;
+  photoImg.style.objectFit = 'contain';
+  photoImg.style.backgroundColor = 'transparent';
+  photoImg.style.objectPosition = '50% 50%';
 }
 
 /**
@@ -676,15 +582,13 @@ const FittedSingleZoneMultiColStory: React.FC<{
         : 0;
       const rawBaseMaxW = photoImg ? parseFloat(photoImg.dataset.baseMaxWidth || '100') : 100;
 
-      // Enforce Maximum Single-Column Measure Law: wide blocks never collapse below ~255px per column
-      const minColsForWidth =
-        columnCount >= 2 ? Math.max(2, Math.ceil((colEl.clientWidth || 150) / 255)) : 1;
-      const enforcedInitialCols = Math.max(minColsForWidth, columnCount);
+      // STRICT UNIFORM BROADSHEET COLUMN LAW: never collapse multi-column blocks into oversized wide columns!
+      const enforcedInitialCols = Math.max(1, columnCount);
 
       // Lock uniform paper-wide body typography (NEVER alter body font size!)
       colEl.style.lineHeight = String(baseLineHeight);
       colEl.style.fontSize = `${baseFontSizePx}px`;
-      colEl.style.columnFill = 'auto';
+      colEl.style.columnFill = enforcedInitialCols > 1 ? 'balance' : 'auto';
       colEl.style.columnCount = String(enforcedInitialCols);
       // Clean gutter spacing between columns inside a story box (ZERO vertical divider lines inside stories)
       colEl.style.columnRule = 'none';
@@ -799,26 +703,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
         if (getRemainingSpacePx() > 14) {
           growHeadlineToFillWhitespace(blockRoot, () => fitsCleanly() && colEl.clientHeight >= minBodyFourLinesH, getRemainingSpacePx);
         }
-        // Step down columnCount for BOTH text-only AND top-banner photo stories when trailing columns are sparse
-        // so we NEVER leave an empty or 2-line final column inside any story box!
-        let activeCols = enforcedInitialCols;
-        const stepFloorCols =
-          colEl.clientWidth <= 430 ? 1 : Math.max(1, Math.min(minColsForWidth, Math.ceil((colEl.clientWidth || 150) / 380)));
-        if (!isPhotoInsideCol && activeCols > stepFloorCols && getRemainingSpacePx() > 32) {
-          for (let tryCols = activeCols - 1; tryCols >= stepFloorCols; tryCols--) {
-            colEl.style.columnCount = String(tryCols);
-            colEl.style.columnRule = 'none';
-            if (fitsCleanly()) {
-              activeCols = tryCols;
-              if (getRemainingSpacePx() <= 30) break;
-            } else {
-              colEl.style.columnCount = String(activeCols);
-              colEl.style.columnRule = 'none';
-              break;
-            }
-          }
-        }
-        // Re-try growing top-banner photo slightly if column step-down still left clean vertical room
+        // Preserve STRICT uniform broadsheet column width (NEVER step down columnCount into giant single columns!)
+        // Re-try growing top-banner photo slightly if clean vertical room remains
         if (canResizePhoto && getRemainingSpacePx() > 24) {
           const curPhotoH = photoImg ? Math.round(photoImg.offsetHeight || effectiveBasePhotoH) : effectiveBasePhotoH;
           tryGrowPhotoToFill(curPhotoH);
@@ -838,8 +724,8 @@ const FittedSingleZoneMultiColStory: React.FC<{
             }
           }
         }
-        // Always balance multi-column text cleanly across all active columns when it fits so NO trailing column void appears!
-        if (activeCols > 1) {
+        // Always balance multi-column text cleanly across all uniform columns when it fits so NO trailing column void appears!
+        if (enforcedInitialCols > 1) {
           colEl.style.columnFill = 'balance';
           if (!fitsCleanly()) {
             colEl.style.columnFill = 'auto';
@@ -2059,7 +1945,6 @@ export const PageDesignerPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'content' | 'inspector' | 'diagnostics' | 'revisions'>('inspector');
   const [storySearchQuery, setStorySearchQuery] = useState<string>('');
   const [storyCategoryFilter, setStoryCategoryFilter] = useState<string>('all');
-  const [smartCropFocusMap, setSmartCropFocusMap] = useState<Record<string, string>>({});
   const [imageAspectMap, setImageAspectMap] = useState<Record<string, number>>({});
   const [serverPdfState, setServerPdfState] = useState<{
     viewPdf: boolean;
@@ -3128,7 +3013,6 @@ export const PageDesignerPage: React.FC = () => {
       await new Promise((r) => setTimeout(r, 20));
 
       let plannedPages: NewspaperPage[] | null = null;
-      const focusMap: Record<string, string> = {};
       let planSummary: ReturnType<typeof PagePlanningEngine.planEditionLayout>['summary'] | undefined;
 
       try {
@@ -3171,9 +3055,6 @@ export const PageDesignerPage: React.FC = () => {
       });
       await new Promise((r) => setTimeout(r, 25));
 
-      if (Object.keys(focusMap).length > 0) {
-        setSmartCropFocusMap((prev) => ({ ...prev, ...focusMap }));
-      }
       setPages(plannedPages);
       pushHistoryState(plannedPages);
       setIsDirty(true);
@@ -3387,7 +3268,7 @@ export const PageDesignerPage: React.FC = () => {
           pageWidthPx: grid.pageWidth,
           pageHeightPx: grid.pageHeight,
           pages: enrichedPages,
-          smartCropFocusMap,
+          smartCropFocusMap: {},
           imprintText,
         }),
       });
@@ -4284,20 +4165,8 @@ export const PageDesignerPage: React.FC = () => {
                 const effectiveColumnCount = Math.max(1, block.columnSpan || 1);
                 const fullBlockTextLen = `${block.leadParagraph || ''} ${block.bodyContent || ''}`.trim().length;
 
-                // Enforce Maximum Single-Column Measure Law (~255px max per column):
-                // Multi-column blocks & continuations NEVER collapse to 1 giant horizontal column!
-                const minColsForMeasure =
-                  effectiveColumnCount >= 2
-                    ? Math.max(2, Math.ceil((block.width - 16) / 255))
-                    : 1;
-                const effectiveInternalCols =
-                  effectiveColumnCount <= 1
-                    ? 1
-                    : fullBlockTextLen < 240
-                    ? Math.min(effectiveColumnCount, Math.max(minColsForMeasure, 2))
-                    : isSpecialBlock && effectiveColumnCount === 3
-                    ? 2
-                    : Math.max(minColsForMeasure, effectiveColumnCount);
+                // STRICT UNIFORM BROADSHEET COLUMN LAW: every K-column story ALWAYS flows in K uniform broadsheet columns!
+                const effectiveInternalCols = effectiveColumnCount;
 
                 // Authentic full-sentence stream (zero filler boilerplate, zero silent clipping)
                 const uniqueStorySentences = getUniqueCompleteStorySentences(block, blockIndex, pageToRender.pageNumber);
@@ -4885,7 +4754,6 @@ export const PageDesignerPage: React.FC = () => {
                       data-story-photo="true"
                       data-base-height={inColPhotoH}
                       data-base-max-width="100"
-                      data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || ''}
                       src={getOptimizedPhotoUrl(block.imageUrl, Math.round(block.width / Math.max(1, effectiveInternalCols)))}
                       alt={effectiveTitleText}
                       loading="eager"
@@ -4898,8 +4766,8 @@ export const PageDesignerPage: React.FC = () => {
                         maxWidth: '100%',
                         height: `${inColPhotoH}px`,
                         maxHeight: `${inColPhotoH}px`,
-                        objectFit: 'cover',
-                        objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 12%',
+                        objectFit: 'contain',
+                        objectPosition: '50% 50%',
                       }}
                       className="w-full block"
                     />
@@ -4938,7 +4806,6 @@ export const PageDesignerPage: React.FC = () => {
                         data-story-photo="true"
                         data-base-height={twoZonePhotoH}
                         data-base-max-width="100"
-                        data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || ''}
                         src={getOptimizedPhotoUrl(block.imageUrl, photoZoneWidthPx)}
                         alt={effectiveTitleText}
                         loading="eager"
@@ -4951,8 +4818,8 @@ export const PageDesignerPage: React.FC = () => {
                           maxWidth: '100%',
                           height: `${twoZonePhotoH}px`,
                           maxHeight: `${twoZonePhotoH}px`,
-                          objectFit: 'cover',
-                          objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 12%',
+                          objectFit: 'contain',
+                          objectPosition: '50% 50%',
                         }}
                         className="w-full block"
                       />
@@ -5029,13 +4896,15 @@ export const PageDesignerPage: React.FC = () => {
                         <div
                           data-story-photo-wrap="true"
                           className="shrink-0 overflow-hidden flex flex-col border border-slate-400/80 bg-white self-start"
-                          style={{ width: '42%', breakInside: 'avoid' }}
+                          style={{
+                            width: `calc(${(100 / Math.max(2, effectiveColumnCount)).toFixed(2)}% - 6px)`,
+                            breakInside: 'avoid',
+                          }}
                         >
                           <img
                             data-story-photo="true"
                             data-base-height={portraitSideImgH}
-                            data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 15%'}
-                            src={getOptimizedPhotoUrl(block.imageUrl, Math.round(block.width * 0.45))}
+                            src={getOptimizedPhotoUrl(block.imageUrl, Math.round(block.width / Math.max(2, effectiveColumnCount)))}
                             alt={effectiveTitleText}
                             loading="eager"
                             referrerPolicy="no-referrer"
@@ -5046,8 +4915,8 @@ export const PageDesignerPage: React.FC = () => {
                               width: '100%',
                               height: `${portraitSideImgH}px`,
                               maxHeight: `${portraitSideImgH}px`,
-                              objectFit: 'cover',
-                              objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 15%',
+                              objectFit: 'contain',
+                              objectPosition: '50% 50%',
                             }}
                             className="w-full block"
                           />
@@ -5063,8 +4932,8 @@ export const PageDesignerPage: React.FC = () => {
                         <div className="flex-1 min-w-0 min-h-0 flex flex-col">
                           <FittedSingleZoneMultiColStory
                             sentences={uniqueStorySentences}
-                            columnCount={1}
-                            columnGap="11px"
+                            columnCount={Math.max(1, effectiveColumnCount - 1)}
+                            columnGap="12px"
                             baseFontSizePx={uniformBodyFontPx}
                             baseLineHeight={uniformBodyLineHeight}
                             fontFamily={bodyFontFamily}
@@ -5096,7 +4965,6 @@ export const PageDesignerPage: React.FC = () => {
                               data-story-photo="true"
                               data-base-height={bannerPhotoH}
                               data-base-max-width="100"
-                              data-smart-focus={(block.imageUrl && smartCropFocusMap[block.imageUrl]) || ''}
                               src={getOptimizedPhotoUrl(block.imageUrl, topPhotoWidthPx)}
                               alt={effectiveTitleText}
                               loading="eager"
@@ -5119,8 +4987,8 @@ export const PageDesignerPage: React.FC = () => {
                                 maxWidth: '100%',
                                 height: `${bannerPhotoH}px`,
                                 maxHeight: `${bannerPhotoH}px`,
-                                objectFit: 'cover',
-                                objectPosition: (block.imageUrl && smartCropFocusMap[block.imageUrl]) || '50% 12%',
+                                objectFit: 'contain',
+                                objectPosition: '50% 50%',
                               }}
                               className="w-full block"
                             />
