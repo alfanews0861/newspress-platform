@@ -137,6 +137,63 @@ export class SubscriptionEntitlementService {
   }
 
   /**
+   * Synchronize authoritative server-verified entitlement into client service state.
+   */
+  public static syncFromServerEntitlement(
+    tenantId: string,
+    payload: {
+      hasPaidAccess: boolean;
+      status: PublisherSubscription['status'];
+      planId: PublishingPlanId;
+      billingInterval?: 'MONTHLY' | 'ANNUAL';
+      currentPeriodStart?: string;
+      currentPeriodEnd?: string;
+      walletBalanceInr?: number;
+      usage?: {
+        editionsUsed: number;
+        editionsLimit: number;
+        videosUsed: number;
+        videosLimit: number;
+        deskOpsUsed: number;
+        deskOpsLimit: number;
+      };
+    }
+  ): void {
+    const plan = PlanCatalogService.getPlan(payload.planId) || PlanCatalogService.getPlan('BASIC')!;
+    const now = new Date().toISOString();
+    const sub: PublisherSubscription = {
+      subscriptionId: `sub-${tenantId}`,
+      tenantId,
+      planId: payload.planId,
+      planVersion: plan.version,
+      status: payload.hasPaidAccess ? 'ACTIVE' : payload.status || 'UNPAID',
+      billingInterval: payload.billingInterval || plan.billingInterval,
+      currency: plan.currency || 'INR',
+      price: plan.price,
+      provider: 'RAZORPAY',
+      currentPeriodStart: payload.currentPeriodStart || now,
+      currentPeriodEnd: payload.currentPeriodEnd || now,
+      cancelAtPeriodEnd: false,
+      overagePolicy: payload.planId === 'PAY_AS_YOU_GO' ? 'METERED' : 'BLOCK',
+      createdAt: payload.currentPeriodStart || now,
+      updatedAt: now,
+    };
+
+    const resolvedLimits: PlanLimits = {
+      ...plan.limits,
+      ...(payload.usage
+        ? {
+            editionLimit: payload.usage.editionsLimit,
+            youtubeVideoLimit: payload.usage.videosLimit,
+            monthlyAIUsageLimit: payload.usage.deskOpsLimit,
+          }
+        : {}),
+    };
+
+    this.setSubscription(tenantId, sub, plan.features, resolvedLimits);
+  }
+
+  /**
    * Evaluate effective features and limits for tenant including active promotional & add-on grants
    */
   public static getEffectiveEntitlements(tenantId: string): {

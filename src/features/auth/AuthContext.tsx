@@ -3,17 +3,44 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { createContext, useContext, useEffect, useState, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { User, Person, TenantMember, UserSession } from '../../types/user';
-import { AppPermission, OrganizationRole, PlatformRole, ReporterRole, MarketplaceRole } from '../../types/rbac';
+import { AppPermission } from '../../types/rbac';
+import { BillingInterval, PublishingPlanId } from '../../types/billing';
 import { AuthService } from '../../services/authService';
 import { RBACService } from '../../services/rbacService';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
 import { isUnlimitedPdfAdmin } from '../../services/editionPdfQuotaService';
 import { writeLocalString } from '../../utils/localStore';
+import { authFetch } from '../../utils/authFetch';
 
 const AUTH_SIMULATED_USER_KEY = 'newspress_active_user_id_v1';
+
+export interface ClientEntitlementState {
+  hasPaidAccess: boolean;
+  isPlatformAdmin: boolean;
+  status: 'ACTIVE' | 'UNPAID' | 'EXPIRED' | 'CANCELLED' | 'SUSPENDED';
+  planId: PublishingPlanId;
+  planName: string;
+  billingInterval: BillingInterval;
+  source: 'PLATFORM_ADMIN' | 'RAZORPAY_CHECKOUT' | 'RAZORPAY_WEBHOOK' | 'ADMIN_GRANT' | 'NONE';
+  tenantId: string;
+  uid: string;
+  email: string;
+  currentPeriodStart?: string;
+  currentPeriodEnd?: string;
+  walletBalanceInr: number;
+  usage: {
+    editionsUsed: number;
+    editionsLimit: number;
+    videosUsed: number;
+    videosLimit: number;
+    deskOpsUsed: number;
+    deskOpsLimit: number;
+  };
+  reason?: string;
+}
 
 export interface AuthContextValue {
   firebaseUser: FirebaseUser | null;
@@ -25,6 +52,10 @@ export interface AuthContextValue {
   isPlatformAdmin: boolean;
   isLoading: boolean;
   simulatedUserId: string;
+  entitlement: ClientEntitlementState | null;
+  hasPaidAccess: boolean;
+  isEntitlementLoading: boolean;
+  refreshEntitlement: () => Promise<void>;
   loginWithEmail: (email: string, pass: string) => Promise<void>;
   registerWithEmail: (email: string, pass: string, displayName: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
@@ -45,6 +76,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   const [simulatedUserId, setSimulatedUserId] = useState<string>('');
   const [session, setSession] = useState<UserSession | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [entitlement, setEntitlement] = useState<ClientEntitlementState | null>(null);
+  const [isEntitlementLoading, setIsEntitlementLoading] = useState<boolean>(false);
 
   // Sync auth state
   useEffect(() => {
@@ -85,13 +118,103 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     };
   }, [activeTenantId, simulatedUserId, firebaseUser]);
 
+  const isAdminSession = Boolean(session?.isPlatformAdmin || isUnlimitedPdfAdmin(session?.user));
+
   useEffect(() => {
-    const isAdmin = Boolean(session?.isPlatformAdmin || isUnlimitedPdfAdmin(session?.user));
-    SubscriptionEntitlementService.setPlatformAdminContext(isAdmin);
+    SubscriptionEntitlementService.setPlatformAdminContext(isAdminSession);
     return () => {
       SubscriptionEntitlementService.setPlatformAdminContext(false);
     };
-  }, [session?.isPlatformAdmin, session?.user]);
+  }, [isAdminSession]);
+
+  // Fetch authoritative commercial entitlement from server (verifies Firebase ID token + Razorpay/Firestore state)
+  const refreshEntitlement = useCallback(async () => {
+    if (!firebaseUser) {
+      setEntitlement(null);
+      setIsEntitlementLoading(false);
+      return;
+    }
+
+    const resolvedTenantId =
+      activeTenantId || session?.user?.activeTenantId || `tenant_${firebaseUser.uid}`;
+
+    setIsEntitlementLoading(true);
+    try {
+      const resp = await authFetch(
+        `/api/billing/entitlement-status?tenantId=${encodeURIComponent(resolvedTenantId)}`,
+        { method: 'GET' }
+      );
+      if (resp.ok) {
+        const data = await resp.json();
+        const serverEnt: ClientEntitlementState | undefined = data?.entitlement;
+        if (serverEnt) {
+          setEntitlement(serverEnt);
+          SubscriptionEntitlementService.syncFromServerEntitlement(resolvedTenantId, serverEnt);
+          return;
+        }
+      }
+      // Fail-closed for non-admins if server cannot verify active paid plan
+      const fallback: ClientEntitlementState = {
+        hasPaidAccess: isAdminSession,
+        isPlatformAdmin: isAdminSession,
+        status: isAdminSession ? 'ACTIVE' : 'UNPAID',
+        planId: isAdminSession ? 'PREMIUM' : 'BASIC',
+        planName: isAdminSession ? 'Platform Administrator (Unlimited)' : 'No Active Plan',
+        billingInterval: 'MONTHLY',
+        source: isAdminSession ? 'PLATFORM_ADMIN' : 'NONE',
+        tenantId: resolvedTenantId,
+        uid: firebaseUser.uid,
+        email: firebaseUser.email || '',
+        walletBalanceInr: 0,
+        usage: {
+          editionsUsed: 0,
+          editionsLimit: isAdminSession ? -1 : 0,
+          videosUsed: 0,
+          videosLimit: isAdminSession ? -1 : 0,
+          deskOpsUsed: 0,
+          deskOpsLimit: isAdminSession ? -1 : 0,
+        },
+        reason: isAdminSession
+          ? undefined
+          : 'An active paid subscription or Pay As You Go wallet balance is required to access publishing and broadcast tools.',
+      };
+      setEntitlement(fallback);
+      SubscriptionEntitlementService.syncFromServerEntitlement(resolvedTenantId, fallback);
+    } catch {
+      // Fail-closed for non-admins on network errors
+      const fallback: ClientEntitlementState = {
+        hasPaidAccess: isAdminSession,
+        isPlatformAdmin: isAdminSession,
+        status: isAdminSession ? 'ACTIVE' : 'UNPAID',
+        planId: isAdminSession ? 'PREMIUM' : 'BASIC',
+        planName: isAdminSession ? 'Platform Administrator (Unlimited)' : 'No Active Plan',
+        billingInterval: 'MONTHLY',
+        source: isAdminSession ? 'PLATFORM_ADMIN' : 'NONE',
+        tenantId: resolvedTenantId,
+        uid: firebaseUser.uid,
+        email: firebaseUser.email || '',
+        walletBalanceInr: 0,
+        usage: {
+          editionsUsed: 0,
+          editionsLimit: isAdminSession ? -1 : 0,
+          videosUsed: 0,
+          videosLimit: isAdminSession ? -1 : 0,
+          deskOpsUsed: 0,
+          deskOpsLimit: isAdminSession ? -1 : 0,
+        },
+      };
+      setEntitlement(fallback);
+      SubscriptionEntitlementService.syncFromServerEntitlement(resolvedTenantId, fallback);
+    } finally {
+      setIsEntitlementLoading(false);
+    }
+  }, [firebaseUser, activeTenantId, session?.user?.activeTenantId, isAdminSession]);
+
+  useEffect(() => {
+    if (!isLoading) {
+      refreshEntitlement();
+    }
+  }, [isLoading, refreshEntitlement]);
 
   const loginWithEmail = async (email: string, pass: string) => {
     setIsLoading(true);
@@ -135,6 +258,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
       await AuthService.signOut();
       setFirebaseUser(null);
       setSession(null);
+      setEntitlement(null);
       setSimulatedUserId('');
       writeLocalString(AUTH_SIMULATED_USER_KEY, '');
     } finally {
@@ -162,6 +286,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     return RBACService.hasAllPermissions(session.resolvedPermissions, permissions);
   };
 
+  const hasPaidAccess = Boolean(isAdminSession || entitlement?.hasPaidAccess);
+
   const value: AuthContextValue = {
     firebaseUser,
     user: session?.user || null,
@@ -169,9 +295,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     currentMembership: session?.currentMembership || null,
     allMemberships: session?.allMemberships || [],
     permissions: session?.resolvedPermissions || new Set(),
-    isPlatformAdmin: session?.isPlatformAdmin || false,
+    isPlatformAdmin: isAdminSession,
     isLoading,
     simulatedUserId,
+    entitlement,
+    hasPaidAccess,
+    isEntitlementLoading,
+    refreshEntitlement,
     loginWithEmail,
     registerWithEmail,
     loginWithGoogle,

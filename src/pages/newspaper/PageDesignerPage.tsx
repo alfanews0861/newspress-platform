@@ -10,6 +10,7 @@
 import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { navigateTo } from '../../utils/navigation';
+import { authFetch } from '../../utils/authFetch';
 import { getWireImageProxyUrl } from '../../utils/urlSafety';
 import {
   analyzeImageFaceSafe,
@@ -3261,7 +3262,7 @@ export const PageDesignerPage: React.FC = () => {
         activeBrand.language || 'en'
       );
 
-      const resp = await fetch('/api/renderEditionPdf', {
+      const resp = await authFetch('/api/renderEditionPdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

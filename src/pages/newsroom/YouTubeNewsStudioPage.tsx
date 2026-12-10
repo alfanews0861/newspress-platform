@@ -58,6 +58,7 @@ import {
   PolicyComplianceResult,
 } from '../../services/aiVideoEditorialService';
 import { ThumbnailGeneratorService } from '../../services/thumbnailGeneratorService';
+import { authFetch } from '../../utils/authFetch';
 import {
   isWithinFullHd1080p,
   isWithinMaxBroadcastDuration,
@@ -1163,8 +1164,8 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     setErrorMessage(null);
     setIsEnqueueing(true);
     try {
-      if (!isAdminUser && activePlanId === 'BASIC') {
-        const trialResp = await fetch('/api/trial-quota/consume-video', {
+      if (!isAdminUser) {
+        const trialResp = await authFetch('/api/trial-quota/consume-video', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -1174,11 +1175,11 @@ export const YouTubeNewsStudioPage: React.FC = () => {
             planId: activePlanId,
           }),
         });
-        if (trialResp.status === 429) {
+        if (trialResp.status === 402 || trialResp.status === 429) {
           const tData = await trialResp.json().catch(() => ({}));
           setErrorMessage(
             tData?.error ||
-              'Free Trial limit reached (2 of 2 YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro.'
+              'An active paid plan or wallet balance is required to publish broadcast videos. Upgrade in Billing.'
           );
           return;
         }
@@ -1272,14 +1273,14 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       }
       if (activePlanId === 'BASIC') {
         try {
-          const checkResp = await fetch(
+          const checkResp = await authFetch(
             `/api/trial-quota?userId=${encodeURIComponent(user?.uid || 'studio_user')}&platformRole=${encodeURIComponent(user?.platformRole || 'none')}&email=${encodeURIComponent(user?.email || '')}`
           );
           if (checkResp.ok) {
             const tInfo = await checkResp.json();
             if (tInfo && tInfo.canGenerateTrialVideo === false) {
               setErrorMessage(
-                'Free Trial limit reached (2 of 2 YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro (₹2,999/mo).'
+                'An active paid plan or wallet balance is required to publish broadcast videos. Upgrade in Billing.'
               );
               return;
             }
@@ -1462,8 +1463,8 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
       // Record broadcast video usage and consume Free Trial slot strictly after successful queue acceptance
       SubscriptionEntitlementService.recordVideoGeneration(activeTenantId, queuedJob?.jobId);
-      if (!isAdminUser && activePlanId === 'BASIC') {
-        fetch('/api/trial-quota/consume-video', {
+      if (!isAdminUser) {
+        authFetch('/api/trial-quota/consume-video', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

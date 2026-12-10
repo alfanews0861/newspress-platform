@@ -79,6 +79,7 @@ export interface Subscription {
 export type PlanStatus = 'ACTIVE' | 'INACTIVE' | 'DEPRECATED' | 'DRAFT';
 
 export type SubscriptionStatus =
+  | 'UNPAID'
   | 'TRIALING'
   | 'ACTIVE'
   | 'PAST_DUE'

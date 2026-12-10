@@ -35,6 +35,7 @@ import { originalityDetector, ArticleComparisonTarget } from './originalityDetec
 import { newsSubmissionService } from './newsSubmissionService';
 import { marketplaceService } from './marketplaceService';
 import { REPORTER_PORTRAIT_LIST } from '../data/indianMediaAssets';
+import { authFetch } from '../utils/authFetch';
 
 const ECOSYSTEM_STORAGE_KEY = 'youpress_reporter_ecosystem_v3';
 
@@ -1724,7 +1725,7 @@ class ReporterEcosystemService {
 
     if (typeof window !== 'undefined') {
       try {
-        const res = await fetch('/api/payments/razorpay/route/linked-account', {
+        const res = await authFetch('/api/payments/razorpay/route/linked-account', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

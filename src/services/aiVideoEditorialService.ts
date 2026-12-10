@@ -14,6 +14,7 @@ import {
   EmotionalNewsStyle,
 } from '../types/youtube';
 import { getComposeVideoBaseUrl } from '../config/videoServiceConfig';
+import { authFetch } from '../utils/authFetch';
 
 export interface PolicyComplianceResult {
   isCompliant: boolean;
@@ -340,11 +341,16 @@ export class AIVideoEditorialService {
       ];
       for (const endpoint of endpoints) {
         try {
-          const resp = await fetch(endpoint, {
+          const isLocalApi = endpoint.startsWith('/api/');
+          const resp = await (isLocalApi ? authFetch : fetch)(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ newsText: cleanText }),
           });
+          if (isLocalApi && (resp.status === 401 || resp.status === 402)) {
+            const errData = await resp.json().catch(() => ({}));
+            throw new Error(errData?.error || 'Active paid subscription required for editorial compliance checks.');
+          }
           if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
             const data = await resp.json();
             return {
@@ -355,7 +361,10 @@ export class AIVideoEditorialService {
               violations: Array.isArray(data.violations) ? data.violations : [],
             };
           }
-        } catch (err) {
+        } catch (err: any) {
+          if (err?.message && /subscription|payment|sign in/i.test(err.message)) {
+            throw err;
+          }
           console.warn('[EditorialStudio] Compliance endpoint fallback:', err);
         }
       }
@@ -387,11 +396,16 @@ export class AIVideoEditorialService {
     ];
     for (const endpoint of endpoints) {
       try {
-        const resp = await fetch(endpoint, {
+        const isLocalApi = endpoint.startsWith('/api/');
+        const resp = await (isLocalApi ? authFetch : fetch)(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ language, mediaPart }),
         });
+        if (isLocalApi && (resp.status === 401 || resp.status === 402)) {
+          const errData = await resp.json().catch(() => ({}));
+          throw new Error(errData?.error || 'Active paid subscription required for video drafting.');
+        }
         if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
           const parsed = await resp.json();
           return {
@@ -400,7 +414,10 @@ export class AIVideoEditorialService {
             location: parsed.location || undefined,
           };
         }
-      } catch (err) {
+      } catch (err: any) {
+        if (err?.message && /subscription|payment|sign in/i.test(err.message)) {
+          throw err;
+        }
         console.warn('[EditorialStudio] Draft from video endpoint fallback:', err);
       }
     }
@@ -434,12 +451,13 @@ export class AIVideoEditorialService {
 
     if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
       const endpoints = [
-        `${getComposeVideoBaseUrl()}?action=broadcast_package`,
         '/api/studio/broadcast-package',
+        `${getComposeVideoBaseUrl()}?action=broadcast_package`,
       ];
       for (const endpoint of endpoints) {
         try {
-          const resp = await fetch(endpoint, {
+          const isLocalApi = endpoint.startsWith('/api/');
+          const resp = await (isLocalApi ? authFetch : fetch)(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -449,6 +467,11 @@ export class AIVideoEditorialService {
               mediaPart,
             }),
           });
+
+          if (isLocalApi && (resp.status === 401 || resp.status === 402)) {
+            const errData = await resp.json().catch(() => ({}));
+            throw new Error(errData?.error || 'Active paid subscription required for broadcast script packaging.');
+          }
 
           if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
             const data = await resp.json();
@@ -493,7 +516,10 @@ export class AIVideoEditorialService {
               };
             }
           }
-        } catch (err) {
+        } catch (err: any) {
+          if (err?.message && /subscription|payment|sign in/i.test(err.message)) {
+            throw err;
+          }
           console.warn('[EditorialStudio] Broadcast package endpoint fallback:', err);
         }
       }
@@ -707,7 +733,7 @@ export class AIVideoEditorialService {
     // 1. Primary: Server-side Studio TTS endpoint (returns complete 24kHz WAV)
     if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
       try {
-        const resp = await fetch('/api/studio/tts', {
+        const resp = await authFetch('/api/studio/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -721,6 +747,11 @@ export class AIVideoEditorialService {
           }),
         });
 
+        if (resp.status === 401 || resp.status === 402) {
+          const errBody = await resp.json().catch(() => ({}));
+          throw new Error(errBody.error || 'Active paid subscription required for studio anchor narration.');
+        }
+
         if (resp.ok) {
           const data = await resp.json();
           if (data.audioBase64) {
@@ -733,6 +764,9 @@ export class AIVideoEditorialService {
           console.warn('[VoiceOver] Server TTS returned non-OK:', errBody.error || resp.status);
         }
       } catch (err: any) {
+        if (err?.message && /subscription|payment|sign in/i.test(err.message)) {
+          throw err;
+        }
         console.warn('[VoiceOver] Server TTS route unavailable:', err?.message || err);
       }
     }
@@ -783,7 +817,7 @@ export class AIVideoEditorialService {
     const sampleScript = scriptBuilder(actor.englishName || actor.name);
     const styleDirective = `${actor.styleInstruction} ${getEmotionalStyleDirective(emotionalStyle)}`;
 
-    const resp = await fetch('/api/studio/tts', {
+    const resp = await authFetch('/api/studio/tts', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

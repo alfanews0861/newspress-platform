@@ -13,6 +13,8 @@ import { LoadingState } from '../components/ui/LoadingState';
 import { getCurrentPath, navigateTo } from '../utils/navigation';
 import { updateSEO } from '../utils/seo';
 import { AffiliateService } from '../services/affiliateService';
+import { isRouteUnlockedWithoutPayment } from '../config/entitlementRoutes';
+import { SubscriptionGate } from '../components/billing/SubscriptionGate';
 
 // Retry wrapper for lazy-loaded chunks so transient network errors or stale deployment manifests recover cleanly
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -275,7 +277,15 @@ const WorkspaceLoadingFallback = () => (
 
 export const AppContent: React.FC = () => {
   const [currentPath, setCurrentPath] = useState<string>(() => getCurrentPath());
-  const { isLoading, user } = useAuth();
+  const {
+    isLoading,
+    user,
+    isPlatformAdmin,
+    hasPaidAccess,
+    isEntitlementLoading,
+    entitlement,
+    refreshEntitlement,
+  } = useAuth();
 
   React.useEffect(() => {
     // Initial SEO update for landing/current page
@@ -620,10 +630,32 @@ export const AppContent: React.FC = () => {
     }
   };
 
+  const requiresPaidPlan = !isPlatformAdmin && !isRouteUnlockedWithoutPayment(basePath);
+
+  const renderGatedContent = () => {
+    if (requiresPaidPlan) {
+      if (isEntitlementLoading) {
+        return <WorkspaceLoadingFallback />;
+      }
+      if (!hasPaidAccess) {
+        return (
+          <SubscriptionGate
+            currentPath={basePath}
+            status={entitlement?.status || 'UNPAID'}
+            reason={entitlement?.reason}
+            onNavigate={navigateTo}
+            onRefresh={refreshEntitlement}
+          />
+        );
+      }
+    }
+    return renderCurrentPage();
+  };
+
   return (
     <Suspense fallback={<WorkspaceLoadingFallback />}>
       <DashboardLayout currentPath={basePath} onNavigate={navigateTo}>
-        {renderCurrentPage()}
+        {renderGatedContent()}
       </DashboardLayout>
     </Suspense>
   );

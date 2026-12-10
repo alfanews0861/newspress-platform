@@ -36,7 +36,6 @@ import { getPlanGoogleTheme } from '../../config/planThemeConfig';
 import { SubscriptionUpgradeService } from '../../services/subscriptionUpgradeService';
 import { InvoiceService } from '../../services/invoiceService';
 import { EntitlementGrantService } from '../../services/entitlementGrantService';
-import { PaymentProviderFactory } from '../../services/payment/PaymentProviderFactory';
 import {
   fetchRazorpayConfig,
   openRazorpayCheckout,
@@ -60,7 +59,7 @@ interface UsageMeterSummary {
 
 export const PublisherBillingPage: React.FC = () => {
   const { currentTenant } = useTenant();
-  const { user } = useAuth();
+  const { user, entitlement, hasPaidAccess, isPlatformAdmin, refreshEntitlement } = useAuth();
 
   const [subscription, setSubscription] = useState<PublisherSubscription | null>(null);
   const [plans, setPlans] = useState<PlanRecord[]>([]);
@@ -131,7 +130,7 @@ export const PublisherBillingPage: React.FC = () => {
   useEffect(() => {
     loadBillingData();
     fetchRazorpayConfig().then(setGatewayConfig);
-  }, [currentTenant]);
+  }, [currentTenant, entitlement]);
 
   if (!currentTenant) {
     return (
@@ -141,11 +140,12 @@ export const PublisherBillingPage: React.FC = () => {
     );
   }
 
-  const isAdminUser = isUnlimitedPdfAdmin(user);
+  const isAdminUser = isPlatformAdmin || isUnlimitedPdfAdmin(user);
   const currentPlanRecord = subscription
     ? PlanCatalogService.getPlan(subscription.planId)
     : undefined;
-  const isFreeTrialActive = subscription?.planId === 'BASIC';
+  const isUnpaidAccount = !isAdminUser && !hasPaidAccess;
+  const isFreeTrialActive = !isUnpaidAccount && subscription?.planId === 'BASIC';
 
   const getEffectivePlanAmountInr = (plan: PlanRecord): number => {
     if (plan.planId === 'PAY_AS_YOU_GO') {
@@ -175,71 +175,69 @@ export const PublisherBillingPage: React.FC = () => {
     setActionError(null);
 
     try {
+      if (selectedPlanForChange.planId === 'BASIC') {
+        throw new Error(
+          'Automatic free trial activation is disabled in production. Select Pay As You Go or a monthly/annual commercial plan.'
+        );
+      }
+
       const isPayg = selectedPlanForChange.planId === 'PAY_AS_YOU_GO';
+      const chargeSubtotal = getEffectivePlanAmountInr(selectedPlanForChange);
+      if (chargeSubtotal <= 0) {
+        throw new Error('Selected plan must be activated through verified Razorpay payment.');
+      }
+
       const isUpgrade =
+        isUnpaidAccount ||
         selectedPlanForChange.price >= subscription.price ||
         (subscription.planId === 'BASIC' && isPayg);
-      const chargeSubtotal = getEffectivePlanAmountInr(selectedPlanForChange);
 
       if (isUpgrade) {
-        const totalDueInr = Math.round(chargeSubtotal * 1.18);
-        let paymentSummary = '';
-
-        if (chargeSubtotal > 0) {
-          const checkoutResult = await openRazorpayCheckout({
-            amountInr: totalDueInr,
-            currency: selectedPlanForChange.currency || 'INR',
-            tenantId: currentTenant.tenantId,
-            purpose: 'SUBSCRIPTION_UPGRADE',
-            description: isPayg
-              ? `Pay As You Go Wallet Opening Balance (₹${chargeSubtotal}) + 18% GST`
-              : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'}) + 18% GST`,
-            customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
-            customerEmail: user?.email || undefined,
-            preferUpi: true,
-            notes: {
-              planId: selectedPlanForChange.planId,
-              billingPeriod,
-            },
-          });
-
-          const now = new Date();
-          const periodEnd = new Date(now);
-          periodEnd.setMonth(now.getMonth() + (billingPeriod === 'annual' && !isPayg ? 12 : 1));
-
-          const invoice = InvoiceService.createInvoice({
-            tenantId: currentTenant.tenantId,
-            subscriptionId: subscription.subscriptionId,
-            provider: 'RAZORPAY',
+        const checkoutResult = await openRazorpayCheckout({
+          amountInr: chargeSubtotal,
+          currency: selectedPlanForChange.currency || 'INR',
+          tenantId: currentTenant.tenantId,
+          purpose: 'SUBSCRIPTION_UPGRADE',
+          planId: selectedPlanForChange.planId,
+          billingInterval: billingPeriod === 'annual' ? 'ANNUAL' : 'MONTHLY',
+          description: isPayg
+            ? `Pay As You Go Wallet Opening Balance (₹${chargeSubtotal}) + 18% GST`
+            : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'}) + 18% GST`,
+          customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
+          customerEmail: user?.email || undefined,
+          preferUpi: true,
+          notes: {
             planId: selectedPlanForChange.planId,
-            planName: isPayg
-              ? `${selectedPlanForChange.name} (Wallet Recharge)`
-              : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'})`,
-            amount: chargeSubtotal,
-            currency: selectedPlanForChange.currency || 'INR',
-            billingPeriodStart: now.toISOString(),
-            billingPeriodEnd: periodEnd.toISOString(),
-          });
-          InvoiceService.markInvoicePaid(
-            currentTenant.tenantId,
-            invoice.invoiceId,
-            now.toISOString()
-          );
+            billingPeriod,
+          },
+        });
 
-          paymentSummary = ` (Payment ID: ${checkoutResult.paymentId}${
-            checkoutResult.method ? ` via ${checkoutResult.method.toUpperCase()}` : ''
-          })`;
-        } else {
-          const provider = PaymentProviderFactory.getProvider(subscription.provider);
-          await provider.createSubscription({
-            tenantId: currentTenant.tenantId,
-            planId: selectedPlanForChange.planId,
-            planVersion: selectedPlanForChange.version,
-            billingInterval: billingPeriod === 'annual' ? 'ANNUAL' : 'MONTHLY',
-            currency: selectedPlanForChange.currency,
-            price: selectedPlanForChange.price,
-          });
-        }
+        const now = new Date();
+        const periodEnd = new Date(now);
+        periodEnd.setMonth(now.getMonth() + (billingPeriod === 'annual' && !isPayg ? 12 : 1));
+
+        const invoice = InvoiceService.createInvoice({
+          tenantId: currentTenant.tenantId,
+          subscriptionId: subscription.subscriptionId,
+          provider: 'RAZORPAY',
+          planId: selectedPlanForChange.planId,
+          planName: isPayg
+            ? `${selectedPlanForChange.name} (Wallet Recharge)`
+            : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'})`,
+          amount: chargeSubtotal,
+          currency: selectedPlanForChange.currency || 'INR',
+          billingPeriodStart: now.toISOString(),
+          billingPeriodEnd: periodEnd.toISOString(),
+        });
+        InvoiceService.markInvoicePaid(
+          currentTenant.tenantId,
+          invoice.invoiceId,
+          now.toISOString()
+        );
+
+        const paymentSummary = ` (Payment ID: ${checkoutResult.paymentId}${
+          checkoutResult.method ? ` via ${checkoutResult.method.toUpperCase()}` : ''
+        })`;
 
         SubscriptionUpgradeService.upgradePlan(
           currentTenant.tenantId,
@@ -247,6 +245,8 @@ export const PublisherBillingPage: React.FC = () => {
           user?.uid || 'user-admin',
           user?.displayName || 'Publisher Admin'
         );
+
+        await refreshEntitlement();
 
         setActionSuccess(
           isPayg
@@ -285,19 +285,20 @@ export const PublisherBillingPage: React.FC = () => {
 
     try {
       const subtotal = selectedAddOnPack.priceInr;
-      const totalDueInr = Math.round(subtotal * 1.18);
 
       const checkoutResult = await openRazorpayCheckout({
-        amountInr: totalDueInr,
+        amountInr: subtotal,
         currency: 'INR',
         tenantId: currentTenant.tenantId,
-        purpose: 'SUBSCRIPTION_UPGRADE',
+        purpose: 'ADDON_PACK',
+        packId: selectedAddOnPack.packId,
         description: `${selectedAddOnPack.name} (${selectedAddOnPack.allowanceSummary}) + 18% GST`,
         customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
         customerEmail: user?.email || undefined,
         preferUpi: true,
         notes: {
           addOnPackId: selectedAddOnPack.packId,
+          packId: selectedAddOnPack.packId,
         },
       });
 
@@ -323,6 +324,8 @@ export const PublisherBillingPage: React.FC = () => {
         user?.uid || 'publisher_admin'
       );
 
+      await refreshEntitlement();
+
       setActionSuccess(
         `Credited ${selectedAddOnPack.allowanceSummary} (${selectedAddOnPack.name}) to your active cycle. Payment ID: ${checkoutResult.paymentId}`
       );
@@ -339,10 +342,9 @@ export const PublisherBillingPage: React.FC = () => {
     e.preventDefault();
     if (!currentTenant || !subscription) return;
 
-    const parsedInr = Number(quickAmountInr);
-    const amountPaise = Math.round(parsedInr * 100);
-    if (!Number.isFinite(parsedInr) || amountPaise < 100) {
-      setQuickCheckoutError('Minimum payment amount is ₹1 (100 paise).');
+    const parsedInr = Math.round(Number(quickAmountInr));
+    if (!Number.isFinite(parsedInr) || parsedInr < 499) {
+      setQuickCheckoutError('Minimum Pay As You Go wallet recharge is ₹499 (+ 18% GST).');
       return;
     }
 
@@ -356,8 +358,8 @@ export const PublisherBillingPage: React.FC = () => {
         amountInr: parsedInr,
         currency: 'INR',
         tenantId: currentTenant.tenantId,
-        purpose: 'GENERAL',
-        description: desc,
+        purpose: 'WALLET_TOPUP',
+        description: `${desc} (₹${parsedInr} + 18% GST)`,
         customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
         customerEmail: user?.email || undefined,
         preferUpi: true,
@@ -368,31 +370,33 @@ export const PublisherBillingPage: React.FC = () => {
       });
 
       const now = new Date();
-      const periodEnd = new Date(now.getTime() + 30 * 86400 * 1000);
-      const subtotalInr = Number((parsedInr / 1.18).toFixed(2));
+      const periodEnd = new Date(now.getTime() + 365 * 86400 * 1000);
+      const totalInr = Math.round((result.amountPaise ?? Math.round(parsedInr * 1.18 * 100)) / 100);
       const invoice = InvoiceService.createInvoice({
         tenantId: currentTenant.tenantId,
         subscriptionId: subscription.subscriptionId,
         provider: 'RAZORPAY',
-        planId: subscription.planId,
+        planId: 'PAY_AS_YOU_GO',
         planName: desc,
-        amount: subtotalInr,
+        amount: parsedInr,
         currency: result.currency || 'INR',
         billingPeriodStart: now.toISOString(),
         billingPeriodEnd: periodEnd.toISOString(),
       });
       InvoiceService.markInvoicePaid(currentTenant.tenantId, invoice.invoiceId, now.toISOString());
 
+      await refreshEntitlement();
+
       setQuickCheckoutReceipt({
         orderId: result.orderId,
         paymentId: result.paymentId,
-        amountInr: parsedInr,
-        amountPaise: result.amountPaise ?? amountPaise,
+        amountInr: totalInr,
+        amountPaise: result.amountPaise ?? totalInr * 100,
         method: result.method,
         currency: result.currency || 'INR',
       });
       setActionSuccess(
-        `Payment verified and invoice ${invoice.invoiceNumber} recorded. Payment ID: ${result.paymentId}`
+        `Wallet recharge verified (₹${parsedInr} credit) and invoice ${invoice.invoiceNumber} recorded. Payment ID: ${result.paymentId}`
       );
       loadBillingData();
     } catch (err: any) {
@@ -425,10 +429,16 @@ export const PublisherBillingPage: React.FC = () => {
             ACTIVE
           </Badge>
         );
+      case 'UNPAID':
+        return (
+          <Badge variant="amber" className="bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800">
+            PAYMENT REQUIRED
+          </Badge>
+        );
       case 'TRIALING':
         return (
           <Badge variant="blue" className="bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800">
-            {isAdminUser ? 'UNLIMITED FREE TRIAL (ADMIN)' : 'FREE TRIAL (2 EDITIONS · 2 VIDEOS)'}
+            {isAdminUser ? 'PLATFORM ADMIN (UNLIMITED)' : 'PAYMENT REQUIRED'}
           </Badge>
         );
       case 'PAST_DUE':
@@ -534,22 +544,46 @@ export const PublisherBillingPage: React.FC = () => {
           {gatewayConfig && (
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
               Razorpay {gatewayConfig.upiEnabled ? 'UPI & Cards' : 'Cards'} ·{' '}
-              {gatewayConfig.mode === 'live'
+              {!gatewayConfig.configured
+                ? 'Gateway Not Configured'
+                : gatewayConfig.mode === 'live'
                 ? 'Live'
-                : gatewayConfig.mode === 'test'
-                ? 'Test Mode'
-                : 'Sandbox'}
+                : 'Test Mode'}
             </span>
           )}
           <Button
             variant="outline"
-            onClick={loadBillingData}
+            onClick={() => {
+              void refreshEntitlement();
+              loadBillingData();
+            }}
             className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
           >
             <RefreshCw className="w-4 h-4 mr-2" /> Refresh
           </Button>
         </div>
       </div>
+
+      {gatewayConfig && !gatewayConfig.configured && (
+        <div className="p-4 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs rounded-xl flex items-start gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            Online Razorpay checkout requires valid <code className="font-mono font-semibold">RAZORPAY_KEY_ID</code> and{' '}
+            <code className="font-mono font-semibold">RAZORPAY_KEY_SECRET</code> credentials configured on the server.
+            Sandbox auto-approval is disabled for production security.
+          </span>
+        </div>
+      )}
+
+      {isUnpaidAccount && (
+        <div className="p-4 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200 text-xs rounded-xl flex items-start gap-2.5">
+          <Shield className="w-4 h-4 text-[#1a73e8] dark:text-blue-400 shrink-0 mt-0.5" />
+          <span>
+            Your workspace is currently in preview mode. Select Pay As You Go (₹499 wallet) or a monthly/annual commercial
+            plan below to unlock Print Editions, Digital Broadcast Studio, Editorial Desk, and Marketplace tools immediately.
+          </span>
+        </div>
+      )}
 
       {actionSuccess && (
         <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-sm rounded-xl flex items-center gap-2">
@@ -735,7 +769,7 @@ export const PublisherBillingPage: React.FC = () => {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch">
           {plans.map((plan) => {
-            const isCurrent = subscription?.planId === plan.planId;
+            const isCurrent = hasPaidAccess && subscription?.planId === plan.planId;
             const isPayg = plan.planId === 'PAY_AS_YOU_GO';
             const isTrial = plan.planId === 'BASIC';
             const isBroadcast = plan.planId === 'BROADCAST_PRO';
@@ -890,19 +924,21 @@ export const PublisherBillingPage: React.FC = () => {
                   <div className="pt-4 mt-auto">
                     <Button
                       onClick={() => handleOpenPlanModal(plan)}
-                      disabled={isCurrent}
-                      variant={isCurrent ? 'outline' : 'primary'}
+                      disabled={isCurrent || isTrial}
+                      variant={isCurrent || isTrial ? 'outline' : 'primary'}
                       className={`w-full whitespace-nowrap ${
-                        isCurrent ? `${theme.buttonOutlineClass} opacity-100 cursor-default` : theme.buttonSolidClass
+                        isCurrent || isTrial
+                          ? `${theme.buttonOutlineClass} opacity-75 cursor-default`
+                          : theme.buttonSolidClass
                       }`}
                     >
-                      {isCurrent
+                      {isCurrent && hasPaidAccess
                         ? 'Current Plan'
+                        : isTrial
+                        ? 'Paid Plan Required'
                         : isPayg
                         ? 'Activate ₹499 Wallet'
-                        : isTrial
-                        ? 'Switch to Free Trial'
-                        : `Switch to ${plan.name}`}
+                        : `Activate ${plan.name}`}
                     </Button>
                   </div>
                 </div>
@@ -969,12 +1005,17 @@ export const PublisherBillingPage: React.FC = () => {
               <span>Quick Checkout &amp; Wallet Payment</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Pay any custom amount (minimum ₹1 / 100 paise) via UPI, Card, Netbanking, or Wallet with instant signature verification.
+              Recharge your Pay As You Go wallet (minimum ₹499 + 18% GST) via UPI, Card, Netbanking, or Wallet with instant server signature verification.
             </p>
           </div>
           {gatewayConfig && (
             <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-              {gatewayConfig.mode === 'live' ? 'Live Gateway' : 'Razorpay Test Mode'} · {gatewayConfig.keyId || 'Configured'}
+              {!gatewayConfig.configured
+                ? 'Gateway Not Configured'
+                : gatewayConfig.mode === 'live'
+                ? 'Live Gateway'
+                : 'Razorpay Test Mode'}{' '}
+              · {gatewayConfig.keyId || 'Keys Required'}
             </span>
           )}
         </div>
@@ -982,13 +1023,13 @@ export const PublisherBillingPage: React.FC = () => {
         <form onSubmit={handleQuickRazorpayCheckout} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
           <div className="md:col-span-4 space-y-1.5">
             <label htmlFor="quick-razorpay-amount" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Amount (INR)
+              Wallet Credit (INR, excl. 18% GST)
             </label>
             <div className="flex items-center gap-2">
               <input
                 id="quick-razorpay-amount"
                 type="number"
-                min="1"
+                min="499"
                 step="1"
                 value={quickAmountInr}
                 onChange={(e) => {
@@ -1000,13 +1041,13 @@ export const PublisherBillingPage: React.FC = () => {
                 required
               />
               <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                {Number.isFinite(Number(quickAmountInr)) && Number(quickAmountInr) > 0
-                  ? `${Math.round(Number(quickAmountInr) * 100).toLocaleString('en-IN')} paise`
-                  : '0 paise'}
+                {Number.isFinite(Number(quickAmountInr)) && Number(quickAmountInr) >= 499
+                  ? `₹${Math.round(Number(quickAmountInr) * 1.18).toLocaleString('en-IN')} incl. GST`
+                  : 'Min ₹499'}
               </span>
             </div>
             <div className="flex items-center gap-1.5 pt-1">
-              {[1, 499, 999].map((preset) => (
+              {[499, 999, 1999].map((preset) => (
                 <button
                   key={preset}
                   type="button"

@@ -24,9 +24,12 @@ import {
   Mail,
   Bell,
   MessageSquare,
+  Lock,
 } from 'lucide-react';
 import { NAVIGATION_SECTIONS } from '../config/navigation';
 import { usePermission } from '../hooks/usePermission';
+import { useAuth } from '../hooks/useAuth';
+import { isRouteUnlockedWithoutPayment } from '../config/entitlementRoutes';
 import { BrandLogo } from '../components/common/BrandLogo';
 
 const ICON_MAP: Record<string, React.ReactNode> = {
@@ -65,6 +68,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
 }) => {
   const { can } = usePermission();
+  const { isPlatformAdmin, hasPaidAccess } = useAuth();
 
   const visibleSections = useMemo(() => {
     return NAVIGATION_SECTIONS.map((section) => ({
@@ -146,6 +150,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       : currentPath.startsWith(item.href);
 
                   const icon = ICON_MAP[item.id] || <FileText className="w-4 h-4" />;
+                  const isLockedForUser =
+                    !isPlatformAdmin && !hasPaidAccess && !isRouteUnlockedWithoutPayment(item.href);
 
                   return (
                     <button
@@ -155,19 +161,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         onNavigate(item.href);
                         onCloseMobile();
                       }}
-                      title={item.label}
+                      title={isLockedForUser ? `${item.label} (Plan Required)` : item.label}
                       className={`w-full min-h-[44px] lg:min-h-[38px] flex items-center ${
                         isCollapsed ? 'lg:justify-center lg:px-0 px-3' : 'px-3'
                       } gap-3 rounded-xl text-sm lg:text-[13.5px] font-semibold transition-colors cursor-pointer select-none whitespace-nowrap ${
                         isActive
                           ? 'bg-[#e8f0fe] text-[#1a73e8] font-bold'
+                          : isLockedForUser
+                          ? 'text-slate-500 hover:bg-[#f1f3f4]'
                           : 'text-black hover:bg-[#f1f3f4]'
                       }`}
                     >
                       <span className="shrink-0">{icon}</span>
-                      <span className={`truncate text-left ${isCollapsed ? 'lg:hidden' : ''}`}>
+                      <span className={`truncate text-left flex-1 ${isCollapsed ? 'lg:hidden' : ''}`}>
                         {item.label}
                       </span>
+                      {isLockedForUser && !isCollapsed && (
+                        <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" aria-hidden="true" />
+                      )}
                     </button>
                   );
                 })}

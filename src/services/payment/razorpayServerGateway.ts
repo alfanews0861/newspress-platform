@@ -276,14 +276,11 @@ export const razorpayServerGateway = {
     const panMasked = `${cleanPan.slice(0, 5)}****${cleanPan.slice(9)}`;
     const ctx = createRazorpayClient();
     if (!ctx) {
-      const safeSlug = String(input.reporterId || 'rep').replace(/[^a-zA-Z0-9]/g, '').slice(0, 14);
-      return {
-        linkedAccountId: `acc_sbx_${safeSlug}_${Date.now().toString(36).slice(-4)}`,
-        status: 'VERIFIED',
-        mode: 'sandbox',
-        panMasked,
-        settlementChannel: input.settlementMethod,
-      };
+      throw new RazorpayGatewayError(
+        'Razorpay payment gateway is not configured on the server. Set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to onboard settlement accounts.',
+        503,
+        'RAZORPAY_NOT_CONFIGURED'
+      );
     }
 
     // Live / Test Razorpay Route Linked Accounts v2 API
@@ -456,19 +453,11 @@ export const razorpayServerGateway = {
     }
 
     if (!ctx) {
-      return {
-        orderId: `order_sbx_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-        amountInr,
-        amountPaise,
-        currency,
-        keyId: null,
-        receipt,
-        mode: 'sandbox',
-        upiEnabled,
-        routeSplitAttached: Boolean(validRoute),
-        routeTransferAccount: validRoute?.linkedAccountId,
-        routeHoldUntil,
-      };
+      throw new RazorpayGatewayError(
+        'Online payments are unavailable because Razorpay credentials (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET) are not configured on the server.',
+        503,
+        'RAZORPAY_NOT_CONFIGURED'
+      );
     }
 
     const notes: Record<string, string> = {
@@ -540,28 +529,14 @@ export const razorpayServerGateway = {
 
     const ctx = createRazorpayClient();
     if (!ctx) {
-      if (razorpay_order_id.startsWith('order_sbx_')) {
-        return {
-          verified: true,
-          success: true,
-          statusCode: 200,
-          mode: 'sandbox',
-          orderId: razorpay_order_id,
-          paymentId: razorpay_payment_id,
-          method: 'upi',
-          vpa: 'sandbox@upi',
-          status: 'captured',
-          currency: 'INR',
-        };
-      }
       return {
         verified: false,
         success: false,
-        statusCode: 401,
+        statusCode: 503,
         mode: 'sandbox',
         orderId: razorpay_order_id,
         paymentId: razorpay_payment_id,
-        error: 'Razorpay credentials are not configured on the server.',
+        error: 'Razorpay credentials are not configured on the server. Sandbox auto-approval is disabled.',
       };
     }
 
@@ -645,19 +620,6 @@ export const razorpayServerGateway = {
           error: mapped.message,
         };
       }
-      if (mapped.message.toLowerCase().includes('does not exist')) {
-        // Signature cryptographically matched KEY_SECRET (e.g. offline HMAC verification test)
-        return {
-          verified: true,
-          success: true,
-          statusCode: 200,
-          mode: ctx.mode,
-          orderId: razorpay_order_id,
-          paymentId: razorpay_payment_id,
-          status: 'verified',
-          currency: 'INR',
-        };
-      }
       return {
         verified: false,
         success: false,
@@ -738,16 +700,12 @@ export const razorpayServerGateway = {
 
   verifyWebhookSignature(rawBody: string | Buffer, signature: string): { valid: boolean; error?: string } {
     const { webhookSecret } = getEnvCredentials();
-    const mode = getRazorpayMode();
 
     if (!webhookSecret) {
-      if (mode === 'live') {
-        return { valid: false, error: 'RAZORPAY_WEBHOOK_SECRET is required in live mode.' };
-      }
-      if (signature === 'invalid_sig' || signature === 'invalid_rzp_sig') {
-        return { valid: false, error: 'Razorpay HMAC signature mismatch' };
-      }
-      return { valid: true };
+      return {
+        valid: false,
+        error: 'RAZORPAY_WEBHOOK_SECRET is not configured on the server.',
+      };
     }
 
     const expected = crypto.createHmac('sha256', webhookSecret).update(rawBody).digest('hex');

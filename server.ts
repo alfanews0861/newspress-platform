@@ -22,6 +22,11 @@ import { compileEditionPagesToPdfBuffer } from './src/services/serverEditionPdfC
 import { razorpayServerGateway, RazorpayGatewayError } from './src/services/payment/razorpayServerGateway';
 import { PaymentWebhookService } from './src/services/paymentWebhookService';
 import { buildKnowledgeBasePrompt } from './src/services/helpKnowledgeService';
+import {
+  serverEntitlementGate,
+  calculateAuthoritativeCheckoutAmount,
+  AuthenticatedRequest,
+} from './src/services/serverEntitlementGate';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -313,219 +318,455 @@ async function createApp() {
     })
   );
 
-  // 0a. Razorpay Standard Web Checkout & UPI Endpoints
+  // 0a. Razorpay Public Config & Authoritative Billing Entitlement Endpoints
   app.get('/api/payments/razorpay/config', (_req: Request, res: Response) => {
     return res.json(razorpayServerGateway.getPublicConfig());
   });
 
-  // Standard Razorpay Order Creation (amount in paise >= 100)
-  app.post('/api/create-order', async (req: Request, res: Response) => {
-    try {
-      const rawAmount = req.body?.amount;
-      const amount = Number(rawAmount);
-      if (!Number.isFinite(amount) || Math.round(amount) < 100) {
-        return res.status(400).json({ error: 'Minimum order amount is 100 paise (₹1).' });
+  app.get(
+    '/api/billing/entitlement-status',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const tenantId =
+          typeof req.query?.tenantId === 'string' && req.query.tenantId.trim()
+            ? req.query.tenantId.trim()
+            : undefined;
+        const entitlement = await serverEntitlementGate.resolveEntitlement(caller, tenantId);
+        return res.json({
+          entitlement,
+          gateway: razorpayServerGateway.getPublicConfig(),
+        });
+      } catch (err: any) {
+        return res.status(500).json({ error: err?.message || 'Unable to resolve billing entitlement status.' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/billing/admin/subscriptions',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      if (!req.verifiedCaller?.isPlatformAdmin) {
+        return res.status(403).json({ error: 'Platform Administrator access required.' });
+      }
+      return res.json({
+        subscriptions: serverEntitlementGate.getAllSubscriptions(),
+      });
+    }
+  );
+
+  app.post(
+    '/api/billing/admin/grant',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      const caller = req.verifiedCaller!;
+      if (!caller.isPlatformAdmin) {
+        return res.status(403).json({ error: 'Platform Administrator access required.' });
+      }
+      const targetUid = String(req.body?.uid || '').trim();
+      const targetTenantId = String(req.body?.tenantId || (targetUid ? `tenant_${targetUid}` : '')).trim();
+      const targetEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : undefined;
+      const planId = String(req.body?.planId || 'STANDARD').trim().toUpperCase() as any;
+      const statusRaw = String(req.body?.status || 'ACTIVE').trim().toUpperCase();
+      const status: 'ACTIVE' | 'CANCELLED' | 'SUSPENDED' =
+        statusRaw === 'CANCELLED' || statusRaw === 'SUSPENDED' ? statusRaw : 'ACTIVE';
+      const durationDays = Math.min(1825, Math.max(1, Number(req.body?.durationDays) || 30));
+      const walletBalanceInr =
+        req.body?.walletBalanceInr !== undefined ? Math.max(0, Number(req.body.walletBalanceInr) || 0) : undefined;
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 240) : undefined;
+
+      if (!targetUid && !targetTenantId) {
+        return res.status(400).json({ error: 'Target uid or tenantId is required.' });
       }
 
-      const currency = typeof req.body?.currency === 'string' ? req.body.currency : 'INR';
-      const receipt = typeof req.body?.receipt === 'string' ? req.body.receipt : undefined;
-      const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : undefined;
-      const purpose =
-        req.body?.purpose === 'MARKETPLACE_PURCHASE' || req.body?.purpose === 'SUBSCRIPTION_UPGRADE'
-          ? req.body.purpose
-          : 'GENERAL';
-      const notes =
-        req.body?.notes && typeof req.body.notes === 'object' ? req.body.notes : undefined;
-      const rawRoute = req.body?.routeTransfer;
-      const routeTransfer =
-        rawRoute &&
-        typeof rawRoute === 'object' &&
-        typeof rawRoute.linkedAccountId === 'string' &&
-        Number.isFinite(Number(rawRoute.transferAmountPaise))
-          ? {
-              linkedAccountId: String(rawRoute.linkedAccountId).trim().slice(0, 64),
-              transferAmountPaise: Math.round(Number(rawRoute.transferAmountPaise)),
-              holdWindowHours: Number(rawRoute.holdWindowHours) || 24,
-              notes: rawRoute.notes && typeof rawRoute.notes === 'object' ? rawRoute.notes : undefined,
-            }
-          : undefined;
-
-      const order = await razorpayServerGateway.createStandardOrder({
-        amount: Math.round(amount),
-        currency,
-        receipt,
-        tenantId,
-        purpose,
-        notes,
-        routeTransfer,
+      const record = serverEntitlementGate.setAdminGrant({
+        uid: targetUid || targetTenantId,
+        tenantId: targetTenantId || `tenant_${targetUid}`,
+        email: targetEmail,
+        planId,
+        status,
+        durationDays,
+        walletBalanceInr,
+        reason,
+        grantedBy: caller.email || caller.uid,
       });
-      return res.json(order);
-    } catch (err: any) {
-      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
-      return res.status(statusCode).json({ error: err?.message || 'Failed to create Razorpay order' });
+
+      return res.json({ success: true, subscription: record });
     }
-  });
+  );
 
-  // Standard Razorpay Payment Signature Verification (HMAC-SHA256)
-  app.post('/api/verify-payment', async (req: Request, res: Response) => {
-    try {
-      const razorpay_order_id = typeof req.body?.razorpay_order_id === 'string' ? req.body.razorpay_order_id.trim() : '';
-      const razorpay_payment_id = typeof req.body?.razorpay_payment_id === 'string' ? req.body.razorpay_payment_id.trim() : '';
-      const razorpay_signature = typeof req.body?.razorpay_signature === 'string' ? req.body.razorpay_signature.trim() : '';
+  // Standard Razorpay Order Creation (Authenticated + Server-Authoritative Catalog Pricing)
+  app.post(
+    '/api/create-order',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const currency = typeof req.body?.currency === 'string' ? req.body.currency : 'INR';
+        const receipt = typeof req.body?.receipt === 'string' ? req.body.receipt : undefined;
+        const tenantId =
+          typeof req.body?.tenantId === 'string' && req.body.tenantId.trim()
+            ? req.body.tenantId.trim().slice(0, 128)
+            : `tenant_${caller.uid}`;
+        const rawPurpose = String(req.body?.purpose || 'GENERAL').toUpperCase();
+        const purpose: 'SUBSCRIPTION_UPGRADE' | 'ADDON_PACK' | 'WALLET_TOPUP' | 'MARKETPLACE_PURCHASE' | 'GENERAL' =
+          rawPurpose === 'SUBSCRIPTION_UPGRADE' ||
+          rawPurpose === 'ADDON_PACK' ||
+          rawPurpose === 'WALLET_TOPUP' ||
+          rawPurpose === 'MARKETPLACE_PURCHASE'
+            ? rawPurpose
+            : 'GENERAL';
+        const notes =
+          req.body?.notes && typeof req.body.notes === 'object' ? req.body.notes : undefined;
 
-      if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-        return res.status(400).json({
+        const planId = typeof req.body?.planId === 'string' ? req.body.planId : notes?.planId;
+        const billingInterval =
+          typeof req.body?.billingInterval === 'string'
+            ? req.body.billingInterval
+            : notes?.billingPeriod || notes?.billingInterval;
+        const packId = typeof req.body?.packId === 'string' ? req.body.packId : notes?.packId;
+
+        const requestedAmountInr =
+          typeof req.body?.amountInr === 'number'
+            ? req.body.amountInr
+            : Number.isFinite(Number(req.body?.amount))
+            ? Number(req.body.amount) / 100
+            : 0;
+
+        // Server calculates authoritative amount for plans, add-ons, and wallet top-ups
+        const priced = calculateAuthoritativeCheckoutAmount({
+          purpose,
+          planId,
+          billingInterval,
+          packId,
+          requestedAmountInr,
+        });
+
+        const rawRoute = req.body?.routeTransfer;
+        const routeTransfer =
+          rawRoute &&
+          typeof rawRoute === 'object' &&
+          typeof rawRoute.linkedAccountId === 'string' &&
+          Number.isFinite(Number(rawRoute.transferAmountPaise))
+            ? {
+                linkedAccountId: String(rawRoute.linkedAccountId).trim().slice(0, 64),
+                transferAmountPaise: Math.round(Number(rawRoute.transferAmountPaise)),
+                holdWindowHours: Number(rawRoute.holdWindowHours) || 24,
+                notes: rawRoute.notes && typeof rawRoute.notes === 'object' ? rawRoute.notes : undefined,
+              }
+            : undefined;
+
+        const gatewayPurpose =
+          purpose === 'MARKETPLACE_PURCHASE'
+            ? 'MARKETPLACE_PURCHASE'
+            : purpose === 'SUBSCRIPTION_UPGRADE' || purpose === 'ADDON_PACK' || purpose === 'WALLET_TOPUP'
+            ? 'SUBSCRIPTION_UPGRADE'
+            : 'GENERAL';
+
+        const order = await razorpayServerGateway.createStandardOrder({
+          amount: priced.amountPaise,
+          currency,
+          receipt,
+          tenantId,
+          purpose: gatewayPurpose,
+          notes: {
+            ...(notes || {}),
+            uid: caller.uid,
+            email: caller.email,
+            purpose,
+            ...(priced.resolvedPlanId ? { planId: priced.resolvedPlanId } : {}),
+            ...(priced.resolvedInterval ? { billingInterval: priced.resolvedInterval } : {}),
+            ...(priced.resolvedPackId ? { packId: priced.resolvedPackId } : {}),
+          },
+          routeTransfer,
+        });
+
+        serverEntitlementGate.recordPendingOrder({
+          orderId: order.order_id,
+          uid: caller.uid,
+          tenantId,
+          email: caller.email,
+          purpose,
+          planId: priced.resolvedPlanId,
+          billingInterval: priced.resolvedInterval,
+          packId: priced.resolvedPackId,
+          subtotalInr: priced.subtotalInr,
+          gstInr: priced.gstInr,
+          totalInr: priced.totalInr,
+          amountPaise: priced.amountPaise,
+          currency: order.currency,
+          createdAt: new Date().toISOString(),
+        });
+
+        return res.json({
+          ...order,
+          subtotalInr: priced.subtotalInr,
+          gstInr: priced.gstInr,
+          totalInr: priced.totalInr,
+        });
+      } catch (err: any) {
+        const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 400;
+        return res.status(statusCode).json({ error: err?.message || 'Failed to create Razorpay order' });
+      }
+    }
+  );
+
+  // Standard Razorpay Payment Signature Verification (Authenticated + Activates Verified Subscription)
+  app.post(
+    '/api/verify-payment',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const razorpay_order_id = typeof req.body?.razorpay_order_id === 'string' ? req.body.razorpay_order_id.trim() : '';
+        const razorpay_payment_id = typeof req.body?.razorpay_payment_id === 'string' ? req.body.razorpay_payment_id.trim() : '';
+        const razorpay_signature = typeof req.body?.razorpay_signature === 'string' ? req.body.razorpay_signature.trim() : '';
+
+        if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+          return res.status(400).json({
+            success: false,
+            verified: false,
+            error: 'Missing required fields: razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.',
+          });
+        }
+
+        const pendingOrder = serverEntitlementGate.getPendingOrder(razorpay_order_id);
+        if (pendingOrder && pendingOrder.uid !== caller.uid && !caller.isPlatformAdmin) {
+          return res.status(403).json({
+            success: false,
+            verified: false,
+            error: 'Order ownership mismatch. This payment order belongs to a different account.',
+          });
+        }
+
+        const result = await razorpayServerGateway.verifyPayment({
+          razorpay_order_id,
+          razorpay_payment_id,
+          razorpay_signature,
+        });
+
+        if (!result.verified) {
+          const statusCode =
+            result.statusCode === 401 ? 401 : result.statusCode === 503 ? 503 : result.statusCode === 500 ? 500 : 400;
+          return res.status(statusCode).json(result);
+        }
+
+        // Activate verified commercial subscription/wallet/add-on on the server
+        if (
+          pendingOrder &&
+          (pendingOrder.purpose === 'SUBSCRIPTION_UPGRADE' ||
+            pendingOrder.purpose === 'ADDON_PACK' ||
+            pendingOrder.purpose === 'WALLET_TOPUP')
+        ) {
+          serverEntitlementGate.activateFromVerifiedPayment({
+            orderId: razorpay_order_id,
+            paymentId: razorpay_payment_id,
+            uid: caller.uid,
+            tenantId: pendingOrder.tenantId,
+            email: caller.email,
+            paidAmountPaise: result.amountPaise,
+            source: 'RAZORPAY_CHECKOUT',
+          });
+        }
+
+        const entitlement = await serverEntitlementGate.resolveEntitlement(
+          caller,
+          pendingOrder?.tenantId
+        );
+
+        return res.json({
+          ...result,
+          entitlement,
+        });
+      } catch (err: any) {
+        const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
+        return res.status(statusCode).json({
           success: false,
           verified: false,
-          error: 'Missing required fields: razorpay_order_id, razorpay_payment_id, and razorpay_signature are required.',
+          error: err?.message || 'Payment verification failed',
         });
       }
+    }
+  );
 
-      const result = await razorpayServerGateway.verifyPayment({
-        razorpay_order_id,
-        razorpay_payment_id,
-        razorpay_signature,
-      });
+  app.post(
+    '/api/payments/razorpay/create-order',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const amountInr = Number(req.body?.amountInr);
+        const currency = typeof req.body?.currency === 'string' ? req.body.currency : 'INR';
+        const receipt = typeof req.body?.receipt === 'string' ? req.body.receipt : undefined;
+        const tenantId =
+          typeof req.body?.tenantId === 'string' && req.body.tenantId.trim()
+            ? req.body.tenantId.trim().slice(0, 128)
+            : `tenant_${caller.uid}`;
+        const purpose =
+          req.body?.purpose === 'MARKETPLACE_PURCHASE' || req.body?.purpose === 'SUBSCRIPTION_UPGRADE'
+            ? req.body.purpose
+            : 'GENERAL';
+        const notes =
+          req.body?.notes && typeof req.body.notes === 'object' ? req.body.notes : undefined;
+        const rawRoute = req.body?.routeTransfer;
+        const routeTransfer =
+          rawRoute &&
+          typeof rawRoute === 'object' &&
+          typeof rawRoute.linkedAccountId === 'string' &&
+          Number.isFinite(Number(rawRoute.transferAmountPaise))
+            ? {
+                linkedAccountId: String(rawRoute.linkedAccountId).trim().slice(0, 64),
+                transferAmountPaise: Math.round(Number(rawRoute.transferAmountPaise)),
+                holdWindowHours: Number(rawRoute.holdWindowHours) || 24,
+                notes: rawRoute.notes && typeof rawRoute.notes === 'object' ? rawRoute.notes : undefined,
+              }
+            : undefined;
 
-      if (!result.verified) {
-        const statusCode = result.statusCode === 401 ? 401 : result.statusCode === 500 ? 500 : 400;
-        return res.status(statusCode).json(result);
+        const order = await razorpayServerGateway.createOrder({
+          amountInr,
+          currency,
+          receipt,
+          tenantId,
+          purpose,
+          notes: {
+            ...(notes || {}),
+            uid: caller.uid,
+            email: caller.email,
+          },
+          routeTransfer,
+        });
+        return res.json(order);
+      } catch (err: any) {
+        const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
+        return res.status(statusCode).json({ error: err?.message || 'Failed to create Razorpay order' });
       }
-      return res.json(result);
-    } catch (err: any) {
-      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
-      return res.status(statusCode).json({
-        success: false,
-        verified: false,
-        error: err?.message || 'Payment verification failed',
-      });
     }
-  });
-
-  app.post('/api/payments/razorpay/create-order', async (req: Request, res: Response) => {
-    try {
-      const amountInr = Number(req.body?.amountInr);
-      const currency = typeof req.body?.currency === 'string' ? req.body.currency : 'INR';
-      const receipt = typeof req.body?.receipt === 'string' ? req.body.receipt : undefined;
-      const tenantId = typeof req.body?.tenantId === 'string' ? req.body.tenantId : undefined;
-      const purpose =
-        req.body?.purpose === 'MARKETPLACE_PURCHASE' || req.body?.purpose === 'SUBSCRIPTION_UPGRADE'
-          ? req.body.purpose
-          : 'GENERAL';
-      const notes =
-        req.body?.notes && typeof req.body.notes === 'object' ? req.body.notes : undefined;
-      const rawRoute = req.body?.routeTransfer;
-      const routeTransfer =
-        rawRoute &&
-        typeof rawRoute === 'object' &&
-        typeof rawRoute.linkedAccountId === 'string' &&
-        Number.isFinite(Number(rawRoute.transferAmountPaise))
-          ? {
-              linkedAccountId: String(rawRoute.linkedAccountId).trim().slice(0, 64),
-              transferAmountPaise: Math.round(Number(rawRoute.transferAmountPaise)),
-              holdWindowHours: Number(rawRoute.holdWindowHours) || 24,
-              notes: rawRoute.notes && typeof rawRoute.notes === 'object' ? rawRoute.notes : undefined,
-            }
-          : undefined;
-
-      const order = await razorpayServerGateway.createOrder({
-        amountInr,
-        currency,
-        receipt,
-        tenantId,
-        purpose,
-        notes,
-        routeTransfer,
-      });
-      return res.json(order);
-    } catch (err: any) {
-      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
-      return res.status(statusCode).json({ error: err?.message || 'Failed to create Razorpay order' });
-    }
-  });
+  );
 
   // Marketplace-only Seller Linked Account Onboarding (Razorpay Route — RBI PA Compliant)
-  app.post('/api/payments/razorpay/route/linked-account', async (req: Request, res: Response) => {
-    try {
-      const result = await razorpayServerGateway.createRouteLinkedAccount({
-        reporterId: String(req.body?.reporterId || '').trim(),
-        legalName: String(req.body?.legalName || '').trim(),
-        email: String(req.body?.email || '').trim(),
-        phone: String(req.body?.phone || '').trim(),
-        panNumber: String(req.body?.panNumber || '').trim(),
-        settlementMethod: req.body?.settlementMethod === 'UPI' ? 'UPI' : 'BANK',
-        bankAccountNumber: typeof req.body?.bankAccountNumber === 'string' ? req.body.bankAccountNumber : undefined,
-        ifscCode: typeof req.body?.ifscCode === 'string' ? req.body.ifscCode : undefined,
-        upiId: typeof req.body?.upiId === 'string' ? req.body.upiId : undefined,
-      });
-      return res.json(result);
-    } catch (err: any) {
-      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 400;
-      return res.status(statusCode).json({ error: err?.message || 'Unable to onboard settlement account.' });
+  app.post(
+    '/api/payments/razorpay/route/linked-account',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const result = await razorpayServerGateway.createRouteLinkedAccount({
+          reporterId: String(req.body?.reporterId || req.verifiedCaller!.uid).trim(),
+          legalName: String(req.body?.legalName || '').trim(),
+          email: String(req.body?.email || req.verifiedCaller!.email || '').trim(),
+          phone: String(req.body?.phone || '').trim(),
+          panNumber: String(req.body?.panNumber || '').trim(),
+          settlementMethod: req.body?.settlementMethod === 'UPI' ? 'UPI' : 'BANK',
+          bankAccountNumber: typeof req.body?.bankAccountNumber === 'string' ? req.body.bankAccountNumber : undefined,
+          ifscCode: typeof req.body?.ifscCode === 'string' ? req.body.ifscCode : undefined,
+          upiId: typeof req.body?.upiId === 'string' ? req.body.upiId : undefined,
+        });
+        return res.json(result);
+      } catch (err: any) {
+        const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 400;
+        return res.status(statusCode).json({ error: err?.message || 'Unable to onboard settlement account.' });
+      }
     }
-  });
+  );
 
-  app.post('/api/payments/razorpay/verify-payment', async (req: Request, res: Response) => {
-    try {
-      const razorpay_order_id = String(req.body?.razorpay_order_id || '').trim();
-      const razorpay_payment_id = String(req.body?.razorpay_payment_id || '').trim();
-      const razorpay_signature = String(req.body?.razorpay_signature || '').trim();
+  app.post(
+    '/api/payments/razorpay/verify-payment',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const razorpay_order_id = String(req.body?.razorpay_order_id || '').trim();
+        const razorpay_payment_id = String(req.body?.razorpay_payment_id || '').trim();
+        const razorpay_signature = String(req.body?.razorpay_signature || '').trim();
 
-      if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-        return res.status(400).json({
+        if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+          return res.status(400).json({
+            success: false,
+            verified: false,
+            error: 'Missing required payment verification fields.',
+          });
+        }
+
+        const result = await razorpayServerGateway.verifyPayment({
+          razorpay_order_id,
+          razorpay_payment_id,
+          razorpay_signature,
+        });
+        if (!result.verified) {
+          const statusCode =
+            result.statusCode === 401 ? 401 : result.statusCode === 503 ? 503 : result.statusCode === 500 ? 500 : 400;
+          return res.status(statusCode).json(result);
+        }
+
+        const pendingOrder = serverEntitlementGate.getPendingOrder(razorpay_order_id);
+        if (pendingOrder && pendingOrder.uid === caller.uid) {
+          serverEntitlementGate.activateFromVerifiedPayment({
+            orderId: razorpay_order_id,
+            paymentId: razorpay_payment_id,
+            uid: caller.uid,
+            tenantId: pendingOrder.tenantId,
+            email: caller.email,
+            paidAmountPaise: result.amountPaise,
+            source: 'RAZORPAY_CHECKOUT',
+          });
+        }
+
+        return res.json(result);
+      } catch (err: any) {
+        const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
+        return res.status(statusCode).json({
           success: false,
           verified: false,
-          error: 'Missing required payment verification fields.',
+          error: err?.message || 'Payment verification failed',
         });
       }
-
-      const result = await razorpayServerGateway.verifyPayment({
-        razorpay_order_id,
-        razorpay_payment_id,
-        razorpay_signature,
-      });
-      if (!result.verified) {
-        const statusCode = result.statusCode === 401 ? 401 : result.statusCode === 500 ? 500 : 400;
-        return res.status(statusCode).json(result);
-      }
-      return res.json(result);
-    } catch (err: any) {
-      const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 500;
-      return res.status(statusCode).json({
-        success: false,
-        verified: false,
-        error: err?.message || 'Payment verification failed',
-      });
     }
-  });
+  );
 
-  app.post('/api/payments/razorpay/create-subscription', async (req: Request, res: Response) => {
-    try {
-      const tenantId = String(req.body?.tenantId || '');
-      const planId = String(req.body?.planId || '');
-      const billingInterval = req.body?.billingInterval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
-      const amountInr = Number(req.body?.amountInr);
-      const currency = typeof req.body?.currency === 'string' ? req.body.currency : 'INR';
-      const notes =
-        req.body?.notes && typeof req.body.notes === 'object' ? req.body.notes : undefined;
+  app.post(
+    '/api/payments/razorpay/create-subscription',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const tenantId = String(req.body?.tenantId || `tenant_${caller.uid}`);
+        const planId = String(req.body?.planId || '');
+        const billingInterval = req.body?.billingInterval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
+        const currency = typeof req.body?.currency === 'string' ? req.body.currency : 'INR';
+        const notes =
+          req.body?.notes && typeof req.body.notes === 'object' ? req.body.notes : undefined;
 
-      if (!tenantId || !planId) {
-        return res.status(400).json({ error: 'tenantId and planId are required.' });
+        if (!tenantId || !planId) {
+          return res.status(400).json({ error: 'tenantId and planId are required.' });
+        }
+
+        const priced = calculateAuthoritativeCheckoutAmount({
+          purpose: 'SUBSCRIPTION_UPGRADE',
+          planId,
+          billingInterval,
+          requestedAmountInr: Number(req.body?.amountInr),
+        });
+
+        const result = await razorpayServerGateway.createSubscriptionOrOrder({
+          tenantId,
+          planId,
+          billingInterval,
+          amountInr: priced.totalInr,
+          currency,
+          notes: {
+            ...(notes || {}),
+            uid: caller.uid,
+            email: caller.email,
+          },
+        });
+        return res.json(result);
+      } catch (err: any) {
+        const statusCode = err instanceof RazorpayGatewayError ? err.statusCode : 400;
+        return res.status(statusCode).json({ error: err?.message || 'Failed to initialize Razorpay subscription' });
       }
-
-      const result = await razorpayServerGateway.createSubscriptionOrOrder({
-        tenantId,
-        planId,
-        billingInterval,
-        amountInr,
-        currency,
-        notes,
-      });
-      return res.json(result);
-    } catch (err: any) {
-      return res.status(400).json({ error: err?.message || 'Failed to initialize Razorpay subscription' });
     }
-  });
+  );
 
   app.post('/api/payments/razorpay/webhook', async (req: Request, res: Response) => {
     try {
@@ -552,6 +793,33 @@ async function createApp() {
 
       if (!processed.success) {
         return res.status(400).json({ received: false, error: processed.error });
+      }
+
+      // Sync verified webhook capture into server entitlement store
+      try {
+        const parsed = JSON.parse(rawBody);
+        const evt = String(parsed?.event || '');
+        const paymentEntity = parsed?.payload?.payment?.entity;
+        const notes = paymentEntity?.notes || parsed?.payload?.subscription?.entity?.notes || {};
+        if (
+          (evt === 'payment.captured' || evt === 'subscription.charged' || evt === 'order.paid') &&
+          paymentEntity?.id
+        ) {
+          serverEntitlementGate.activateFromVerifiedPayment({
+            orderId: String(paymentEntity.order_id || paymentEntity.id),
+            paymentId: String(paymentEntity.id),
+            uid: typeof notes.uid === 'string' ? notes.uid : undefined,
+            tenantId: typeof notes.tenantId === 'string' ? notes.tenantId : undefined,
+            email: typeof notes.email === 'string' ? notes.email : paymentEntity.email,
+            paidAmountPaise: Number(paymentEntity.amount || 0),
+            source: 'RAZORPAY_WEBHOOK',
+            fallbackPlanId: typeof notes.planId === 'string' ? (notes.planId.toUpperCase() as any) : undefined,
+            fallbackBillingInterval:
+              String(notes.billingInterval || '').toUpperCase() === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY',
+          });
+        }
+      } catch {
+        // Non-fatal if webhook payload has no subscription notes
       }
 
       return res.status(200).json({
@@ -582,8 +850,11 @@ async function createApp() {
     }
   });
 
-  // 1. Studio Editorial Compliance Verification
-  app.post('/api/studio/compliance', async (req: Request, res: Response) => {
+  // 1. Studio Editorial Compliance Verification (Paid Plan Required)
+  app.post(
+    '/api/studio/compliance',
+    serverEntitlementGate.requirePaidEntitlement('desk'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const newsText = typeof req.body?.newsText === 'string' ? req.body.newsText.trim() : '';
       if (!newsText) {
@@ -666,8 +937,11 @@ ${newsText.slice(0, 8000)}`;
     }
   });
 
-  // 2. Draft Story from Uploaded Video / Audio Footage
-  app.post('/api/studio/draft-from-video', async (req: Request, res: Response) => {
+  // 2. Draft Story from Uploaded Video / Audio Footage (Paid Plan Required)
+  app.post(
+    '/api/studio/draft-from-video',
+    serverEntitlementGate.requirePaidEntitlement('video'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const language = typeof req.body?.language === 'string' && LANGUAGE_PROMPT_NAMES[req.body.language]
         ? req.body.language
@@ -721,8 +995,11 @@ OUTPUT FORMAT (STRICT JSON ONLY):
     }
   });
 
-  // 3. Generate Broadcast Package (60-70w Script + Metadata + Thumbnail Hooks)
-  app.post('/api/studio/broadcast-package', async (req: Request, res: Response) => {
+  // 3. Generate Broadcast Package (60-70w Script + Metadata + Thumbnail Hooks — Paid Plan Required)
+  app.post(
+    '/api/studio/broadcast-package',
+    serverEntitlementGate.requirePaidEntitlement('video'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const newsText = typeof req.body?.newsText === 'string' ? req.body.newsText.trim() : '';
       if (!newsText) {
@@ -805,8 +1082,11 @@ ${newsText.slice(0, 10000)}`;
     }
   });
 
-  // 4. Studio Anchor 24kHz TTS Synthesis & Cached Voice Audition
-  app.post('/api/studio/tts', async (req: Request, res: Response) => {
+  // 4. Studio Anchor 24kHz TTS Synthesis & Cached Voice Audition (Paid Plan Required)
+  app.post(
+    '/api/studio/tts',
+    serverEntitlementGate.requirePaidEntitlement('video'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const scriptText = typeof req.body?.scriptText === 'string' ? req.body.scriptText.trim() : '';
       if (!scriptText) {
@@ -965,9 +1245,12 @@ ${newsText.slice(0, 10000)}`;
     }
   });
 
-  // 5B. Server-Side Broadsheet Pagination & Smart Photo Crop Focal Point Endpoint
+  // 5B. Server-Side Broadsheet Pagination & Smart Photo Crop Focal Point Endpoint (Paid Plan Required)
   const smartCropCache = new Map<string, string>();
-  app.post('/api/newspaper/plan-edition', async (req: Request, res: Response) => {
+  app.post(
+    '/api/newspaper/plan-edition',
+    serverEntitlementGate.requirePaidEntitlement('edition'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         edition,
@@ -1215,70 +1498,110 @@ ${newsText.slice(0, 10000)}`;
     };
   };
 
-  app.get('/api/newspaper/generation-quota', (req: Request, res: Response) => {
-    const userId = sanitizeQuotaUser(req.query?.userId);
-    const dateKey = getServerDateKey(req.query?.dateKey);
-    const isUnlimited = isUnlimitedAdminContext(req.query?.platformRole, req.query?.email);
-    return res.json(buildServerQuotaPayload(userId, dateKey, isUnlimited));
-  });
-
-  app.get('/api/trial-quota', (req: Request, res: Response) => {
-    const userId = sanitizeQuotaUser(req.query?.userId);
-    const isUnlimited = isUnlimitedAdminContext(req.query?.platformRole, req.query?.email);
-    return res.json(buildServerTrialPayload(userId, isUnlimited));
-  });
-
-  app.post('/api/trial-quota/consume-video', (req: Request, res: Response) => {
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const userId = sanitizeQuotaUser(body.userId);
-    const planId = typeof body.planId === 'string' ? body.planId.toUpperCase() : 'BASIC';
-    const isUnlimited = isUnlimitedAdminContext(body.platformRole, body.userEmail);
-
-    const before = buildServerTrialPayload(userId, isUnlimited);
-    if (!isUnlimited && planId === 'BASIC' && before.trialVideosUsed >= TRIAL_MAX_VIDEOS) {
-      return res.status(429).json({
-        error: `Free Trial limit reached (${TRIAL_MAX_VIDEOS} of ${TRIAL_MAX_VIDEOS} YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro (₹2,999/mo).`,
-        code: 'TRIAL_VIDEO_LIMIT_REACHED',
-        trial: before,
+  app.get(
+    '/api/newspaper/generation-quota',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const caller = req.verifiedCaller!;
+      const userId = sanitizeQuotaUser(caller.uid);
+      const dateKey = getServerDateKey(req.query?.dateKey);
+      const isUnlimited = caller.isPlatformAdmin;
+      const entitlement = await serverEntitlementGate.resolveEntitlement(
+        caller,
+        typeof req.query?.tenantId === 'string' ? req.query.tenantId : undefined
+      );
+      return res.json({
+        ...buildServerQuotaPayload(userId, dateKey, isUnlimited),
+        hasPaidAccess: entitlement.hasPaidAccess,
+        entitlement,
       });
     }
+  );
 
-    if (!isUnlimited && planId === 'BASIC') {
-      const prev = serverTrialQuotaMap.get(userId);
-      serverTrialQuotaMap.set(userId, {
-        trialEditionsUsed: prev?.trialEditionsUsed || 0,
-        trialVideosUsed: (prev?.trialVideosUsed || 0) + 1,
-        updatedAt: new Date().toISOString(),
+  app.get(
+    '/api/trial-quota',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const caller = req.verifiedCaller!;
+      const entitlement = await serverEntitlementGate.resolveEntitlement(
+        caller,
+        typeof req.query?.tenantId === 'string' ? req.query.tenantId : undefined
+      );
+      return res.json({
+        userId: caller.uid,
+        isUnlimitedAdmin: caller.isPlatformAdmin,
+        hasPaidAccess: entitlement.hasPaidAccess,
+        planId: entitlement.planId,
+        status: entitlement.status,
+        trialEditionsUsed: entitlement.usage.editionsUsed,
+        trialEditionsLimit: entitlement.usage.editionsLimit,
+        trialEditionsRemaining:
+          caller.isPlatformAdmin || entitlement.usage.editionsLimit === -1
+            ? null
+            : Math.max(0, entitlement.usage.editionsLimit - entitlement.usage.editionsUsed),
+        canGenerateTrialEdition:
+          caller.isPlatformAdmin ||
+          (entitlement.hasPaidAccess &&
+            (entitlement.usage.editionsLimit === -1 ||
+              entitlement.usage.editionsUsed < entitlement.usage.editionsLimit)),
+        trialVideosUsed: entitlement.usage.videosUsed,
+        trialVideosLimit: entitlement.usage.videosLimit,
+        trialVideosRemaining:
+          caller.isPlatformAdmin || entitlement.usage.videosLimit === -1
+            ? null
+            : Math.max(0, entitlement.usage.videosLimit - entitlement.usage.videosUsed),
+        canGenerateTrialVideo:
+          caller.isPlatformAdmin ||
+          (entitlement.hasPaidAccess &&
+            (entitlement.usage.videosLimit === -1 ||
+              entitlement.usage.videosUsed < entitlement.usage.videosLimit)),
       });
-      persistServerTrialQuotaMap();
     }
+  );
 
-    return res.json({
-      success: true,
-      trial: buildServerTrialPayload(userId, isUnlimited),
-    });
-  });
+  app.post(
+    '/api/trial-quota/consume-video',
+    serverEntitlementGate.requirePaidEntitlement('video'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      const caller = req.verifiedCaller!;
+      const entitlement = req.resolvedEntitlement!;
+      if (!caller.isPlatformAdmin) {
+        serverEntitlementGate.recordBillableConsumption(caller.uid, entitlement.tenantId, 'video');
+      }
+      const updated = await serverEntitlementGate.resolveEntitlement(caller, entitlement.tenantId);
+      return res.json({
+        success: true,
+        entitlement: updated,
+        trial: {
+          userId: caller.uid,
+          isUnlimitedAdmin: caller.isPlatformAdmin,
+          trialVideosUsed: updated.usage.videosUsed,
+          trialVideosLimit: updated.usage.videosLimit,
+          trialVideosRemaining:
+            caller.isPlatformAdmin || updated.usage.videosLimit === -1
+              ? null
+              : Math.max(0, updated.usage.videosLimit - updated.usage.videosUsed),
+          canGenerateTrialVideo:
+            caller.isPlatformAdmin ||
+            (updated.hasPaidAccess &&
+              (updated.usage.videosLimit === -1 || updated.usage.videosUsed < updated.usage.videosLimit)),
+        },
+      });
+    }
+  );
 
-  const handleServerEditionPdfGeneration = async (req: Request, res: Response) => {
+  const handleServerEditionPdfGeneration = async (req: AuthenticatedRequest, res: Response) => {
     try {
+      const caller = req.verifiedCaller!;
+      const entitlement = req.resolvedEntitlement!;
       const body = req.body && typeof req.body === 'object' ? req.body : {};
-      const userId = sanitizeQuotaUser(body.userId);
+      const userId = sanitizeQuotaUser(caller.uid);
       const dateKey = getServerDateKey(body.dateKey);
-      const planId = typeof body.planId === 'string' ? body.planId.toUpperCase() : 'BASIC';
-      const isUnlimited = isUnlimitedAdminContext(body.platformRole, body.userEmail);
+      const isUnlimited = caller.isPlatformAdmin;
       const forceFresh = body.forceFresh !== false;
       const quotaBefore = buildServerQuotaPayload(userId, dateKey, isUnlimited);
 
-      // Enforce strict lifetime Free Trial cap (2 newspaper editions max, never resets)
-      if (!isUnlimited && planId === 'BASIC' && quotaBefore.trial.trialEditionsUsed >= TRIAL_MAX_EDITIONS) {
-        return res.status(429).json({
-          error: `Free Trial limit reached (${TRIAL_MAX_EDITIONS} of ${TRIAL_MAX_EDITIONS} newspaper editions used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro (₹2,999/mo) to continue publishing.`,
-          code: 'TRIAL_EDITION_LIMIT_REACHED',
-          quota: quotaBefore,
-        });
-      }
-
-      // Enforce 3-per-day generation cap for non-admin users before composing
+      // Enforce 3-per-day generation cap for non-admin paid subscribers before composing
       if (!isUnlimited && quotaBefore.usedToday >= DAILY_USER_PDF_LIMIT) {
         return res.status(429).json({
           error: `Daily generation limit reached (${DAILY_USER_PDF_LIMIT} of ${DAILY_USER_PDF_LIMIT} used today). Your allowance resets tomorrow.`,
@@ -1437,14 +1760,8 @@ ${newsText.slice(0, 10000)}`;
       });
       persistServerQuotaMap();
 
-      if (!isUnlimited && planId === 'BASIC') {
-        const prevTrial = serverTrialQuotaMap.get(userId);
-        serverTrialQuotaMap.set(userId, {
-          trialEditionsUsed: (prevTrial?.trialEditionsUsed || 0) + 1,
-          trialVideosUsed: prevTrial?.trialVideosUsed || 0,
-          updatedAt: generatedAt,
-        });
-        persistServerTrialQuotaMap();
+      if (!isUnlimited) {
+        serverEntitlementGate.recordBillableConsumption(caller.uid, entitlement.tenantId, 'edition');
       }
 
       const updatedQuota = buildServerQuotaPayload(userId, dateKey, isUnlimited);
@@ -1472,11 +1789,22 @@ ${newsText.slice(0, 10000)}`;
     }
   };
 
-  app.post('/api/newspaper/generate-edition-pdf', handleServerEditionPdfGeneration);
-  app.post('/api/renderEditionPdf', handleServerEditionPdfGeneration);
+  app.post(
+    '/api/newspaper/generate-edition-pdf',
+    serverEntitlementGate.requirePaidEntitlement('edition'),
+    handleServerEditionPdfGeneration
+  );
+  app.post(
+    '/api/renderEditionPdf',
+    serverEntitlementGate.requirePaidEntitlement('edition'),
+    handleServerEditionPdfGeneration
+  );
 
-  // 5C. Editorial Filler Pool Generator Endpoint (Quotations, Neeti Vakyalu, Read & Share Promos)
-  app.post('/api/newspaper/generate-fillers', async (req: Request, res: Response) => {
+  // 5C. Editorial Filler Pool Generator Endpoint (Paid Plan Required)
+  app.post(
+    '/api/newspaper/generate-fillers',
+    serverEntitlementGate.requirePaidEntitlement('edition'),
+    async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { language = 'te', brandName = 'Daily Press Dispatch', count = 6 } = req.body || {};
       const langLabel = language === 'te' ? 'Telugu (తెలుగు)' : 'English';

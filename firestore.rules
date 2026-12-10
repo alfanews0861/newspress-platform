@@ -67,17 +67,25 @@ service cloud.firestore {
       allow delete: if isPlatformAdmin();
     }
 
-    // --- Persons Collection ---
+    // --- Persons Collection (Strict Owner/Admin PII Isolation) ---
     match /persons/{personId} {
-      allow get: if isSignedIn();
-      allow list: if isSignedIn();
+      allow get: if isSignedIn() && isValidId(personId) && (
+        isPlatformAdmin() ||
+        personId == ('person_' + request.auth.uid) ||
+        (resource != null && resource.data.email == request.auth.token.email)
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.email == request.auth.token.email
+      );
       allow create: if isSignedIn() && isValidId(personId) && (
         isPlatformAdmin() ||
         request.resource.data.email == request.auth.token.email
       );
-      allow update: if isSignedIn() && (
+      allow update: if isSignedIn() && isValidId(personId) && (
         isPlatformAdmin() ||
-        resource.data.email == request.auth.token.email
+        (resource.data.email == request.auth.token.email &&
+         request.resource.data.email == resource.data.email)
       );
       allow delete: if isPlatformAdmin();
     }
@@ -98,7 +106,11 @@ service cloud.firestore {
         isTenantAdmin(resource.data.tenantId) ||
         isPlatformAdmin()
       );
-      allow list: if isSignedIn();
+      allow list: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        isTenantMember(resource.data.tenantId) ||
+        isPlatformAdmin()
+      );
       allow create: if isSignedIn() && isValidId(memberId) && (
         isTenantAdmin(request.resource.data.tenantId) ||
         isPlatformAdmin()
@@ -320,7 +332,7 @@ service cloud.firestore {
       allow get, list: if isSignedIn();
       allow create: if isSignedIn() && isValidId(lockId) && (
         isPlatformAdmin() ||
-        request.resource.data.buyerTenantId != null
+        isTenantMember(request.resource.data.buyerTenantId)
       );
       allow update: if isPlatformAdmin();
       allow delete: if isPlatformAdmin();
@@ -662,16 +674,13 @@ service cloud.firestore {
       allow create, update, delete: if isPlatformAdmin();
     }
 
-    // --- AI Plan Entitlements ---
+    // --- AI Plan Entitlements (Strictly Platform Admin writable) ---
     match /aiPlanEntitlements/{entitlementId} {
       allow get, list: if isSignedIn() && (
         isPlatformAdmin() ||
         isTenantMember(resource.data.tenantId)
       );
-      allow create, update: if isSignedIn() && isValidId(entitlementId) && (
-        isPlatformAdmin() ||
-        isTenantAdmin(request.resource.data.tenantId)
-      );
+      allow create, update: if isPlatformAdmin() && isValidId(entitlementId);
       allow delete: if isPlatformAdmin();
     }
 
@@ -716,29 +725,35 @@ service cloud.firestore {
       allow create, update, delete: if isPlatformAdmin();
     }
 
-    // --- Publisher Subscriptions ---
+    // --- Publisher Subscriptions (Strictly Platform Admin writable to prevent unpaid self-activation) ---
     match /publisherSubscriptions/{subscriptionId} {
-      allow get, list: if isSignedIn() && (
+      allow get: if isSignedIn() && (
         isPlatformAdmin() ||
+        subscriptionId == ('sub_' + request.auth.uid) ||
+        subscriptionId == ('sub_tenant_' + request.auth.uid) ||
+        subscriptionId == ('tenant_' + request.auth.uid) ||
+        subscriptionId == request.auth.uid ||
+        (resource != null && (
+          resource.data.uid == request.auth.uid ||
+          isTenantMember(resource.data.tenantId)
+        ))
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid ||
         isTenantMember(resource.data.tenantId)
       );
-      allow create, update: if isSignedIn() && isValidId(subscriptionId) && (
-        isPlatformAdmin() ||
-        isTenantAdmin(request.resource.data.tenantId)
-      );
+      allow create, update: if isPlatformAdmin() && isValidId(subscriptionId);
       allow delete: if isPlatformAdmin();
     }
 
-    // --- Subscription Entitlement Snapshots ---
+    // --- Subscription Entitlement Snapshots (Strictly Platform Admin writable) ---
     match /subscriptionEntitlements/{snapshotId} {
       allow get, list: if isSignedIn() && (
         isPlatformAdmin() ||
         isTenantMember(resource.data.tenantId)
       );
-      allow create, update: if isSignedIn() && isValidId(snapshotId) && (
-        isPlatformAdmin() ||
-        isTenantAdmin(request.resource.data.tenantId)
-      );
+      allow create, update: if isPlatformAdmin() && isValidId(snapshotId);
       allow delete: if isPlatformAdmin();
     }
 
@@ -796,7 +811,10 @@ service cloud.firestore {
         isPlatformAdmin() ||
         isTenantMember(resource.data.tenantId)
       );
-      allow create: if isSignedIn() && isValidId(auditId);
+      allow create: if isSignedIn() && isValidId(auditId) && (
+        isPlatformAdmin() ||
+        isTenantMember(request.resource.data.tenantId)
+      );
       allow update, delete: if false;
     }
 
@@ -1132,58 +1150,83 @@ service cloud.firestore {
       allow delete: if isPlatformAdmin();
     }
 
-    // --- Phase 11: Revenue Events ---
+    // --- Phase 11: Revenue Events (Strict Owner/Tenant/Admin Isolation) ---
     match /revenueEvents/{eventId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.reporterId == request.auth.uid ||
+        resource.data.beneficiaryId == request.auth.uid ||
+        (resource.data.tenantId is string && isTenantMember(resource.data.tenantId))
+      );
       allow create, update, delete: if isPlatformAdmin();
     }
 
-    // --- Phase 11: Revenue Split Snapshots ---
+    // --- Phase 11: Revenue Split Snapshots (Strict Owner/Tenant/Admin Isolation) ---
     match /revenueSplitSnapshots/{snapshotId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.reporterId == request.auth.uid ||
+        (resource.data.tenantId is string && isTenantMember(resource.data.tenantId))
+      );
       allow create, update, delete: if isPlatformAdmin();
     }
 
-    // --- Phase 11: Financial Ledger ---
+    // --- Phase 11: Financial Ledger (Strict Owner/Tenant/Admin Isolation) ---
     match /financialLedger/{ledgerId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.ownerId == request.auth.uid ||
+        resource.data.actorId == request.auth.uid ||
+        (resource.data.tenantId is string && isTenantMember(resource.data.tenantId))
+      );
       allow create, update, delete: if isPlatformAdmin();
     }
 
-    // --- Phase 11: Payout Profiles ---
+    // --- Phase 11: Payout Profiles (Strict Owner/Admin PII Isolation) ---
     match /payoutProfiles/{profileId} {
-      allow get: if isSignedIn() && (resource.data.ownerId == request.auth.uid || isPlatformAdmin());
-      allow list: if isSignedIn();
-      allow create, update: if isSignedIn() && (request.resource.data.ownerId == request.auth.uid || isPlatformAdmin());
+      allow get, list: if isSignedIn() && (
+        resource.data.ownerId == request.auth.uid ||
+        isPlatformAdmin()
+      );
+      allow create: if isSignedIn() && isValidId(profileId) && (
+        request.resource.data.ownerId == request.auth.uid ||
+        isPlatformAdmin()
+      );
+      allow update: if isSignedIn() && isValidId(profileId) && (
+        isPlatformAdmin() ||
+        (resource.data.ownerId == request.auth.uid &&
+         request.resource.data.ownerId == resource.data.ownerId)
+      );
       allow delete: if isPlatformAdmin();
     }
 
-    // --- Phase 11: Payout Requests ---
-    match /payoutRequests/{requestId} {
-      allow get: if isSignedIn();
-      allow list: if isSignedIn();
-      allow create: if isSignedIn() && (request.resource.data.requestedBy == request.auth.uid || request.resource.data.ownerId == request.auth.uid || isPlatformAdmin());
-      allow update: if isSignedIn();
-      allow delete: if isPlatformAdmin();
-    }
-
-    // --- Phase 11: Payout Reservations ---
+    // --- Phase 11: Payout Reservations (Strict Owner/Admin Isolation) ---
     match /payoutReservations/{reservationId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.ownerId == request.auth.uid
+      );
       allow create, update, delete: if isPlatformAdmin();
     }
 
-    // --- Phase 11: Financial Audit Events ---
+    // --- Phase 11: Financial Audit Events (Strict Scoped Append-Only) ---
     match /financialAuditEvents/{auditId} {
-      allow get, list: if isSignedIn();
-      allow create: if isSignedIn();
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.actorId == request.auth.uid ||
+        (resource.data.tenantId is string && isTenantMember(resource.data.tenantId))
+      );
+      allow create: if isSignedIn() && isValidId(auditId) && (
+        isPlatformAdmin() ||
+        request.resource.data.actorId == request.auth.uid
+      );
       allow update, delete: if false; // Immutable audit log
     }
 
     // --- Phase 14: Saved Analytics Reports ---
     match /savedAnalyticsReports/{reportId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
+      allow create: if isSignedIn() && isValidId(reportId) && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
       allow update: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(resource.data.tenantId));
       allow delete: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(resource.data.tenantId));
     }
@@ -1191,27 +1234,27 @@ service cloud.firestore {
     // --- Phase 14: Analytics Report Snapshots ---
     match /analyticsReportSnapshots/{snapshotId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
+      allow create: if isSignedIn() && isValidId(snapshotId) && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
       allow update, delete: if false; // Immutable snapshot
     }
 
     // --- Phase 14: Analytics Alerts ---
     match /analyticsAlerts/{alertId} {
-      allow get, list: if isSignedIn();
-      allow create: if isSignedIn();
+      allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
+      allow create: if isSignedIn() && isValidId(alertId) && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
       allow update: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(resource.data.tenantId));
       allow delete: if isPlatformAdmin();
     }
 
     // --- Phase 14: Daily & Monthly Aggregations ---
     match /analyticsDaily/{aggregationId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
       allow create, update: if isPlatformAdmin();
       allow delete: if isPlatformAdmin();
     }
 
     match /analyticsMonthly/{aggregationId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
       allow create, update: if isPlatformAdmin();
       allow delete: if isPlatformAdmin();
     }
@@ -1219,55 +1262,57 @@ service cloud.firestore {
     // --- Phase 15: API Applications & Integrations ---
     match /apiApplications/{appId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
+      allow create: if isSignedIn() && isValidId(appId) && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
       allow update, delete: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(resource.data.tenantId));
     }
 
     // --- Phase 15: API Credentials & Verifiers ---
     match /apiCredentials/{keyId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(resource.data.tenantId));
-      allow create: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
+      allow create: if isSignedIn() && isValidId(keyId) && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
       allow update, delete: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(resource.data.tenantId));
     }
 
     // --- Phase 15: API Usage & Metering Records ---
     match /apiUsageRecords/{recordId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(recordId) && (isPlatformAdmin() || isTenantMember(request.resource.data.tenantId));
       allow update, delete: if false; // Immutable telemetry log
     }
 
     // --- Phase 15: API Idempotency Records ---
     match /apiIdempotencyRecords/{recordId} {
-      allow get, list, create: if isSignedIn();
+      allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
+      allow create: if isSignedIn() && isValidId(recordId) && (isPlatformAdmin() || isTenantMember(request.resource.data.tenantId));
       allow update, delete: if isPlatformAdmin();
     }
 
     // --- Phase 15: Webhook Endpoints ---
     match /webhookEndpoints/{endpointId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
+      allow create: if isSignedIn() && isValidId(endpointId) && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
       allow update, delete: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(resource.data.tenantId));
     }
 
     // --- Phase 15: Webhook Events ---
     match /webhookEvents/{eventId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(eventId) && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
       allow update, delete: if false; // Immutable event record
     }
 
     // --- Phase 15: Webhook Deliveries ---
     match /webhookDeliveries/{deliveryId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create, update: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(deliveryId) && (isPlatformAdmin() || isTenantAdmin(request.resource.data.tenantId));
+      allow update: if isSignedIn() && (isPlatformAdmin() || isTenantAdmin(resource.data.tenantId));
       allow delete: if isPlatformAdmin();
     }
 
     // --- Phase 15: API Audit Events ---
     match /apiAuditEvents/{eventId} {
       allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(eventId) && (isPlatformAdmin() || isTenantMember(request.resource.data.tenantId));
       allow update, delete: if false; // Immutable audit log
     }
 

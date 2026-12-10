@@ -691,13 +691,19 @@
       "type": "object",
       "properties": {
         "subscriptionId": { "type": "string", "description": "Subscription ID" },
+        "uid": { "type": "string", "description": "Subscriber Firebase Auth UID" },
         "tenantId": { "type": "string", "description": "Tenant ID" },
+        "email": { "type": "string", "description": "Subscriber email" },
         "planId": { "type": "string", "description": "Subscribed plan ID" },
         "planVersion": { "type": "number", "description": "Plan version snapshot" },
-        "status": { "type": "string", "enum": ["TRIALING", "ACTIVE", "PAST_DUE", "GRACE_PERIOD", "CANCELLED", "EXPIRED", "SUSPENDED"], "description": "Subscription status" },
+        "status": { "type": "string", "enum": ["UNPAID", "TRIALING", "ACTIVE", "PAST_DUE", "GRACE_PERIOD", "CANCELLED", "EXPIRED", "SUSPENDED"], "description": "Subscription status" },
+        "source": { "type": "string", "description": "Entitlement source (RAZORPAY_CHECKOUT, RAZORPAY_WEBHOOK, ADMIN_GRANT)" },
         "price": { "type": "number", "description": "Subscription price" },
+        "walletBalanceInr": { "type": "number", "description": "Prepaid Pay As You Go wallet balance in INR" },
         "currentPeriodStart": { "type": "string", "format": "date-time", "description": "Period start" },
         "currentPeriodEnd": { "type": "string", "format": "date-time", "description": "Period end" },
+        "reason": { "type": "string", "description": "Activation or audit reason" },
+        "grantedBy": { "type": "string", "description": "Admin identifier for manual grants" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" }
       },
       "required": ["subscriptionId", "tenantId", "planId", "planVersion", "status", "price", "currentPeriodStart", "currentPeriodEnd", "createdAt"]

@@ -10,6 +10,8 @@ import { MobileBottomNav } from '../components/navigation/MobileBottomNav';
 import { HelpChatWidget } from '../components/help/HelpChatWidget';
 import { HelpAgentIcon } from '../components/help/HelpAgentIcon';
 import { BrandLogo } from '../components/common/BrandLogo';
+import { Lock, ArrowRight } from 'lucide-react';
+import { useAuth } from '../hooks/useAuth';
 
 export interface DashboardLayoutProps {
   children: React.ReactNode;
@@ -22,6 +24,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   currentPath,
   onNavigate,
 }) => {
+  const { isPlatformAdmin, hasPaidAccess, isEntitlementLoading } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -67,6 +70,25 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
               : 'min-h-[calc(100dvh-66px)] sm:min-h-[calc(100dvh-70px)] overflow-x-clip'
           } ${isCollapsed ? 'lg:pl-20' : 'lg:pl-60'}`}
         >
+          {!isPlatformAdmin && !isEntitlementLoading && !hasPaidAccess && currentPath !== '/finance/billing' && (
+            <div className="bg-amber-50 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/60 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs sm:text-sm text-amber-900 dark:text-amber-200 font-medium">
+                <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+                <span>
+                  Account Status: Plan Required — Activate a publishing plan to unlock Print Editions, Digital Broadcast Studio, Editorial Desk, and Marketplace.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('/finance/billing')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Activate Plan</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <main
             className={
               isFullBleed

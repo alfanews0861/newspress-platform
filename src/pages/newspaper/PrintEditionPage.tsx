@@ -33,6 +33,7 @@ import { NewsArticle } from '../../types/news';
 import { MarketplaceListing } from '../../types/marketplace';
 import { brandManagementService } from '../../services/brandManagementService';
 import { navigateTo } from '../../utils/navigation';
+import { authFetch } from '../../utils/authFetch';
 import { GridCalculationService } from '../../services/gridCalculationService';
 import { composeEditionLiveSequentialDtp } from '../../services/liveSequentialDtpEngine';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
@@ -923,7 +924,7 @@ export const PrintEditionPage: React.FC = () => {
           const controller = new AbortController();
           const timeoutId = window.setTimeout(() => controller.abort(), 85000);
           try {
-            const response = await fetch(endpoint, {
+            const response = await authFetch(endpoint, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify(payload),

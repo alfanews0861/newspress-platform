@@ -14,6 +14,7 @@ import { isFirebaseConfigured } from '../config/firebase';
 import { User } from '../types/user';
 import { handleFirestoreError, OperationType } from '../utils/firestoreError';
 import { readLocalString, writeLocalString } from '../utils/localStore';
+import { authFetch } from '../utils/authFetch';
 
 export const DAILY_PDF_GENERATION_LIMIT = 3;
 
@@ -199,7 +200,7 @@ export const EditionPdfQuotaService = {
         platformRole: user?.platformRole || 'none',
         email: user?.email || auth?.currentUser?.email || '',
       });
-      const resp = await fetch(`/api/newspaper/generation-quota?${query.toString()}`);
+      const resp = await authFetch(`/api/newspaper/generation-quota?${query.toString()}`);
       const contentType = (resp.headers.get('content-type') || '').toLowerCase();
       if (resp.ok && contentType.includes('application/json')) {
         const serverData = await resp.json();

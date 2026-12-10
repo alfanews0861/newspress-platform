@@ -8,9 +8,11 @@
  * and verifies HMAC-SHA256 payment signatures via /api/verify-payment.
  */
 
+import { authFetch } from '../../utils/authFetch';
+
 export interface RazorpayClientConfig {
   configured: boolean;
-  mode: 'live' | 'test' | 'sandbox';
+  mode: 'live' | 'test' | 'unconfigured' | 'sandbox';
   keyId: string | null;
   upiEnabled: boolean;
   upiFlow: string;
@@ -22,7 +24,10 @@ export interface RazorpayCheckoutRequest {
   currency?: string;
   receipt?: string;
   tenantId: string;
-  purpose: 'MARKETPLACE_PURCHASE' | 'SUBSCRIPTION_UPGRADE' | 'GENERAL';
+  purpose: 'MARKETPLACE_PURCHASE' | 'SUBSCRIPTION_UPGRADE' | 'ADDON_PACK' | 'WALLET_TOPUP' | 'GENERAL';
+  planId?: string;
+  billingInterval?: 'MONTHLY' | 'ANNUAL';
+  packId?: string;
   description: string;
   customerName?: string;
   customerEmail?: string;
@@ -117,7 +122,7 @@ export async function fetchRazorpayConfig(): Promise<RazorpayClientConfig> {
   } catch {
     return {
       configured: Boolean(publicEnvKey),
-      mode: publicEnvKey ? (publicEnvKey.startsWith('rzp_live_') ? 'live' : 'test') : 'sandbox',
+      mode: publicEnvKey ? (publicEnvKey.startsWith('rzp_live_') ? 'live' : 'test') : 'unconfigured',
       keyId: publicEnvKey,
       upiEnabled: true,
       upiFlow: 'both',
@@ -134,21 +139,25 @@ export async function openRazorpayCheckout(
     throw new Error('Minimum payment amount is ₹1 (100 paise).');
   }
 
-  const orderRes = await fetch('/api/create-order', {
+  const orderRes = await authFetch('/api/create-order', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       amount: amountPaise,
+      amountInr: Number(req.amountInr),
       currency: req.currency || 'INR',
       receipt: req.receipt || `rcpt_${Date.now()}`,
       tenantId: req.tenantId,
       purpose: req.purpose,
+      planId: req.planId,
+      billingInterval: req.billingInterval,
+      packId: req.packId,
       notes: req.notes,
       routeTransfer: req.routeTransfer,
     }),
   });
 
-  const orderData = await orderRes.json();
+  const orderData = await orderRes.json().catch(() => ({}));
   if (!orderRes.ok) {
     throw new Error(orderData?.error || 'Unable to initialize Razorpay payment order.');
   }
@@ -163,7 +172,7 @@ export async function openRazorpayCheckout(
   const resolvedCurrency = orderData.currency || req.currency || 'INR';
 
   if (!publicKeyId || !resolvedOrderId) {
-    throw new Error('Razorpay public key or order ID is missing.');
+    throw new Error('Razorpay payment gateway is not configured. Please contact support or configure RAZORPAY_KEY_ID.');
   }
 
   await loadRazorpayCheckoutScript();
@@ -237,7 +246,7 @@ export async function openRazorpayCheckout(
         razorpay_signature: string;
       }) => {
         try {
-          const verifyRes = await fetch('/api/verify-payment', {
+          const verifyRes = await authFetch('/api/verify-payment', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -246,7 +255,7 @@ export async function openRazorpayCheckout(
               razorpay_signature: response.razorpay_signature,
             }),
           });
-          const verifyData = await verifyRes.json();
+          const verifyData = await verifyRes.json().catch(() => ({}));
           if (!verifyRes.ok || !verifyData.verified) {
             throw new Error(verifyData?.error || 'Payment signature verification failed.');
           }
