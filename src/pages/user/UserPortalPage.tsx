@@ -1158,7 +1158,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Permanently deleting your account will purge your profile, press credentials, and credit wallet balance. This action cannot be undone.
+              Permanently deleting your account will purge your profile, press credentials, credit wallet balance, and all stored YouTube API data (tokens, channel metadata, and cached broadcast records) within 7 calendar days. Deleting data in YouPress does not affect or delete videos or data stored on YouTube. This action cannot be undone.
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-2">
@@ -1172,7 +1172,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                 onClick={() => {
                   UserPortalService.requestAccountDeletion();
                   setIsDeleteAccountModalOpen(false);
-                  showNotification('Account deletion request registered. Data will be purged within 7 business days.');
+                  showNotification('Account deletion request registered. All stored user and YouTube API data will be purged within 7 calendar days.');
                 }}
                 className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
               >

@@ -710,9 +710,17 @@ export class YouTubeService {
               }
 
               try {
+                const exchangeHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+                try {
+                  const idToken = await auth?.currentUser?.getIdToken?.();
+                  if (idToken) {
+                    exchangeHeaders.Authorization = `Bearer ${idToken}`;
+                  }
+                } catch {}
+
                 const exResp = await fetch(cloudRunExchangeUrl, {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: exchangeHeaders,
                   body: JSON.stringify({
                     code: response.code,
                     clientId,
@@ -1354,24 +1362,108 @@ export class YouTubeService {
   }
 
   /**
-   * Disconnects a specific YouTube channel or clears all channels.
+   * Disconnects a specific YouTube channel or clears all channels, purging ALL stored
+   * YouTube API Authorized Data (OAuth tokens, channel profiles/metadata, and cached
+   * broadcast records) locally and triggering immediate server-side deletion & revocation.
    */
   static disconnectYouTubeChannel(channelId?: string): void {
     const accountKey = getUserScopedKey(ACCOUNT_STORAGE_KEY);
     const listKey = getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY);
+    const historyKey = getUserScopedKey(BROADCAST_HISTORY_STORAGE_KEY);
+    const uid = getActiveUid();
+    const portalYouTubeKey = uid ? `youpress_user_youtube_v2__uid_${uid}` : 'youpress_user_youtube_v2__guest';
+
+    // Capture disconnected accounts before clearing localStorage so we can purge server-side records & revoke tokens
+    const existingList = this.getConnectedAccountsList();
+    const existingActive = this.getConnectedAccount();
+    const allBefore = existingList.length > 0 ? existingList : existingActive.isConnected ? [existingActive] : [];
+    const targetsToPurge = channelId
+      ? allBefore.filter((c) => c.channelId === channelId)
+      : allBefore;
+    const channelIdsToPurge = Array.from(
+      new Set([
+        ...(channelId ? [channelId] : []),
+        ...targetsToPurge.map((c) => c.channelId).filter((id): id is string => Boolean(id)),
+      ])
+    );
+    const tokensToRevoke = Array.from(
+      new Set(
+        targetsToPurge
+          .flatMap((c) => [c.refreshToken, c.accessToken])
+          .filter((t): t is string => Boolean(t && t.trim()))
+      )
+    );
+
     if (!channelId) {
       localStorage.removeItem(accountKey);
       localStorage.removeItem(listKey);
+      localStorage.removeItem(historyKey);
+      localStorage.removeItem(portalYouTubeKey);
       this.notifyAccountUpdated({ isConnected: false });
-      return;
-    }
-    const list = this.getConnectedAccountsList().filter((c) => c.channelId !== channelId);
-    localStorage.setItem(listKey, JSON.stringify(list));
-    if (list.length > 0) {
-      this.saveConnectedAccount(list[0]);
     } else {
-      localStorage.removeItem(accountKey);
-      this.notifyAccountUpdated({ isConnected: false });
+      const list = existingList.filter((c) => c.channelId !== channelId);
+      localStorage.setItem(listKey, JSON.stringify(list));
+
+      // Purge cached YouTube broadcast metadata for the disconnected channel
+      try {
+        const rawHistory = localStorage.getItem(historyKey);
+        if (rawHistory) {
+          const parsed = JSON.parse(rawHistory);
+          if (Array.isArray(parsed)) {
+            const remaining = parsed.filter((r: any) => r?.channelId !== channelId);
+            if (remaining.length > 0) {
+              localStorage.setItem(historyKey, JSON.stringify(remaining));
+            } else {
+              localStorage.removeItem(historyKey);
+            }
+          }
+        }
+      } catch {}
+
+      // Clear portal YouTube summary if it pointed to this channel
+      try {
+        const rawPortalYt = localStorage.getItem(portalYouTubeKey);
+        if (rawPortalYt) {
+          const parsedYt = JSON.parse(rawPortalYt);
+          if (!parsedYt?.channelId || parsedYt.channelId === channelId) {
+            localStorage.removeItem(portalYouTubeKey);
+          }
+        }
+      } catch {}
+
+      if (list.length > 0) {
+        this.saveConnectedAccount(list[0]);
+      } else {
+        localStorage.removeItem(accountKey);
+        this.notifyAccountUpdated({ isConnected: false });
+      }
+    }
+
+    // Best-effort immediate server-side purge of stored YouTube API tokens, channel metadata, and broadcast logs
+    if (typeof window !== 'undefined' && typeof fetch === 'function') {
+      void (async () => {
+        try {
+          const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+          const idToken = await auth?.currentUser?.getIdToken?.();
+          if (idToken) {
+            headers.Authorization = `Bearer ${idToken}`;
+          }
+          if (!idToken && channelIdsToPurge.length === 0 && tokensToRevoke.length === 0) {
+            return;
+          }
+          await fetch(`${getComposeVideoBaseUrl()}?action=disconnect_youtube`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              channelIds: channelIdsToPurge,
+              disconnectAll: !channelId,
+              tokens: tokensToRevoke,
+            }),
+          });
+        } catch {
+          // Local purge is already complete; server purge retries on next sign-in/deletion if offline
+        }
+      })();
     }
   }
 

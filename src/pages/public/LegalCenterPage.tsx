@@ -335,6 +335,46 @@ const TermsOfServiceContent: React.FC<{ lang: string }> = ({ lang }) => (
         <li>The content does not contain child sexual abuse material (CSAM), non-consensual sexual depictions, or violate the POCSO Act.</li>
       </ol>
     </section>
+
+    <section className="space-y-3">
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">4. YouTube API Services &amp; Binding YouTube Terms of Service</h3>
+      <p>
+        YouPress integrates with <strong>YouTube API Services</strong> to allow authorized newsroom publishers to list their managed YouTube channels and upload publisher-approved news broadcasts directly to their selected channels.
+      </p>
+      <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/50 text-xs text-red-900 dark:text-red-200 space-y-2">
+        <p>
+          <strong>Binding Agreement to YouTube Terms of Service:</strong> By using YouPress (Alfa New Gen Platforms), including any YouTube channel connection or video publishing features, you are explicitly agreeing to be bound by the{' '}
+          <a
+            href="https://www.youtube.com/t/terms"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-700 dark:text-blue-400 font-semibold underline inline-flex items-center gap-0.5"
+          >
+            YouTube Terms of Service (https://www.youtube.com/t/terms) <ExternalLink className="w-3 h-3" />
+          </a>.
+        </p>
+        <p>
+          Use of Google and YouTube account data is also governed by the{' '}
+          <a
+            href="https://policies.google.com/privacy"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-700 dark:text-blue-400 underline inline-flex items-center gap-0.5"
+          >
+            Google Privacy Policy <ExternalLink className="w-3 h-3" />
+          </a>{' '}
+          and our Privacy Policy. You may revoke YouPress&apos;s access to your Google/YouTube data at any time via Channel Settings in YouPress or via{' '}
+          <a
+            href="https://myaccount.google.com/permissions"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-700 dark:text-blue-400 underline inline-flex items-center gap-0.5"
+          >
+            Google Security Settings <ExternalLink className="w-3 h-3" />
+          </a>.
+        </p>
+      </div>
+    </section>
   </article>
 );
 
@@ -521,27 +561,32 @@ const PrivacyPolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
       <ul className="list-disc pl-5 space-y-1.5">
         <li><strong>Encryption &amp; Access Controls:</strong> All data in transit is encrypted via HTTPS/TLS. Databases enforce strict tenant-scoped security rules and server-isolated OAuth credential storage; client secrets and refresh tokens are never exposed to unauthorized users.</li>
         <li><strong>Data Localization:</strong> Core YouPress databases and editorial archives are hosted in Google Cloud India regions (Mumbai <code className="text-xs">asia-south1</code> and Delhi <code className="text-xs">asia-south2</code>).</li>
-        <li><strong>Retention &amp; Deletion:</strong> Account and newsroom data are retained while your account remains active. Connected YouTube OAuth tokens are cleared immediately when you disconnect your channel in Channel Settings or revoke access via Google. Temporary raw video processing files are automatically purged after broadcast completion. Financial and tax invoices are retained only for the period required by Indian tax law.</li>
+        <li><strong>Retention &amp; Deletion:</strong> Account and newsroom data are retained while your account remains active. When you disconnect a YouTube channel in Channel Settings, revoke authorization via Google Security Settings, request deletion of stored data, or delete your account, <strong>all stored YouTube API Authorized Data</strong> (not only OAuth tokens, but also cached channel IDs, channel titles, handles, avatars, subscriber/video counts, and stored YouTube broadcast metadata) is cleared immediately in-app and permanently deleted from our servers <strong>as soon as possible and within seven (7) calendar days</strong>. Temporary raw video processing files are automatically purged after broadcast completion. Financial and tax invoices are retained only for the period required by Indian tax law.</li>
       </ul>
     </section>
 
     <section className="space-y-3">
       <h3 className="text-base font-bold text-slate-900 dark:text-white">7. Your Rights, Revoking Google Access &amp; Account Deletion</h3>
       <p>
-        Under India&apos;s DPDP Act 2023 and Google API Policies, you have the right to access, correct, export, or permanently delete your personal data:
+        Under India&apos;s DPDP Act 2023, the Google API Services User Data Policy, and the YouTube API Services Developer Policies, you have the right to access, correct, export, disconnect, or permanently delete your stored data at any time:
       </p>
       <ul className="list-disc pl-5 space-y-1.5">
-        <li><strong>Disconnect YouTube Anytime:</strong> Open <strong>Settings → YouTube &amp; Broadcast</strong> and click <strong>Disconnect All</strong> (or remove an individual channel).</li>
+        <li><strong>Disconnect YouTube Anytime (Complete Purge of Stored YouTube API Data):</strong> Open <strong>Settings → YouTube &amp; Broadcast</strong> and click <strong>Disconnect All</strong> (or remove an individual channel). Disconnecting immediately revokes access and purges all stored YouTube API data—including OAuth tokens, cached channel profiles, handles, avatars, subscriber counts, and stored YouTube broadcast metadata—from your browser and our servers as soon as possible and no later than <strong>seven (7) calendar days</strong>.</li>
         <li><strong>Revoke via Google Security Settings:</strong> Revoke YouPress&apos;s access to your Google Account at any time at{' '}
           <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5">
             https://myaccount.google.com/permissions <ExternalLink className="w-3 h-3" />
-          </a>.
+          </a>. Upon revocation, all stored YouTube API Authorized Data and tokens are deleted as soon as possible and within <strong>seven (7) calendar days</strong>.
         </li>
-        <li><strong>Permanent Account &amp; Data Deletion:</strong> Submit a deletion request anytime at{' '}
+        <li><strong>Permanent Account &amp; Data Deletion (Within 7 Calendar Days):</strong> Submit a deletion request anytime at{' '}
           <a href="https://youpress.in/user/account-deletion" className="text-blue-600 dark:text-blue-400 underline">
             https://youpress.in/user/account-deletion
           </a>{' '}
-          or email <a href="mailto:alfanewsservice@gmail.com" className="text-blue-600 dark:text-blue-400 underline">alfanewsservice@gmail.com</a>. Requests are fulfilled within seven (7) business days.
+          or email <a href="mailto:alfanewsservice@gmail.com" className="text-blue-600 dark:text-blue-400 underline">alfanewsservice@gmail.com</a>. When you request deletion of stored data or delete your account, all stored user data and YouTube API Authorized Data (not only OAuth tokens) are permanently deleted <strong>as soon as possible and within seven (7) calendar days</strong>.
+        </li>
+        <li><strong>Important Notice Regarding Data Stored on YouTube:</strong> Deleting or disconnecting data stored by YouPress only removes data stored within our application and servers and <strong>does not affect or delete any videos, channels, metadata, or other data stored on YouTube</strong>. To delete videos or other data stored on YouTube, you must use YouTube directly (such as via{' '}
+          <a href="https://studio.youtube.com" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline inline-flex items-center gap-0.5">
+            YouTube Studio <ExternalLink className="w-3 h-3" />
+          </a>) or an authorized client that supports deleting that data.
         </li>
       </ul>
     </section>
@@ -602,13 +647,16 @@ const GoogleYouTubePolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
     </section>
 
     <section className="space-y-3">
-      <h3 className="text-base font-bold text-slate-900 dark:text-white">3. Revocation of Google Access</h3>
+      <h3 className="text-base font-bold text-slate-900 dark:text-white">3. Revocation of Google Access &amp; Stored Data Deletion</h3>
       <p>
-        Users can inspect and revoke Alfa New Gen Platforms&apos; access to their Google Account at any time via the Google Security Settings page at:
+        Users can disconnect their YouTube channel inside YouPress (<strong>Settings → YouTube &amp; Broadcast</strong>) or revoke Alfa New Gen Platforms&apos; access to their Google Account at any time via Google Security Settings:
         <br />
         <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-400 underline font-mono text-xs inline-flex items-center gap-1 mt-1">
           https://myaccount.google.com/permissions <ExternalLink className="w-3 h-3" />
         </a>
+      </p>
+      <p>
+        Upon in-app disconnection, Google revocation, or a user data/account deletion request, all stored YouTube API Authorized Data (including OAuth tokens, channel metadata, avatars, subscriber counts, and stored YouTube broadcast records) is permanently deleted from YouPress as soon as possible and within <strong>seven (7) calendar days</strong>. Deleting data stored by YouPress does not affect or delete data stored on YouTube; to delete data on YouTube, users must use YouTube directly or an authorized client that supports deleting that data.
       </p>
     </section>
   </article>
@@ -657,7 +705,7 @@ const PlayStorePolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
         Web Deletion URL: https://alfanewgen.com/user/account-deletion
       </div>
       <p>
-        Upon submission of an account deletion request, personal profile details, contact numbers, and KYC credentials will be completely purged from our active databases within seven (7) business days, retaining only legally required tax invoices under the Indian Income Tax Act.
+        Upon submission of an account deletion request, personal profile details, contact numbers, KYC credentials, and all stored Google/YouTube API Authorized Data (including OAuth tokens, cached channel profiles, and broadcast metadata) will be permanently purged from our active databases as soon as possible and within <strong>seven (7) calendar days</strong>, retaining only legally required tax invoices under the Indian Income Tax Act. Deleting data stored by YouPress does not affect data stored on YouTube; users must use YouTube directly or an authorized client that supports deleting that data.
       </p>
     </section>
 

@@ -18,6 +18,7 @@ import {
 } from '../types/userPortal';
 
 import { auth } from './firebase';
+import { YouTubeService } from './youtubeService';
 
 const STORAGE_KEYS = {
   PROFILE: 'youpress_user_profile_v2',
@@ -377,10 +378,17 @@ export class UserPortalService {
   static requestAccountDeletion(): { success: boolean; message: string } {
     if (typeof window !== 'undefined') {
       localStorage.setItem(getScopedPortalKey('alfanewgen_account_deletion_requested'), new Date().toISOString());
+      localStorage.removeItem(getScopedPortalKey(STORAGE_KEYS.YOUTUBE));
+      window.dispatchEvent(new CustomEvent('alfanewgen_youtube_updated', { detail: DEFAULT_YOUTUBE }));
+    }
+    try {
+      YouTubeService.disconnectYouTubeChannel();
+    } catch {
+      // Best-effort purge during account deletion
     }
     return {
       success: true,
-      message: 'Account deletion request received under Google Play Developer Policy. Your personal data and profile will be completely purged within 7 business days.',
+      message: 'Account deletion request received. Your personal data and all stored YouTube API data will be permanently purged as soon as possible and within 7 calendar days. Deleting data stored by YouPress does not affect data stored on YouTube.',
     };
   }
 

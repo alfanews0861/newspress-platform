@@ -1205,6 +1205,16 @@ exports.composeVideo = onRequest(
 
           const resolvedNodeId = await resolvePoolNodeIdForClient(cId, poolNodeId);
 
+          // Optionally bind authenticated Firebase user UID to enable complete server-side purge on disconnect/deletion
+          let ownerUid = '';
+          try {
+            const authHeader = String(req.headers.authorization || '');
+            if (authHeader.startsWith('Bearer ')) {
+              const decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
+              ownerUid = decoded?.uid || '';
+            }
+          } catch {}
+
           // Persist or recover permanent refresh token for EVERY discovered channel
           for (const ch of discoveredChannels) {
             try {
@@ -1217,6 +1227,7 @@ exports.composeVideo = onRequest(
                     refreshToken,
                     clientId: cId,
                     poolNodeId: resolvedNodeId,
+                    ...(ownerUid ? { ownerUid } : {}),
                     ...(googleEmail ? { googleEmail } : {}),
                     updatedAt: new Date().toISOString(),
                   },
@@ -1226,6 +1237,9 @@ exports.composeVideo = onRequest(
                 const existingSnap = await tokenDocRef.get();
                 if (existingSnap.exists && existingSnap.data()?.refreshToken) {
                   refreshToken = existingSnap.data().refreshToken;
+                }
+                if (existingSnap.exists && ownerUid) {
+                  await tokenDocRef.set({ ownerUid, updatedAt: new Date().toISOString() }, { merge: true });
                 }
               }
             } catch (fsErr) {
@@ -1679,6 +1693,126 @@ OUTPUT STRICT JSON ONLY:
           error_description: result.errorDescription,
           requiresReconnect: Boolean(result.requiresReconnect),
         });
+      }
+
+      // Action: Disconnect YouTube Channel & Purge ALL Stored YouTube API Data (YouTube Policy III.D.2 / III.E.4.g)
+      if (req.query.action === 'disconnect_youtube') {
+        try {
+          let body = {};
+          if (typeof req.body === 'string') {
+            try { body = JSON.parse(req.body); } catch (e) {}
+          } else if (req.body && typeof req.body === 'object') {
+            body = req.body;
+          }
+
+          const authHeader = String(req.headers.authorization || '');
+          let callerUid = '';
+          let callerEmail = '';
+          if (authHeader.startsWith('Bearer ')) {
+            try {
+              const decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
+              callerUid = decoded?.uid || '';
+              callerEmail = String(decoded?.email || '').toLowerCase();
+            } catch {
+              return res.status(401).json({ error: 'Invalid authorization token.' });
+            }
+          } else {
+            return res.status(401).json({ error: 'Authentication required to disconnect YouTube data.' });
+          }
+
+          const requestedChannelIds = Array.isArray(body.channelIds)
+            ? body.channelIds.map((id) => String(id || '').trim()).filter(Boolean)
+            : [];
+          const disconnectAll = Boolean(body.disconnectAll);
+          const tokensToRevoke = new Set(
+            Array.isArray(body.tokens)
+              ? body.tokens.map((t) => String(t || '').trim()).filter(Boolean)
+              : []
+          );
+
+          const dbRef = admin.firestore();
+          let deletedTokenDocs = 0;
+          let deletedBroadcastDocs = 0;
+
+          // 1. Delete requested youtube_server_tokens documents (both OAuth tokens & stored channel metadata)
+          for (const chId of requestedChannelIds) {
+            try {
+              const docRef = dbRef.collection('youtube_server_tokens').doc(chId);
+              const snap = await docRef.get();
+              if (snap.exists) {
+                const data = snap.data() || {};
+                const docOwner = String(data.ownerUid || '');
+                const docEmail = String(data.googleEmail || '').toLowerCase();
+                if (!docOwner || docOwner === callerUid || (callerEmail && docEmail === callerEmail)) {
+                  if (data.refreshToken) tokensToRevoke.add(String(data.refreshToken));
+                  await docRef.delete();
+                  deletedTokenDocs++;
+                }
+              }
+            } catch (err) {
+              console.warn('[composeVideo] disconnect_youtube channel delete warning:', err.message);
+            }
+          }
+
+          // 2. If disconnecting all channels or deleting account, purge all youtube_server_tokens owned by this user
+          if (disconnectAll && callerUid) {
+            try {
+              const ownedSnap = await dbRef
+                .collection('youtube_server_tokens')
+                .where('ownerUid', '==', callerUid)
+                .get();
+              for (const docSnap of ownedSnap.docs) {
+                const data = docSnap.data() || {};
+                if (data.refreshToken) tokensToRevoke.add(String(data.refreshToken));
+                await docSnap.ref.delete();
+                deletedTokenDocs++;
+              }
+            } catch (err) {
+              console.warn('[composeVideo] disconnect_youtube ownerUid purge warning:', err.message);
+            }
+          }
+
+          // 3. Purge stored YouTube broadcast metadata for this user (all or matching disconnected channelIds)
+          if (callerUid) {
+            try {
+              const broadcastsSnap = await dbRef
+                .collection('youtube_broadcasts')
+                .where('createdBy', '==', callerUid)
+                .get();
+              const channelIdSet = new Set(requestedChannelIds);
+              for (const docSnap of broadcastsSnap.docs) {
+                const data = docSnap.data() || {};
+                if (disconnectAll || (data.channelId && channelIdSet.has(String(data.channelId)))) {
+                  await docSnap.ref.delete();
+                  deletedBroadcastDocs++;
+                }
+              }
+            } catch (err) {
+              console.warn('[composeVideo] disconnect_youtube broadcasts purge warning:', err.message);
+            }
+          }
+
+          // 4. Best-effort revoke OAuth tokens directly with Google
+          for (const tok of tokensToRevoke) {
+            try {
+              await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(tok)}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+              });
+            } catch {}
+          }
+
+          return res.status(200).json({
+            success: true,
+            deletedTokenDocs,
+            deletedBroadcastDocs,
+            revokedTokens: tokensToRevoke.size,
+            purgedAt: new Date().toISOString(),
+          });
+        } catch (err) {
+          console.error('[composeVideo] disconnect_youtube error:', err);
+          return res.status(500).json({ error: 'Failed to complete YouTube data purge.' });
+        }
       }
 
       // Health check or direct TTS GET endpoint

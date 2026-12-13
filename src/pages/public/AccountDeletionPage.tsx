@@ -96,8 +96,9 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
               In accordance with Google Play Developer Policies and the Government of India <strong>Digital Personal Data Protection Act 2023 (DPDP Act 2023)</strong>, submitting this request triggers the following statutory actions:
             </p>
             <ul className="list-disc pl-5 space-y-1">
-              <li>Your personal profile, contact information, press accreditation ID, and KYC records will be permanently erased.</li>
-              <li>Your Google OAuth and YouTube OAuth access tokens will be immediately revoked.</li>
+              <li>Your personal profile, contact information, press accreditation ID, and KYC records will be permanently erased as soon as possible and within <strong>seven (7) calendar days</strong>.</li>
+              <li>All stored Google and YouTube API Authorized Data (including OAuth tokens, connected channel profiles, handles, avatars, subscriber counts, and cached YouTube broadcast metadata) will be immediately revoked and permanently purged within <strong>seven (7) calendar days</strong>.</li>
+              <li><strong>Notice Regarding Data on YouTube:</strong> Deleting your account or data stored by YouPress does not affect or delete any videos, channels, or other data stored on YouTube. To delete data stored on YouTube, you must use YouTube directly (e.g., via YouTube Studio) or an authorized client that supports deleting that data.</li>
               <li>Unused balance credits in your prepaid wallet will be forfeited without cash refund.</li>
               <li>Only statutory financial invoices mandated by Section 194J of the Indian Income Tax Act will be retained for legal compliance.</li>
             </ul>
@@ -191,7 +192,7 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
                 {ticketId}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 max-w-md mx-auto pt-2">
-                In compliance with Google Play Store guidelines and Indian IT rules, your personal records will be permanently purged from active production servers within 7 business days.
+                In compliance with Google Play Store guidelines, YouTube API Services Developer Policies, and Indian IT rules, your personal records and all stored YouTube API data will be permanently purged from active production servers as soon as possible and within 7 calendar days. Deleting data stored by YouPress does not delete videos or data stored on YouTube.
               </p>
               <div className="pt-3">
                 <button
