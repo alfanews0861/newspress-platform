@@ -20,11 +20,11 @@ const AUTH_SIMULATED_USER_KEY = 'newspress_active_user_id_v1';
 export interface ClientEntitlementState {
   hasPaidAccess: boolean;
   isPlatformAdmin: boolean;
-  status: 'ACTIVE' | 'UNPAID' | 'EXPIRED' | 'CANCELLED' | 'SUSPENDED';
+  status: 'ACTIVE' | 'TRIALING' | 'UNPAID' | 'EXPIRED' | 'CANCELLED' | 'SUSPENDED';
   planId: PublishingPlanId;
   planName: string;
   billingInterval: BillingInterval;
-  source: 'PLATFORM_ADMIN' | 'RAZORPAY_CHECKOUT' | 'RAZORPAY_WEBHOOK' | 'ADMIN_GRANT' | 'NONE';
+  source: 'PLATFORM_ADMIN' | 'FREE_TRIAL' | 'RAZORPAY_CHECKOUT' | 'RAZORPAY_WEBHOOK' | 'ADMIN_GRANT' | 'NONE';
   tenantId: string;
   uid: string;
   email: string;

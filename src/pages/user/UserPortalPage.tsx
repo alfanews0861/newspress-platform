@@ -115,9 +115,11 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
   const paygPlan = PlanCatalogService.getPlan('PAY_AS_YOU_GO');
   const displayPlanName = isPlatformAdmin
     ? 'Platform Admin (Unlimited)'
+    : entitlement?.planId === 'BASIC' && entitlement?.status === 'TRIALING'
+    ? 'Free Trial (2 Editions · 2 Videos)'
     : hasPaidAccess
     ? activePlanRecord?.name || entitlement?.planId || 'Active Plan'
-    : 'Preview Mode (Payment Required)';
+    : 'Plan Activation Required';
   const verifiedWalletInr = entitlement?.walletBalanceInr ?? 0;
 
   // Sync with browser Back/Forward, programmatic navigation, and storage updates

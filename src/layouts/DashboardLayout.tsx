@@ -24,7 +24,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   currentPath,
   onNavigate,
 }) => {
-  const { isPlatformAdmin, hasPaidAccess, isEntitlementLoading } = useAuth();
+  const { isPlatformAdmin, hasPaidAccess, entitlement, isEntitlementLoading } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(() => {
     if (typeof window !== 'undefined') {
@@ -35,6 +35,20 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
 
   const isFullBleed =
     currentPath === '/newspaper/print-edition' || currentPath === '/newspaper/page-designer';
+
+  const isActiveFreeTrial =
+    !isPlatformAdmin &&
+    !isEntitlementLoading &&
+    hasPaidAccess &&
+    entitlement?.planId === 'BASIC' &&
+    entitlement?.status === 'TRIALING';
+
+  const trialEditionsRemaining = entitlement?.usage
+    ? Math.max(0, entitlement.usage.editionsLimit - entitlement.usage.editionsUsed)
+    : 2;
+  const trialVideosRemaining = entitlement?.usage
+    ? Math.max(0, entitlement.usage.videosLimit - entitlement.usage.videosUsed)
+    : 2;
 
   const toggleCollapse = () => {
     setIsCollapsed((prev) => {
@@ -84,6 +98,22 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>Activate Plan</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {isActiveFreeTrial && currentPath !== '/finance/billing' && (
+            <div className="bg-blue-50/80 dark:bg-blue-950/30 border-b border-blue-200 dark:border-blue-800/60 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-blue-900 dark:text-blue-200 font-medium tabular-nums">
+                Free Trial Active · {trialEditionsRemaining} of {entitlement?.usage?.editionsLimit ?? 2} print editions &amp; {trialVideosRemaining} of {entitlement?.usage?.videosLimit ?? 2} broadcast videos remaining
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('/finance/billing')}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Upgrade / Pay Now</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

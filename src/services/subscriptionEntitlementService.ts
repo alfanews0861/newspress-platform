@@ -21,6 +21,10 @@ import { AuditService } from './auditService';
 export class SubscriptionEntitlementService {
   private static subscriptionStore: Map<string, PublisherSubscription> = new Map(); // tenantId -> sub
   private static snapshotStore: Map<string, SubscriptionEntitlementSnapshot> = new Map(); // tenantId -> snapshot
+  private static serverUsageStore: Map<
+    string,
+    { editionsUsed: number; videosUsed: number; deskOpsUsed: number }
+  > = new Map();
   private static activePlatformAdmin = false;
 
   public static setPlatformAdminContext(isAdmin: boolean): void {
@@ -34,6 +38,7 @@ export class SubscriptionEntitlementService {
   public static resetStore(): void {
     this.subscriptionStore.clear();
     this.snapshotStore.clear();
+    this.serverUsageStore.clear();
   }
 
   /**
@@ -161,23 +166,40 @@ export class SubscriptionEntitlementService {
   ): void {
     const plan = PlanCatalogService.getPlan(payload.planId) || PlanCatalogService.getPlan('BASIC')!;
     const now = new Date().toISOString();
+    const resolvedStatus: PublisherSubscription['status'] =
+      payload.status === 'TRIALING'
+        ? 'TRIALING'
+        : payload.hasPaidAccess
+        ? 'ACTIVE'
+        : payload.status || 'UNPAID';
+
     const sub: PublisherSubscription = {
       subscriptionId: `sub-${tenantId}`,
       tenantId,
       planId: payload.planId,
       planVersion: plan.version,
-      status: payload.hasPaidAccess ? 'ACTIVE' : payload.status || 'UNPAID',
+      status: resolvedStatus,
       billingInterval: payload.billingInterval || plan.billingInterval,
       currency: plan.currency || 'INR',
       price: plan.price,
       provider: 'RAZORPAY',
       currentPeriodStart: payload.currentPeriodStart || now,
       currentPeriodEnd: payload.currentPeriodEnd || now,
+      trialStart: resolvedStatus === 'TRIALING' ? payload.currentPeriodStart || now : undefined,
+      trialEnd: resolvedStatus === 'TRIALING' ? payload.currentPeriodEnd || now : undefined,
       cancelAtPeriodEnd: false,
       overagePolicy: payload.planId === 'PAY_AS_YOU_GO' ? 'METERED' : 'BLOCK',
       createdAt: payload.currentPeriodStart || now,
       updatedAt: now,
     };
+
+    if (payload.usage) {
+      this.serverUsageStore.set(tenantId, {
+        editionsUsed: Number(payload.usage.editionsUsed || 0),
+        videosUsed: Number(payload.usage.videosUsed || 0),
+        deskOpsUsed: Number(payload.usage.deskOpsUsed || 0),
+      });
+    }
 
     const resolvedLimits: PlanLimits = {
       ...plan.limits,
@@ -443,7 +465,7 @@ export class SubscriptionEntitlementService {
       return { allowed: true };
     }
 
-    const usedEditions = limits.isLifetimeCap
+    const localEditions = limits.isLifetimeCap
       ? UsageMeteringService.getLifetimeUsage(tenantId, 'EDITION_CREATED')
       : UsageMeteringService.getUsageForPeriod(
           tenantId,
@@ -451,6 +473,8 @@ export class SubscriptionEntitlementService {
           sub.currentPeriodStart,
           sub.currentPeriodEnd
         );
+    const serverEditions = this.serverUsageStore.get(tenantId)?.editionsUsed || 0;
+    const usedEditions = Math.max(localEditions, serverEditions);
 
     if (limits.editionLimit > 0 && usedEditions >= limits.editionLimit) {
       return {
@@ -482,7 +506,7 @@ export class SubscriptionEntitlementService {
       return { allowed: true };
     }
 
-    const usedVideos = limits.isLifetimeCap
+    const localVideos = limits.isLifetimeCap
       ? UsageMeteringService.getLifetimeUsage(tenantId, 'YOUTUBE_VIDEO_GENERATED')
       : UsageMeteringService.getUsageForPeriod(
           tenantId,
@@ -490,6 +514,8 @@ export class SubscriptionEntitlementService {
           sub.currentPeriodStart,
           sub.currentPeriodEnd
         );
+    const serverVideos = this.serverUsageStore.get(tenantId)?.videosUsed || 0;
+    const usedVideos = Math.max(localVideos, serverVideos);
 
     if (limits.youtubeVideoLimit > 0 && usedVideos >= limits.youtubeVideoLimit) {
       return {
@@ -650,7 +676,7 @@ export class SubscriptionEntitlementService {
         limit = 0;
     }
 
-    const used = limits.isLifetimeCap
+    const localUsed = limits.isLifetimeCap
       ? UsageMeteringService.getLifetimeUsage(tenantId, metricsToSum)
       : UsageMeteringService.getUsageForPeriod(
           tenantId,
@@ -658,6 +684,16 @@ export class SubscriptionEntitlementService {
           sub.currentPeriodStart,
           sub.currentPeriodEnd
         );
+    const srvUsage = this.serverUsageStore.get(tenantId);
+    const srvCount =
+      metric === 'EDITION_CREATED'
+        ? srvUsage?.editionsUsed || 0
+        : metric === 'YOUTUBE_VIDEO_GENERATED'
+        ? srvUsage?.videosUsed || 0
+        : metricsToSum.length > 1
+        ? srvUsage?.deskOpsUsed || 0
+        : 0;
+    const used = Math.max(localUsed, srvCount);
 
     if (this.activePlatformAdmin) {
       return { used, limit: -1, remaining: Infinity, isLifetimeCap: false, isUnlimitedAdmin: true };

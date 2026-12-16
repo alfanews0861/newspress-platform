@@ -192,7 +192,7 @@ function formatTimeShort(iso?: string): string {
 
 export const PrintEditionPage: React.FC = () => {
   const { currentTenant } = useTenant();
-  const { user } = useAuth();
+  const { user, refreshEntitlement } = useAuth();
 
   const [brandsList, setBrandsList] = useState<NewspaperBrand[]>(() => {
     return brandManagementService.getBrands();
@@ -1090,6 +1090,7 @@ export const PrintEditionPage: React.FC = () => {
         });
         if (runId !== activeRunIdRef.current) return;
         setQuota(updatedQuota);
+        void refreshEntitlement();
 
         // Log edition in User Portal archive
         UserPortalService.recordGeneratedPaper({

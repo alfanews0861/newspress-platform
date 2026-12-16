@@ -1510,8 +1510,14 @@ ${newsText.slice(0, 10000)}`;
         caller,
         typeof req.query?.tenantId === 'string' ? req.query.tenantId : undefined
       );
+      const baseQuota = buildServerQuotaPayload(userId, dateKey, isUnlimited);
+      const withinEditionAllowance =
+        entitlement.hasPaidAccess &&
+        (entitlement.usage.editionsLimit === -1 ||
+          entitlement.usage.editionsUsed < entitlement.usage.editionsLimit);
       return res.json({
-        ...buildServerQuotaPayload(userId, dateKey, isUnlimited),
+        ...baseQuota,
+        canGenerate: isUnlimited || (baseQuota.canGenerate && withinEditionAllowance),
         hasPaidAccess: entitlement.hasPaidAccess,
         entitlement,
       });

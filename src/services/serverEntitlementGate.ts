@@ -55,8 +55,8 @@ export interface VerifiedServerSubscription {
   email?: string;
   planId: PublishingPlanId;
   billingInterval: BillingInterval;
-  status: 'ACTIVE' | 'EXPIRED' | 'CANCELLED' | 'SUSPENDED';
-  source: 'RAZORPAY_CHECKOUT' | 'RAZORPAY_WEBHOOK' | 'ADMIN_GRANT';
+  status: 'ACTIVE' | 'TRIALING' | 'EXPIRED' | 'CANCELLED' | 'SUSPENDED';
+  source: 'FREE_TRIAL' | 'RAZORPAY_CHECKOUT' | 'RAZORPAY_WEBHOOK' | 'ADMIN_GRANT';
   paymentId?: string;
   orderId?: string;
   amountPaidInr: number;
@@ -69,6 +69,7 @@ export interface VerifiedServerSubscription {
   bonusEditions: number;
   bonusVideos: number;
   bonusDeskOps: number;
+  hasUsedFreeTrial?: boolean;
   reason?: string;
   grantedBy?: string;
   updatedAt: string;
@@ -96,11 +97,11 @@ export interface PendingRazorpayOrder {
 export interface ResolvedEntitlement {
   hasPaidAccess: boolean;
   isPlatformAdmin: boolean;
-  status: 'ACTIVE' | 'UNPAID' | 'EXPIRED' | 'CANCELLED' | 'SUSPENDED';
+  status: 'ACTIVE' | 'TRIALING' | 'UNPAID' | 'EXPIRED' | 'CANCELLED' | 'SUSPENDED';
   planId: PublishingPlanId;
   planName: string;
   billingInterval: BillingInterval;
-  source: 'PLATFORM_ADMIN' | 'RAZORPAY_CHECKOUT' | 'RAZORPAY_WEBHOOK' | 'ADMIN_GRANT' | 'NONE';
+  source: 'PLATFORM_ADMIN' | 'FREE_TRIAL' | 'RAZORPAY_CHECKOUT' | 'RAZORPAY_WEBHOOK' | 'ADMIN_GRANT' | 'NONE';
   tenantId: string;
   uid: string;
   email: string;
@@ -305,16 +306,19 @@ async function fetchAdminGrantedSubscriptionFromFirestore(
       const docTenantId = String(parseFirestoreField(fields.tenantId) || tenantId || `tenant_${uid}`);
       const docUid = String(parseFirestoreField(fields.uid) || uid);
 
-      if (statusRaw === 'ACTIVE' && planIdRaw !== 'BASIC') {
+      const allowedStatuses = new Set(['ACTIVE', 'TRIALING', 'EXPIRED', 'CANCELLED', 'SUSPENDED']);
+      if (allowedStatuses.has(statusRaw)) {
         const record: VerifiedServerSubscription = {
           uid: docUid,
           tenantId: docTenantId,
           email: parseFirestoreField(fields.email),
           planId: planIdRaw,
           billingInterval,
-          status: 'ACTIVE',
+          status: statusRaw as VerifiedServerSubscription['status'],
           source:
-            sourceRaw === 'RAZORPAY_CHECKOUT' || sourceRaw === 'RAZORPAY_WEBHOOK'
+            sourceRaw === 'RAZORPAY_CHECKOUT' ||
+            sourceRaw === 'RAZORPAY_WEBHOOK' ||
+            sourceRaw === 'FREE_TRIAL'
               ? sourceRaw
               : 'ADMIN_GRANT',
           paymentId: parseFirestoreField(fields.paymentId),
@@ -329,6 +333,7 @@ async function fetchAdminGrantedSubscriptionFromFirestore(
           bonusEditions: Number(parseFirestoreField(fields.bonusEditions) || 0),
           bonusVideos: Number(parseFirestoreField(fields.bonusVideos) || 0),
           bonusDeskOps: Number(parseFirestoreField(fields.bonusDeskOps) || 0),
+          hasUsedFreeTrial: Boolean(parseFirestoreField(fields.hasUsedFreeTrial) ?? (planIdRaw === 'BASIC')),
           reason: parseFirestoreField(fields.reason),
           grantedBy: parseFirestoreField(fields.grantedBy),
           updatedAt: String(parseFirestoreField(fields.updatedAt) || new Date().toISOString()),
@@ -662,6 +667,7 @@ export const serverEntitlementGate = {
       bonusEditions: existing?.bonusEditions || 0,
       bonusVideos: existing?.bonusVideos || 0,
       bonusDeskOps: existing?.bonusDeskOps || 0,
+      hasUsedFreeTrial: existing?.hasUsedFreeTrial ?? true,
       updatedAt: nowIso,
     };
 
@@ -762,58 +768,133 @@ export const serverEntitlementGate = {
       };
     }
 
-    // 1. Check server-side verified payment store
+    // 1. Check server-side verified payment / trial store
     let sub: VerifiedServerSubscription | null =
       subscriptionByUid.get(caller.uid) || subscriptionByTenant.get(tenantId) || null;
 
-    // 2. If not active locally, check admin-written Firestore publisherSubscriptions via caller's verified token
-    const isLocallyActive =
+    // 2. Check Firestore publisherSubscriptions if no paid local sub exists (catches admin grants & cross-instance records)
+    const isLocallyActivePaid =
       sub &&
       sub.status === 'ACTIVE' &&
       sub.planId !== 'BASIC' &&
       new Date(sub.currentPeriodEnd).getTime() > Date.now() &&
       (sub.planId !== 'PAY_AS_YOU_GO' || sub.walletBalanceInr > 0);
 
-    if (!isLocallyActive) {
+    if (!isLocallyActivePaid) {
       const fsSub = await fetchAdminGrantedSubscriptionFromFirestore(
         caller.uid,
         tenantId,
         caller.idToken
       );
       if (fsSub) {
-        sub = fsSub;
+        if (!sub || fsSub.planId !== 'BASIC' || fsSub.status !== 'TRIALING' || fsSub.updatedAt >= sub.updatedAt) {
+          sub = fsSub;
+          if (sub.uid) subscriptionByUid.set(sub.uid, sub);
+          if (sub.tenantId) subscriptionByTenant.set(sub.tenantId, sub);
+          persistSubscriptions();
+        }
       }
     }
 
-    if (!sub || sub.planId === 'BASIC') {
-      return {
-        hasPaidAccess: false,
-        isPlatformAdmin: false,
-        status: 'UNPAID',
-        planId: 'BASIC',
-        planName: 'No Active Plan',
-        billingInterval: 'MONTHLY',
-        source: 'NONE',
-        tenantId,
+    // 3. Auto-activate one-time 14-day Free Trial (2 Print Editions + 2 YouTube Videos) upon first registration/session
+    if (!sub) {
+      const now = new Date();
+      const trialDays = PlanCatalogService.getPlan('BASIC')?.trialDays || 14;
+      const trialEnd = new Date(now.getTime() + trialDays * 86400 * 1000);
+      const trialRecord: VerifiedServerSubscription = {
         uid: caller.uid,
+        tenantId,
         email: caller.email,
+        planId: 'BASIC',
+        billingInterval: 'MONTHLY',
+        status: 'TRIALING',
+        source: 'FREE_TRIAL',
+        amountPaidInr: 0,
         walletBalanceInr: 0,
-        usage: {
-          editionsUsed: 0,
-          editionsLimit: 0,
-          videosUsed: 0,
-          videosLimit: 0,
-          deskOpsUsed: 0,
-          deskOpsLimit: 0,
-        },
-        reason:
-          'An active paid subscription or Pay As You Go wallet balance is required to access publishing and broadcast tools.',
+        currentPeriodStart: now.toISOString(),
+        currentPeriodEnd: trialEnd.toISOString(),
+        editionsUsed: 0,
+        videosUsed: 0,
+        deskOpsUsed: 0,
+        bonusEditions: 0,
+        bonusVideos: 0,
+        bonusDeskOps: 0,
+        hasUsedFreeTrial: true,
+        reason: 'Auto-activated 14-day Free Trial (2 Print Editions & 2 Broadcast Videos)',
+        updatedAt: now.toISOString(),
       };
+      subscriptionByUid.set(caller.uid, trialRecord);
+      subscriptionByTenant.set(tenantId, trialRecord);
+      persistSubscriptions();
+      sub = trialRecord;
     }
 
     const nowMs = Date.now();
     const endMs = new Date(sub.currentPeriodEnd).getTime();
     const isExpired = Number.isFinite(endMs) && endMs <= nowMs;
+
+    if (sub.planId === 'BASIC') {
+      const trialPlan = PlanCatalogService.getPlan('BASIC');
+      const baseEditions = trialPlan?.limits.editionLimit ?? 2;
+      const baseVideos = trialPlan?.limits.youtubeVideoLimit ?? 2;
+      const baseDeskOps = trialPlan?.limits.monthlyAIUsageLimit ?? 20;
+      const trialOperational = (sub.status === 'TRIALING' || sub.status === 'ACTIVE') && !isExpired;
+
+      if (!trialOperational) {
+        const effectiveStatus = isExpired ? 'EXPIRED' : sub.status;
+        return {
+          hasPaidAccess: false,
+          isPlatformAdmin: false,
+          status: effectiveStatus,
+          planId: 'BASIC',
+          planName: trialPlan?.name || 'Free Trial',
+          billingInterval: 'MONTHLY',
+          source: sub.source || 'FREE_TRIAL',
+          tenantId: sub.tenantId || tenantId,
+          uid: caller.uid,
+          email: caller.email,
+          currentPeriodStart: sub.currentPeriodStart,
+          currentPeriodEnd: sub.currentPeriodEnd,
+          walletBalanceInr: 0,
+          usage: {
+            editionsUsed: sub.editionsUsed,
+            editionsLimit: baseEditions,
+            videosUsed: sub.videosUsed,
+            videosLimit: baseVideos,
+            deskOpsUsed: sub.deskOpsUsed,
+            deskOpsLimit: baseDeskOps,
+          },
+          reason:
+            effectiveStatus === 'EXPIRED'
+              ? 'Your 14-day Free Trial has expired. Choose Pay As You Go (₹499 wallet) or a monthly publishing plan to continue.'
+              : `Your Free Trial status is ${effectiveStatus}. Activate a paid publishing plan to continue.`,
+        };
+      }
+
+      return {
+        hasPaidAccess: true,
+        isPlatformAdmin: false,
+        status: 'TRIALING',
+        planId: 'BASIC',
+        planName: trialPlan?.name || 'Free Trial',
+        billingInterval: 'MONTHLY',
+        source: sub.source || 'FREE_TRIAL',
+        tenantId: sub.tenantId || tenantId,
+        uid: caller.uid,
+        email: caller.email,
+        currentPeriodStart: sub.currentPeriodStart,
+        currentPeriodEnd: sub.currentPeriodEnd,
+        walletBalanceInr: 0,
+        usage: {
+          editionsUsed: sub.editionsUsed,
+          editionsLimit: baseEditions + (sub.bonusEditions || 0),
+          videosUsed: sub.videosUsed,
+          videosLimit: baseVideos + (sub.bonusVideos || 0),
+          deskOpsUsed: sub.deskOpsUsed,
+          deskOpsLimit: baseDeskOps + (sub.bonusDeskOps || 0),
+        },
+      };
+    }
 
     if (sub.status !== 'ACTIVE' || isExpired) {
       const effectiveStatus = isExpired ? 'EXPIRED' : sub.status;
@@ -934,6 +1015,8 @@ export const serverEntitlementGate = {
       return { allowed: true };
     }
 
+    const isTrial = entitlement.planId === 'BASIC';
+
     if (
       capability === 'edition' &&
       entitlement.usage.editionsLimit >= 0 &&
@@ -941,8 +1024,10 @@ export const serverEntitlementGate = {
     ) {
       return {
         allowed: false,
-        code: 'PLAN_EDITION_LIMIT_REACHED',
-        reason: `Monthly edition allowance reached (${entitlement.usage.editionsUsed} of ${entitlement.usage.editionsLimit}). Purchase the Extra Print Pack or upgrade your plan.`,
+        code: isTrial ? 'TRIAL_EDITION_LIMIT_REACHED' : 'PLAN_EDITION_LIMIT_REACHED',
+        reason: isTrial
+          ? `Free Trial limit reached (${entitlement.usage.editionsUsed} of ${entitlement.usage.editionsLimit} newspaper editions used). Upgrade to Newsroom Pro (₹2,999/mo) or recharge Pay As You Go (₹499) in Billing.`
+          : `Monthly edition allowance reached (${entitlement.usage.editionsUsed} of ${entitlement.usage.editionsLimit}). Purchase the Extra Print Pack or upgrade your plan.`,
       };
     }
 
@@ -953,8 +1038,10 @@ export const serverEntitlementGate = {
     ) {
       return {
         allowed: false,
-        code: 'PLAN_VIDEO_LIMIT_REACHED',
-        reason: `Monthly broadcast bulletin allowance reached (${entitlement.usage.videosUsed} of ${entitlement.usage.videosLimit}). Purchase the Extra Broadcast Pack or upgrade your plan.`,
+        code: isTrial ? 'TRIAL_VIDEO_LIMIT_REACHED' : 'PLAN_VIDEO_LIMIT_REACHED',
+        reason: isTrial
+          ? `Free Trial limit reached (${entitlement.usage.videosUsed} of ${entitlement.usage.videosLimit} YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Broadcast Pro in Billing.`
+          : `Monthly broadcast bulletin allowance reached (${entitlement.usage.videosUsed} of ${entitlement.usage.videosLimit}). Purchase the Extra Broadcast Pack or upgrade your plan.`,
       };
     }
 
@@ -965,8 +1052,10 @@ export const serverEntitlementGate = {
     ) {
       return {
         allowed: false,
-        code: 'PLAN_DESK_LIMIT_REACHED',
-        reason: `Monthly editorial desk allowance reached (${entitlement.usage.deskOpsUsed} of ${entitlement.usage.deskOpsLimit}). Purchase the Extra Editorial Desk Pack or upgrade your plan.`,
+        code: isTrial ? 'TRIAL_DESK_LIMIT_REACHED' : 'PLAN_DESK_LIMIT_REACHED',
+        reason: isTrial
+          ? `Free Trial limit reached (${entitlement.usage.deskOpsUsed} of ${entitlement.usage.deskOpsLimit} editorial desk operations used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro in Billing.`
+          : `Monthly editorial desk allowance reached (${entitlement.usage.deskOpsUsed} of ${entitlement.usage.deskOpsLimit}). Purchase the Extra Editorial Desk Pack or upgrade your plan.`,
       };
     }
 

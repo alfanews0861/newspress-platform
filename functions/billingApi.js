@@ -44,6 +44,16 @@ const ALLOWED_ORIGINS = [
 ];
 
 const COMMERCIAL_PLAN_CATALOG = {
+  BASIC: {
+    planId: 'BASIC',
+    name: 'Free Trial',
+    price: 0,
+    annualMonthlyPrice: 0,
+    trialDays: 14,
+    editionLimit: 2,
+    youtubeVideoLimit: 2,
+    monthlyAIUsageLimit: 20,
+  },
   PAY_AS_YOU_GO: {
     planId: 'PAY_AS_YOU_GO',
     name: 'Pay As You Go',
@@ -259,7 +269,7 @@ function calculateAuthoritativeCheckoutAmount({
   if (purpose === 'SUBSCRIPTION_UPGRADE' && planId) {
     const normalizedPlanId = String(planId).toUpperCase();
     const plan = COMMERCIAL_PLAN_CATALOG[normalizedPlanId];
-    if (!plan) {
+    if (!plan || normalizedPlanId === 'BASIC') {
       const err = new Error(`Invalid or non-billable subscription plan: ${normalizedPlanId}`);
       err.statusCode = 400;
       throw err;
@@ -415,41 +425,120 @@ async function resolveEntitlementForCaller(caller, requestedTenantId) {
     };
   }
 
-  const found = await fetchSubscriptionDoc(caller.uid, tenantId);
-  const sub = found?.data || null;
-  const planId = String(sub?.planId || 'BASIC').toUpperCase();
+  let found = await fetchSubscriptionDoc(caller.uid, tenantId);
+  let sub = found?.data || null;
 
-  if (!sub || planId === 'BASIC') {
-    return {
-      hasPaidAccess: false,
-      isPlatformAdmin: false,
-      status: 'UNPAID',
-      planId: 'BASIC',
-      planName: 'No Active Plan',
-      billingInterval: 'MONTHLY',
-      source: 'NONE',
-      tenantId,
+  // Auto-activate one-time 14-day Free Trial (2 Print Editions + 2 YouTube Videos) upon first authenticated session
+  if (!sub) {
+    const db = getBillingDb();
+    const trialDocId = `sub_${sanitizeDocId(caller.uid || tenantId)}`;
+    const now = new Date();
+    const trialEnd = new Date(now.getTime() + 14 * 86400 * 1000);
+    const trialRecord = {
+      subscriptionId: trialDocId,
       uid: caller.uid,
-      email: caller.email,
+      tenantId,
+      email: caller.email || '',
+      planId: 'BASIC',
+      billingInterval: 'MONTHLY',
+      status: 'TRIALING',
+      source: 'FREE_TRIAL',
+      provider: 'FREE_TRIAL',
+      price: 0,
+      amountPaidInr: 0,
       walletBalanceInr: 0,
-      usage: {
-        editionsUsed: 0,
-        editionsLimit: 0,
-        videosUsed: 0,
-        videosLimit: 0,
-        deskOpsUsed: 0,
-        deskOpsLimit: 0,
-      },
-      reason:
-        'An active paid subscription or Pay As You Go wallet balance is required to access publishing and broadcast tools.',
+      currentPeriodStart: now.toISOString(),
+      currentPeriodEnd: trialEnd.toISOString(),
+      editionsUsed: 0,
+      videosUsed: 0,
+      deskOpsUsed: 0,
+      bonusEditions: 0,
+      bonusVideos: 0,
+      bonusDeskOps: 0,
+      hasUsedFreeTrial: true,
+      reason: 'Auto-activated 14-day Free Trial (2 Print Editions & 2 Broadcast Videos)',
+      createdAt: now.toISOString(),
+      updatedAt: now.toISOString(),
     };
+
+    try {
+      await db.collection('publisherSubscriptions').doc(trialDocId).create(trialRecord);
+      sub = trialRecord;
+    } catch (createErr) {
+      // Handle concurrent first-request race cleanly by reading the existing doc
+      const existingSnap = await db.collection('publisherSubscriptions').doc(trialDocId).get();
+      sub = existingSnap.exists ? existingSnap.data() : trialRecord;
+    }
   }
 
+  const planId = String(sub?.planId || 'BASIC').toUpperCase();
   const statusRaw = String(sub.status || 'UNPAID').toUpperCase();
   const endMs = sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).getTime() : NaN;
   const isExpired = Number.isFinite(endMs) && endMs <= Date.now();
   const plan = COMMERCIAL_PLAN_CATALOG[planId];
   const walletBalanceInr = Number(sub.walletBalanceInr || 0);
+
+  if (planId === 'BASIC') {
+    const baseEditions = plan?.editionLimit ?? 2;
+    const baseVideos = plan?.youtubeVideoLimit ?? 2;
+    const baseDeskOps = plan?.monthlyAIUsageLimit ?? 20;
+    const trialOperational = (statusRaw === 'TRIALING' || statusRaw === 'ACTIVE') && !isExpired;
+
+    if (!trialOperational) {
+      const effectiveStatus = isExpired ? 'EXPIRED' : statusRaw;
+      return {
+        hasPaidAccess: false,
+        isPlatformAdmin: false,
+        status: effectiveStatus,
+        planId: 'BASIC',
+        planName: plan?.name || 'Free Trial',
+        billingInterval: 'MONTHLY',
+        source: sub.source || 'FREE_TRIAL',
+        tenantId: sub.tenantId || tenantId,
+        uid: caller.uid,
+        email: caller.email,
+        currentPeriodStart: sub.currentPeriodStart,
+        currentPeriodEnd: sub.currentPeriodEnd,
+        walletBalanceInr: 0,
+        usage: {
+          editionsUsed: Number(sub.editionsUsed || 0),
+          editionsLimit: baseEditions,
+          videosUsed: Number(sub.videosUsed || 0),
+          videosLimit: baseVideos,
+          deskOpsUsed: Number(sub.deskOpsUsed || 0),
+          deskOpsLimit: baseDeskOps,
+        },
+        reason:
+          effectiveStatus === 'EXPIRED'
+            ? 'Your 14-day Free Trial has expired. Choose Pay As You Go (₹499 wallet) or a monthly publishing plan to continue.'
+            : `Your Free Trial status is ${effectiveStatus}. Activate a paid publishing plan to continue.`,
+      };
+    }
+
+    return {
+      hasPaidAccess: true,
+      isPlatformAdmin: false,
+      status: 'TRIALING',
+      planId: 'BASIC',
+      planName: plan?.name || 'Free Trial',
+      billingInterval: 'MONTHLY',
+      source: sub.source || 'FREE_TRIAL',
+      tenantId: sub.tenantId || tenantId,
+      uid: caller.uid,
+      email: caller.email,
+      currentPeriodStart: sub.currentPeriodStart,
+      currentPeriodEnd: sub.currentPeriodEnd,
+      walletBalanceInr: 0,
+      usage: {
+        editionsUsed: Number(sub.editionsUsed || 0),
+        editionsLimit: baseEditions + Number(sub.bonusEditions || 0),
+        videosUsed: Number(sub.videosUsed || 0),
+        videosLimit: baseVideos + Number(sub.bonusVideos || 0),
+        deskOpsUsed: Number(sub.deskOpsUsed || 0),
+        deskOpsLimit: baseDeskOps + Number(sub.bonusDeskOps || 0),
+      },
+    };
+  }
 
   if (statusRaw !== 'ACTIVE' || isExpired) {
     const effectiveStatus = isExpired ? 'EXPIRED' : statusRaw;
@@ -562,6 +651,8 @@ function checkCapabilityQuota(entitlement, capability = 'any') {
     return { allowed: true };
   }
 
+  const isTrial = entitlement.planId === 'BASIC';
+
   if (
     capability === 'edition' &&
     entitlement.usage.editionsLimit >= 0 &&
@@ -569,8 +660,10 @@ function checkCapabilityQuota(entitlement, capability = 'any') {
   ) {
     return {
       allowed: false,
-      code: 'PLAN_EDITION_LIMIT_REACHED',
-      reason: `Monthly edition allowance reached (${entitlement.usage.editionsUsed} of ${entitlement.usage.editionsLimit}). Purchase the Extra Print Pack or upgrade your plan.`,
+      code: isTrial ? 'TRIAL_EDITION_LIMIT_REACHED' : 'PLAN_EDITION_LIMIT_REACHED',
+      reason: isTrial
+        ? `Free Trial limit reached (${entitlement.usage.editionsUsed} of ${entitlement.usage.editionsLimit} newspaper editions used). Upgrade to Newsroom Pro (₹2,999/mo) or recharge Pay As You Go (₹499) in Billing.`
+        : `Monthly edition allowance reached (${entitlement.usage.editionsUsed} of ${entitlement.usage.editionsLimit}). Purchase the Extra Print Pack or upgrade your plan.`,
     };
   }
 
@@ -581,8 +674,10 @@ function checkCapabilityQuota(entitlement, capability = 'any') {
   ) {
     return {
       allowed: false,
-      code: 'PLAN_VIDEO_LIMIT_REACHED',
-      reason: `Monthly broadcast bulletin allowance reached (${entitlement.usage.videosUsed} of ${entitlement.usage.videosLimit}). Purchase the Extra Broadcast Pack or upgrade your plan.`,
+      code: isTrial ? 'TRIAL_VIDEO_LIMIT_REACHED' : 'PLAN_VIDEO_LIMIT_REACHED',
+      reason: isTrial
+        ? `Free Trial limit reached (${entitlement.usage.videosUsed} of ${entitlement.usage.videosLimit} YouTube broadcast videos used). Recharge Pay As You Go (₹499) or upgrade to Broadcast Pro in Billing.`
+        : `Monthly broadcast bulletin allowance reached (${entitlement.usage.videosUsed} of ${entitlement.usage.videosLimit}). Purchase the Extra Broadcast Pack or upgrade your plan.`,
     };
   }
 
@@ -593,8 +688,10 @@ function checkCapabilityQuota(entitlement, capability = 'any') {
   ) {
     return {
       allowed: false,
-      code: 'PLAN_DESK_LIMIT_REACHED',
-      reason: `Monthly editorial desk allowance reached (${entitlement.usage.deskOpsUsed} of ${entitlement.usage.deskOpsLimit}). Purchase the Extra Editorial Desk Pack or upgrade your plan.`,
+      code: isTrial ? 'TRIAL_DESK_LIMIT_REACHED' : 'PLAN_DESK_LIMIT_REACHED',
+      reason: isTrial
+        ? `Free Trial limit reached (${entitlement.usage.deskOpsUsed} of ${entitlement.usage.deskOpsLimit} editorial desk operations used). Recharge Pay As You Go (₹499) or upgrade to Newsroom Pro in Billing.`
+        : `Monthly editorial desk allowance reached (${entitlement.usage.deskOpsUsed} of ${entitlement.usage.deskOpsLimit}). Purchase the Extra Editorial Desk Pack or upgrade your plan.`,
     };
   }
 
@@ -710,6 +807,7 @@ async function activateSubscriptionFromVerifiedPayment({
     bonusEditions: Number(existing?.bonusEditions || 0),
     bonusVideos: Number(existing?.bonusVideos || 0),
     bonusDeskOps: Number(existing?.bonusDeskOps || 0),
+    hasUsedFreeTrial: existing?.hasUsedFreeTrial ?? true,
     updatedAt: nowIso,
   };
 
@@ -1462,15 +1560,19 @@ const billingApi = onRequest(
           typeof req.query?.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.dateKey.trim())
             ? req.query.dateKey.trim()
             : new Date().toISOString().slice(0, 10);
+        const withinEditionAllowance =
+          entitlement.hasPaidAccess &&
+          (entitlement.usage.editionsLimit === -1 ||
+            entitlement.usage.editionsUsed < entitlement.usage.editionsLimit);
         return res.status(200).json({
           quotaId: `${caller.uid}_${dateKey}`,
           userId: caller.uid,
           dateKey,
           usedToday: 0,
           dailyLimit: 3,
-          remaining: caller.isPlatformAdmin ? null : entitlement.hasPaidAccess ? 3 : 0,
+          remaining: caller.isPlatformAdmin ? null : withinEditionAllowance ? 3 : 0,
           isUnlimitedAdmin: caller.isPlatformAdmin,
-          canGenerate: caller.isPlatformAdmin || entitlement.hasPaidAccess,
+          canGenerate: caller.isPlatformAdmin || withinEditionAllowance,
           hasPaidAccess: entitlement.hasPaidAccess,
           entitlement,
         });

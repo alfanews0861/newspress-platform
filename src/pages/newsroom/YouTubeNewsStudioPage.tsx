@@ -271,7 +271,7 @@ const THEME_OPTIONS: Array<{
 
 export const YouTubeNewsStudioPage: React.FC = () => {
   const { currentTenant } = useTenant();
-  const { user, isPlatformAdmin } = useAuth();
+  const { user, isPlatformAdmin, refreshEntitlement } = useAuth();
   const resolvedTenantId =
     currentTenant?.tenantId && currentTenant.tenantId !== 'tenant_default'
       ? currentTenant.tenantId
@@ -1235,6 +1235,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       });
 
       SubscriptionEntitlementService.recordVideoGeneration(activeTenantId, job.jobId);
+      void refreshEntitlement();
 
       setQueueSuccessNotice(
         `"${job.title}" added to the Broadcast Queue (${PRIORITY_CONFIG[selectedQueuePriority].labelEnglish}).`
@@ -1488,7 +1489,11 @@ export const YouTubeNewsStudioPage: React.FC = () => {
             platformRole: user?.platformRole || 'none',
             planId: activePlanId,
           }),
-        }).catch(() => {});
+        })
+          .then(() => {
+            void refreshEntitlement();
+          })
+          .catch(() => {});
       }
 
       // Immediately clear the studio form so the user can upload another video right away!

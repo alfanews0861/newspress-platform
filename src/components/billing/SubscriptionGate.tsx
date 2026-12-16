@@ -30,9 +30,7 @@ export const SubscriptionGate: React.FC<SubscriptionGateProps> = ({
   const [refreshing, setRefreshing] = useState(false);
   const meta = getLockedModuleMetadata(currentPath);
 
-  const paidPlans = PlanCatalogService.getActivePlans().filter(
-    (p) => p.planId !== 'BASIC'
-  );
+  const paidPlans = PlanCatalogService.getActivePlans();
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -83,13 +81,20 @@ export const SubscriptionGate: React.FC<SubscriptionGateProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
             {paidPlans.map((plan) => {
               const isPayg = plan.planId === 'PAY_AS_YOU_GO';
-              const priceLabel = isPayg
+              const isTrial = plan.planId === 'BASIC';
+              const priceLabel = isTrial
+                ? '₹0'
+                : isPayg
                 ? `₹${(plan.meteredRates?.minWalletTopUpInr || 499).toLocaleString('en-IN')}`
                 : `₹${plan.price.toLocaleString('en-IN')}`;
-              const cadenceLabel = isPayg ? 'min wallet top-up' : '/ month';
+              const cadenceLabel = isTrial
+                ? '14-day trial'
+                : isPayg
+                ? 'min wallet top-up'
+                : '/ month';
 
               return (
                 <div
@@ -102,7 +107,11 @@ export const SubscriptionGate: React.FC<SubscriptionGateProps> = ({
                 >
                   <div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
-                      {plan.audienceLabel || 'Commercial Plan'}
+                      {isTrial
+                        ? status === 'EXPIRED'
+                          ? 'Trial Completed'
+                          : 'Included on Sign-Up'
+                        : plan.audienceLabel || 'Commercial Plan'}
                     </div>
                     <div className="text-base font-bold text-slate-900 dark:text-white mt-0.5">
                       {plan.name}
@@ -120,12 +129,12 @@ export const SubscriptionGate: React.FC<SubscriptionGateProps> = ({
                       <div>
                         {isPayg
                           ? '₹79 per newspaper edition PDF'
-                          : `${plan.limits.editionLimit} newspaper editions / mo`}
+                          : `${plan.limits.editionLimit} newspaper editions ${plan.limits.isLifetimeCap ? '(trial)' : '/ mo'}`}
                       </div>
                       <div>
                         {isPayg
                           ? '₹39 per 1080p news bulletin'
-                          : `${plan.limits.youtubeVideoLimit} broadcast bulletins / mo`}
+                          : `${plan.limits.youtubeVideoLimit} broadcast bulletins ${plan.limits.isLifetimeCap ? '(trial)' : '/ mo'}`}
                       </div>
                       <div>
                         {plan.limits.staffMemberLimit} staff · {plan.limits.reporterLimit} reporters

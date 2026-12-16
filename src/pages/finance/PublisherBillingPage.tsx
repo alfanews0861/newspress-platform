@@ -165,6 +165,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           entitlement.usage.editionsLimit === -1
             ? 999999
             : Math.max(0, entitlement.usage.editionsLimit - entitlement.usage.editionsUsed),
+        isLifetimeCap: authoritativePlanId === 'BASIC',
         isUnlimitedAdmin: isAdminUser,
       }
     : editionUsage;
@@ -179,6 +180,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           entitlement.usage.videosLimit === -1
             ? 999999
             : Math.max(0, entitlement.usage.videosLimit - entitlement.usage.videosUsed),
+        isLifetimeCap: authoritativePlanId === 'BASIC',
         isUnlimitedAdmin: isAdminUser,
       }
     : videoUsage;
@@ -193,6 +195,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           entitlement.usage.deskOpsLimit === -1
             ? 999999
             : Math.max(0, entitlement.usage.deskOpsLimit - entitlement.usage.deskOpsUsed),
+        isLifetimeCap: authoritativePlanId === 'BASIC',
         isUnlimitedAdmin: isAdminUser,
       }
     : deskOpUsage;
@@ -227,7 +230,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
     try {
       if (selectedPlanForChange.planId === 'BASIC') {
         throw new Error(
-          'Automatic free trial activation is disabled in production. Select Pay As You Go or a monthly/annual commercial plan.'
+          'Your workspace already includes a one-time 14-day Free Trial upon registration. Select Pay As You Go or a monthly/annual commercial plan to upgrade.'
         );
       }
 
@@ -239,6 +242,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
 
       const isUpgrade =
         isUnpaidAccount ||
+        authoritativePlanId === 'BASIC' ||
         selectedPlanForChange.price >= subscription.price ||
         (subscription.planId === 'BASIC' && isPayg);
 
@@ -488,7 +492,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
       case 'TRIALING':
         return (
           <Badge variant="blue" className="bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800">
-            {isAdminUser ? 'PLATFORM ADMIN (UNLIMITED)' : 'PAYMENT REQUIRED'}
+            {isAdminUser ? 'PLATFORM ADMIN (UNLIMITED)' : 'FREE TRIAL ACTIVE'}
           </Badge>
         );
       case 'PAST_DUE':
@@ -577,9 +581,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
     );
   };
 
-  const commercialPlans = plans.filter(
-    (p) => p.planId !== 'BASIC' || (hasPaidAccess && subscription?.planId === 'BASIC')
-  );
+  const commercialPlans = plans;
 
   return (
     <div className={embedded ? 'space-y-7 font-sans' : 'p-6 max-w-7xl mx-auto space-y-8 font-sans'}>
@@ -633,8 +635,17 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
         <div className="p-4 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200 text-xs rounded-xl flex items-start gap-2.5">
           <Shield className="w-4 h-4 text-[#1a73e8] dark:text-blue-400 shrink-0 mt-0.5" />
           <span>
-            Your workspace is currently in preview mode. Select Pay As You Go (₹499 wallet) or a monthly/annual commercial
-            plan below to unlock Print Editions, Digital Broadcast Studio, Editorial Desk, and Marketplace tools immediately.
+            {entitlement?.reason ||
+              'Your Free Trial period has ended. Select Pay As You Go (₹499 wallet) or a monthly/annual commercial plan below to unlock Print Editions, Digital Broadcast Studio, Editorial Desk, and Marketplace tools immediately.'}
+          </span>
+        </div>
+      )}
+
+      {isFreeTrialActive && !isAdminUser && (
+        <div className="p-4 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200 text-xs rounded-xl flex items-start gap-2.5">
+          <Shield className="w-4 h-4 text-[#1a73e8] dark:text-blue-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>Free Trial Active:</strong> Your account automatically activates with 2 press-ready newspaper editions and 2 YouTube news bulletins for 14 days. You can also skip the trial and pay for Pay As You Go (₹499 wallet) or any monthly/annual plan below anytime.
           </span>
         </div>
       )}
@@ -825,7 +836,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-5 items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4 items-stretch">
           {commercialPlans.map((plan) => {
             const isCurrent = hasPaidAccess && authoritativePlanId === plan.planId;
             const isPayg = plan.planId === 'PAY_AS_YOU_GO';
@@ -984,18 +995,22 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                       onClick={() => handleOpenPlanModal(plan)}
                       disabled={isCurrent || isTrial}
                       variant={isCurrent || isTrial ? 'outline' : 'primary'}
-                      className={`w-full whitespace-nowrap ${
+                      className={`w-full whitespace-normal text-center leading-snug ${
                         isCurrent || isTrial
-                          ? `${theme.buttonOutlineClass} opacity-75 cursor-default`
+                          ? `${theme.buttonOutlineClass} opacity-80 cursor-default`
                           : theme.buttonSolidClass
                       }`}
                     >
                       {isCurrent && hasPaidAccess
-                        ? 'Current Plan'
+                        ? isTrial
+                          ? 'Active Free Trial'
+                          : 'Current Plan'
                         : isTrial
-                        ? 'Paid Plan Required'
+                        ? entitlement?.status === 'EXPIRED'
+                          ? 'Trial Expired'
+                          : 'Included on Sign-Up'
                         : isPayg
-                        ? 'Pay & Activate ₹499 Wallet'
+                        ? 'Activate ₹499 Wallet'
                         : `Pay & Activate ${plan.name}`}
                     </Button>
                   </div>
