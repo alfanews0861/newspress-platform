@@ -50,7 +50,7 @@ export const Drawer: React.FC<DrawerProps> = ({
   return (
     <div className="fixed inset-0 z-50 overflow-hidden">
       <div
-        className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
+        className="fixed inset-0 bg-black/45 backdrop-blur-xs transition-opacity"
         onClick={onClose}
       />
       <div className="fixed inset-y-0 right-0 flex pl-10 max-w-full">

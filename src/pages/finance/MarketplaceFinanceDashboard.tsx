@@ -112,71 +112,71 @@ export const MarketplaceFinanceDashboard: React.FC = () => {
       )}
 
       {/* Hero Financial Metric Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Gross Sales */}
-        <Card variant="editorial" className="p-5 bg-slate-900/80 border-slate-800">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
+        <Card variant="editorial" className="p-5">
+          <div className="flex items-center justify-between text-[#5f6368] dark:text-[#9aa0a6] mb-2">
             <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Gross Volume</span>
-            <DollarSign className="w-4 h-4 text-emerald-400" />
+            <DollarSign className="w-4 h-4 text-[#1e8e3e]" />
           </div>
-          <div className="text-2xl font-mono font-bold text-slate-100">
+          <div className="text-2xl font-mono font-bold text-black dark:text-white">
             {formatINR(report.grossMarketplaceSalesMinor / 100)}
           </div>
-          <p className="mt-2 text-[10px] text-slate-400 font-mono">
+          <p className="mt-2 text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
             Total sales volume captured via payment adapters
           </p>
         </Card>
 
         {/* Card 2: Net Platform Revenue */}
-        <Card variant="editorial" className="p-5 bg-slate-900/80 border-amber-500/30">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
+        <Card variant="editorial" className="p-5 border-[#fbbc04]/60">
+          <div className="flex items-center justify-between text-[#5f6368] dark:text-[#9aa0a6] mb-2">
             <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Platform Fee (Commission)</span>
-            <TrendingUp className="w-4 h-4 text-amber-400" />
+            <TrendingUp className="w-4 h-4 text-[#e37400]" />
           </div>
-          <div className="text-2xl font-mono font-bold text-amber-400">
+          <div className="text-2xl font-mono font-bold text-[#e37400] dark:text-[#fdd663]">
             {formatINR(report.platformRevenueMinor / 100)}
           </div>
-          <p className="mt-2 text-[10px] text-slate-400 font-mono">
+          <p className="mt-2 text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
             Platform share snapshot (20% default split)
           </p>
         </Card>
 
         {/* Card 3: Reporter Royalty Payable */}
-        <Card variant="editorial" className="p-5 bg-slate-900/80 border-slate-800">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
+        <Card variant="editorial" className="p-5">
+          <div className="flex items-center justify-between text-[#5f6368] dark:text-[#9aa0a6] mb-2">
             <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Reporter Payable Pool</span>
-            <Coins className="w-4 h-4 text-sky-400" />
+            <Coins className="w-4 h-4 text-[#1a73e8]" />
           </div>
-          <div className="text-2xl font-mono font-bold text-sky-300">
+          <div className="text-2xl font-mono font-bold text-[#1a73e8] dark:text-[#8ab4f8]">
             {formatINR(report.reporterPayableMinor / 100)}
           </div>
-          <p className="mt-2 text-[10px] text-slate-400 font-mono">
+          <p className="mt-2 text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
             Accumulated reporter royalties in ledger
           </p>
         </Card>
 
         {/* Card 4: Source Org Payable */}
-        <Card variant="editorial" className="p-5 bg-slate-900/80 border-slate-800">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
+        <Card variant="editorial" className="p-5">
+          <div className="flex items-center justify-between text-[#5f6368] dark:text-[#9aa0a6] mb-2">
             <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Source Org Shares</span>
-            <PieChart className="w-4 h-4 text-purple-400" />
+            <PieChart className="w-4 h-4 text-[#d93025]" />
           </div>
-          <div className="text-2xl font-mono font-bold text-purple-300">
+          <div className="text-2xl font-mono font-bold text-[#1e8e3e] dark:text-[#81c995]">
             {formatINR(report.sourceOrgPayableMinor / 100)}
           </div>
-          <p className="mt-2 text-[10px] text-slate-400 font-mono">
+          <p className="mt-2 text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
             Publishing house & source org syndication split
           </p>
         </Card>
       </div>
 
       {/* Reconciliation Action Bar */}
-      <Card variant="editorial" className="p-4 bg-slate-900/60 border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <Card variant="editorial" className="p-4 bg-[#f8fafd] dark:bg-[#1e1f20] flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <ShieldCheck className="w-6 h-6 text-emerald-400 shrink-0" />
+          <ShieldCheck className="w-6 h-6 text-[#1e8e3e] shrink-0" />
           <div>
-            <span className="text-xs font-bold text-slate-200 font-mono">Double-Entry Financial Integrity</span>
-            <p className="text-[11px] text-slate-400">
+            <span className="text-xs font-bold text-black dark:text-white font-mono">Double-Entry Financial Integrity</span>
+            <p className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
               Total Credits === Total Debits enforced on every settlement event. No floating point math.
             </p>
           </div>
@@ -198,9 +198,9 @@ export const MarketplaceFinanceDashboard: React.FC = () => {
 
       {/* Reconciliation Findings Banner if any */}
       {findings.length > 0 && (
-        <Card variant="editorial" className="p-4 bg-amber-950/40 border-amber-800 text-amber-200 text-xs">
+        <Card variant="editorial" className="p-4 bg-[#fef7e0] dark:bg-amber-950/40 border-[#fdd663] dark:border-amber-800 text-[#b06000] dark:text-amber-200 text-xs">
           <div className="flex items-center gap-2 font-mono font-bold mb-2">
-            <AlertTriangle className="w-4 h-4 text-amber-400" />
+            <AlertTriangle className="w-4 h-4 text-[#e37400]" />
             <span>Reconciliation Findings Detected ({findings.length})</span>
           </div>
           <ul className="space-y-1 font-mono text-[11px] list-disc list-inside">
@@ -213,10 +213,10 @@ export const MarketplaceFinanceDashboard: React.FC = () => {
 
       {/* Ledger Transactions Table with Filters */}
       <Card variant="editorial" className="overflow-hidden">
-        <div className="p-4 border-b border-slate-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="p-4 border-b border-[#e0e3e7] dark:border-[#3c4043] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-2">
-            <FileSpreadsheet className="w-4 h-4 text-amber-400" />
-            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-300">
+            <FileSpreadsheet className="w-4 h-4 text-[#1e8e3e]" />
+            <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-black dark:text-white">
               Append-Only Immutable Financial Ledger ({filteredEntries.length})
             </h3>
           </div>
@@ -225,7 +225,7 @@ export const MarketplaceFinanceDashboard: React.FC = () => {
             <select
               value={filterAccountType}
               onChange={e => setFilterAccountType(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-lg text-xs px-2.5 py-1.5 text-slate-300 font-mono"
+              className="bg-white dark:bg-[#242629] border border-[#dadce0] dark:border-[#3c4043] rounded-lg text-xs px-2.5 py-1.5 text-black dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
             >
               <option value="all">All Accounts</option>
               <option value="PLATFORM">PLATFORM</option>
@@ -240,14 +240,14 @@ export const MarketplaceFinanceDashboard: React.FC = () => {
               placeholder="Filter ledger entries..."
               value={searchTerm}
               onChange={e => setSearchType(e.target.value)}
-              className="w-48 text-xs py-1.5"
+              className="w-full sm:w-48 text-xs py-1.5"
             />
           </div>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs font-mono">
-            <thead className="bg-slate-900/80 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+            <thead className="bg-[#f8fafd] dark:bg-[#242629] text-[#5f6368] dark:text-[#9aa0a6] uppercase text-[10px] border-b border-[#e0e3e7] dark:border-[#3c4043]">
               <tr>
                 <th className="p-3.5">Entry ID</th>
                 <th className="p-3.5">Account ID</th>
@@ -259,34 +259,34 @@ export const MarketplaceFinanceDashboard: React.FC = () => {
                 <th className="p-3.5">Occurred At</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80 text-slate-300">
+            <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] text-[#3c4043] dark:text-[#e8eaed]">
               {filteredEntries.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-8 text-center text-slate-500 font-sans">
+                  <td colSpan={8} className="p-8 text-center text-[#5f6368] dark:text-[#9aa0a6] font-sans">
                     No financial ledger entries match filters.
                   </td>
                 </tr>
               ) : (
                 filteredEntries.map(e => (
-                  <tr key={e.id} className="hover:bg-slate-900/40 transition-colors">
-                    <td className="p-3.5 font-bold text-slate-200">{e.id}</td>
-                    <td className="p-3.5 text-slate-400">{e.accountId}</td>
+                  <tr key={e.id} className="hover:bg-[#f8fafd] dark:hover:bg-[#242629] transition-colors">
+                    <td className="p-3.5 font-bold text-black dark:text-white">{e.id}</td>
+                    <td className="p-3.5 text-[#5f6368] dark:text-[#9aa0a6]">{e.accountId}</td>
                     <td className="p-3.5">
                       <Badge variant="outline" size="sm">
                         {e.accountType}
                       </Badge>
                     </td>
                     <td className="p-3.5">
-                      <span className={e.direction === 'CREDIT' ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                      <span className={e.direction === 'CREDIT' ? 'text-[#1e8e3e] dark:text-[#81c995] font-bold' : 'text-[#d93025] dark:text-[#f28b82] font-bold'}>
                         {e.direction}
                       </span>
                     </td>
-                    <td className="p-3.5 font-bold text-slate-100">
+                    <td className="p-3.5 font-bold text-black dark:text-white">
                       {formatINR(e.amountMinor / 100)}
                     </td>
-                    <td className="p-3.5 text-amber-400/90">{e.transactionType}</td>
-                    <td className="p-3.5 text-slate-400">{e.referenceId}</td>
-                    <td className="p-3.5 text-slate-400">{formatDateTime(e.occurredAt)}</td>
+                    <td className="p-3.5 text-[#1a73e8] dark:text-[#8ab4f8] font-medium">{e.transactionType}</td>
+                    <td className="p-3.5 text-[#5f6368] dark:text-[#9aa0a6]">{e.referenceId}</td>
+                    <td className="p-3.5 text-[#5f6368] dark:text-[#9aa0a6]">{formatDateTime(e.occurredAt)}</td>
                   </tr>
                 ))
               )}

@@ -205,7 +205,7 @@ export const ProductionQueuePage: React.FC = () => {
             <Zap className="w-4 h-4" />
             <span>{actionMessage}</span>
           </div>
-          <button onClick={() => setActionMessage(null)} className="text-slate-400 hover:text-slate-200">
+          <button onClick={() => setActionMessage(null)} className="text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-white font-medium">
             Dismiss
           </button>
         </div>
@@ -280,7 +280,7 @@ export const ProductionQueuePage: React.FC = () => {
             <p className="text-xs text-slate-400 dark:text-slate-500">Finalize an edition in Print Edition or Review &amp; Finalize to queue it for overnight rendering.</p>
           </div>
         ) : (
-          <div className="divide-y divide-slate-800/80">
+          <div className="divide-y divide-slate-200 dark:divide-slate-800/80">
             {jobs.map((job) => {
               const currentStageIdx = getStageIndex(job.stage);
               const isReady = job.status === 'READY';
@@ -289,12 +289,12 @@ export const ProductionQueuePage: React.FC = () => {
               const isQueued = job.status === 'QUEUED' || job.status === 'RETRY_SCHEDULED';
 
               return (
-                <div key={job.productionJobId} className="p-5 hover:bg-slate-850/40 transition-colors space-y-4">
+                <div key={job.productionJobId} className="p-4 sm:p-5 hover:bg-slate-50 dark:hover:bg-slate-850/40 transition-colors space-y-4">
                   {/* Top Job Row */}
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                     <div className="space-y-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-100 text-sm">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-slate-900 dark:text-slate-100 text-sm">
                           {job.brandId} • Edition {(() => { const m = String(job.editionDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : job.editionDate; })()}
                         </span>
                         <Badge
@@ -311,17 +311,17 @@ export const ProductionQueuePage: React.FC = () => {
                         >
                           {job.status}
                         </Badge>
-                        <span className="text-xs font-mono text-slate-500">
+                        <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
                           Priority {job.priority}
                         </span>
                       </div>
-                      <div className="text-xs text-slate-400 flex items-center gap-3">
-                        <span>Job ID: <code className="text-slate-300">{job.productionJobId}</code></span>
-                        <span>•</span>
-                        <span>Scheduled For: <strong className="text-slate-200">{new Date(job.scheduledFor).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</strong></span>
+                      <div className="text-xs text-slate-600 dark:text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span>Job ID: <code className="text-slate-800 dark:text-slate-300">{job.productionJobId}</code></span>
+                        <span aria-hidden="true">•</span>
+                        <span>Scheduled For: <strong className="text-slate-900 dark:text-slate-200">{new Date(job.scheduledFor).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</strong></span>
                         {job.attemptCount > 0 && (
                           <>
-                            <span>•</span>
+                            <span aria-hidden="true">•</span>
                             <span>Attempt: {job.attemptCount}/{job.maxAttempts}</span>
                           </>
                         )}
@@ -329,13 +329,13 @@ export const ProductionQueuePage: React.FC = () => {
                     </div>
 
                     {/* Actions */}
-                    <div className="flex items-center gap-2 self-end md:self-center">
+                    <div className="flex flex-wrap items-center gap-2 self-start md:self-center">
                       {job.preflightReportId && (
                         <Button
                           variant="outline"
                           size="sm"
                           onClick={() => handleViewPreflight(job.preflightReportId)}
-                          leftIcon={<ShieldCheck className="w-3.5 h-3.5 text-blue-400" />}
+                          leftIcon={<ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />}
                           className="text-xs"
                         >
                           Preflight QC ({job.preflightResult})
@@ -343,7 +343,7 @@ export const ProductionQueuePage: React.FC = () => {
                       )}
 
                       {isReady && job.outputFiles && (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <a
                             href={job.outputFiles.printPdfDataUri || '#'}
                             download={`Print-${job.editionId}.pdf`}
@@ -366,7 +366,7 @@ export const ProductionQueuePage: React.FC = () => {
                           variant="outline"
                           size="sm"
                           onClick={() => handleCancelJob(job.productionJobId)}
-                          className="text-xs text-red-400 hover:text-red-300 border-red-900/50"
+                          className="text-xs text-red-600 hover:text-red-700 border-red-200 dark:text-red-400 dark:hover:text-red-300 dark:border-red-900/50"
                           leftIcon={<Ban className="w-3.5 h-3.5" />}
                         >
                           Cancel

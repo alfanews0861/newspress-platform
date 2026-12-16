@@ -190,14 +190,14 @@ export const EditionCalendarPage: React.FC<EditionCalendarPageProps> = ({ onNavi
                       <Clock className="w-3.5 h-3.5" /> Content Deadline:{' '}
                       {edition.contentDeadline?.slice(11, 16) || '07:30'}
                     </span>
-                    <span className="flex items-center gap-1 text-sky-400">
+                    <span className="flex items-center gap-1 text-sky-600 dark:text-sky-400">
                       <Printer className="w-3.5 h-3.5" /> Print Deadline:{' '}
                       {edition.printDeadline?.slice(11, 16) || '10:00'}
                     </span>
-                    <span className="flex items-center gap-1 text-slate-300">
+                    <span className="flex items-center gap-1 text-slate-700 dark:text-slate-300">
                       <FileText className="w-3.5 h-3.5" /> {edition.pageCount || 8} Pages
                     </span>
-                    <span className="text-slate-400">
+                    <span className="text-slate-500 dark:text-slate-400">
                       Timezone: {edition.publicationTimezone || currentTenant.primaryTimezone}
                     </span>
                   </div>
@@ -252,7 +252,7 @@ export const EditionCalendarPage: React.FC<EditionCalendarPageProps> = ({ onNavi
       >
         <div className="space-y-4 text-xs">
           {createError && (
-            <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400">
+            <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-500/10 border border-rose-200 dark:border-rose-500/30 text-rose-700 dark:text-rose-400">
               {createError}
             </div>
           )}

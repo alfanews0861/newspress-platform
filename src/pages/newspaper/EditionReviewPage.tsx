@@ -149,8 +149,8 @@ export const EditionReviewPage: React.FC<EditionReviewPageProps> = ({ onNavigate
       />
 
       {feedback && (
-        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" /> {feedback}
+        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-mono flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> {feedback}
         </div>
       )}
 
@@ -158,7 +158,7 @@ export const EditionReviewPage: React.FC<EditionReviewPageProps> = ({ onNavigate
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Thumbnails Navigator (3 cols) */}
         <div className="lg:col-span-3 space-y-3">
-          <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400">
+          <h3 className="text-xs font-mono uppercase tracking-wider text-slate-600 dark:text-slate-400">
             Page Spreads ({edition.pageCount || 2} Pages)
           </h3>
 
@@ -251,7 +251,7 @@ export const EditionReviewPage: React.FC<EditionReviewPageProps> = ({ onNavigate
 
                     <div className="space-y-3">
                       {MOCK_NEWS_ARTICLES[0].imageUrl && (
-                        <div className="w-full h-36 rounded-lg overflow-hidden border border-slate-800">
+                        <div className="w-full h-36 rounded-lg overflow-hidden border border-slate-200 dark:border-slate-700">
                           <img
                             src={MOCK_NEWS_ARTICLES[0].imageUrl}
                             alt="Lead"
@@ -259,14 +259,14 @@ export const EditionReviewPage: React.FC<EditionReviewPageProps> = ({ onNavigate
                           />
                         </div>
                       )}
-                      <div className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-1">
+                      <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 space-y-1">
                         <Badge variant="outline" size="sm">
                           BRIEF
                         </Badge>
-                        <h4 className="text-xs font-bold text-slate-200">
+                        <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100">
                           {MOCK_NEWS_ARTICLES[2]?.title || 'Regional Dispatch'}
                         </h4>
-                        <p className="text-[11px] text-slate-400 line-clamp-2">
+                        <p className="text-[11px] text-slate-600 dark:text-slate-400 line-clamp-2">
                           {MOCK_NEWS_ARTICLES[2]?.synopsis || 'Brief summary'}
                         </p>
                       </div>

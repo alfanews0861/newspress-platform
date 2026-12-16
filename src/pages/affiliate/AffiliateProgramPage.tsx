@@ -209,7 +209,7 @@ export const AffiliateProgramPage: React.FC = () => {
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
       {/* Top Banner: Partner Identity & Referral Link */}
-      <div className="bg-gradient-to-r from-blue-700 via-indigo-700 to-purple-800 rounded-3xl p-6 sm:p-8 text-white shadow-lg relative overflow-hidden">
+      <div className="bg-[#1a73e8] rounded-3xl p-6 sm:p-8 text-white shadow-sm relative overflow-hidden">
         <div className="absolute right-0 top-0 translate-x-12 -translate-y-12 w-64 h-64 bg-white/10 rounded-full blur-2xl pointer-events-none" />
 
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
@@ -332,7 +332,7 @@ export const AffiliateProgramPage: React.FC = () => {
             <span className="text-xs font-semibold text-[#5f6368] dark:text-[#8e918f]">
               Active Publications
             </span>
-            <div className="w-8 h-8 rounded-xl bg-purple-50 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800 text-purple-600 dark:text-purple-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-red-50 dark:bg-red-950/60 border border-red-200 dark:border-red-800 text-[#d93025] dark:text-red-400 flex items-center justify-center">
               <Building2 className="w-4 h-4" />
             </div>
           </div>
@@ -344,7 +344,7 @@ export const AffiliateProgramPage: React.FC = () => {
               Consistent monthly recurring revenue
             </div>
           </div>
-          <div className="text-[11px] text-purple-700 dark:text-purple-300 font-medium bg-purple-50 dark:bg-purple-950/40 p-2 rounded-xl border border-purple-100 dark:border-purple-900">
+          <div className="text-[11px] text-[#d93025] dark:text-red-300 font-medium bg-red-50 dark:bg-red-950/40 p-2 rounded-xl border border-red-100 dark:border-red-900">
             Estimated Monthly Commission: ~₹2,550/mo (12-mo cycle)
           </div>
         </div>
@@ -393,7 +393,7 @@ export const AffiliateProgramPage: React.FC = () => {
         {/* Progress Bar */}
         <div className="w-full bg-[#f1f3f4] dark:bg-[#28292a] h-3 rounded-full overflow-hidden">
           <div
-            className="bg-gradient-to-r from-blue-600 via-indigo-600 to-amber-500 h-full rounded-full transition-all duration-500"
+            className="bg-linear-to-r from-[#1a73e8] via-[#34a853] to-[#fbbc04] h-full rounded-full transition-all duration-500"
             style={{ width: `${progressPercent}%` }}
           />
         </div>
@@ -564,7 +564,7 @@ export const AffiliateProgramPage: React.FC = () => {
                       <div className="text-[10px] text-slate-400">{lead.email}</div>
                     </td>
                     <td className="py-3.5 px-4">
-                      <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300 border border-indigo-200">
+                      <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950 text-[#1a73e8] dark:text-blue-300 border border-blue-200 dark:border-blue-800">
                         {lead.currentPlanId}
                       </span>
                     </td>
@@ -885,7 +885,7 @@ export const AffiliateProgramPage: React.FC = () => {
               size="sm"
               disabled={!qrCodeDataUrl}
               onClick={handleDownloadQrPng}
-              className="rounded-xl text-xs bg-slate-900 hover:bg-slate-800 text-white"
+              className="rounded-xl text-xs bg-[#1a73e8] hover:bg-[#1557b0] text-white"
             >
               <Download className="w-3.5 h-3.5 mr-1.5" />
               Download PNG

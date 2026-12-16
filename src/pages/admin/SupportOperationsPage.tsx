@@ -204,7 +204,7 @@ export const SupportOperationsPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Customer Support & Operations Desk
             </h1>
@@ -212,7 +212,7 @@ export const SupportOperationsPage: React.FC = () => {
               Phase 17
             </Badge>
             {isSupportOrPlatformAdmin && (
-              <Badge variant="purple" size="sm">
+              <Badge variant="emerald" size="sm">
                 SUPPORT_ADMIN (Cross-Tenant View)
               </Badge>
             )}
@@ -252,8 +252,8 @@ export const SupportOperationsPage: React.FC = () => {
         {/* Ticket List Panel (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
           {/* Filters Bar */}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px]">
               <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-400" />
               <input
                 type="text"
@@ -266,7 +266,7 @@ export const SupportOperationsPage: React.FC = () => {
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-2 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+              className="w-full sm:w-auto px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-md text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
             >
               <option value="ALL">All Statuses</option>
               <option value="OPEN">Open</option>
@@ -354,8 +354,8 @@ export const SupportOperationsPage: React.FC = () => {
             <Card className="p-5 flex flex-col h-full min-h-[600px]">
               {/* Case Header */}
               <div className="pb-4 border-b border-slate-200 dark:border-slate-800">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-mono text-slate-500 dark:text-slate-400">{selectedCase.caseId}</span>
                     <Badge variant="blue" size="sm">
                       {selectedCase.category}
@@ -366,7 +366,7 @@ export const SupportOperationsPage: React.FC = () => {
                   </div>
 
                   {/* Status Actions */}
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {isSupportOrPlatformAdmin && selectedCase.status === 'OPEN' && (
                       <Button
                         variant="secondary"
@@ -408,11 +408,11 @@ export const SupportOperationsPage: React.FC = () => {
 
                 <h2 className="text-base font-bold text-slate-900 dark:text-white mt-2">{selectedCase.title}</h2>
 
-                <div className="flex items-center gap-4 text-xs text-slate-500 dark:text-slate-400 mt-2">
-                  <span>Tenant: <strong>{selectedCase.tenantName}</strong></span>
-                  <span>·</span>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400 mt-2">
+                  <span>Tenant: <strong className="text-slate-800 dark:text-slate-200">{selectedCase.tenantName}</strong></span>
+                  <span aria-hidden="true">·</span>
                   <span>Requester: {selectedCase.requesterName} ({selectedCase.requesterEmail})</span>
-                  <span>·</span>
+                  <span aria-hidden="true">·</span>
                   <span>SLA Window: {selectedCase.slaHours}h</span>
                 </div>
 
@@ -514,7 +514,7 @@ export const SupportOperationsPage: React.FC = () => {
       >
         <form onSubmit={handleCreateCase} className="space-y-3 text-xs">
           <div>
-            <label className="text-slate-300 font-medium mb-1 block">Ticket Subject</label>
+            <label className="text-slate-700 dark:text-slate-300 font-medium mb-1 block">Ticket Subject</label>
             <Input
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
@@ -522,9 +522,9 @@ export const SupportOperationsPage: React.FC = () => {
               required
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
-              <label className="text-slate-300 font-medium mb-1 block">Category</label>
+              <label className="text-slate-700 dark:text-slate-300 font-medium mb-1 block">Category</label>
               <Select
                 value={newCategory}
                 onChange={(e) => setNewCategory(e.target.value as any)}
@@ -540,7 +540,7 @@ export const SupportOperationsPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="text-slate-300 font-medium mb-1 block">Severity (SLA)</label>
+              <label className="text-slate-700 dark:text-slate-300 font-medium mb-1 block">Severity (SLA)</label>
               <Select
                 value={newSeverity}
                 onChange={(e) => setNewSeverity(e.target.value as any)}
@@ -554,17 +554,17 @@ export const SupportOperationsPage: React.FC = () => {
             </div>
           </div>
           <div>
-            <label className="text-slate-300 font-medium mb-1 block">Detailed Description</label>
+            <label className="text-slate-700 dark:text-slate-300 font-medium mb-1 block">Detailed Description</label>
             <textarea
               rows={4}
               value={newMessage}
               onChange={(e) => setNewMessage(e.target.value)}
               placeholder="Provide exact error messages, edition IDs, or symptoms observed..."
-              className="w-full p-2.5 text-xs bg-slate-950 border border-slate-800 rounded-md text-slate-200 focus:outline-none focus:border-slate-700 resize-none"
+              className="w-full p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 resize-none"
               required
             />
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
             <Button variant="secondary" size="sm" type="button" onClick={() => setIsNewCaseModalOpen(false)}>
               Cancel
             </Button>
@@ -586,17 +586,17 @@ export const SupportOperationsPage: React.FC = () => {
       >
         <form onSubmit={handleResolveCase} className="space-y-3 text-xs">
           <div>
-            <label className="text-slate-300 font-medium mb-1 block">Resolution Summary</label>
+            <label className="text-slate-700 dark:text-slate-300 font-medium mb-1 block">Resolution Summary</label>
             <textarea
               rows={4}
               value={resolutionSummary}
               onChange={(e) => setResolutionSummary(e.target.value)}
               placeholder="Document the resolution steps, root cause, or configuration adjustments made..."
-              className="w-full p-2.5 text-xs bg-slate-950 border border-slate-800 rounded-md text-slate-200 focus:outline-none focus:border-slate-700 resize-none"
+              className="w-full p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 resize-none"
               required
             />
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
             <Button variant="secondary" size="sm" type="button" onClick={() => setIsResolveModalOpen(false)}>
               Cancel
             </Button>
@@ -618,17 +618,17 @@ export const SupportOperationsPage: React.FC = () => {
       >
         <form onSubmit={handleReopenCase} className="space-y-3 text-xs">
           <div>
-            <label className="text-slate-300 font-medium mb-1 block">Reopening Justification</label>
+            <label className="text-slate-700 dark:text-slate-300 font-medium mb-1 block">Reopening Justification</label>
             <textarea
               rows={3}
               value={reopenReason}
               onChange={(e) => setReopenReason(e.target.value)}
               placeholder="State why previous resolution was incomplete or recurred..."
-              className="w-full p-2.5 text-xs bg-slate-950 border border-slate-800 rounded-md text-slate-200 focus:outline-none focus:border-slate-700 resize-none"
+              className="w-full p-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-md text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 resize-none"
               required
             />
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
             <Button variant="secondary" size="sm" type="button" onClick={() => setIsReopenModalOpen(false)}>
               Cancel
             </Button>

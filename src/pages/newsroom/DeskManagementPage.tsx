@@ -147,7 +147,7 @@ export const DeskManagementPage: React.FC = () => {
             onChange={(e) => setDeskSection(e.target.value)}
           />
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
+          <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
             <Button type="button" variant="outline" onClick={() => setIsCreateModalOpen(false)}>
               Cancel
             </Button>

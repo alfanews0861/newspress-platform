@@ -47,9 +47,9 @@ export const LicenseDetailPage: React.FC = () => {
   if (!detail) {
     return (
       <div className="p-12 text-center space-y-4">
-        <Award className="w-10 h-10 text-amber-400 mx-auto" />
-        <h3 className="text-lg font-bold text-slate-100 font-serif">License Certificate Not Found</h3>
-        <p className="text-xs text-slate-400">The requested license certificate ID was not found or is restricted.</p>
+        <Award className="w-10 h-10 text-amber-500 mx-auto" />
+        <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100">License Certificate Not Found</h3>
+        <p className="text-xs text-slate-600 dark:text-slate-400">The requested license certificate ID was not found or is restricted.</p>
         <Button variant="secondary" size="sm" onClick={() => navigateTo('/marketplace/licensed')}>
           Return to Licensed Content
         </Button>

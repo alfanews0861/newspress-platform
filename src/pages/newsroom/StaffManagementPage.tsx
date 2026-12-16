@@ -152,12 +152,12 @@ export const StaffManagementPage: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Card variant="editorial" className="p-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-3 rounded-lg bg-blue-950/60 border border-blue-800/80 text-blue-400">
+            <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/80 text-blue-600 dark:text-blue-400">
               <Users className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-xs font-mono text-slate-400 block uppercase">Staff Seats Used</span>
-              <span className="text-xl font-bold font-mono text-slate-100">
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 block uppercase">Staff Seats Used</span>
+              <span className="text-xl font-bold font-mono text-slate-900 dark:text-slate-100">
                 {activeStaffCount} / {staffLimit <= 0 ? 'Unlimited' : staffLimit}
               </span>
             </div>
@@ -169,12 +169,12 @@ export const StaffManagementPage: React.FC = () => {
 
         <Card variant="editorial" className="p-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <div className="p-3 rounded-lg bg-amber-950/60 border border-amber-800/80 text-amber-400">
+            <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/80 text-amber-600 dark:text-amber-400">
               <Shield className="w-6 h-6" />
             </div>
             <div>
-              <span className="text-xs font-mono text-slate-400 block uppercase">Reporter Seats Used</span>
-              <span className="text-xl font-bold font-mono text-slate-100">
+              <span className="text-xs font-mono text-slate-500 dark:text-slate-400 block uppercase">Reporter Seats Used</span>
+              <span className="text-xl font-bold font-mono text-slate-900 dark:text-slate-100">
                 {activeReporterCount} / {reporterLimit <= 0 ? 'Unlimited' : reporterLimit}
               </span>
             </div>
@@ -247,8 +247,8 @@ export const StaffManagementPage: React.FC = () => {
             invitations.map((inv) => (
               <div key={inv.invitationId} className="p-4 flex items-center justify-between">
                 <div>
-                  <span className="font-bold text-slate-200">{inv.email}</span>
-                  <div className="text-slate-400 text-[11px] mt-0.5">
+                  <span className="font-bold text-slate-900 dark:text-slate-200">{inv.email}</span>
+                  <div className="text-slate-500 dark:text-slate-400 text-[11px] mt-0.5">
                     Role: {inv.role} | Type: {inv.employmentType} | Expires: {new Date(inv.expiresAt).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}
                   </div>
                 </div>
@@ -277,7 +277,7 @@ export const StaffManagementPage: React.FC = () => {
       >
         <form onSubmit={handleSendInvite} className="space-y-4">
           {errorMsg && (
-            <div className="p-3 rounded bg-rose-950/80 border border-rose-800 text-rose-200 text-xs">
+            <div className="p-3 rounded bg-rose-50 dark:bg-rose-950/80 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-xs">
               {errorMsg}
             </div>
           )}
@@ -328,14 +328,14 @@ export const StaffManagementPage: React.FC = () => {
           />
 
           {generatedInviteLink && (
-            <div className="p-3.5 rounded-lg bg-emerald-950/60 border border-emerald-800 space-y-2">
-              <div className="flex items-center justify-between text-xs font-mono text-emerald-300">
+            <div className="p-3.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 space-y-2">
+              <div className="flex items-center justify-between text-xs font-mono text-emerald-800 dark:text-emerald-300">
                 <span className="font-bold flex items-center gap-1.5">
-                  <CheckCircle className="w-4 h-4 text-emerald-400" />
+                  <CheckCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   Invitation Token Generated!
                 </span>
               </div>
-              <p className="text-[11px] text-slate-300">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300">
                 Send this secure single-use invitation link to the recipient:
               </p>
               <div className="flex items-center gap-2">
@@ -353,7 +353,7 @@ export const StaffManagementPage: React.FC = () => {
             </div>
           )}
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
+          <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
             <Button type="button" variant="outline" onClick={() => setIsInviteModalOpen(false)}>
               Close
             </Button>

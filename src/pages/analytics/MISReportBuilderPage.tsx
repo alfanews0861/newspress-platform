@@ -139,52 +139,54 @@ export const MISReportBuilderPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
       {/* Header */}
-      <div className="pb-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="pb-4 border-b border-[#e0e3e7] dark:border-[#3c4043] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl font-serif font-bold text-slate-100">MIS Report Builder & Saved Catalogs</h1>
-            <Badge variant="outline" size="sm">Phase 14 Custom MIS</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold text-black dark:text-white tracking-tight">
+              MIS Report Builder &amp; Saved Catalogs
+            </h1>
+            <Badge variant="outline" size="sm">Custom MIS</Badge>
           </div>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs sm:text-sm text-[#5f6368] dark:text-[#9aa0a6] mt-1">
             Build custom MIS reports, select dimensions, schedule distribution, and generate immutable audit snapshots.
           </p>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             onClick={handleExecute}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold rounded text-xs transition cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-[#1a73e8] hover:bg-[#1557b0] text-white font-semibold rounded-xl text-xs transition cursor-pointer"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
-            Run Report
+            <span>Run Report</span>
           </button>
           <button
             onClick={handleSaveReport}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-xs transition cursor-pointer"
+            className="flex items-center gap-1.5 px-3.5 py-2 bg-white dark:bg-[#242629] hover:bg-[#f8fafd] border border-[#dadce0] dark:border-[#5f6368] text-black dark:text-white font-medium rounded-xl text-xs transition cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
-            Save Configuration
+            <span>Save Configuration</span>
           </button>
         </div>
       </div>
 
       {statusMessage && (
-        <div className="bg-emerald-950/60 border border-emerald-800 text-emerald-300 px-4 py-2 rounded text-xs flex items-center justify-between">
+        <div className="bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#1e8e3e] dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between">
           <span>✓ {statusMessage}</span>
-          <button onClick={() => setStatusMessage(null)} className="text-emerald-400 hover:underline">Dismiss</button>
+          <button onClick={() => setStatusMessage(null)} className="font-semibold hover:underline cursor-pointer">Dismiss</button>
         </div>
       )}
 
       {/* Builder Configuration Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
         {/* Metric Selection */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 text-xs">
-          <span className="font-mono text-slate-400 font-bold uppercase block pb-2 border-b border-slate-800">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs text-xs">
+          <span className="text-[#5f6368] dark:text-[#9aa0a6] font-semibold uppercase tracking-wide block pb-2.5 border-b border-[#e0e3e7] dark:border-[#3c4043]">
             1. Select Operational Metrics
           </span>
-          <div className="mt-3 space-y-2">
+          <div className="mt-3 space-y-2.5">
             {[
               { id: 'storiesSubmitted', label: 'Stories Submitted' },
               { id: 'storiesApproved', label: 'Stories Approved' },
@@ -196,7 +198,7 @@ export const MISReportBuilderPage: React.FC = () => {
               { id: 'grossMarketplaceRevenueMinor', label: 'Marketplace GMV' },
               { id: 'platformRevenueMinor', label: 'Platform Revenue' },
             ].map((m) => (
-              <label key={m.id} className="flex items-center gap-2 text-slate-300 cursor-pointer">
+              <label key={m.id} className="flex items-center gap-2 text-[#202124] dark:text-[#e8eaed] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={selectedMetrics.includes(m.id)}
@@ -204,7 +206,7 @@ export const MISReportBuilderPage: React.FC = () => {
                     if (e.target.checked) setSelectedMetrics([...selectedMetrics, m.id]);
                     else setSelectedMetrics(selectedMetrics.filter((id) => id !== m.id));
                   }}
-                  className="rounded bg-slate-950 border-slate-700 text-amber-500 focus:ring-0"
+                  className="rounded border-[#dadce0] text-[#1a73e8] focus:ring-[#1a73e8]"
                 />
                 <span>{m.label}</span>
               </label>
@@ -213,17 +215,17 @@ export const MISReportBuilderPage: React.FC = () => {
         </div>
 
         {/* Grouping & Date Range */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 text-xs">
-          <span className="font-mono text-slate-400 font-bold uppercase block pb-2 border-b border-slate-800">
-            2. Dimensions & Time Horizon
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs text-xs">
+          <span className="text-[#5f6368] dark:text-[#9aa0a6] font-semibold uppercase tracking-wide block pb-2.5 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+            2. Dimensions &amp; Time Horizon
           </span>
           <div className="mt-3 space-y-3">
             <div>
-              <label className="text-slate-400 block mb-1">Time Grouping:</label>
+              <label className="text-[#5f6368] dark:text-[#9aa0a6] font-medium block mb-1">Time Grouping:</label>
               <select
                 value={grouping}
                 onChange={(e) => setGrouping(e.target.value as ReportGrouping)}
-                className="w-full bg-slate-950 border border-slate-800 rounded p-1.5 text-slate-200"
+                className="w-full bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#dadce0] dark:border-[#5f6368] rounded-xl p-2 text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
               >
                 <option value="day">By Day</option>
                 <option value="week">By Week</option>
@@ -235,11 +237,11 @@ export const MISReportBuilderPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="text-slate-400 block mb-1">Date Horizon:</label>
+              <label className="text-[#5f6368] dark:text-[#9aa0a6] font-medium block mb-1">Date Horizon:</label>
               <select
                 value={preset}
                 onChange={(e) => setPreset(e.target.value as DateRangePreset)}
-                className="w-full bg-slate-950 border border-slate-800 rounded p-1.5 text-slate-200"
+                className="w-full bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#dadce0] dark:border-[#5f6368] rounded-xl p-2 text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
               >
                 <option value="last_7_days">Last 7 Days</option>
                 <option value="last_30_days">Last 30 Days</option>
@@ -252,27 +254,27 @@ export const MISReportBuilderPage: React.FC = () => {
         </div>
 
         {/* Schedule & Metadata */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4 text-xs">
-          <span className="font-mono text-slate-400 font-bold uppercase block pb-2 border-b border-slate-800">
-            3. Report Definition & Schedule
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs text-xs">
+          <span className="text-[#5f6368] dark:text-[#9aa0a6] font-semibold uppercase tracking-wide block pb-2.5 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+            3. Report Definition &amp; Schedule
           </span>
           <div className="mt-3 space-y-3">
             <div>
-              <label className="text-slate-400 block mb-1">Report Name:</label>
+              <label className="text-[#5f6368] dark:text-[#9aa0a6] font-medium block mb-1">Report Name:</label>
               <input
                 type="text"
                 value={reportName}
                 onChange={(e) => setReportName(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded p-1.5 text-slate-200"
+                className="w-full bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#dadce0] dark:border-[#5f6368] rounded-xl p-2 text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
               />
             </div>
 
             <div>
-              <label className="text-slate-400 block mb-1">Automated Schedule:</label>
+              <label className="text-[#5f6368] dark:text-[#9aa0a6] font-medium block mb-1">Automated Schedule:</label>
               <select
                 value={schedule}
                 onChange={(e) => setSchedule(e.target.value as ReportSchedule)}
-                className="w-full bg-slate-950 border border-slate-800 rounded p-1.5 text-slate-200"
+                className="w-full bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#dadce0] dark:border-[#5f6368] rounded-xl p-2 text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
               >
                 <option value="none">Manual On-Demand</option>
                 <option value="daily">Daily Midnight Rollup</option>
@@ -286,29 +288,29 @@ export const MISReportBuilderPage: React.FC = () => {
 
       {/* Report Execution Output */}
       {reportResult && (
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
             <div>
-              <h2 className="text-sm font-semibold text-slate-200">Execution Output: {reportName}</h2>
-              <span className="text-[11px] font-mono text-slate-400">Generated: {reportResult.generatedAt}</span>
+              <h2 className="text-sm font-semibold text-black dark:text-white">Execution Output: {reportName}</h2>
+              <span className="text-xs font-mono tabular-nums text-[#5f6368] dark:text-[#9aa0a6]">Generated: {reportResult.generatedAt}</span>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 onClick={() => handleExport('CSV')}
-                className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs transition cursor-pointer"
+                className="px-3 py-1.5 bg-white dark:bg-[#2e3135] hover:bg-[#f8fafd] border border-[#dadce0] dark:border-[#5f6368] text-black dark:text-white font-medium rounded-lg text-xs transition cursor-pointer"
               >
                 Download CSV
               </button>
               <button
                 onClick={() => handleExport('PDF_JSON')}
-                className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded text-xs transition cursor-pointer"
+                className="px-3 py-1.5 bg-white dark:bg-[#2e3135] hover:bg-[#f8fafd] border border-[#dadce0] dark:border-[#5f6368] text-black dark:text-white font-medium rounded-lg text-xs transition cursor-pointer"
               >
                 Download JSON
               </button>
               <button
                 onClick={handleSnapshot}
-                className="px-2.5 py-1 bg-purple-950 hover:bg-purple-900 border border-purple-800 text-purple-300 rounded text-xs transition cursor-pointer"
+                className="px-3 py-1.5 bg-[#e8f0fe] hover:bg-[#d2e3fc] border border-[#aecbfa] text-[#1a73e8] font-semibold rounded-lg text-xs transition cursor-pointer"
               >
                 Freeze Snapshot
               </button>
@@ -316,22 +318,22 @@ export const MISReportBuilderPage: React.FC = () => {
           </div>
 
           <div className="overflow-x-auto mt-4">
-            <table className="w-full text-left text-xs text-slate-300">
-              <thead className="bg-slate-950 font-mono text-[11px] text-slate-400 uppercase border-b border-slate-800">
+            <table className="w-full text-left text-xs text-[#202124] dark:text-[#e8eaed]">
+              <thead className="bg-[#f8fafd] dark:bg-[#2e3135] text-[11px] text-[#5f6368] dark:text-[#9aa0a6] uppercase border-b border-[#e0e3e7] dark:border-[#3c4043]">
                 <tr>
-                  <th className="py-2 px-3">Dimension</th>
-                  <th className="py-2 px-3">Stories Count</th>
-                  <th className="py-2 px-3">Editions Allocation</th>
-                  <th className="py-2 px-3">Period</th>
+                  <th className="py-2.5 px-3 font-semibold">Dimension</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Stories Count</th>
+                  <th className="py-2.5 px-3 font-semibold text-right">Editions Allocation</th>
+                  <th className="py-2.5 px-3 font-semibold">Period</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60 font-mono">
+              <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] font-mono tabular-nums">
                 {reportResult.rows.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-slate-800/40">
-                    <td className="py-2 px-3 text-slate-200 font-semibold">{row.dimension}</td>
-                    <td className="py-2 px-3">{row.storiesCount}</td>
-                    <td className="py-2 px-3 text-emerald-400">{row.editionsContribution}</td>
-                    <td className="py-2 px-3 text-slate-400">{row.period}</td>
+                  <tr key={idx} className="hover:bg-[#f8fafd] dark:hover:bg-[#2e3135]/60">
+                    <td className="py-2.5 px-3 font-sans text-black dark:text-white font-semibold">{row.dimension}</td>
+                    <td className="py-2.5 px-3 text-right">{row.storiesCount}</td>
+                    <td className="py-2.5 px-3 text-right text-[#1e8e3e] dark:text-emerald-400 font-semibold">{row.editionsContribution}</td>
+                    <td className="py-2.5 px-3 text-[#5f6368] dark:text-[#9aa0a6]">{row.period}</td>
                   </tr>
                 ))}
               </tbody>
@@ -342,17 +344,17 @@ export const MISReportBuilderPage: React.FC = () => {
 
       {/* Saved Reports Catalog & Immutable Snapshots */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-800 text-xs font-semibold text-slate-200">
-            <Bookmark className="w-3.5 h-3.5 text-amber-400" />
-            Saved MIS Reports
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <div className="flex items-center gap-2 pb-2.5 border-b border-[#e0e3e7] dark:border-[#3c4043] text-xs font-semibold text-black dark:text-white">
+            <Bookmark className="w-3.5 h-3.5 text-[#fbbc04]" />
+            <span>Saved MIS Reports</span>
           </div>
           <div className="mt-3 space-y-2 text-xs">
             {savedReports.map((r) => (
-              <div key={r.id} className="bg-slate-950 p-2.5 rounded border border-slate-800 flex justify-between items-center">
-                <div>
-                  <span className="font-semibold text-slate-200 block">{r.name}</span>
-                  <span className="text-[10px] text-slate-400 font-mono">Schedule: {r.schedule} • {r.format}</span>
+              <div key={r.id} className="bg-[#f8fafd] dark:bg-[#1a1c1e] p-3 rounded-xl border border-[#e0e3e7] dark:border-[#3c4043] flex justify-between items-center gap-3">
+                <div className="min-w-0">
+                  <span className="font-semibold text-black dark:text-white block truncate">{r.name}</span>
+                  <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] font-mono">Schedule: {r.schedule} · {r.format}</span>
                 </div>
                 <button
                   onClick={() => {
@@ -362,28 +364,28 @@ export const MISReportBuilderPage: React.FC = () => {
                     setReportName(r.name);
                     handleExecute();
                   }}
-                  className="text-amber-400 hover:text-amber-300 text-xs underline cursor-pointer"
+                  className="text-[#1a73e8] hover:underline font-semibold text-xs cursor-pointer shrink-0"
                 >
-                  Load & Run
+                  Load &amp; Run
                 </button>
               </div>
             ))}
           </div>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <div className="flex items-center gap-2 pb-2 border-b border-slate-800 text-xs font-semibold text-slate-200">
-            <Clock className="w-3.5 h-3.5 text-purple-400" />
-            Immutable Audit Snapshots (Section 33)
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <div className="flex items-center gap-2 pb-2.5 border-b border-[#e0e3e7] dark:border-[#3c4043] text-xs font-semibold text-black dark:text-white">
+            <Clock className="w-3.5 h-3.5 text-[#1a73e8]" />
+            <span>Immutable Audit Snapshots</span>
           </div>
           <div className="mt-3 space-y-2 text-xs">
             {snapshots.length === 0 ? (
-              <span className="text-slate-400 text-xs block py-2">No historical snapshots frozen yet.</span>
+              <span className="text-[#5f6368] dark:text-[#9aa0a6] text-xs block py-2">No historical snapshots frozen yet.</span>
             ) : (
               snapshots.map((s) => (
-                <div key={s.snapshotId} className="bg-slate-950 p-2.5 rounded border border-slate-800 font-mono text-[11px]">
-                  <span className="text-slate-200 font-bold block">{s.reportName}</span>
-                  <div className="flex justify-between text-slate-400 mt-1">
+                <div key={s.snapshotId} className="bg-[#f8fafd] dark:bg-[#1a1c1e] p-3 rounded-xl border border-[#e0e3e7] dark:border-[#3c4043] font-mono text-[11px]">
+                  <span className="font-sans text-black dark:text-white font-bold block">{s.reportName}</span>
+                  <div className="flex justify-between text-[#5f6368] dark:text-[#9aa0a6] mt-1 tabular-nums">
                     <span>Hash: {s.dataHash.substring(0, 16)}...</span>
                     <span>{new Date(s.generationTimestamp).toLocaleDateString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric' })}</span>
                   </div>

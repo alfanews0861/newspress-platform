@@ -225,7 +225,6 @@ export class MarketplacePurchaseFlowService {
         purpose: 'MARKETPLACE_PURCHASE',
         description: `License: ${listing.title}`,
         customerName: req.buyerUserName || req.buyerTenantName,
-        preferUpi: true,
         notes: {
           listingId: req.listingId,
           checkoutId: req.checkoutId,

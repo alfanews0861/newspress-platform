@@ -112,7 +112,7 @@ export const SideBySideEditorModal: React.FC<SideBySideEditorModalProps> = ({
           modifiedHeadline: editedHeadline,
           modifiedLeadParagraph: editedLead,
           modifiedBodyContent: editedBody,
-          changeSummary: 'Editor modified and accepted AI copy edit',
+          changeSummary: 'Editor modified and accepted editorial copy polish',
         });
         onApplied?.({
           ...article,
@@ -131,7 +131,7 @@ export const SideBySideEditorModal: React.FC<SideBySideEditorModalProps> = ({
           appliedHeadline: editedHeadline,
           appliedLeadParagraph: editedLead,
           appliedBodyContent: editedBody,
-          changeSummary: 'Editor accepted AI copy edit',
+          changeSummary: 'Editor accepted editorial copy polish',
         });
         onApplied?.({
           ...article,
@@ -158,7 +158,7 @@ export const SideBySideEditorModal: React.FC<SideBySideEditorModalProps> = ({
         editorId: user.uid,
         editorName: user.displayName || 'Editor',
         editorRole: 'editor',
-        reason: 'Editor rejected AI suggestions',
+        reason: 'Editor rejected editorial polish suggestions',
       });
       setStatusMsg('Suggestion rejected. Original reporter content remains untouched.');
       setTimeout(onClose, 1000);

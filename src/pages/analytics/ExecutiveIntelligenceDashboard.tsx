@@ -111,60 +111,62 @@ export const ExecutiveIntelligenceDashboard: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
       {/* Header & Controls */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#e0e3e7] dark:border-[#3c4043]">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-serif font-bold text-slate-100">Executive Intelligence & MIS</h1>
-            <Badge variant="amber" size="sm">Phase 14</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold text-black dark:text-white tracking-tight">
+              Executive Intelligence &amp; MIS
+            </h1>
+            <Badge variant="amber" size="sm">Executive Overview</Badge>
             <Badge variant="outline" size="sm">Platform Admin</Badge>
           </div>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs sm:text-sm text-[#5f6368] dark:text-[#9aa0a6] mt-1">
             Authoritative executive analytics across all news organizations, rotary press runs, and marketplace revenue.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Preset Filter */}
-          <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-md p-1">
-            <Calendar className="w-3.5 h-3.5 text-slate-400 ml-1.5" />
+          <div className="flex items-center gap-1.5 bg-white dark:bg-[#242629] border border-[#dadce0] dark:border-[#5f6368] rounded-xl px-2.5 py-1.5">
+            <Calendar className="w-3.5 h-3.5 text-[#5f6368]" />
             <select
               value={preset}
               onChange={(e) => setPreset(e.target.value as DateRangePreset)}
-              className="bg-transparent text-xs text-slate-200 focus:outline-none pr-2 py-0.5 cursor-pointer"
+              className="bg-transparent text-xs font-medium text-black dark:text-white focus:outline-none pr-1 cursor-pointer"
             >
-              <option value="today" className="bg-slate-900">Today</option>
-              <option value="yesterday" className="bg-slate-900">Yesterday</option>
-              <option value="last_7_days" className="bg-slate-900">Last 7 Days</option>
-              <option value="last_30_days" className="bg-slate-900">Last 30 Days</option>
-              <option value="current_month" className="bg-slate-900">Current Month</option>
-              <option value="previous_month" className="bg-slate-900">Previous Month</option>
-              <option value="quarter" className="bg-slate-900">Quarter (90d)</option>
-              <option value="year" className="bg-slate-900">Year</option>
+              <option value="today">Today</option>
+              <option value="yesterday">Yesterday</option>
+              <option value="last_7_days">Last 7 Days</option>
+              <option value="last_30_days">Last 30 Days</option>
+              <option value="current_month">Current Month</option>
+              <option value="previous_month">Previous Month</option>
+              <option value="quarter">Quarter (90d)</option>
+              <option value="year">Year</option>
             </select>
           </div>
 
           <button
             onClick={() => handleExport('CSV')}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 rounded text-xs transition cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-white dark:bg-[#242629] hover:bg-[#f8fafd] border border-[#dadce0] dark:border-[#5f6368] text-black dark:text-white font-medium rounded-xl text-xs transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Export CSV
+            <span>Export CSV</span>
           </button>
 
           <button
             onClick={() => handleExport('PDF_JSON')}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-300 rounded text-xs transition cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-2 bg-[#1a73e8] hover:bg-[#1557b0] text-white font-semibold rounded-xl text-xs transition cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Export MIS
+            <span>Export MIS</span>
           </button>
 
           <button
             onClick={loadData}
             title="Refresh metrics"
-            className="p-1.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 rounded text-xs transition cursor-pointer"
+            className="p-2 bg-white dark:bg-[#242629] hover:bg-[#f8fafd] border border-[#dadce0] dark:border-[#5f6368] text-[#5f6368] dark:text-[#bdc1c6] rounded-xl text-xs transition cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
           </button>
@@ -172,113 +174,119 @@ export const ExecutiveIntelligenceDashboard: React.FC = () => {
       </div>
 
       {exportNotice && (
-        <div className="bg-emerald-950/60 border border-emerald-800 text-emerald-300 px-4 py-2.5 rounded text-xs flex items-center justify-between">
+        <div className="bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800 text-[#1e8e3e] dark:text-emerald-300 px-4 py-2.5 rounded-xl text-xs flex items-center justify-between">
           <span>✓ {exportNotice}</span>
-          <button onClick={() => setExportNotice(null)} className="text-emerald-400 hover:underline">Dismiss</button>
+          <button onClick={() => setExportNotice(null)} className="font-semibold hover:underline cursor-pointer">Dismiss</button>
         </div>
       )}
 
       {/* Freshness Bar */}
-      <div className="flex items-center justify-between bg-slate-900/60 px-4 py-2 rounded border border-slate-800/80 text-[11px] font-mono text-slate-400">
-        <span className="flex items-center gap-1.5">
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-          {kpis?.dataFreshness || 'Connecting to operational data layer...'}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white dark:bg-[#242629] px-4 py-2.5 rounded-xl border border-[#e0e3e7] dark:border-[#3c4043] text-xs text-[#5f6368] dark:text-[#9aa0a6]">
+        <span className="flex items-center gap-2">
+          <span className="w-2 h-2 rounded-full bg-[#1e8e3e]" />
+          <span>{kpis?.dataFreshness || 'Connecting to operational data layer...'}</span>
         </span>
-        <span>Period: <strong className="text-slate-200">{kpis?.period.label}</strong></span>
+        <span>Period: <strong className="text-black dark:text-white">{kpis?.period.label}</strong></span>
       </div>
 
       {/* Primary Executive KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-mono text-slate-400 uppercase">Monthly GMV</span>
-            <div className="w-8 h-8 rounded bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+            <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Monthly GMV</span>
+            <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-500/10 flex items-center justify-center text-[#1e8e3e] dark:text-emerald-400">
               <DollarSign className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-slate-100">
+            <span className="text-2xl font-bold font-mono tabular-nums text-black dark:text-white">
               ₹{kpis ? ((kpis.platform.monthlyMarketplaceGmvMinor / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 })) : '...'}
             </span>
-            <span className="text-xs font-mono text-emerald-400 flex items-center">
+            <span className="text-xs font-mono tabular-nums text-[#1e8e3e] dark:text-emerald-400 font-semibold flex items-center">
               <ArrowUpRight className="w-3 h-3" /> +{kpis?.growth.purchaseGrowthRate}%
             </span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Platform comm: ₹{kpis ? (kpis.platform.platformRevenueMinor / 100).toFixed(2) : '...'}</p>
+          <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums mt-1">
+            Platform comm: ₹{kpis ? (kpis.platform.platformRevenueMinor / 100).toFixed(2) : '...'}
+          </p>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-mono text-slate-400 uppercase">Editions Produced</span>
-            <div className="w-8 h-8 rounded bg-amber-500/10 flex items-center justify-center text-amber-400">
+            <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Editions Produced</span>
+            <div className="w-8 h-8 rounded-xl bg-amber-50 dark:bg-amber-500/10 flex items-center justify-center text-amber-700 dark:text-amber-400">
               <Newspaper className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-slate-100">
+            <span className="text-2xl font-bold font-mono tabular-nums text-black dark:text-white">
               {kpis?.platform.editionsProduced || 0}
             </span>
-            <span className="text-xs font-mono text-slate-400">editions</span>
+            <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">editions</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">
-            Readiness pass rate: <strong className="text-slate-200">{kpis?.operational.editionReadinessRate}%</strong>
+          <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums mt-1">
+            Readiness pass rate: <strong className="text-black dark:text-white">{kpis?.operational.editionReadinessRate}%</strong>
           </p>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-mono text-slate-400 uppercase">Delivery Success</span>
-            <div className="w-8 h-8 rounded bg-sky-500/10 flex items-center justify-center text-sky-400">
+            <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Delivery Success</span>
+            <div className="w-8 h-8 rounded-xl bg-[#e8f0fe] dark:bg-sky-500/10 flex items-center justify-center text-[#1a73e8] dark:text-[#8ab4f8]">
               <Truck className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-slate-100">
+            <span className="text-2xl font-bold font-mono tabular-nums text-black dark:text-white">
               {kpis?.platform.deliverySuccessRate}%
             </span>
-            <span className="text-xs font-mono text-emerald-400">On Target</span>
+            <span className="text-xs font-semibold text-[#1e8e3e] dark:text-emerald-400">On Target</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Reprint defect rate: {kpis?.operational.reprintRate}%</p>
+          <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums mt-1">
+            Reprint defect rate: {kpis?.operational.reprintRate}%
+          </p>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-mono text-slate-400 uppercase">Editorial Velocity</span>
-            <div className="w-8 h-8 rounded bg-purple-500/10 flex items-center justify-center text-purple-400">
+            <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Editorial Velocity</span>
+            <div className="w-8 h-8 rounded-xl bg-[#e8f0fe] dark:bg-[#173054] flex items-center justify-center text-[#1a73e8] dark:text-[#8ab4f8]">
               <Clock className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-slate-100">
+            <span className="text-2xl font-bold font-mono tabular-nums text-black dark:text-white">
               {kpis?.operational.editorialTurnaroundHours}h
             </span>
-            <span className="text-xs font-mono text-slate-400">avg turnaround</span>
+            <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">avg turnaround</span>
           </div>
-          <p className="text-[11px] text-slate-400 mt-1">Story approval: {kpis?.operational.storyApprovalRate}%</p>
+          <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums mt-1">
+            Story approval: {kpis?.operational.storyApprovalRate}%
+          </p>
         </div>
       </div>
 
-      {/* Grounded Executive Intelligence Summary (Section 44 & 45) */}
+      {/* Grounded Executive Intelligence Summary */}
       {narrative && (
-        <div className="bg-gradient-to-r from-slate-900 via-slate-900 to-amber-950/20 border border-amber-500/30 rounded-lg p-5">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div className="bg-white dark:bg-[#242629] border border-[#dadce0] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
             <div className="flex items-center gap-2">
-              <Brain className="w-4 h-4 text-amber-400" />
-              <span className="text-xs font-mono font-bold tracking-wider uppercase text-amber-300">
+              <Brain className="w-4 h-4 text-[#1a73e8]" />
+              <span className="text-xs font-bold tracking-wider uppercase text-[#1a73e8] dark:text-[#8ab4f8]">
                 {narrative.label}
               </span>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">
-              Grounded strictly in verified metrics • No automated editorial decisions
+            <span className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
+              Grounded strictly in verified metrics · Editorial oversight active
             </span>
           </div>
 
           <div className="mt-3">
-            <h3 className="text-base font-serif font-bold text-slate-100">{narrative.headline}</h3>
+            <h3 className="text-base font-bold text-black dark:text-white">{narrative.headline}</h3>
             <ul className="mt-3 space-y-2">
               {narrative.bullets.map((bullet, idx) => (
-                <li key={idx} className="text-xs text-slate-300 flex items-start gap-2">
-                  <span className="text-amber-400 mt-0.5">•</span>
+                <li key={idx} className="text-xs sm:text-sm text-[#3c4043] dark:text-[#bdc1c6] flex items-start gap-2">
+                  <span className="text-[#1a73e8] font-bold mt-0.5">•</span>
                   <span>{bullet}</span>
                 </li>
               ))}
@@ -286,50 +294,50 @@ export const ExecutiveIntelligenceDashboard: React.FC = () => {
           </div>
 
           {/* Transparent Underlying Metrics Bar */}
-          <div className="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap gap-4 text-[11px] font-mono text-slate-400">
+          <div className="mt-4 pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043] flex flex-wrap gap-2.5 text-[11px] font-mono tabular-nums text-[#5f6368] dark:text-[#9aa0a6]">
             {Object.entries(narrative.groundedMetricValues).map(([k, v]) => (
-              <span key={k} className="bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
-                {k}: <strong className="text-slate-200">{String(v)}</strong>
+              <span key={k} className="bg-[#f8fafd] dark:bg-[#1a1c1e] px-2.5 py-1 rounded-lg border border-[#e0e3e7] dark:border-[#3c4043]">
+                {k}: <strong className="text-black dark:text-white">{String(v)}</strong>
               </span>
             ))}
           </div>
         </div>
       )}
 
-      {/* Executive Alerts & Deterministic Anomalies (Section 27 & 28) */}
+      {/* Executive Alerts & Deterministic Anomalies */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs">
+          <div className="flex items-center justify-between pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-amber-400" />
-              <h2 className="text-sm font-semibold text-slate-200">Active Operational Alerts</h2>
+              <AlertTriangle className="w-4 h-4 text-[#fbbc04]" />
+              <h2 className="text-sm font-semibold text-black dark:text-white">Active Operational Alerts</h2>
             </div>
             <Badge variant="outline" size="sm">{alerts.length} Active</Badge>
           </div>
 
           <div className="mt-4 space-y-3">
             {alerts.length === 0 ? (
-              <div className="text-center py-6 text-xs text-slate-400 flex items-center justify-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                All deterministic operational thresholds are healthy. Zero active alerts.
+              <div className="text-center py-6 text-xs text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-[#1e8e3e]" />
+                <span>All deterministic operational thresholds are healthy. Zero active alerts.</span>
               </div>
             ) : (
               alerts.map((alt) => (
-                <div key={alt.alertId} className="bg-slate-950 border border-slate-800 rounded p-3 text-xs flex flex-col gap-2">
+                <div key={alt.alertId} className="bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl p-3.5 text-xs flex flex-col gap-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-mono font-bold text-amber-400">{alt.metric}</span>
+                    <span className="font-mono font-bold text-black dark:text-white">{alt.metric}</span>
                     <Badge variant={alt.severity === 'CRITICAL' ? 'rose' : 'amber'} size="sm">
                       {alt.severity}
                     </Badge>
                   </div>
-                  <p className="text-slate-300">{alt.reason}</p>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono pt-1 border-t border-slate-900">
+                  <p className="text-[#3c4043] dark:text-[#bdc1c6]">{alt.reason}</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5f6368] dark:text-[#9aa0a6] font-mono tabular-nums pt-2 border-t border-[#e0e3e7] dark:border-[#3c4043]">
                     <span>Threshold: {alt.threshold} | Current: {alt.currentValue}</span>
                     <button
                       onClick={() => handleResolveAlert(alt.alertId)}
-                      className="text-amber-400 hover:text-amber-300 cursor-pointer underline"
+                      className="text-[#1a73e8] hover:underline font-sans font-semibold cursor-pointer"
                     >
-                      Acknowledge & Resolve
+                      Acknowledge &amp; Resolve
                     </button>
                   </div>
                 </div>
@@ -338,33 +346,33 @@ export const ExecutiveIntelligenceDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Tenant Operational Health (Section 26) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        {/* Tenant Operational Health */}
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs">
+          <div className="flex items-center justify-between pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
             <div className="flex items-center gap-2">
-              <Building2 className="w-4 h-4 text-sky-400" />
-              <h2 className="text-sm font-semibold text-slate-200">Publisher Organization Health</h2>
+              <Building2 className="w-4 h-4 text-[#1a73e8]" />
+              <h2 className="text-sm font-semibold text-black dark:text-white">Publisher Organization Health</h2>
             </div>
             <Badge variant="outline" size="sm">Explainable Indicators</Badge>
           </div>
 
           <div className="mt-4 space-y-3">
             {tenantHealthList.map((th) => (
-              <div key={th.tenantId} className="bg-slate-950 border border-slate-800 rounded p-3 text-xs flex flex-col gap-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-200">{th.organizationName}</span>
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+              <div key={th.tenantId} className="bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl p-3.5 text-xs flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-black dark:text-white truncate">{th.organizationName}</span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold shrink-0 ${
                     th.indicator === 'ACTIVE'
-                      ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                      ? 'bg-emerald-50 text-[#1e8e3e] border border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
                       : th.indicator === 'LIMIT_NEAR'
-                      ? 'bg-amber-950 text-amber-300 border border-amber-800'
-                      : 'bg-red-950 text-red-300 border border-red-800'
+                      ? 'bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-950 dark:text-amber-300 dark:border-amber-800'
+                      : 'bg-red-50 text-[#d93025] border border-red-200 dark:bg-red-950 dark:text-red-300 dark:border-red-800'
                   }`}>
                     {th.indicator}
                   </span>
                 </div>
-                <p className="text-slate-400 text-[11px]">{th.explanation}</p>
-                <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1 border-t border-slate-900">
+                <p className="text-[#5f6368] dark:text-[#9aa0a6] text-xs">{th.explanation}</p>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#5f6368] dark:text-[#9aa0a6] pt-2 border-t border-[#e0e3e7] dark:border-[#3c4043]">
                   <span>Editions: {th.metricsSnapshot.editionsCreatedThisMonth}</span>
                   <span>Limit: {th.metricsSnapshot.editionLimitUtilization}% used</span>
                   <span>Press Failures: {th.metricsSnapshot.productionFailureRate}%</span>

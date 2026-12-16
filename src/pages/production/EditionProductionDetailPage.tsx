@@ -111,7 +111,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
   return (
     <div className="space-y-6">
       {/* Top Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
         <div className="flex items-center gap-3">
           {onBack && (
             <Button variant="outline" size="sm" onClick={onBack} className="p-2">
@@ -170,20 +170,20 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
               <div>
-                <span className="text-slate-400 dark:text-slate-500 block uppercase font-semibold">Tenant</span>
+                <span className="text-slate-500 dark:text-slate-400 block uppercase font-semibold">Tenant</span>
                 <span className="text-slate-800 dark:text-slate-200 font-medium">{tenantId}</span>
               </div>
               <div>
-                <span className="text-slate-400 block uppercase font-semibold">Publication Date</span>
-                <span className="text-slate-800 font-medium">{(() => { const raw = activeJob?.editionDate || '2026-10-04'; const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : raw; })()}</span>
+                <span className="text-slate-500 dark:text-slate-400 block uppercase font-semibold">Publication Date</span>
+                <span className="text-slate-800 dark:text-slate-200 font-medium">{(() => { const raw = activeJob?.editionDate || '2026-10-04'; const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : raw; })()}</span>
               </div>
               <div>
-                <span className="text-slate-400 block uppercase font-semibold">Timezone</span>
-                <span className="text-slate-800 font-medium">{activeJob?.publicationTimezone || 'Asia/Kolkata'}</span>
+                <span className="text-slate-500 dark:text-slate-400 block uppercase font-semibold">Timezone</span>
+                <span className="text-slate-800 dark:text-slate-200 font-medium">{activeJob?.publicationTimezone || 'Asia/Kolkata'}</span>
               </div>
               <div>
-                <span className="text-slate-400 block uppercase font-semibold">Press Format</span>
-                <span className="text-slate-800 font-medium">Broadsheet (350x540mm)</span>
+                <span className="text-slate-500 dark:text-slate-400 block uppercase font-semibold">Press Format</span>
+                <span className="text-slate-800 dark:text-slate-200 font-medium">Broadsheet (350x540mm)</span>
               </div>
             </div>
           </div>
@@ -258,7 +258,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
           <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xs space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
-                <Printer className="h-5 w-5 text-purple-600 dark:text-purple-400" />
+                <Printer className="h-5 w-5 text-[#e37400] dark:text-amber-400" />
                 <h2 className="font-semibold text-slate-900 dark:text-white font-sans">3. Assigned Print Vendor & Dispatch</h2>
               </div>
               <Badge variant="outline" className="text-xs">
@@ -348,7 +348,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
 
               {activeJob?.approvedAt && (
                 <div className="relative">
-                  <div className="absolute -left-[31px] top-0.5 h-3 w-3 rounded-full bg-indigo-500 border-2 border-white dark:border-slate-900" />
+                  <div className="absolute -left-[31px] top-0.5 h-3 w-3 rounded-full bg-[#fbbc04] border-2 border-white dark:border-slate-900" />
                   <div className="font-semibold text-slate-900 dark:text-white">Production Approved</div>
                   <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.approvedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>
                 </div>
@@ -356,7 +356,7 @@ export const EditionProductionDetailPage: React.FC<Props> = ({ editionId: propEd
 
               {activeJob?.dispatchedAt && (
                 <div className="relative">
-                  <div className="absolute -left-[31px] top-0.5 h-3 w-3 rounded-full bg-purple-500 border-2 border-white dark:border-slate-900" />
+                  <div className="absolute -left-[31px] top-0.5 h-3 w-3 rounded-full bg-[#1a73e8] border-2 border-white dark:border-slate-900" />
                   <div className="font-semibold text-slate-900 dark:text-white">Vendor Dispatched</div>
                   <div className="text-slate-500 dark:text-slate-400 font-mono text-[11px]">{new Date(activeJob.dispatchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}</div>
                 </div>

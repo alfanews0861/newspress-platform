@@ -194,7 +194,6 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
         description: `Pay As You Go Prepaid Wallet Recharge (₹${amountInr} + 18% GST)`,
         customerName: user?.displayName || profile.displayName || 'Publisher',
         customerEmail: user?.email || profile.email || undefined,
-        preferUpi: true,
         notes: {
           source: 'user_portal_wallet',
           tenantId,
@@ -347,7 +346,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
               </div>
 
               {/* Digital Press ID Card Preview (Accreditation) */}
-              <div className="mt-6 p-4 rounded-2xl bg-linear-to-br from-slate-900 via-slate-800 to-indigo-950 text-white text-left shadow-lg border border-slate-700 space-y-3 relative">
+              <div className="mt-6 p-4 rounded-2xl bg-linear-to-br from-[#202124] via-[#2b2d30] to-[#174ea6] text-white text-left shadow-lg border border-slate-700 space-y-3 relative">
                 <div className="flex items-center justify-between border-b border-white/20 pb-2">
                   <div className="text-[10px] font-mono tracking-widest text-blue-300 uppercase">
                     ALFA NEW GEN PLATFORMS • PRESS PASS
@@ -541,7 +540,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                   className="w-full min-h-[40px] px-4 py-2 bg-[#1a73e8] hover:bg-[#1557b0] disabled:opacity-60 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
                 >
                   {walletCheckoutLoading
-                    ? 'Opening Razorpay...'
+                    ? 'Opening Checkout...'
                     : `Pay ₹${Math.round(Math.max(499, Number(walletTopupInr) || 499) * 1.18).toLocaleString('en-IN')} incl. GST`}
                 </button>
               </form>
@@ -764,7 +763,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
             </div>
             <button
               onClick={() => setIsDispatchModalOpen(true)}
-              className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors flex items-center gap-2 shrink-0 shadow-md"
+              className="px-4 py-2.5 bg-[#1a73e8] hover:bg-[#1557b0] text-white rounded-xl text-xs font-bold cursor-pointer transition-colors flex items-center gap-2 shrink-0 shadow-md"
             >
               <Send className="w-4 h-4" />
               <span>Submit News Dispatch</span>
@@ -1052,7 +1051,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-xl shadow-2xl p-6 space-y-4 animate-in fade-in zoom-in-95 duration-200">
             <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2 text-xs font-bold text-indigo-600 uppercase">
+              <div className="flex items-center gap-2 text-xs font-bold text-[#1a73e8] dark:text-[#8ab4f8] uppercase">
                 <Send className="w-4 h-4" />
                 <span>Submit Field News Dispatch</span>
               </div>
@@ -1124,7 +1123,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                 />
               </div>
 
-              <div className="p-3 rounded-xl bg-indigo-50/50 dark:bg-indigo-950/20 text-indigo-900 dark:text-indigo-300 text-[11px] leading-relaxed">
+              <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-blue-950/20 text-[#174ea6] dark:text-blue-300 text-[11px] leading-relaxed border border-[#d2e3fc] dark:border-blue-900/40">
                 Only factual dispatches with verified sources and high originality are approved for broadsheet ePaper publication.
               </div>
 
@@ -1138,7 +1137,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer transition-colors shadow-xs"
+                  className="px-5 py-2 bg-[#1a73e8] hover:bg-[#1557b0] text-white rounded-xl font-bold cursor-pointer transition-colors shadow-xs"
                 >
                   Submit Dispatch
                 </button>

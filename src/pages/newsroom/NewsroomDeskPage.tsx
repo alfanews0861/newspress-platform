@@ -122,9 +122,9 @@ export const NewsroomDeskPage: React.FC = () => {
         </Card>
 
         <Card variant="editorial" className="p-4">
-          <span className="text-xs font-mono text-purple-600 dark:text-purple-400 block uppercase">Marketplace Eligible</span>
-          <span className="text-2xl font-bold font-mono text-purple-600 dark:text-purple-400 mt-1 block">{marketplaceCandidates.length}</span>
-          <span className="text-[10px] text-slate-400 font-mono mt-1 block">Syndication wire ready</span>
+          <span className="text-xs font-mono text-[#e37400] dark:text-amber-400 block uppercase">Marketplace Eligible</span>
+          <span className="text-2xl font-bold font-mono text-[#e37400] dark:text-amber-400 mt-1 block">{marketplaceCandidates.length}</span>
+          <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono mt-1 block">Syndication wire ready</span>
         </Card>
       </div>
 
@@ -252,7 +252,7 @@ export const NewsroomDeskPage: React.FC = () => {
                     Byline: {art.byline} | Originality: {art.originalityStatus}
                   </div>
                 </div>
-                <Badge variant="purple">MARKETPLACE ELIGIBLE</Badge>
+                <Badge variant="blue">MARKETPLACE ELIGIBLE</Badge>
               </div>
             ))}
           </div>

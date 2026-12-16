@@ -99,7 +99,7 @@ export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
       id: 'privacy' as LegalTabKey,
       label: 'Digital Privacy Policy',
       sublabel: 'DPDP Act 2023 & IT Act 2000',
-      icon: <ShieldCheck className="w-4 h-4 text-indigo-600" />,
+      icon: <ShieldCheck className="w-4 h-4 text-[#1a73e8]" />,
     },
     {
       id: 'google-youtube' as LegalTabKey,
@@ -456,7 +456,7 @@ const LiabilityAndRefundContent: React.FC<{ lang: string }> = ({ lang }) => (
 const PrivacyPolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
   <article className="space-y-6 text-slate-700 dark:text-slate-300 text-sm leading-relaxed">
     <div className="border-b border-slate-200 dark:border-slate-800 pb-4 mb-6">
-      <div className="text-xs font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wide">
+      <div className="text-xs font-bold text-[#1a73e8] dark:text-blue-400 uppercase tracking-wide">
         YouPress Privacy Policy • DPDP Act 2023 &amp; Google API User Data Compliant
       </div>
       <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
@@ -467,7 +467,7 @@ const PrivacyPolicyContent: React.FC<{ lang: string }> = ({ lang }) => (
       </p>
     </div>
 
-    <div className="p-4 rounded-xl bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 text-xs text-indigo-900 dark:text-indigo-200">
+    <div className="p-4 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200">
       <strong>Privacy Commitment: </strong> YouPress (operated by Alfa New Gen Platforms at <code className="font-mono">https://youpress.in</code>) respects the privacy of news publishers, editors, field reporters, and readers. We collect only the minimum data necessary to operate our newspaper production, editorial workflow, marketplace, and YouTube broadcast publishing services, and we never sell personal or Google account data to third parties.
     </div>
 

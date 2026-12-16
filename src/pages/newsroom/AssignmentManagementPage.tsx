@@ -152,7 +152,7 @@ export const AssignmentManagementPage: React.FC = () => {
                     </Badge>
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 max-w-3xl">{asg.brief}</p>
-                  <div className="flex items-center gap-4 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-slate-500 dark:text-slate-400">
                     <span>Assigned to: <strong className="text-blue-700 dark:text-blue-400">{reporter?.byline || asg.assignedReporterId}</strong></span>
                     <span>•</span>
                     <span>Beat: {asg.beat}</span>
@@ -238,7 +238,7 @@ export const AssignmentManagementPage: React.FC = () => {
             onChange={(e) => setExpectedOutput(e.target.value)}
           />
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
+          <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
             <Button type="button" variant="outline" onClick={() => setIsCreateModalOpen(false)}>
               Cancel
             </Button>

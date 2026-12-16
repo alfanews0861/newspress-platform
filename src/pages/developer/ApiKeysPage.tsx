@@ -174,7 +174,7 @@ export const ApiKeysPage: React.FC = () => {
   const currentApp = apps.find((a) => a.appId === selectedAppId);
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <div className="space-y-6">
       <PageHeader
         title="API Credentials & Secret Keys"
         subtitle="Issue cryptographically verified machine credentials, enforce rotation overlap windows, and monitor secret usage."
@@ -187,7 +187,7 @@ export const ApiKeysPage: React.FC = () => {
       />
 
       {formError && (
-        <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900 text-xs text-red-700 dark:text-red-300 font-medium flex items-center justify-between">
+        <div className="p-3 rounded-xl bg-[#fce8e6] dark:bg-red-950/30 border border-[#f6aea9] dark:border-red-900 text-xs text-[#c5221f] dark:text-red-300 font-medium flex items-center justify-between">
           <span>{formError}</span>
           <button type="button" onClick={() => setFormError(null)} className="underline cursor-pointer">
             Dismiss
@@ -196,35 +196,35 @@ export const ApiKeysPage: React.FC = () => {
       )}
 
       {/* Security Guidance Banner */}
-      <div className="p-4 bg-indigo-950/40 border border-indigo-800/60 rounded-lg flex items-start gap-3">
-        <Lock className="w-5 h-5 text-indigo-400 mt-0.5 shrink-0" />
-        <div className="text-sm text-slate-300 space-y-1">
-          <p className="font-semibold text-white">Cryptographic Verification Architecture</p>
-          <p className="text-xs text-slate-400">
+      <div className="p-4 bg-[#e8f0fe] dark:bg-[#1a73e8]/15 border border-[#d2e3fc] dark:border-[#1a73e8]/30 rounded-xl flex items-start gap-3">
+        <Lock className="w-5 h-5 text-[#1a73e8] dark:text-[#8ab4f8] mt-0.5 shrink-0" />
+        <div className="text-sm text-[#3c4043] dark:text-[#e8eaed] space-y-1">
+          <p className="font-semibold text-black dark:text-white">Cryptographic Verification Architecture</p>
+          <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
             NewsPress never stores raw API secrets. Only salted HMAC-SHA256 verifiers are maintained. All incoming API tokens are verified in constant time. Make sure to record secrets upon creation.
           </p>
         </div>
       </div>
 
       {/* API Keys Table */}
-      <Card className="bg-slate-900/80 border-slate-800 overflow-hidden">
+      <Card className="overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-slate-800">
-            <thead className="bg-slate-950/60">
+          <table className="min-w-full divide-y divide-[#e0e3e7] dark:divide-[#3c4043]">
+            <thead className="bg-[#f8fafd] dark:bg-[#242629]">
               <tr>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Key Name & Prefix</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">App & Environment</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Scopes</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Total Calls</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Last Used</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Status</th>
-                <th className="px-6 py-3.5 text-right text-xs font-semibold uppercase text-slate-400">Actions</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Key Name & Prefix</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">App & Environment</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Scopes</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Total Calls</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Last Used</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Status</th>
+                <th className="px-6 py-3.5 text-right text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 text-sm">
+            <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] text-sm">
               {keys.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-slate-500">
+                  <td colSpan={7} className="px-6 py-12 text-center text-[#5f6368] dark:text-[#9aa0a6]">
                     No API keys have been generated yet. Click &quot;Generate New API Key&quot; to begin.
                   </td>
                 </tr>
@@ -234,20 +234,21 @@ export const ApiKeysPage: React.FC = () => {
                   const isRevoked = key.status === 'REVOKED';
 
                   return (
-                    <tr key={key.keyId} className="hover:bg-slate-800/30 transition">
+                    <tr key={key.keyId} className="hover:bg-[#f8fafd] dark:hover:bg-[#242629] transition">
                       <td className="px-6 py-4">
-                        <div className="font-medium text-white">{key.name}</div>
+                        <div className="font-medium text-black dark:text-white">{key.name}</div>
                         <div className="flex items-center gap-2 mt-1">
-                          <code className="text-xs font-mono text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
+                          <code className="text-xs font-mono text-[#3c4043] dark:text-[#e8eaed] bg-[#f8fafd] dark:bg-[#242629] px-2 py-0.5 rounded border border-[#e0e3e7] dark:border-[#3c4043]">
                             {key.keyPrefix}••••••••••••
                           </code>
                           <button
+                            type="button"
                             onClick={() => copyToClipboard(key.keyPrefix, key.keyId)}
-                            className="text-slate-500 hover:text-slate-300"
+                            className="text-[#5f6368] hover:text-black dark:hover:text-white cursor-pointer"
                             title="Copy Key Prefix"
                           >
                             {copiedKeyId === key.keyId ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                              <Check className="w-3.5 h-3.5 text-[#1e8e3e]" />
                             ) : (
                               <Copy className="w-3.5 h-3.5" />
                             )}
@@ -256,7 +257,7 @@ export const ApiKeysPage: React.FC = () => {
                       </td>
 
                       <td className="px-6 py-4">
-                        <div className="text-slate-200">{parentApp?.name || key.appId}</div>
+                        <div className="text-black dark:text-white font-medium">{parentApp?.name || key.appId}</div>
                         <div className="mt-1">
                           <Badge variant={key.environment === 'LIVE' ? 'emerald' : 'amber'}>
                             {key.environment}
@@ -265,16 +266,16 @@ export const ApiKeysPage: React.FC = () => {
                       </td>
 
                       <td className="px-6 py-4">
-                        <span className="text-xs font-mono text-slate-300 bg-slate-800 px-2 py-0.5 rounded">
+                        <span className="text-xs font-mono text-[#174ea6] dark:text-[#8ab4f8] bg-[#e8f0fe] dark:bg-[#1a73e8]/15 border border-[#d2e3fc] dark:border-[#1a73e8]/30 px-2 py-0.5 rounded">
                           {key.scopes.length} Scopes
                         </span>
                       </td>
 
-                      <td className="px-6 py-4 font-mono text-slate-300">
+                      <td className="px-6 py-4 font-mono text-[#3c4043] dark:text-[#e8eaed]">
                         {key.totalRequests.toLocaleString()}
                       </td>
 
-                      <td className="px-6 py-4 text-xs text-slate-400">
+                      <td className="px-6 py-4 text-xs text-[#5f6368] dark:text-[#9aa0a6]">
                         {key.lastUsedAt ? new Date(key.lastUsedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }) : 'Never'}
                       </td>
 
@@ -291,8 +292,8 @@ export const ApiKeysPage: React.FC = () => {
                           {key.status}
                         </Badge>
                         {key.rotationOverlapExpiresAt && (
-                          <div className="text-xs text-amber-400 mt-1 flex items-center gap-1 font-mono">
-                            <RefreshCw className="w-3 h-3 animate-spin" />
+                          <div className="text-xs text-[#e37400] dark:text-[#fdd663] mt-1 flex items-center gap-1 font-mono">
+                            <RefreshCw className="w-3 h-3" />
                             Overlap Active
                           </div>
                         )}
@@ -338,20 +339,20 @@ export const ApiKeysPage: React.FC = () => {
       >
         <form onSubmit={handleCreateKey} className="space-y-4">
           {formError && (
-            <div className="p-3 bg-red-950/50 border border-red-800/60 rounded text-sm text-red-200 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+            <div className="p-3 bg-[#fce8e6] dark:bg-red-950/40 border border-[#f6aea9] dark:border-red-800/60 rounded-lg text-sm text-[#c5221f] dark:text-red-200 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#d93025] shrink-0" />
               <span>{formError}</span>
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#3c4043] dark:text-[#e8eaed] mb-1">
               Parent API Application
             </label>
             <select
               value={selectedAppId}
               onChange={(e) => handleAppChange(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 rounded-md py-2 px-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full bg-white dark:bg-[#242629] border border-[#dadce0] dark:border-[#3c4043] rounded-lg py-2 px-3 text-sm text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
               required
             >
               {apps.map((app) => (
@@ -363,7 +364,7 @@ export const ApiKeysPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#3c4043] dark:text-[#e8eaed] mb-1">
               Key Name / Purpose
             </label>
             <Input
@@ -375,13 +376,13 @@ export const ApiKeysPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#3c4043] dark:text-[#e8eaed] mb-1">
               Key Expiration
             </label>
             <select
               value={keyExpiresInDays}
               onChange={(e) => setKeyExpiresInDays(parseInt(e.target.value, 10))}
-              className="w-full bg-slate-900 border border-slate-700 rounded-md py-2 px-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full bg-white dark:bg-[#242629] border border-[#dadce0] dark:border-[#3c4043] rounded-lg py-2 px-3 text-sm text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
             >
               <option value={30}>30 Days</option>
               <option value={90}>90 Days (Recommended)</option>
@@ -392,20 +393,20 @@ export const ApiKeysPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-2">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#3c4043] dark:text-[#e8eaed] mb-2">
               Assigned Scopes (Subset of App Grants)
             </label>
-            <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 bg-slate-950/70 border border-slate-800 rounded-md">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 bg-[#f8fafd] dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-lg">
               {(currentApp?.allowedScopes || []).map((scope) => (
                 <label
                   key={scope}
-                  className="flex items-center gap-2 p-1.5 rounded hover:bg-slate-800/60 cursor-pointer text-xs font-mono text-slate-300"
+                  className="flex items-center gap-2 p-1.5 rounded hover:bg-[#e8f0fe] dark:hover:bg-[#3c4043]/60 cursor-pointer text-xs font-mono text-[#3c4043] dark:text-[#e8eaed]"
                 >
                   <input
                     type="checkbox"
                     checked={selectedScopes.includes(scope)}
                     onChange={() => handleToggleScope(scope)}
-                    className="rounded border-slate-700 text-indigo-600 focus:ring-indigo-500"
+                    className="rounded border-[#dadce0] text-[#1a73e8] focus:ring-[#1a73e8]"
                   />
                   <span>{scope}</span>
                 </label>
@@ -413,7 +414,7 @@ export const ApiKeysPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
+          <div className="flex justify-end gap-3 pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043]">
             <Button variant="outline" type="button" onClick={() => setIsCreateModalOpen(false)}>
               Cancel
             </Button>
@@ -431,15 +432,15 @@ export const ApiKeysPage: React.FC = () => {
         title="Save Your API Secret Key"
       >
         <div className="space-y-4">
-          <div className="p-4 bg-amber-950/40 border border-amber-800/70 rounded-lg flex items-start gap-3">
-            <AlertTriangle className="w-5 h-5 text-amber-400 mt-0.5 shrink-0" />
-            <div className="text-xs text-amber-200">
+          <div className="p-4 bg-[#fef7e0] dark:bg-amber-950/40 border border-[#fdd663] dark:border-amber-800/70 rounded-lg flex items-start gap-3">
+            <AlertTriangle className="w-5 h-5 text-[#e37400] mt-0.5 shrink-0" />
+            <div className="text-xs text-[#b06000] dark:text-amber-200">
               <span className="font-bold">CRITICAL SECURITY WARNING:</span> Make sure to copy your API secret key now. You will never be able to view it again. We only store a cryptographic SHA-256 verifier.
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#5f6368] dark:text-[#9aa0a6] mb-1">
               Your Secret API Key
             </label>
             <div className="flex items-center gap-2">
@@ -447,7 +448,7 @@ export const ApiKeysPage: React.FC = () => {
                 type="text"
                 readOnly
                 value={newlyCreatedKey?.rawSecret || ''}
-                className="w-full font-mono text-xs bg-slate-950 border border-slate-700 rounded-md py-2.5 px-3 text-emerald-400 font-bold select-all"
+                className="w-full font-mono text-xs bg-[#f8fafd] dark:bg-[#242629] border border-[#dadce0] dark:border-[#3c4043] rounded-lg py-2.5 px-3 text-[#137333] dark:text-[#81c995] font-bold select-all"
               />
               <Button
                 variant="primary"
@@ -464,22 +465,22 @@ export const ApiKeysPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="bg-slate-950/60 p-3 rounded border border-slate-800 text-xs text-slate-400 space-y-1">
+          <div className="bg-[#f8fafd] dark:bg-[#242629] p-3 rounded-lg border border-[#e0e3e7] dark:border-[#3c4043] text-xs text-[#5f6368] dark:text-[#9aa0a6] space-y-1">
             <div className="flex justify-between">
               <span>Key ID:</span>
-              <span className="font-mono text-slate-200">{newlyCreatedKey?.keyId}</span>
+              <span className="font-mono text-black dark:text-white">{newlyCreatedKey?.keyId}</span>
             </div>
             <div className="flex justify-between">
               <span>Environment:</span>
-              <span className="font-mono text-slate-200">{newlyCreatedKey?.environment}</span>
+              <span className="font-mono text-black dark:text-white">{newlyCreatedKey?.environment}</span>
             </div>
             <div className="flex justify-between">
               <span>Scopes:</span>
-              <span className="font-mono text-slate-200">{newlyCreatedKey?.scopes.length} granted</span>
+              <span className="font-mono text-black dark:text-white">{newlyCreatedKey?.scopes.length} granted</span>
             </div>
           </div>
 
-          <div className="flex justify-end pt-3 border-t border-slate-800">
+          <div className="flex justify-end pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043]">
             <Button
               variant="primary"
               disabled={!secretCopied}
@@ -498,18 +499,18 @@ export const ApiKeysPage: React.FC = () => {
         title="Rotate API Key with Overlap Window"
       >
         <div className="space-y-4">
-          <p className="text-sm text-slate-300">
-            Rotating key <span className="font-mono font-bold text-white">{rotatingKey?.name}</span> will generate a new secret. To prevent zero-downtime service disruption for your external integration, the previous secret will remain valid for a designated overlap period.
+          <p className="text-sm text-[#3c4043] dark:text-[#e8eaed]">
+            Rotating key <span className="font-mono font-bold text-black dark:text-white">{rotatingKey?.name}</span> will generate a new secret. To prevent zero-downtime service disruption for your external integration, the previous secret will remain valid for a designated overlap period.
           </p>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300 mb-1">
+            <label className="block text-xs font-semibold uppercase tracking-wider text-[#3c4043] dark:text-[#e8eaed] mb-1">
               Overlap Grace Period
             </label>
             <select
               value={rotationOverlapHours}
               onChange={(e) => setRotationOverlapHours(parseInt(e.target.value, 10))}
-              className="w-full bg-slate-900 border border-slate-700 rounded-md py-2 px-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full bg-white dark:bg-[#242629] border border-[#dadce0] dark:border-[#3c4043] rounded-lg py-2 px-3 text-sm text-black dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
             >
               <option value={1}>1 Hour (Quick swap)</option>
               <option value={24}>24 Hours (Recommended)</option>
@@ -517,7 +518,7 @@ export const ApiKeysPage: React.FC = () => {
             </select>
           </div>
 
-          <div className="flex justify-end gap-3 pt-3 border-t border-slate-800">
+          <div className="flex justify-end gap-3 pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043]">
             <Button variant="outline" onClick={() => setRotatingKey(null)}>
               Cancel
             </Button>

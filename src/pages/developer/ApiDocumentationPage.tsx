@@ -254,7 +254,7 @@ export const ApiDocumentationPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <div className="space-y-6">
       <PageHeader
         title="Enterprise API Reference & Documentation"
         subtitle="Versioned RESTful endpoints (/api/v1), scoped API authorization, and HMAC webhook signature verification."
@@ -267,13 +267,13 @@ export const ApiDocumentationPage: React.FC = () => {
       />
 
       {/* Security and Compatibility Callout */}
-      <div className="p-4 bg-slate-900 border border-slate-800 rounded-lg flex flex-col sm:flex-row items-start justify-between gap-4">
+      <div className="p-4 bg-[#e8f0fe] dark:bg-[#1a73e8]/15 border border-[#d2e3fc] dark:border-[#1a73e8]/30 rounded-xl flex flex-col sm:flex-row items-start justify-between gap-4">
         <div className="flex items-start gap-3">
-          <Shield className="w-5 h-5 text-indigo-400 mt-0.5 shrink-0" />
-          <div className="text-xs text-slate-300 space-y-1">
-            <span className="font-bold text-white block">API Versioning & Deprecation Policy</span>
+          <Shield className="w-5 h-5 text-[#1a73e8] dark:text-[#8ab4f8] mt-0.5 shrink-0" />
+          <div className="text-xs text-[#3c4043] dark:text-[#e8eaed] space-y-1">
+            <span className="font-bold text-black dark:text-white block">API Versioning & Deprecation Policy</span>
             <span>
-              All endpoints reside under <code className="text-indigo-300 font-mono">/api/v1</code>. Breaking changes increment the major version with a minimum 6-month migration notice.
+              All endpoints reside under <code className="text-[#174ea6] dark:text-[#8ab4f8] font-mono font-semibold">/api/v1</code>. Breaking changes increment the major version with a minimum 6-month migration notice.
             </span>
           </div>
         </div>
@@ -284,8 +284,8 @@ export const ApiDocumentationPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Navigation Sidebar */}
         <div className="lg:col-span-4 space-y-2">
-          <Card className="p-3 bg-slate-900/80 border-slate-800">
-            <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block px-2 py-1 mb-2">
+          <Card className="p-3">
+            <span className="text-xs font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase tracking-wider block px-2 py-1 mb-2">
               Endpoints Catalog
             </span>
             <div className="space-y-1">
@@ -294,29 +294,30 @@ export const ApiDocumentationPage: React.FC = () => {
                 return (
                   <button
                     key={doc.id}
+                    type="button"
                     onClick={() => {
                       setSelectedEndpoint(doc);
                       setSelectedTab('response');
                     }}
-                    className={`w-full text-left px-3 py-2.5 rounded-md text-xs transition flex items-center justify-between ${
+                    className={`w-full text-left px-3 py-2.5 rounded-lg text-xs transition flex items-center justify-between cursor-pointer ${
                       isSelected
-                        ? 'bg-indigo-600/20 text-white font-medium border border-indigo-500/40'
-                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                        ? 'bg-[#e8f0fe] dark:bg-[#1a73e8]/20 text-[#174ea6] dark:text-[#8ab4f8] font-semibold border border-[#d2e3fc] dark:border-[#1a73e8]/40'
+                        : 'text-[#3c4043] dark:text-[#e8eaed] hover:bg-[#f1f3f4] dark:hover:bg-[#242629]'
                     }`}
                   >
                     <div className="flex items-center gap-2 truncate">
                       <span
                         className={`font-mono text-[10px] font-bold px-1.5 py-0.5 rounded ${
                           doc.method === 'GET'
-                            ? 'bg-blue-950 text-blue-300'
-                            : 'bg-emerald-950 text-emerald-300'
+                            ? 'bg-[#e8f0fe] text-[#174ea6] dark:bg-blue-950 dark:text-blue-300'
+                            : 'bg-[#e6f4ea] text-[#137333] dark:bg-emerald-950 dark:text-emerald-300'
                         }`}
                       >
                         {doc.method}
                       </span>
                       <span className="truncate">{doc.summary}</span>
                     </div>
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                    <ChevronRight className="w-3.5 h-3.5 text-[#5f6368] shrink-0" />
                   </button>
                 );
               })}
@@ -326,31 +327,31 @@ export const ApiDocumentationPage: React.FC = () => {
 
         {/* Endpoint Details & Interactive Code Samples */}
         <div className="lg:col-span-8 space-y-4">
-          <Card className="p-6 bg-slate-900/90 border-slate-800 space-y-5">
+          <Card className="p-5 sm:p-6 space-y-5">
             {/* Header */}
             <div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 <span
                   className={`font-mono text-xs font-bold px-2 py-1 rounded ${
                     selectedEndpoint.method === 'GET'
-                      ? 'bg-blue-950 text-blue-300 border border-blue-800'
-                      : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                      ? 'bg-[#e8f0fe] text-[#174ea6] border border-[#d2e3fc] dark:bg-blue-950 dark:text-blue-300 dark:border-blue-800'
+                      : 'bg-[#e6f4ea] text-[#137333] border border-[#a8dab5] dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800'
                   }`}
                 >
                   {selectedEndpoint.method}
                 </span>
-                <span className="font-mono text-sm font-bold text-white">/api/v1{selectedEndpoint.path}</span>
+                <span className="font-mono text-sm font-bold text-black dark:text-white">/api/v1{selectedEndpoint.path}</span>
               </div>
-              <h2 className="text-xl font-bold text-white mt-2">{selectedEndpoint.summary}</h2>
-              <p className="text-sm text-slate-300 mt-1">{selectedEndpoint.description}</p>
+              <h2 className="text-xl font-bold text-black dark:text-white mt-2">{selectedEndpoint.summary}</h2>
+              <p className="text-sm text-[#3c4043] dark:text-[#e8eaed] mt-1">{selectedEndpoint.description}</p>
             </div>
 
             {/* Scope Requirements */}
-            <div className="pt-3 border-t border-slate-800/60 flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-400 uppercase">Required Scopes:</span>
-              <div className="flex gap-1.5">
+            <div className="pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043] flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase">Required Scopes:</span>
+              <div className="flex flex-wrap gap-1.5">
                 {selectedEndpoint.requiredScopes.map((scope) => (
-                  <code key={scope} className="text-xs font-mono bg-slate-800 text-indigo-300 px-2 py-0.5 rounded">
+                  <code key={scope} className="text-xs font-mono bg-[#e8f0fe] dark:bg-[#1a73e8]/15 text-[#174ea6] dark:text-[#8ab4f8] px-2 py-0.5 rounded border border-[#d2e3fc] dark:border-[#1a73e8]/30">
                     {scope}
                   </code>
                 ))}
@@ -360,10 +361,10 @@ export const ApiDocumentationPage: React.FC = () => {
             {/* Request Sample (if POST) */}
             {selectedEndpoint.requestSample && (
               <div>
-                <span className="text-xs font-semibold text-slate-400 uppercase block mb-1.5">
+                <span className="text-xs font-semibold text-[#5f6368] dark:text-[#9aa0a6] uppercase block mb-1.5">
                   Request Payload (JSON)
                 </span>
-                <pre className="p-4 bg-slate-950 rounded border border-slate-800 text-xs font-mono text-slate-200 overflow-x-auto">
+                <pre className="p-4 bg-[#202124] rounded-lg border border-[#3c4043] text-xs font-mono text-[#e8eaed] overflow-x-auto">
                   {JSON.stringify(selectedEndpoint.requestSample, null, 2)}
                 </pre>
               </div>
@@ -371,43 +372,47 @@ export const ApiDocumentationPage: React.FC = () => {
 
             {/* Code Examples Tabs */}
             <div className="space-y-2">
-              <div className="flex border-b border-slate-800">
+              <div className="flex flex-wrap border-b border-[#e0e3e7] dark:border-[#3c4043]">
                 <button
+                  type="button"
                   onClick={() => setSelectedTab('response')}
-                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition ${
+                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition cursor-pointer ${
                     selectedTab === 'response'
-                      ? 'border-indigo-500 text-indigo-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                      ? 'border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8]'
+                      : 'border-transparent text-[#5f6368] dark:text-[#9aa0a6] hover:text-black dark:hover:text-white'
                   }`}
                 >
                   Response Schema (200 OK)
                 </button>
                 <button
+                  type="button"
                   onClick={() => setSelectedTab('curl')}
-                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition ${
+                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition cursor-pointer ${
                     selectedTab === 'curl'
-                      ? 'border-indigo-500 text-indigo-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                      ? 'border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8]'
+                      : 'border-transparent text-[#5f6368] dark:text-[#9aa0a6] hover:text-black dark:hover:text-white'
                   }`}
                 >
                   cURL
                 </button>
                 <button
+                  type="button"
                   onClick={() => setSelectedTab('typescript')}
-                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition ${
+                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition cursor-pointer ${
                     selectedTab === 'typescript'
-                      ? 'border-indigo-500 text-indigo-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                      ? 'border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8]'
+                      : 'border-transparent text-[#5f6368] dark:text-[#9aa0a6] hover:text-black dark:hover:text-white'
                   }`}
                 >
                   TypeScript / Node
                 </button>
                 <button
+                  type="button"
                   onClick={() => setSelectedTab('python')}
-                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition ${
+                  className={`px-3 py-2 text-xs font-semibold border-b-2 transition cursor-pointer ${
                     selectedTab === 'python'
-                      ? 'border-indigo-500 text-indigo-400'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                      ? 'border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8]'
+                      : 'border-transparent text-[#5f6368] dark:text-[#9aa0a6] hover:text-black dark:hover:text-white'
                   }`}
                 >
                   Webhook HMAC (Python)
@@ -416,6 +421,7 @@ export const ApiDocumentationPage: React.FC = () => {
 
               <div className="relative">
                 <button
+                  type="button"
                   onClick={() => {
                     const content =
                       selectedTab === 'response'
@@ -427,13 +433,13 @@ export const ApiDocumentationPage: React.FC = () => {
                         : examples.pythonSignatureVerification;
                     handleCopy(content);
                   }}
-                  className="absolute top-3 right-3 text-xs bg-slate-800/80 hover:bg-slate-700 text-slate-300 px-2 py-1 rounded flex items-center gap-1 border border-slate-700"
+                  className="absolute top-3 right-3 text-xs bg-[#303134] hover:bg-[#3c4043] text-[#e8eaed] px-2.5 py-1 rounded flex items-center gap-1 border border-[#5f6368]/40 cursor-pointer"
                 >
-                  {copiedSnippet ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedSnippet ? <Check className="w-3.5 h-3.5 text-[#81c995]" /> : <Copy className="w-3.5 h-3.5" />}
                   {copiedSnippet ? 'Copied' : 'Copy'}
                 </button>
 
-                <pre className="p-4 bg-slate-950 rounded border border-slate-800 text-xs font-mono text-emerald-400 overflow-x-auto min-h-[140px]">
+                <pre className="p-4 bg-[#202124] rounded-lg border border-[#3c4043] text-xs font-mono text-[#81c995] overflow-x-auto min-h-[140px]">
                   {selectedTab === 'response' && JSON.stringify(selectedEndpoint.responseSample, null, 2)}
                   {selectedTab === 'curl' && examples.curl}
                   {selectedTab === 'typescript' && examples.typescript}

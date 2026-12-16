@@ -297,7 +297,7 @@ export const LicensedContentWorkspacePage: React.FC = () => {
           </button>
         </div>
 
-        <div className="w-44 shrink-0">
+        <div className="w-full sm:w-48 shrink-0">
           <Select
             value={filterMedia}
             onChange={(e) => setFilterMedia(e.target.value)}
@@ -314,9 +314,9 @@ export const LicensedContentWorkspacePage: React.FC = () => {
       {/* Licensed Stories Workspace Grid */}
       {filteredItems.length === 0 ? (
         <Card variant="bordered" className="text-center py-12 space-y-4">
-          <FileText className="w-8 h-8 text-slate-500 mx-auto" />
-          <h3 className="text-sm font-bold text-slate-200">No Licensed Dispatches Match Filters</h3>
-          <p className="text-xs text-slate-400 max-w-sm mx-auto">
+          <FileText className="w-8 h-8 text-slate-400 dark:text-slate-500 mx-auto" />
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">No Licensed Dispatches Match Filters</h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
             Acquire rights from the syndication wire or adjust your status filters.
           </p>
           <Button variant="primary" size="sm" onClick={() => navigateTo('/marketplace')}>

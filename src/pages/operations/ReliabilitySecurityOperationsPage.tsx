@@ -142,25 +142,23 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-slate-900 border border-slate-800 rounded-xl p-6">
-        <div>
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 bg-amber-500/10 border border-amber-500/20 rounded-lg text-amber-400">
-              <ShieldAlert className="w-6 h-6" />
-            </div>
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight text-white font-serif">
-                Production Reliability & Disaster Recovery
-              </h1>
-              <p className="text-sm text-slate-400">
-                Phase 16 Hardening — Unified Observability, Zero-Trust Threat Defense, RTO/RPO Compliance & DR Runbooks
-              </p>
-            </div>
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white border border-[#dadce0] rounded-xl p-5 sm:p-6">
+        <div className="flex items-start sm:items-center gap-3">
+          <div className="p-2.5 bg-[#fef7e0] border border-[#fbbc04]/40 rounded-lg text-[#b06000] shrink-0">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div>
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-black">
+              Production Reliability &amp; Disaster Recovery
+            </h1>
+            <p className="text-xs sm:text-sm text-[#5f6368] mt-0.5">
+              Unified Observability, Zero-Trust Threat Defense, RTO/RPO Compliance &amp; DR Runbooks
+            </p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Badge
             variant={
               healthStatus.status === 'HEALTHY'
@@ -172,53 +170,53 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
           >
             SYSTEM {healthStatus.status}
           </Badge>
-          <span className="text-xs text-slate-400 font-mono">
+          <span className="text-xs text-[#5f6368] font-mono tabular-nums">
             {new Date(healthStatus.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}
           </span>
         </div>
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex border-b border-slate-800 space-x-1 overflow-x-auto pb-px">
+      <div className="flex border-b border-[#dadce0] space-x-1 overflow-x-auto pb-px">
         <button
           onClick={() => setActiveTab('health')}
-          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
             activeTab === 'health'
-              ? 'bg-slate-800 text-amber-400 border-b-2 border-amber-400'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              ? 'text-[#1a73e8] border-[#1a73e8] bg-[#e8f0fe]/60 font-semibold'
+              : 'text-[#5f6368] border-transparent hover:text-black hover:bg-[#f1f3f4]'
           }`}
         >
           <Activity className="w-4 h-4" />
-          Observability & Health
+          Observability &amp; Health
         </button>
         <button
           onClick={() => setActiveTab('threats')}
-          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
             activeTab === 'threats'
-              ? 'bg-slate-800 text-amber-400 border-b-2 border-amber-400'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              ? 'text-[#1a73e8] border-[#1a73e8] bg-[#e8f0fe]/60 font-semibold'
+              : 'text-[#5f6368] border-transparent hover:text-black hover:bg-[#f1f3f4]'
           }`}
         >
           <Lock className="w-4 h-4" />
-          Threat Model & Risk Register
+          Threat Model &amp; Risk Register
         </button>
         <button
           onClick={() => setActiveTab('dr')}
-          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
             activeTab === 'dr'
-              ? 'bg-slate-800 text-amber-400 border-b-2 border-amber-400'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              ? 'text-[#1a73e8] border-[#1a73e8] bg-[#e8f0fe]/60 font-semibold'
+              : 'text-[#5f6368] border-transparent hover:text-black hover:bg-[#f1f3f4]'
           }`}
         >
           <Database className="w-4 h-4" />
-          Disaster Recovery & PITR
+          Disaster Recovery &amp; PITR
         </button>
         <button
           onClick={() => setActiveTab('runbooks')}
-          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
             activeTab === 'runbooks'
-              ? 'bg-slate-800 text-amber-400 border-b-2 border-amber-400'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              ? 'text-[#1a73e8] border-[#1a73e8] bg-[#e8f0fe]/60 font-semibold'
+              : 'text-[#5f6368] border-transparent hover:text-black hover:bg-[#f1f3f4]'
           }`}
         >
           <FileText className="w-4 h-4" />
@@ -226,14 +224,14 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
         </button>
         <button
           onClick={() => setActiveTab('integrity')}
-          className={`flex items-center gap-2 px-4 py-2.5 text-sm font-medium rounded-t-lg transition-colors ${
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
             activeTab === 'integrity'
-              ? 'bg-slate-800 text-amber-400 border-b-2 border-amber-400'
-              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+              ? 'text-[#1a73e8] border-[#1a73e8] bg-[#e8f0fe]/60 font-semibold'
+              : 'text-[#5f6368] border-transparent hover:text-black hover:bg-[#f1f3f4]'
           }`}
         >
           <Sliders className="w-4 h-4" />
-          Data Quality & Repair
+          Data Quality &amp; Repair
         </button>
       </div>
 
@@ -241,74 +239,74 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
       {activeTab === 'health' && (
         <div className="space-y-6">
           {/* Key SLA Metric Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <Card className="bg-slate-900 border-slate-800 p-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <Card className="bg-white border border-[#dadce0] p-4">
               <div className="flex justify-between items-start">
-                <span className="text-xs uppercase font-medium text-slate-400">API Requests & Latency</span>
-                <Server className="w-4 h-4 text-emerald-400" />
+                <span className="text-xs uppercase font-medium text-[#5f6368]">API Requests &amp; Latency</span>
+                <Server className="w-4 h-4 text-[#1e8e3e]" />
               </div>
-              <div className="mt-2 text-2xl font-bold text-white font-mono">{metrics.totalRequests.toLocaleString()}</div>
-              <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">
-                <span>p50: <strong className="text-slate-200">{metrics.p50LatencyMs}ms</strong></span>
+              <div className="mt-2 text-2xl font-bold text-black font-mono tabular-nums">{metrics.totalRequests.toLocaleString()}</div>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[#5f6368]">
+                <span>p50: <strong className="text-black">{metrics.p50LatencyMs}ms</strong></span>
                 <span>•</span>
-                <span>p95: <strong className="text-amber-400">{metrics.p95LatencyMs}ms</strong></span>
+                <span>p95: <strong className="text-[#e37400]">{metrics.p95LatencyMs}ms</strong></span>
                 <span>•</span>
-                <span>p99: <strong className="text-slate-200">{metrics.p99LatencyMs}ms</strong></span>
+                <span>p99: <strong className="text-black">{metrics.p99LatencyMs}ms</strong></span>
               </div>
             </Card>
 
-            <Card className="bg-slate-900 border-slate-800 p-4">
+            <Card className="bg-white border border-[#dadce0] p-4">
               <div className="flex justify-between items-start">
-                <span className="text-xs uppercase font-medium text-slate-400">Production Queue Depth</span>
-                <Layers className="w-4 h-4 text-blue-400" />
+                <span className="text-xs uppercase font-medium text-[#5f6368]">Production Queue Depth</span>
+                <Layers className="w-4 h-4 text-[#1a73e8]" />
               </div>
-              <div className="mt-2 text-2xl font-bold text-white font-mono">{metrics.activeQueueDepth} jobs</div>
-              <div className="mt-1 text-xs text-slate-400">
+              <div className="mt-2 text-2xl font-bold text-black font-mono tabular-nums">{metrics.activeQueueDepth} jobs</div>
+              <div className="mt-1 text-xs text-[#5f6368]">
                 <span>Lease timeout: 15 mins (auto-recovery active)</span>
               </div>
             </Card>
 
-            <Card className="bg-slate-900 border-slate-800 p-4">
+            <Card className="bg-white border border-[#dadce0] p-4">
               <div className="flex justify-between items-start">
-                <span className="text-xs uppercase font-medium text-slate-400">Webhook Deliverability</span>
-                <ArrowUpRight className="w-4 h-4 text-purple-400" />
+                <span className="text-xs uppercase font-medium text-[#5f6368]">Webhook Deliverability</span>
+                <ArrowUpRight className="w-4 h-4 text-[#1a73e8]" />
               </div>
-              <div className="mt-2 text-2xl font-bold text-white font-mono">{metrics.webhookDeliveryRatePercent}%</div>
-              <div className="mt-1 text-xs text-emerald-400">
+              <div className="mt-2 text-2xl font-bold text-black font-mono tabular-nums">{metrics.webhookDeliveryRatePercent}%</div>
+              <div className="mt-1 text-xs text-[#1e8e3e] font-medium">
                 <span>At-least-once with HMAC sha256</span>
               </div>
             </Card>
 
-            <Card className="bg-slate-900 border-slate-800 p-4">
+            <Card className="bg-white border border-[#dadce0] p-4">
               <div className="flex justify-between items-start">
-                <span className="text-xs uppercase font-medium text-slate-400">Financial Ledger Invariants</span>
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <span className="text-xs uppercase font-medium text-[#5f6368]">Financial Ledger Invariants</span>
+                <CheckCircle2 className="w-4 h-4 text-[#1e8e3e]" />
               </div>
-              <div className="mt-2 text-2xl font-bold text-emerald-400 font-mono">100% Balanced</div>
-              <div className="mt-1 text-xs text-slate-400">
+              <div className="mt-2 text-2xl font-bold text-[#1e8e3e] font-mono">100% Balanced</div>
+              <div className="mt-1 text-xs text-[#5f6368]">
                 <span>Zero discrepancies • Debits == Credits</span>
               </div>
             </Card>
           </div>
 
           {/* Component Probes Health Grid */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
-            <h3 className="text-base font-semibold text-white mb-4 flex items-center gap-2">
-              <Cpu className="w-4 h-4 text-amber-400" />
+          <Card className="bg-white border border-[#dadce0] p-5">
+            <h3 className="text-base font-bold text-black mb-4 flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-[#1a73e8]" />
               Infrastructure Component Health Probes
             </h3>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
               {Object.entries(healthStatus.components).map(([name, probe]) => (
-                <div key={name} className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-slate-300 capitalize">{name}</span>
+                <div key={name} className="p-3 bg-[#f8fafd] border border-[#dadce0] rounded-lg">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-black capitalize">{name}</span>
                     <Badge variant={probe.status === 'UP' ? 'emerald' : 'amber'} size="sm">
                       {probe.status}
                     </Badge>
                   </div>
-                  <div className="mt-2 flex items-center justify-between text-xs text-slate-500 font-mono">
+                  <div className="mt-2 flex items-center justify-between text-xs text-[#5f6368] font-mono">
                     <span>{probe.latencyMs}ms</span>
-                    {probe.message && <span className="text-slate-400 truncate max-w-[120px]">{probe.message}</span>}
+                    {probe.message && <span className="text-[#3c4043] truncate max-w-[140px]">{probe.message}</span>}
                   </div>
                 </div>
               ))}
@@ -316,13 +314,13 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
           </Card>
 
           {/* Alerts & Incident Detection Panel */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-400" />
-                Active Alert Thresholds & Deduplicated Triggers
+          <Card className="bg-white border border-[#dadce0] p-5">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
+              <h3 className="text-base font-bold text-black flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#e37400]" />
+                Active Alert Thresholds &amp; Deduplicated Triggers
               </h3>
-              <span className="text-xs text-slate-400 font-mono">Deterministic Rules • Cooldown Active</span>
+              <span className="text-xs text-[#5f6368] font-mono">Deterministic Rules • Cooldown Active</span>
             </div>
             <div className="space-y-3">
               {alerts.map((alt) => (
@@ -330,14 +328,14 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
                   key={alt.alertId}
                   className={`p-3.5 border rounded-lg flex flex-col md:flex-row md:items-center justify-between gap-3 ${
                     alt.status === 'TRIGGERED'
-                      ? 'bg-rose-950/20 border-rose-800/60'
+                      ? 'bg-[#fce8e6] border-[#ea4335]/40'
                       : alt.status === 'ACKNOWLEDGED'
-                      ? 'bg-amber-950/20 border-amber-800/60'
-                      : 'bg-slate-950/40 border-slate-800'
+                      ? 'bg-[#fef7e0] border-[#fbbc04]/50'
+                      : 'bg-[#f8fafd] border-[#dadce0]'
                   }`}
                 >
                   <div className="space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Badge
                         variant={
                           alt.severity === 'SEV1_CRITICAL'
@@ -350,19 +348,19 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
                       >
                         {alt.severity}
                       </Badge>
-                      <span className="text-sm font-medium text-white">{alt.ruleName}</span>
+                      <span className="text-sm font-semibold text-black">{alt.ruleName}</span>
                       {alt.runbookRef && (
-                        <span className="text-xs text-amber-400 bg-amber-950/60 px-1.5 py-0.5 rounded border border-amber-800/40 font-mono">
+                        <span className="text-xs text-[#b06000] bg-[#fef7e0] px-1.5 py-0.5 rounded border border-[#fbbc04]/40 font-mono">
                           {alt.runbookRef}
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-300">{alt.message}</p>
-                    <div className="text-xs text-slate-500 font-mono">
+                    <p className="text-xs text-[#3c4043]">{alt.message}</p>
+                    <div className="text-xs text-[#5f6368] font-mono">
                       Metric: {alt.metricName} | Threshold: {alt.threshold}{alt.unit} | Value: {alt.actualValue}{alt.unit}
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {alt.status === 'TRIGGERED' && (
                       <Button
                         size="sm"
@@ -397,14 +395,14 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
           </Card>
 
           {/* Structured Correlation Logs with Redaction Indicator */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
-            <div className="flex justify-between items-center mb-4">
+          <Card className="bg-white border border-[#dadce0] p-5">
+            <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
               <div>
-                <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                  <Terminal className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-base font-bold text-black flex items-center gap-2">
+                  <Terminal className="w-4 h-4 text-[#1e8e3e]" />
                   Structured Operational Traces with Recursive Redaction
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#5f6368]">
                   Every log entry includes correlation IDs (x-correlation-id) and masks authorization headers, API keys, and secrets.
                 </p>
               </div>
@@ -416,21 +414,21 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
                 <RefreshCw className="w-3.5 h-3.5 mr-1" /> Refresh Traces
               </Button>
             </div>
-            <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 max-h-72 overflow-y-auto font-mono text-xs space-y-2">
+            <div className="bg-[#f8fafd] border border-[#dadce0] rounded-lg p-3 max-h-72 overflow-y-auto font-mono text-xs space-y-2">
               {logs.length === 0 ? (
-                <div className="text-slate-500 text-center py-4">No recent traces found.</div>
+                <div className="text-[#5f6368] text-center py-4">No recent traces found.</div>
               ) : (
                 logs.map((log) => (
-                  <div key={log.id} className="p-2 border-b border-slate-900/80 hover:bg-slate-900/40 rounded transition-colors">
-                    <div className="flex items-center justify-between text-slate-400">
-                      <span className="text-amber-400 font-semibold">{log.level}</span>
-                      <span className="text-slate-500">{log.timestamp}</span>
-                      <span className="text-blue-400">{log.service}</span>
-                      <span className="text-purple-400 truncate max-w-[140px]">{log.correlationId}</span>
+                  <div key={log.id} className="p-2.5 bg-white border border-[#e8eaed] rounded transition-colors">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[#5f6368]">
+                      <span className="text-[#b06000] font-semibold">{log.level}</span>
+                      <span className="text-[#5f6368]">{log.timestamp}</span>
+                      <span className="text-[#1a73e8] font-medium">{log.service}</span>
+                      <span className="text-[#174ea6] truncate max-w-[160px]">{log.correlationId}</span>
                     </div>
-                    <div className="text-slate-200 mt-1">{log.message}</div>
+                    <div className="text-black mt-1 font-sans">{log.message}</div>
                     {log.redactedFields && log.redactedFields.length > 0 && (
-                      <div className="mt-1 text-emerald-400 text-[10px]">
+                      <div className="mt-1 text-[#1e8e3e] text-[10px]">
                         [REDACTED SENSITIVE FIELDS: {log.redactedFields.join(', ')}]
                       </div>
                     )}
@@ -446,41 +444,41 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
       {activeTab === 'threats' && (
         <div className="space-y-6">
           {/* SSRF Destination Tester Tool */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
-            <h3 className="text-base font-semibold text-white mb-2 flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-400" />
+          <Card className="bg-white border border-[#dadce0] p-5">
+            <h3 className="text-base font-bold text-black mb-2 flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-[#e37400]" />
               Live SSRF Destination Guard Verification
             </h3>
-            <p className="text-xs text-slate-400 mb-4">
-              Evaluates target webhook URLs against loopback (127.0.0.1, ::1), RFC 1918 private ranges, AWS metadata (169.254.169.254), and internal DNS domains.
+            <p className="text-xs text-[#5f6368] mb-4">
+              Evaluates target webhook URLs against loopback (127.0.0.1, ::1), RFC 1918 private ranges, cloud metadata (169.254.169.254), and internal DNS domains.
             </p>
-            <div className="flex gap-3">
+            <div className="flex flex-col sm:flex-row gap-3">
               <input
                 type="text"
                 value={ssrfInputUrl}
                 onChange={(e) => setSsrfInputUrl(e.target.value)}
                 placeholder="Enter URL to test (e.g. http://169.254.169.254 or https://api.mywire.com)"
-                className="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white font-mono"
+                className="flex-1 bg-white border border-[#dadce0] rounded-lg px-3 py-2 text-sm text-black font-mono focus:outline-none focus:ring-2 focus:ring-[#1a73e8]/30 focus:border-[#1a73e8]"
               />
               <Button onClick={handleTestSSRF}>Verify Destination</Button>
             </div>
             {ssrfResult && (
               <div
-                className={`mt-3 p-3 rounded-lg border text-sm font-mono flex items-center gap-2 ${
+                className={`mt-3 p-3 rounded-lg border text-xs sm:text-sm font-mono flex items-center gap-2 ${
                   ssrfResult.isSafe
-                    ? 'bg-emerald-950/30 border-emerald-800 text-emerald-300'
-                    : 'bg-rose-950/30 border-rose-800 text-rose-300'
+                    ? 'bg-[#e6f4ea] border-[#34a853]/40 text-[#137333]'
+                    : 'bg-[#fce8e6] border-[#ea4335]/40 text-[#c5221f]'
                 }`}
               >
                 {ssrfResult.isSafe ? (
                   <>
-                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                    [SAFE] Destination is routable public HTTPS/HTTP. Allowed for production webhook delivery.
+                    <CheckCircle2 className="w-4 h-4 text-[#1e8e3e] shrink-0" />
+                    <span>[SAFE] Destination is routable public HTTPS/HTTP. Allowed for production webhook delivery.</span>
                   </>
                 ) : (
                   <>
-                    <AlertTriangle className="w-4 h-4 text-rose-400" />
-                    [BLOCKED - SSRF VIOLATION] {ssrfResult.reason}
+                    <AlertTriangle className="w-4 h-4 text-[#d93025] shrink-0" />
+                    <span>[BLOCKED - SSRF VIOLATION] {ssrfResult.reason}</span>
                   </>
                 )}
               </div>
@@ -488,33 +486,33 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
           </Card>
 
           {/* Prioritized Risk Register */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
-            <div className="flex justify-between items-center mb-4">
+          <Card className="bg-white border border-[#dadce0] p-5">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-4">
               <div>
-                <h3 className="text-base font-semibold text-white">Prioritized Operational Risk Register</h3>
-                <p className="text-xs text-slate-400">Classified by Severity, Likelihood, Affected Components & Verification Method</p>
+                <h3 className="text-base font-bold text-black">Prioritized Operational Risk Register</h3>
+                <p className="text-xs text-[#5f6368]">Classified by Severity, Likelihood, Affected Components &amp; Verification Method</p>
               </div>
               <Badge variant="emerald">All 7 Critical Risks Mitigated</Badge>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-slate-950 text-slate-400 uppercase font-mono border-b border-slate-800">
+              <table className="w-full text-left text-xs min-w-[680px]">
+                <thead className="bg-[#f8fafd] text-[#5f6368] uppercase font-mono border-b border-[#dadce0]">
                   <tr>
                     <th className="p-3">Risk ID</th>
-                    <th className="p-3">Title & Category</th>
+                    <th className="p-3">Title &amp; Category</th>
                     <th className="p-3">Severity / Likelihood</th>
                     <th className="p-3">Mitigation Control</th>
                     <th className="p-3">Verification</th>
                     <th className="p-3">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800 font-mono">
+                <tbody className="divide-y divide-[#e8eaed] font-mono">
                   {riskRegister.map((risk) => (
-                    <tr key={risk.riskId} className="hover:bg-slate-800/40">
-                      <td className="p-3 text-amber-400 font-bold">{risk.riskId}</td>
+                    <tr key={risk.riskId} className="hover:bg-[#f8fafd]">
+                      <td className="p-3 text-[#b06000] font-bold">{risk.riskId}</td>
                       <td className="p-3">
-                        <div className="text-white font-sans font-medium">{risk.title}</div>
-                        <div className="text-slate-500 text-[10px]">{risk.category}</div>
+                        <div className="text-black font-sans font-semibold">{risk.title}</div>
+                        <div className="text-[#5f6368] text-[10px]">{risk.category}</div>
                       </td>
                       <td className="p-3">
                         <Badge
@@ -523,10 +521,10 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
                         >
                           {risk.severity}
                         </Badge>
-                        <div className="text-slate-400 text-[10px] mt-0.5">Likelihood: {risk.likelihood}</div>
+                        <div className="text-[#5f6368] text-[10px] mt-0.5">Likelihood: {risk.likelihood}</div>
                       </td>
-                      <td className="p-3 text-slate-300 font-sans max-w-xs">{risk.mitigation}</td>
-                      <td className="p-3 text-slate-400 font-sans max-w-xs">{risk.verificationMethod}</td>
+                      <td className="p-3 text-[#3c4043] font-sans max-w-xs">{risk.mitigation}</td>
+                      <td className="p-3 text-[#5f6368] font-sans max-w-xs">{risk.verificationMethod}</td>
                       <td className="p-3">
                         <Badge variant="emerald" size="sm">{risk.status}</Badge>
                       </td>
@@ -538,37 +536,37 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
           </Card>
 
           {/* 14-Vector Security Threat Model Matrix */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
-            <h3 className="text-base font-semibold text-white mb-2">14-Vector Comprehensive Threat Model</h3>
-            <p className="text-xs text-slate-400 mb-4">
+          <Card className="bg-white border border-[#dadce0] p-5">
+            <h3 className="text-base font-bold text-black mb-2">14-Vector Comprehensive Threat Model</h3>
+            <p className="text-xs text-[#5f6368] mb-4">
               Documented trust boundaries, attack scenarios, existing controls, and regression test evidence.
             </p>
             <div className="space-y-3">
               {threatModel.map((tm) => (
-                <div key={tm.threatId} className="p-3.5 bg-slate-950/60 border border-slate-800 rounded-lg">
-                  <div className="flex items-center justify-between mb-1">
+                <div key={tm.threatId} className="p-3.5 bg-[#f8fafd] border border-[#dadce0] rounded-lg">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-amber-400 font-mono font-bold text-xs">{tm.threatId}</span>
-                      <span className="text-sm font-semibold text-white">{tm.title}</span>
+                      <span className="text-[#b06000] font-mono font-bold text-xs">{tm.threatId}</span>
+                      <span className="text-sm font-semibold text-black">{tm.title}</span>
                     </div>
                     <Badge variant="emerald" size="sm">{tm.status}</Badge>
                   </div>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs mt-2 text-slate-300">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs mt-2 text-[#3c4043]">
                     <div>
-                      <span className="text-slate-500 block font-mono text-[10px]">TRUST BOUNDARY:</span>
+                      <span className="text-[#5f6368] block font-mono text-[10px]">TRUST BOUNDARY:</span>
                       {tm.trustBoundary}
                     </div>
                     <div>
-                      <span className="text-slate-500 block font-mono text-[10px]">ATTACK SCENARIO:</span>
+                      <span className="text-[#5f6368] block font-mono text-[10px]">ATTACK SCENARIO:</span>
                       {tm.attackScenario}
                     </div>
                     <div>
-                      <span className="text-slate-500 block font-mono text-[10px]">EXISTING CONTROL & MITIGATION:</span>
+                      <span className="text-[#5f6368] block font-mono text-[10px]">EXISTING CONTROL &amp; MITIGATION:</span>
                       {tm.existingControl} — {tm.additionalMitigation}
                     </div>
                     <div>
-                      <span className="text-slate-500 block font-mono text-[10px]">TEST EVIDENCE:</span>
-                      <span className="text-amber-400 font-mono">{tm.testEvidence}</span>
+                      <span className="text-[#5f6368] block font-mono text-[10px]">TEST EVIDENCE:</span>
+                      <span className="text-[#1a73e8] font-mono">{tm.testEvidence}</span>
                     </div>
                   </div>
                 </div>
@@ -583,50 +581,50 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
         <div className="space-y-6">
           {/* RTO / RPO Objectives Overview */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <Card className="bg-slate-900 border-slate-800 p-4">
-              <span className="text-xs uppercase font-medium text-slate-400">Recovery Time Objective (RTO)</span>
-              <div className="mt-2 text-2xl font-bold text-amber-400 font-mono">{objectives.proposedRtoMinutes} mins</div>
-              <div className="mt-1 text-xs text-slate-400">
-                Validated critical tenant/ledger restore: <strong className="text-emerald-400 font-mono">{objectives.validatedCriticalRtoMinutes} mins</strong>
+            <Card className="bg-white border border-[#dadce0] p-4">
+              <span className="text-xs uppercase font-medium text-[#5f6368]">Recovery Time Objective (RTO)</span>
+              <div className="mt-2 text-2xl font-bold text-[#e37400] font-mono tabular-nums">{objectives.proposedRtoMinutes} mins</div>
+              <div className="mt-1 text-xs text-[#5f6368]">
+                Validated critical tenant/ledger restore: <strong className="text-[#1e8e3e] font-mono">{objectives.validatedCriticalRtoMinutes} mins</strong>
               </div>
             </Card>
 
-            <Card className="bg-slate-900 border-slate-800 p-4">
-              <span className="text-xs uppercase font-medium text-slate-400">Recovery Point Objective (RPO)</span>
-              <div className="mt-2 text-2xl font-bold text-emerald-400 font-mono">{objectives.proposedRpoMinutes} mins</div>
-              <div className="mt-1 text-xs text-slate-400">
+            <Card className="bg-white border border-[#dadce0] p-4">
+              <span className="text-xs uppercase font-medium text-[#5f6368]">Recovery Point Objective (RPO)</span>
+              <div className="mt-2 text-2xl font-bold text-[#1e8e3e] font-mono tabular-nums">{objectives.proposedRpoMinutes} mins</div>
+              <div className="mt-1 text-xs text-[#5f6368]">
                 Continuous transaction logging (PITR) + daily multi-region snapshot
               </div>
             </Card>
 
-            <Card className="bg-slate-900 border-slate-800 p-4">
-              <span className="text-xs uppercase font-medium text-slate-400">Storage Retention Policy</span>
-              <div className="mt-2 text-2xl font-bold text-blue-400 font-mono">{objectives.hotStorageRetentionDays}d / {objectives.coldArchiveRetentionDays}d</div>
-              <div className="mt-1 text-xs text-slate-400">
+            <Card className="bg-white border border-[#dadce0] p-4">
+              <span className="text-xs uppercase font-medium text-[#5f6368]">Storage Retention Policy</span>
+              <div className="mt-2 text-2xl font-bold text-[#1a73e8] font-mono tabular-nums">{objectives.hotStorageRetentionDays}d / {objectives.coldArchiveRetentionDays}d</div>
+              <div className="mt-1 text-xs text-[#5f6368]">
                 30-day production hot tier • 365-day cold archive for signed print plates
               </div>
             </Card>
           </div>
 
           {/* Restoration Priority Order */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
-            <h3 className="text-base font-semibold text-white mb-2">Restoration Priority Sequencing</h3>
-            <p className="text-xs text-slate-400 mb-4">
+          <Card className="bg-white border border-[#dadce0] p-5">
+            <h3 className="text-base font-bold text-black mb-2">Restoration Priority Sequencing</h3>
+            <p className="text-xs text-[#5f6368] mb-4">
               Deterministic sequence prevents foreign-key race conditions, broken security rules, and duplicate external bank disbursements.
             </p>
             <div className="space-y-2">
               {disasterRecoveryService.getRestorationPriority().map((tier) => (
-                <div key={tier.tier} className="p-3 bg-slate-950/60 border border-slate-800 rounded-lg flex items-center justify-between">
+                <div key={tier.tier} className="p-3 bg-[#f8fafd] border border-[#dadce0] rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-center gap-3">
-                    <span className="w-6 h-6 rounded-full bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center font-bold font-mono text-xs">
+                    <span className="w-6 h-6 rounded-full bg-[#fef7e0] border border-[#fbbc04]/50 text-[#b06000] flex items-center justify-center font-bold font-mono text-xs shrink-0">
                       {tier.tier}
                     </span>
                     <div>
-                      <div className="text-sm font-medium text-white">{tier.name}</div>
-                      <div className="text-xs text-slate-400">{tier.rationale}</div>
+                      <div className="text-sm font-semibold text-black">{tier.name}</div>
+                      <div className="text-xs text-[#5f6368]">{tier.rationale}</div>
                     </div>
                   </div>
-                  <div className="text-xs text-slate-400 font-mono text-right">
+                  <div className="text-xs text-[#5f6368] font-mono sm:text-right">
                     [{tier.collections.join(', ')}]
                   </div>
                 </div>
@@ -635,11 +633,11 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
           </Card>
 
           {/* Isolated Restore Drill Execution */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
+          <Card className="bg-white border border-[#dadce0] p-5">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
               <div>
-                <h3 className="text-base font-semibold text-white">Isolated Disaster Recovery Restore Drill</h3>
-                <p className="text-xs text-slate-400">
+                <h3 className="text-base font-bold text-black">Isolated Disaster Recovery Restore Drill</h3>
+                <p className="text-xs text-[#5f6368]">
                   Executes a full verification drill in an isolated sandboxed test namespace without touching or contaminating live production data.
                 </p>
               </div>
@@ -650,37 +648,37 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
             </div>
 
             {drReport && (
-              <div className="p-4 bg-slate-950 border border-slate-800 rounded-lg space-y-3 font-mono text-xs">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <span className="text-slate-400">DRILL ID: <strong className="text-amber-400">{drReport.drillId}</strong></span>
+              <div className="p-4 bg-[#f8fafd] border border-[#dadce0] rounded-lg space-y-3 font-mono text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#dadce0] pb-2">
+                  <span className="text-[#5f6368]">DRILL ID: <strong className="text-black">{drReport.drillId}</strong></span>
                   <Badge variant={drReport.status === 'COMPLETED_SUCCESS' ? 'emerald' : 'amber'}>
                     {drReport.status}
                   </Badge>
                 </div>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-slate-300">
-                  <div>Target Env: <span className="text-white">{drReport.targetEnvironment}</span></div>
-                  <div>Execution Time: <span className="text-emerald-400">{drReport.durationSeconds}s</span></div>
-                  <div>Data Loss Window: <span className="text-blue-400">{drReport.dataLossWindowMinutes}m (RPO met)</span></div>
-                  <div>Records Restored: <span className="text-white">{drReport.recordsRestored} docs</span></div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-[#3c4043]">
+                  <div>Target Env: <span className="text-black font-semibold">{drReport.targetEnvironment}</span></div>
+                  <div>Execution Time: <span className="text-[#1e8e3e] font-semibold">{drReport.durationSeconds}s</span></div>
+                  <div>Data Loss Window: <span className="text-[#1a73e8] font-semibold">{drReport.dataLossWindowMinutes}m (RPO met)</span></div>
+                  <div>Records Restored: <span className="text-black font-semibold">{drReport.recordsRestored} docs</span></div>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 border-t border-slate-800/80 pt-2 text-slate-300">
-                  <div>Ledger Balanced: <strong className="text-emerald-400">{drReport.ledgerBalanced ? 'YES (Debits == Credits)' : 'NO'}</strong></div>
-                  <div>Duplicate Payouts Prevented: <strong className="text-emerald-400">{drReport.duplicatePayoutsPrevented ? 'YES (Holds Applied)' : 'NO'}</strong></div>
-                  <div>Duplicate Dispatches Prevented: <strong className="text-emerald-400">{drReport.duplicateVendorDispatchesPrevented ? 'YES (Tokens Checked)' : 'NO'}</strong></div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2 border-t border-[#e8eaed] pt-2 text-[#3c4043]">
+                  <div>Ledger Balanced: <strong className="text-[#1e8e3e]">{drReport.ledgerBalanced ? 'YES (Debits == Credits)' : 'NO'}</strong></div>
+                  <div>Duplicate Payouts Prevented: <strong className="text-[#1e8e3e]">{drReport.duplicatePayoutsPrevented ? 'YES (Holds Applied)' : 'NO'}</strong></div>
+                  <div>Duplicate Dispatches Prevented: <strong className="text-[#1e8e3e]">{drReport.duplicateVendorDispatchesPrevented ? 'YES (Tokens Checked)' : 'NO'}</strong></div>
                 </div>
-                <div className="text-slate-500 text-[11px] pt-1 font-sans">
-                  <strong>Operational Audit Sign-off:</strong> Executed by {drReport.operator} • Verified by {drReport.verifiedBy}
+                <div className="text-[#5f6368] text-[11px] pt-1 font-sans">
+                  <strong className="text-black">Operational Audit Sign-off:</strong> Executed by {drReport.operator} • Verified by {drReport.verifiedBy}
                 </div>
               </div>
             )}
           </Card>
 
           {/* Backup Manifests */}
-          <Card className="bg-slate-900 border-slate-800 p-5">
-            <h3 className="text-base font-semibold text-white mb-3">Immutable Backup Manifests</h3>
+          <Card className="bg-white border border-[#dadce0] p-5">
+            <h3 className="text-base font-bold text-black mb-3">Immutable Backup Manifests</h3>
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs font-mono">
-                <thead className="bg-slate-950 text-slate-400 uppercase border-b border-slate-800">
+              <table className="w-full text-left text-xs font-mono min-w-[640px]">
+                <thead className="bg-[#f8fafd] text-[#5f6368] uppercase border-b border-[#dadce0]">
                   <tr>
                     <th className="p-3">Manifest ID</th>
                     <th className="p-3">Type / Env</th>
@@ -690,14 +688,14 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
                     <th className="p-3">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800">
+                <tbody className="divide-y divide-[#e8eaed]">
                   {manifests.map((m) => (
-                    <tr key={m.manifestId} className="hover:bg-slate-800/40">
-                      <td className="p-3 text-amber-400 font-bold">{m.manifestId}</td>
-                      <td className="p-3">{m.backupType} • {m.environment}</td>
-                      <td className="p-3 text-white">{m.totalDocuments.toLocaleString()}</td>
-                      <td className="p-3 text-slate-300">{(m.totalStorageBytes / (1024 * 1024)).toFixed(1)} MB</td>
-                      <td className="p-3 text-slate-400 truncate max-w-[160px]">{m.checksumSha256}</td>
+                    <tr key={m.manifestId} className="hover:bg-[#f8fafd]">
+                      <td className="p-3 text-[#1a73e8] font-bold">{m.manifestId}</td>
+                      <td className="p-3 text-[#3c4043]">{m.backupType} • {m.environment}</td>
+                      <td className="p-3 text-black">{m.totalDocuments.toLocaleString()}</td>
+                      <td className="p-3 text-[#3c4043]">{(m.totalStorageBytes / (1024 * 1024)).toFixed(1)} MB</td>
+                      <td className="p-3 text-[#5f6368] truncate max-w-[160px]">{m.checksumSha256}</td>
                       <td className="p-3"><Badge variant="emerald" size="sm">{m.status}</Badge></td>
                     </tr>
                   ))}
@@ -713,7 +711,7 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {/* Runbook List */}
           <div className="space-y-2">
-            <h3 className="text-sm font-semibold uppercase text-slate-400 tracking-wider mb-2">
+            <h3 className="text-sm font-semibold uppercase text-[#5f6368] tracking-wider mb-2">
               All 12 Platform Runbooks
             </h3>
             {runbooks.map((rb) => (
@@ -722,17 +720,17 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
                 onClick={() => setSelectedRunbook(rb)}
                 className={`w-full text-left p-3 rounded-lg border transition-all ${
                   selectedRunbook?.code === rb.code
-                    ? 'bg-slate-800 border-amber-500/40 text-white'
-                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:bg-slate-800/60'
+                    ? 'bg-[#e8f0fe] border-[#1a73e8]/40 text-black font-semibold'
+                    : 'bg-white border-[#dadce0] text-[#3c4043] hover:bg-[#f8fafd]'
                 }`}
               >
                 <div className="flex items-center justify-between mb-1">
-                  <span className="font-mono text-xs font-bold text-amber-400">{rb.code}</span>
+                  <span className="font-mono text-xs font-bold text-[#1a73e8]">{rb.code}</span>
                   <Badge variant={rb.severity === 'SEV1_CRITICAL' ? 'rose' : 'amber'} size="sm">
                     {rb.severity}
                   </Badge>
                 </div>
-                <div className="text-xs font-medium text-slate-200 line-clamp-1">{rb.title}</div>
+                <div className="text-xs font-medium text-black line-clamp-1">{rb.title}</div>
               </button>
             ))}
           </div>
@@ -740,14 +738,14 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
           {/* Selected Runbook Detailed Specification */}
           <div className="md:col-span-2">
             {selectedRunbook ? (
-              <Card className="bg-slate-900 border-slate-800 p-6 space-y-5">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-4">
+              <Card className="bg-white border border-[#dadce0] p-5 sm:p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#dadce0] pb-4">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-sm font-bold text-amber-400">{selectedRunbook.code}</span>
-                      <h2 className="text-lg font-bold text-white">{selectedRunbook.title}</h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm font-bold text-[#1a73e8]">{selectedRunbook.code}</span>
+                      <h2 className="text-lg font-bold text-black">{selectedRunbook.title}</h2>
                     </div>
-                    <p className="text-xs text-slate-400 mt-1">Detection Signal: {selectedRunbook.detectionSignal}</p>
+                    <p className="text-xs text-[#5f6368] mt-1">Detection Signal: {selectedRunbook.detectionSignal}</p>
                   </div>
                   <Badge variant={selectedRunbook.severity === 'SEV1_CRITICAL' ? 'rose' : 'amber'}>
                     {selectedRunbook.severity}
@@ -756,8 +754,8 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
 
                 <div className="space-y-4 text-xs">
                   <div>
-                    <h4 className="font-semibold text-rose-400 uppercase tracking-wider mb-1">1. Immediate Containment</h4>
-                    <ul className="list-disc list-inside space-y-1 text-slate-300">
+                    <h4 className="font-semibold text-[#d93025] uppercase tracking-wider mb-1">1. Immediate Containment</h4>
+                    <ul className="list-disc list-inside space-y-1 text-[#3c4043]">
                       {selectedRunbook.immediateContainment.map((c, i) => (
                         <li key={i}>{c}</li>
                       ))}
@@ -765,15 +763,15 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
                   </div>
 
                   <div>
-                    <h4 className="font-semibold text-amber-400 uppercase tracking-wider mb-1">2. Authorization Requirements</h4>
-                    <p className="text-slate-300 bg-slate-950 p-2.5 rounded border border-slate-800">
+                    <h4 className="font-semibold text-[#b06000] uppercase tracking-wider mb-1">2. Authorization Requirements</h4>
+                    <p className="text-black bg-[#fef7e0] p-2.5 rounded border border-[#fbbc04]/40">
                       {selectedRunbook.authorizationRequirements}
                     </p>
                   </div>
 
                   <div>
-                    <h4 className="font-semibold text-blue-400 uppercase tracking-wider mb-1">3. Evidence Preservation</h4>
-                    <ul className="list-disc list-inside space-y-1 text-slate-300">
+                    <h4 className="font-semibold text-[#1a73e8] uppercase tracking-wider mb-1">3. Evidence Preservation</h4>
+                    <ul className="list-disc list-inside space-y-1 text-[#3c4043]">
                       {selectedRunbook.evidencePreservation.map((e, i) => (
                         <li key={i}>{e}</li>
                       ))}
@@ -781,46 +779,46 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
                   </div>
 
                   <div>
-                    <h4 className="font-semibold text-emerald-400 uppercase tracking-wider mb-1">4. Step-by-Step Recovery Steps</h4>
-                    <ol className="list-decimal list-inside space-y-1 text-slate-300 font-mono">
+                    <h4 className="font-semibold text-[#1e8e3e] uppercase tracking-wider mb-1">4. Step-by-Step Recovery Steps</h4>
+                    <ol className="list-decimal list-inside space-y-1 text-[#3c4043]">
                       {selectedRunbook.recoverySteps.map((s, i) => (
-                        <li key={i} className="font-sans">{s}</li>
+                        <li key={i}>{s}</li>
                       ))}
                     </ol>
                   </div>
 
                   <div>
-                    <h4 className="font-semibold text-purple-400 uppercase tracking-wider mb-1">5. Validation Criteria & SLA Pass Rules</h4>
-                    <ul className="list-disc list-inside space-y-1 text-slate-300">
+                    <h4 className="font-semibold text-[#174ea6] uppercase tracking-wider mb-1">5. Validation Criteria &amp; SLA Pass Rules</h4>
+                    <ul className="list-disc list-inside space-y-1 text-[#3c4043]">
                       {selectedRunbook.validationCriteria.map((v, i) => (
                         <li key={i}>{v}</li>
                       ))}
                     </ul>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-950 p-3 rounded border border-slate-800">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#f8fafd] p-3 rounded border border-[#dadce0]">
                     <div>
-                      <span className="font-semibold text-slate-400 block mb-0.5">COMMUNICATIONS:</span>
-                      <span className="text-slate-300">{selectedRunbook.communicationResponsibilities}</span>
+                      <span className="font-semibold text-[#5f6368] block mb-0.5">COMMUNICATIONS:</span>
+                      <span className="text-black">{selectedRunbook.communicationResponsibilities}</span>
                     </div>
                     <div>
-                      <span className="font-semibold text-slate-400 block mb-0.5">ESCALATION PATH:</span>
-                      <span className="text-amber-400 font-mono">{selectedRunbook.escalationPath.join(' -> ')}</span>
+                      <span className="font-semibold text-[#5f6368] block mb-0.5">ESCALATION PATH:</span>
+                      <span className="text-[#b06000] font-mono">{selectedRunbook.escalationPath.join(' -> ')}</span>
                     </div>
                   </div>
 
                   <div>
-                    <h4 className="font-semibold text-slate-300 uppercase tracking-wider mb-1">6. Zero-Downtime Rollback Procedure</h4>
-                    <ul className="list-disc list-inside space-y-1 text-slate-400 font-mono">
+                    <h4 className="font-semibold text-black uppercase tracking-wider mb-1">6. Zero-Downtime Rollback Procedure</h4>
+                    <ul className="list-disc list-inside space-y-1 text-[#5f6368]">
                       {selectedRunbook.rollbackProcedure.map((r, i) => (
-                        <li key={i} className="font-sans">{r}</li>
+                        <li key={i}>{r}</li>
                       ))}
                     </ul>
                   </div>
                 </div>
               </Card>
             ) : (
-              <div className="text-slate-500 text-center py-12">Select a runbook from the left to view operational procedures.</div>
+              <div className="text-[#5f6368] text-center py-12">Select a runbook from the left to view operational procedures.</div>
             )}
           </div>
         </div>
@@ -829,42 +827,42 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
       {/* TAB 5: DATA QUALITY & REPAIR */}
       {activeTab === 'integrity' && (
         <div className="space-y-6">
-          <Card className="bg-slate-900 border-slate-800 p-5">
+          <Card className="bg-white border border-[#dadce0] p-5">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-4">
               <div>
-                <h3 className="text-base font-semibold text-white flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-amber-400" />
+                <h3 className="text-base font-bold text-black flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-[#1a73e8]" />
                   Deterministic Platform Data Integrity Auditor
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-[#5f6368]">
                   Scans all 15 platform modules for missing tenant IDs, orphaned records, stale leases, checksum mismatches, and ledger balances.
                 </p>
               </div>
               <Button onClick={handleRunIntegrityAudit} disabled={isAuditing}>
                 <RefreshCw className={`w-4 h-4 mr-1.5 ${isAuditing ? 'animate-spin' : ''}`} />
-                {isAuditing ? 'Auditing 15 Phases...' : 'Run Deterministic Audit'}
+                {isAuditing ? 'Auditing Modules...' : 'Run Deterministic Audit'}
               </Button>
             </div>
 
-            <div className="p-4 bg-slate-950 border border-slate-800 rounded-lg text-xs space-y-2">
-              <div className="flex items-center justify-between text-slate-300">
-                <span>AUDIT STATUS: <strong className="text-emerald-400">READ-ONLY BY DEFAULT</strong></span>
-                <span>IMMUTABILITY ENFORCEMENT: <strong className="text-amber-400">ACTIVE</strong></span>
+            <div className="p-4 bg-[#f8fafd] border border-[#dadce0] rounded-lg text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[#3c4043]">
+                <span>AUDIT STATUS: <strong className="text-[#1e8e3e]">READ-ONLY BY DEFAULT</strong></span>
+                <span>IMMUTABILITY ENFORCEMENT: <strong className="text-[#b06000]">ACTIVE</strong></span>
               </div>
-              <p className="text-slate-400">
-                Rule: If a financial ledger imbalance is detected, the engine <strong>NEVER</strong> mutates historical rows. Instead, it generates an authorized compensating reconciliation journal entry proposal.
+              <p className="text-[#5f6368]">
+                Rule: If a financial ledger imbalance is detected, the engine <strong className="text-black">NEVER</strong> mutates historical rows. Instead, it generates an authorized compensating reconciliation journal entry proposal.
               </p>
             </div>
           </Card>
 
           {activeProposal && (
-            <Card className="bg-slate-900 border-slate-800 p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <Card className="bg-white border border-[#dadce0] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#dadce0] pb-3">
                 <div>
-                  <h4 className="text-sm font-semibold text-white">
-                    Dry-Run Repair Proposal: <span className="font-mono text-amber-400">{activeProposal.proposalId}</span>
+                  <h4 className="text-sm font-bold text-black">
+                    Dry-Run Repair Proposal: <span className="font-mono text-[#1a73e8]">{activeProposal.proposalId}</span>
                   </h4>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-[#5f6368]">
                     Created by {activeProposal.createdBy} at {activeProposal.createdAt}
                   </p>
                 </div>
@@ -874,30 +872,30 @@ export const ReliabilitySecurityOperationsPage: React.FC<Props> = ({ initialTab 
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
-                <div className="p-3 bg-slate-950 border border-slate-800 rounded">
-                  <span className="text-slate-400 block">TOTAL ANOMALIES:</span>
-                  <span className="text-lg font-bold text-white">{activeProposal.anomalyCount}</span>
+                <div className="p-3 bg-[#f8fafd] border border-[#dadce0] rounded">
+                  <span className="text-[#5f6368] block">TOTAL ANOMALIES:</span>
+                  <span className="text-lg font-bold text-black">{activeProposal.anomalyCount}</span>
                 </div>
-                <div className="p-3 bg-slate-950 border border-slate-800 rounded">
-                  <span className="text-slate-400 block">REPAIRABLE RECORDS:</span>
-                  <span className="text-lg font-bold text-emerald-400">{activeProposal.dryRunResult.recordsAffected}</span>
+                <div className="p-3 bg-[#e6f4ea] border border-[#34a853]/30 rounded">
+                  <span className="text-[#137333] block">REPAIRABLE RECORDS:</span>
+                  <span className="text-lg font-bold text-[#137333]">{activeProposal.dryRunResult.recordsAffected}</span>
                 </div>
-                <div className="p-3 bg-slate-950 border border-slate-800 rounded">
-                  <span className="text-slate-400 block">IMMUTABLE SKIPPED:</span>
-                  <span className="text-lg font-bold text-amber-400">{activeProposal.dryRunResult.immutableRecordsSkipped}</span>
+                <div className="p-3 bg-[#fef7e0] border border-[#fbbc04]/40 rounded">
+                  <span className="text-[#b06000] block">IMMUTABLE SKIPPED:</span>
+                  <span className="text-lg font-bold text-[#b06000]">{activeProposal.dryRunResult.immutableRecordsSkipped}</span>
                 </div>
               </div>
 
               <div>
-                <h5 className="text-xs font-semibold uppercase text-slate-400 mb-2 font-mono">
+                <h5 className="text-xs font-semibold uppercase text-[#5f6368] mb-2 font-mono">
                   Proposed Dry-Run Operations:
                 </h5>
-                <div className="bg-slate-950 p-3 rounded border border-slate-800 font-mono text-xs space-y-1.5 text-slate-300">
+                <div className="bg-[#f8fafd] p-3 rounded border border-[#dadce0] font-mono text-xs space-y-1.5 text-[#3c4043]">
                   {activeProposal.dryRunResult.proposedOperations.length === 0 ? (
-                    <div className="text-emerald-400">✓ All 15 phase datasets passed data integrity checks with 0 anomalies. Clean platform state.</div>
+                    <div className="text-[#1e8e3e] font-semibold">✓ All platform datasets passed data integrity checks with 0 anomalies.</div>
                   ) : (
                     activeProposal.dryRunResult.proposedOperations.map((op, i) => (
-                      <div key={i} className="text-slate-300">{op}</div>
+                      <div key={i} className="text-black">{op}</div>
                     ))
                   )}
                 </div>

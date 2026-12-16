@@ -196,18 +196,23 @@ export async function openRazorpayCheckout(
       ],
     };
 
+    const checkoutLogoUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}/assets/youpress-checkout-logo.png`
+        : 'https://youpress.in/assets/youpress-checkout-logo.png';
+
     const options: Record<string, any> = {
       key: publicKeyId,
       amount: resolvedAmountPaise,
       currency: resolvedCurrency,
-      name: 'NewsPress Platform',
+      name: 'youpress',
       description: req.description,
+      image: checkoutLogoUrl,
       order_id: resolvedOrderId,
       prefill: {
         name: req.customerName || 'Publisher Admin',
         email: req.customerEmail || '',
         contact: req.customerPhone || '',
-        ...(req.preferUpi ? { method: 'upi' } : {}),
         ...(req.upiVpa ? { vpa: req.upiVpa } : {}),
       },
       notes: {
@@ -216,7 +221,8 @@ export async function openRazorpayCheckout(
         ...(req.notes || {}),
       },
       theme: {
-        color: '#2563eb',
+        color: '#ffffff',
+        backdrop_color: '#f8fafc',
       },
       config: orderData.upiEnabled !== false
         ? {

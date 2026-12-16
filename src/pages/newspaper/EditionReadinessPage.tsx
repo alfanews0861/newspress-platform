@@ -115,8 +115,8 @@ export const EditionReadinessPage: React.FC<EditionReadinessPageProps> = ({ onNa
       />
 
       {feedback && (
-        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" /> {feedback}
+        <div className="p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-xs font-mono flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> {feedback}
         </div>
       )}
 
@@ -169,7 +169,7 @@ export const EditionReadinessPage: React.FC<EditionReadinessPageProps> = ({ onNa
               </span>
             </div>
 
-            <div className="w-full bg-slate-800 h-2 rounded-full overflow-hidden">
+            <div className="w-full bg-slate-200 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
               <div
                 className={`h-full transition-all duration-500 ${getProgressColor(
                   pillar.data.scorePercent,
@@ -179,7 +179,7 @@ export const EditionReadinessPage: React.FC<EditionReadinessPageProps> = ({ onNa
               />
             </div>
 
-            <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1">
+            <div className="flex items-center justify-between text-[10px] font-mono text-slate-500 dark:text-slate-400 pt-1">
               <span>{pillar.data.blockingIssues.length} Blockers</span>
               <span>{pillar.data.warnings.length} Warnings</span>
             </div>
@@ -196,8 +196,8 @@ export const EditionReadinessPage: React.FC<EditionReadinessPageProps> = ({ onNa
           subtitle="All blocking issues must be resolved before marking READY_TO_FINALIZE."
         >
           {readiness.blockersCount === 0 ? (
-            <div className="p-6 text-center text-xs font-mono text-emerald-400 space-y-2">
-              <CheckCircle2 className="w-8 h-8 mx-auto" />
+            <div className="p-6 text-center text-xs font-mono text-emerald-700 dark:text-emerald-400 space-y-2">
+              <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-600 dark:text-emerald-400" />
               <div>Zero blocking issues detected. All hard quality constraints satisfied.</div>
             </div>
           ) : (
@@ -206,10 +206,10 @@ export const EditionReadinessPage: React.FC<EditionReadinessPageProps> = ({ onNa
                 cat.blockingIssues.map((issue) => (
                   <div
                     key={issue.id}
-                    className="p-3 rounded-lg bg-rose-950/20 border border-rose-900/40 text-xs space-y-1"
+                    className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/20 border border-rose-200 dark:border-rose-900/40 text-xs space-y-1"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="font-mono font-bold text-rose-400 uppercase text-[10px] flex items-center gap-1">
+                      <span className="font-mono font-bold text-rose-700 dark:text-rose-400 uppercase text-[10px] flex items-center gap-1">
                         <ShieldAlert className="w-3.5 h-3.5" /> {issue.source}
                       </span>
                       {issue.pageNumber && (
@@ -218,7 +218,7 @@ export const EditionReadinessPage: React.FC<EditionReadinessPageProps> = ({ onNa
                         </Badge>
                       )}
                     </div>
-                    <p className="text-slate-200">{issue.description}</p>
+                    <p className="text-slate-800 dark:text-slate-200">{issue.description}</p>
                   </div>
                 ))
               )}
@@ -233,8 +233,8 @@ export const EditionReadinessPage: React.FC<EditionReadinessPageProps> = ({ onNa
           subtitle="Non-blocking recommendations for layout refinement and copy-fitting."
         >
           {readiness.warningsCount === 0 ? (
-            <div className="p-6 text-center text-xs font-mono text-slate-400 space-y-2">
-              <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-400" />
+            <div className="p-6 text-center text-xs font-mono text-slate-500 dark:text-slate-400 space-y-2">
+              <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-600 dark:text-emerald-400" />
               <div>No warnings detected. Edition is in pristine publishing shape.</div>
             </div>
           ) : (

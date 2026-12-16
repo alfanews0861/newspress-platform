@@ -396,94 +396,94 @@ export const ProductionOperationsDashboard: React.FC = () => {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <div
           onClick={() => setActiveTab('all')}
-          className={`p-4 rounded-lg border cursor-pointer transition ${
-            activeTab === 'all' ? 'border-indigo-600 bg-indigo-50/50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'
+          className={`p-4 rounded-xl border cursor-pointer transition ${
+            activeTab === 'all' ? 'border-[#1a73e8] bg-[#e8f0fe]/60 shadow-xs' : 'border-[#dadce0] bg-white hover:border-[#bdc1c6]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">All Jobs</span>
-            <Layers className="h-4 w-4 text-slate-400" />
+            <span className="text-xs font-semibold text-[#5f6368] uppercase tracking-wider">All Jobs</span>
+            <Layers className="h-4 w-4 text-[#5f6368]" />
           </div>
-          <p className="text-2xl font-bold text-slate-900 mt-2 font-mono">{metrics.total}</p>
+          <p className="text-2xl font-bold text-black mt-2 font-mono tabular-nums">{metrics.total}</p>
         </div>
 
         <div
           onClick={() => setActiveTab('queued')}
-          className={`p-4 rounded-lg border cursor-pointer transition ${
-            activeTab === 'queued' ? 'border-blue-600 bg-blue-50/50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'
+          className={`p-4 rounded-xl border cursor-pointer transition ${
+            activeTab === 'queued' ? 'border-[#1a73e8] bg-[#e8f0fe]/60 shadow-xs' : 'border-[#dadce0] bg-white hover:border-[#bdc1c6]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-blue-700 uppercase tracking-wider">In Queue / Ready</span>
-            <Clock className="h-4 w-4 text-blue-600" />
+            <span className="text-xs font-semibold text-[#174ea6] uppercase tracking-wider">In Queue / Ready</span>
+            <Clock className="h-4 w-4 text-[#1a73e8]" />
           </div>
-          <p className="text-2xl font-bold text-blue-900 mt-2 font-mono">{metrics.queued}</p>
+          <p className="text-2xl font-bold text-[#174ea6] mt-2 font-mono tabular-nums">{metrics.queued}</p>
         </div>
 
         <div
           onClick={() => setActiveTab('approved')}
-          className={`p-4 rounded-lg border cursor-pointer transition ${
-            activeTab === 'approved' ? 'border-blue-600 bg-blue-50/50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'
+          className={`p-4 rounded-xl border cursor-pointer transition ${
+            activeTab === 'approved' ? 'border-[#1a73e8] bg-[#e8f0fe]/60 shadow-xs' : 'border-[#dadce0] bg-white hover:border-[#bdc1c6]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-blue-700 uppercase tracking-wider">Approved</span>
-            <Shield className="h-4 w-4 text-blue-500" />
+            <span className="text-xs font-semibold text-[#174ea6] uppercase tracking-wider">Approved</span>
+            <Shield className="h-4 w-4 text-[#1a73e8]" />
           </div>
-          <p className="text-2xl font-bold text-blue-900 mt-2 font-mono">{metrics.approved}</p>
+          <p className="text-2xl font-bold text-[#174ea6] mt-2 font-mono tabular-nums">{metrics.approved}</p>
         </div>
 
         <div
           onClick={() => setActiveTab('dispatched')}
-          className={`p-4 rounded-lg border cursor-pointer transition ${
-            activeTab === 'dispatched' ? 'border-purple-600 bg-purple-50/50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'
+          className={`p-4 rounded-xl border cursor-pointer transition ${
+            activeTab === 'dispatched' ? 'border-[#e37400] bg-[#fef7e0] shadow-xs' : 'border-[#dadce0] bg-white hover:border-[#bdc1c6]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-purple-700 uppercase tracking-wider">Sent to Vendor</span>
-            <Send className="h-4 w-4 text-purple-500" />
+            <span className="text-xs font-semibold text-[#b06000] uppercase tracking-wider">Sent to Vendor</span>
+            <Send className="h-4 w-4 text-[#e37400]" />
           </div>
-          <p className="text-2xl font-bold text-purple-900 mt-2 font-mono">{metrics.sent}</p>
+          <p className="text-2xl font-bold text-[#b06000] mt-2 font-mono tabular-nums">{metrics.sent}</p>
         </div>
 
         <div
           onClick={() => setActiveTab('printing')}
-          className={`p-4 rounded-lg border cursor-pointer transition ${
-            activeTab === 'printing' ? 'border-indigo-600 bg-indigo-50/50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'
+          className={`p-4 rounded-xl border cursor-pointer transition ${
+            activeTab === 'printing' ? 'border-[#1a73e8] bg-[#e8f0fe]/60 shadow-xs' : 'border-[#dadce0] bg-white hover:border-[#bdc1c6]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-indigo-700 uppercase tracking-wider">Printing</span>
-            <Printer className="h-4 w-4 text-indigo-500" />
+            <span className="text-xs font-semibold text-[#1a73e8] uppercase tracking-wider">Printing</span>
+            <Printer className="h-4 w-4 text-[#1a73e8]" />
           </div>
-          <p className="text-2xl font-bold text-indigo-900 mt-2 font-mono">{metrics.printing}</p>
+          <p className="text-2xl font-bold text-[#1a73e8] mt-2 font-mono tabular-nums">{metrics.printing}</p>
         </div>
 
         <div
           onClick={() => setActiveTab('delivered')}
-          className={`p-4 rounded-lg border cursor-pointer transition ${
-            activeTab === 'delivered' ? 'border-emerald-600 bg-emerald-50/50 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'
+          className={`p-4 rounded-xl border cursor-pointer transition ${
+            activeTab === 'delivered' ? 'border-[#1e8e3e] bg-[#e6f4ea] shadow-xs' : 'border-[#dadce0] bg-white hover:border-[#bdc1c6]'
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-emerald-700 uppercase tracking-wider">Delivered</span>
-            <CheckCircle className="h-4 w-4 text-emerald-500" />
+            <span className="text-xs font-semibold text-[#137333] uppercase tracking-wider">Delivered</span>
+            <CheckCircle className="h-4 w-4 text-[#1e8e3e]" />
           </div>
-          <p className="text-2xl font-bold text-emerald-900 mt-2 font-mono">{metrics.delivered}</p>
+          <p className="text-2xl font-bold text-[#137333] mt-2 font-mono tabular-nums">{metrics.delivered}</p>
         </div>
       </div>
 
       {/* Filter Toolbar */}
-      <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="relative w-64">
-            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+      <div className="p-4 bg-[#f8fafd] border border-[#dadce0] rounded-xl flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <div className="relative w-full sm:w-64">
+            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-[#5f6368]" />
             <input
               type="text"
               placeholder="Search edition or job ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 text-sm bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-slate-900"
+              className="w-full pl-9 pr-3 py-1.5 text-sm bg-white border border-[#dadce0] rounded-md text-black focus:outline-none focus:ring-2 focus:ring-[#1a73e8]/30 focus:border-[#1a73e8]"
             />
           </div>
 
@@ -614,7 +614,7 @@ export const ProductionOperationsDashboard: React.FC = () => {
                       <td className="py-3 px-4 text-xs text-slate-600 font-mono">
                         <div>Due: {job.scheduledFor ? new Date(job.scheduledFor).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true }) : 'Night Press'}</div>
                         {job.dispatchedAt && (
-                          <div className="text-[11px] text-purple-700 mt-0.5">
+                          <div className="text-[11px] text-[#b06000] mt-0.5">
                             Sent: {new Date(job.dispatchedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })}
                           </div>
                         )}
@@ -632,7 +632,7 @@ export const ProductionOperationsDashboard: React.FC = () => {
                             <Button
                               variant="primary"
                               size="sm"
-                              className="text-xs bg-slate-900 text-white"
+                              className="text-xs bg-[#1a73e8] text-white hover:bg-[#1557b0]"
                               onClick={() => {
                                 setSelectedJob(job);
                                 setShowApprovalModal(true);
@@ -647,7 +647,7 @@ export const ProductionOperationsDashboard: React.FC = () => {
                             <Button
                               variant="primary"
                               size="sm"
-                              className="text-xs bg-purple-700 text-white hover:bg-purple-800"
+                              className="text-xs bg-[#1a73e8] text-white hover:bg-[#1557b0]"
                               onClick={() => {
                                 setSelectedJob(job);
                                 setShowDispatchModal(true);
@@ -662,7 +662,7 @@ export const ProductionOperationsDashboard: React.FC = () => {
                             <Button
                               variant="outline"
                               size="sm"
-                              className="text-xs text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                              className="text-xs text-[#174ea6] border-[#1a73e8]/30 hover:bg-[#e8f0fe]"
                               onClick={() => {
                                 setSelectedJob(job);
                                 setShowSimVendorModal(true);
@@ -766,15 +766,15 @@ export const ProductionOperationsDashboard: React.FC = () => {
               onChange={(e) => setApprovalNotes(e.target.value)}
               placeholder="Enter editorial sign-off verification notes..."
               rows={3}
-              className="w-full text-sm border border-slate-300 rounded-md p-2 focus:ring-2 focus:ring-slate-900"
+              className="w-full text-sm border border-[#e0e3e7] rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-3 pt-3 border-t">
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-[#e0e3e7]">
             <Button variant="outline" onClick={() => setShowApprovalModal(false)}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleApprove} className="bg-slate-900 text-white">
+            <Button variant="primary" onClick={handleApprove} className="bg-[#1a73e8] text-white hover:bg-[#1557b0]">
               Confirm Decision
             </Button>
           </div>
@@ -797,7 +797,7 @@ export const ProductionOperationsDashboard: React.FC = () => {
             <select
               value={selectedVendorId || vendors[0]?.id || ''}
               onChange={(e) => setSelectedVendorId(e.target.value)}
-              className="w-full text-sm border border-slate-300 rounded-md p-2 focus:ring-2 focus:ring-slate-900 bg-white"
+              className="w-full text-sm border border-[#e0e3e7] rounded-md p-2 focus:outline-none focus:ring-2 focus:ring-[#1a73e8] bg-white"
             >
               {vendors.map((v) => (
                 <option key={v.id} value={v.id}>
@@ -835,7 +835,7 @@ export const ProductionOperationsDashboard: React.FC = () => {
             <Button variant="outline" onClick={() => setShowDispatchModal(false)}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={handleDispatch} className="bg-purple-700 text-white hover:bg-purple-800">
+            <Button variant="primary" onClick={handleDispatch} className="bg-[#1a73e8] text-white hover:bg-[#1557b0]">
               <Send className="h-4 w-4 mr-1.5" /> Transmit to Vendor
             </Button>
           </div>
@@ -858,7 +858,7 @@ export const ProductionOperationsDashboard: React.FC = () => {
             <div><strong>Status:</strong> {selectedJob?.status}</div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Button
               variant="outline"
               className="text-left justify-start border-emerald-300 text-emerald-800 hover:bg-emerald-50"
@@ -870,10 +870,10 @@ export const ProductionOperationsDashboard: React.FC = () => {
 
             <Button
               variant="outline"
-              className="text-left justify-start border-indigo-300 text-indigo-800 hover:bg-indigo-50"
+              className="text-left justify-start border-[#fbbc04]/60 text-[#b06000] hover:bg-[#fef7e0]"
               onClick={() => handleSimulateVendorAck('PRINTING')}
             >
-              <Printer className="h-4 w-4 mr-2 text-indigo-600" />
+              <Printer className="h-4 w-4 mr-2 text-[#e37400]" />
               2. Start Rotary Press
             </Button>
 

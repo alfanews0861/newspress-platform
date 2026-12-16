@@ -59,50 +59,50 @@ export const TenantExecutiveDashboard: React.FC = () => {
   }, [tenantId, preset]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#e0e3e7] dark:border-[#3c4043]">
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-2xl font-serif font-bold text-slate-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold text-black dark:text-white tracking-tight">
               {currentTenant?.organizationName || 'Newsroom'} Analytics
             </h1>
             <Badge variant="emerald" size="sm">Tenant Workspace</Badge>
           </div>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs sm:text-sm text-[#5f6368] dark:text-[#9aa0a6] mt-1">
             Operational throughput, newsroom turnaround, edition fulfillment, and subscription entitlements.
           </p>
         </div>
 
         {/* Date Filter */}
-        <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 rounded-md p-1">
-          <Calendar className="w-3.5 h-3.5 text-slate-400 ml-1.5" />
+        <div className="flex items-center gap-2 bg-white dark:bg-[#242629] border border-[#dadce0] dark:border-[#5f6368] rounded-xl px-2.5 py-1.5 self-start md:self-auto">
+          <Calendar className="w-3.5 h-3.5 text-[#5f6368]" />
           <select
             value={preset}
             onChange={(e) => setPreset(e.target.value as DateRangePreset)}
-            className="bg-transparent text-xs text-slate-200 focus:outline-none pr-2 py-0.5 cursor-pointer"
+            className="bg-transparent text-xs font-medium text-black dark:text-white focus:outline-none pr-1 cursor-pointer"
           >
-            <option value="today" className="bg-slate-900">Today</option>
-            <option value="last_7_days" className="bg-slate-900">Last 7 Days</option>
-            <option value="last_30_days" className="bg-slate-900">Last 30 Days</option>
-            <option value="current_month" className="bg-slate-900">Current Month</option>
-            <option value="quarter" className="bg-slate-900">Quarter (90d)</option>
+            <option value="today">Today</option>
+            <option value="last_7_days">Last 7 Days</option>
+            <option value="last_30_days">Last 30 Days</option>
+            <option value="current_month">Current Month</option>
+            <option value="quarter">Quarter (90d)</option>
           </select>
         </div>
       </div>
 
       {/* Narrative Highlights */}
       {narrative && (
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <div className="flex items-center gap-2 text-xs font-mono text-amber-400 font-semibold mb-1">
+        <div className="bg-[#f8fafd] dark:bg-[#242629] border border-[#dadce0] dark:border-[#3c4043] rounded-2xl p-4 sm:p-5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-[#1a73e8] dark:text-[#8ab4f8] mb-1">
             <Zap className="w-3.5 h-3.5" />
-            Executive Operational Digest
+            <span>Executive Operational Digest</span>
           </div>
-          <p className="text-sm font-semibold text-slate-200">{narrative.headline}</p>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-800/80">
+          <p className="text-sm font-semibold text-black dark:text-white">{narrative.headline}</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 mt-3 pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043]">
             {narrative.bullets.map((b, i) => (
-              <div key={i} className="text-xs text-slate-400 flex items-start gap-1.5">
-                <span className="text-amber-400">•</span>
+              <div key={i} className="text-xs text-[#3c4043] dark:text-[#bdc1c6] flex items-start gap-1.5">
+                <span className="text-[#1a73e8] font-bold">•</span>
                 <span>{b}</span>
               </div>
             ))}
@@ -110,166 +110,166 @@ export const TenantExecutiveDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* 5 Operational Sections */}
+      {/* Operational Sections */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {/* Section 1: Newsroom */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2 text-slate-200 text-sm font-semibold">
-                <Newspaper className="w-4 h-4 text-amber-400" />
-                Newsroom Operations
+            <div className="flex items-center justify-between pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="flex items-center gap-2 text-black dark:text-white text-sm font-semibold">
+                <Newspaper className="w-4 h-4 text-[#fbbc04]" />
+                <span>Newsroom Operations</span>
               </div>
               <Badge variant="outline" size="sm">Factual</Badge>
             </div>
             <div className="mt-4 space-y-2 text-xs">
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Total Submissions:</span>
-                <span className="font-mono font-bold text-slate-200">{summary?.newsroom.submissionsCount || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Total Submissions</span>
+                <span className="font-mono tabular-nums font-bold text-black dark:text-white">{summary?.newsroom.submissionsCount || 0}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Approved Stories:</span>
-                <span className="font-mono font-bold text-emerald-400">{summary?.newsroom.approvalsCount || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Approved Stories</span>
+                <span className="font-mono tabular-nums font-bold text-[#1e8e3e] dark:text-emerald-400">{summary?.newsroom.approvalsCount || 0}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Revision Requests:</span>
-                <span className="font-mono text-amber-400">{summary?.newsroom.revisionsCount || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Revision Requests</span>
+                <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-400">{summary?.newsroom.revisionsCount || 0}</span>
               </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-400">Editorial Turnaround:</span>
-                <span className="font-mono text-slate-200">{summary?.newsroom.averageTurnaroundHours || 0} hours</span>
+              <div className="flex justify-between py-1.5">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Editorial Turnaround</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">{summary?.newsroom.averageTurnaroundHours || 0} hours</span>
               </div>
             </div>
           </div>
         </div>
 
         {/* Section 2: Editions */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2 text-slate-200 text-sm font-semibold">
-                <BookOpen className="w-4 h-4 text-purple-400" />
-                Newspaper Editions
+            <div className="flex items-center justify-between pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="flex items-center gap-2 text-black dark:text-white text-sm font-semibold">
+                <BookOpen className="w-4 h-4 text-[#1a73e8]" />
+                <span>Newspaper Editions</span>
               </div>
               <Badge variant="outline" size="sm">Press</Badge>
             </div>
             <div className="mt-4 space-y-2 text-xs">
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Planned Editions:</span>
-                <span className="font-mono font-bold text-slate-200">{summary?.editions.planned || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Planned Editions</span>
+                <span className="font-mono tabular-nums font-bold text-black dark:text-white">{summary?.editions.planned || 0}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Finalized Editions:</span>
-                <span className="font-mono font-bold text-slate-200">{summary?.editions.finalized || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Finalized Editions</span>
+                <span className="font-mono tabular-nums font-bold text-black dark:text-white">{summary?.editions.finalized || 0}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Published to Press:</span>
-                <span className="font-mono font-bold text-purple-400">{summary?.editions.published || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Published to Press</span>
+                <span className="font-mono tabular-nums font-bold text-[#1a73e8] dark:text-[#8ab4f8]">{summary?.editions.published || 0}</span>
               </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-400">Avg Stories / Edition:</span>
-                <span className="font-mono text-slate-200">{summary?.editions.averageStoriesPerEdition || 0}</span>
+              <div className="flex justify-between py-1.5">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Avg Stories / Edition</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">{summary?.editions.averageStoriesPerEdition || 0}</span>
               </div>
             </div>
           </div>
         </div>
 
         {/* Section 3: Marketplace */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2 text-slate-200 text-sm font-semibold">
-                <ShoppingBag className="w-4 h-4 text-sky-400" />
-                Marketplace Syndication
+            <div className="flex items-center justify-between pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="flex items-center gap-2 text-black dark:text-white text-sm font-semibold">
+                <ShoppingBag className="w-4 h-4 text-[#ea4335]" />
+                <span>Marketplace Syndication</span>
               </div>
               <Badge variant="outline" size="sm">Wire</Badge>
             </div>
             <div className="mt-4 space-y-2 text-xs">
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Stories Purchased:</span>
-                <span className="font-mono font-bold text-slate-200">{summary?.marketplace.purchasesCount || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Stories Purchased</span>
+                <span className="font-mono tabular-nums font-bold text-black dark:text-white">{summary?.marketplace.purchasesCount || 0}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Total Spend:</span>
-                <span className="font-mono font-bold text-sky-400">
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Total Spend</span>
+                <span className="font-mono tabular-nums font-bold text-[#1a73e8] dark:text-[#8ab4f8]">
                   ₹{summary ? (summary.marketplace.spendingMinor / 100).toFixed(2) : '0.00'}
                 </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Active Licenses:</span>
-                <span className="font-mono text-slate-200">{summary?.marketplace.licensedContentCount || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Active Licenses</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">{summary?.marketplace.licensedContentCount || 0}</span>
               </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-400">Pack Redemptions:</span>
-                <span className="font-mono text-slate-200">{summary?.marketplace.subscriptionRedemptionsCount || 0} units</span>
+              <div className="flex justify-between py-1.5">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Pack Redemptions</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">{summary?.marketplace.subscriptionRedemptionsCount || 0} units</span>
               </div>
             </div>
           </div>
         </div>
 
         {/* Section 4: Production */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2 text-slate-200 text-sm font-semibold">
-                <Printer className="w-4 h-4 text-emerald-400" />
-                Press & Print Logistics
+            <div className="flex items-center justify-between pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="flex items-center gap-2 text-black dark:text-white text-sm font-semibold">
+                <Printer className="w-4 h-4 text-[#1e8e3e]" />
+                <span>Press &amp; Print Logistics</span>
               </div>
               <Badge variant="outline" size="sm">Night Run</Badge>
             </div>
             <div className="mt-4 space-y-2 text-xs">
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">PDFs Generated:</span>
-                <span className="font-mono font-bold text-slate-200">{summary?.production.pdfsGenerated || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">PDFs Generated</span>
+                <span className="font-mono tabular-nums font-bold text-black dark:text-white">{summary?.production.pdfsGenerated || 0}</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Preflight Pass Rate:</span>
-                <span className="font-mono font-bold text-emerald-400">{summary?.production.preflightPassRate || 100}%</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Preflight Pass Rate</span>
+                <span className="font-mono tabular-nums font-bold text-[#1e8e3e] dark:text-emerald-400">{summary?.production.preflightPassRate || 100}%</span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Rotary Dispatches:</span>
-                <span className="font-mono text-slate-200">{summary?.production.vendorDispatchesCount || 0}</span>
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Rotary Dispatches</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">{summary?.production.vendorDispatchesCount || 0}</span>
               </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-400">Circulation Delivery:</span>
-                <span className="font-mono text-slate-200">{summary?.production.deliveryRate || 99}%</span>
+              <div className="flex justify-between py-1.5">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Circulation Delivery</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">{summary?.production.deliveryRate || 99}%</span>
               </div>
             </div>
           </div>
         </div>
 
-        {/* Section 5: Finance & Payables (Permitted check) */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 flex flex-col justify-between">
+        {/* Section 5: Finance & Payables */}
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2 text-slate-200 text-sm font-semibold">
-                <DollarSign className="w-4 h-4 text-amber-400" />
-                Financial Settlements
+            <div className="flex items-center justify-between pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="flex items-center gap-2 text-black dark:text-white text-sm font-semibold">
+                <DollarSign className="w-4 h-4 text-[#fbbc04]" />
+                <span>Financial Settlements</span>
               </div>
               <Badge variant="outline" size="sm">Ledger</Badge>
             </div>
             <div className="mt-4 space-y-2 text-xs">
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Syndication Spend:</span>
-                <span className="font-mono font-bold text-slate-200">
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Syndication Spend</span>
+                <span className="font-mono tabular-nums font-bold text-black dark:text-white">
                   ₹{summary ? (summary.finance.marketplaceSpendMinor / 100).toFixed(2) : '0.00'}
                 </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Content Royalties:</span>
-                <span className="font-mono font-bold text-emerald-400">
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Content Royalties</span>
+                <span className="font-mono tabular-nums font-bold text-[#1e8e3e] dark:text-emerald-400">
                   ₹{summary ? (summary.finance.contentRoyaltyEarnedMinor / 100).toFixed(2) : '0.00'}
                 </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Pending Payables:</span>
-                <span className="font-mono text-amber-400">
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Pending Payables</span>
+                <span className="font-mono tabular-nums font-semibold text-amber-700 dark:text-amber-400">
                   ₹{summary ? (summary.finance.pendingPayablesMinor / 100).toFixed(2) : '0.00'}
                 </span>
               </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-400">Available Balance:</span>
-                <span className="font-mono text-slate-200">
+              <div className="flex justify-between py-1.5">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Available Balance</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">
                   ₹{summary ? (summary.finance.availablePayablesMinor / 100).toFixed(2) : '0.00'}
                 </span>
               </div>
@@ -278,37 +278,37 @@ export const TenantExecutiveDashboard: React.FC = () => {
         </div>
 
         {/* Section 6: Plan Quotas & Entitlements */}
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2 text-slate-200 text-sm font-semibold">
-                <Layers className="w-4 h-4 text-indigo-400" />
-                Plan Quota Utilization
+            <div className="flex items-center justify-between pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="flex items-center gap-2 text-black dark:text-white text-sm font-semibold">
+                <Layers className="w-4 h-4 text-[#1a73e8]" />
+                <span>Plan Quota Utilization</span>
               </div>
               <Badge variant="outline" size="sm">{planUtilization?.currentPlanId || 'BASIC'}</Badge>
             </div>
             <div className="mt-4 space-y-2 text-xs">
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Editions Used:</span>
-                <span className="font-mono font-bold text-slate-200">
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Editions Used</span>
+                <span className="font-mono tabular-nums font-bold text-black dark:text-white">
                   {planUtilization?.editionsUsed} / {planUtilization?.editionLimit}
                 </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">Editorial Operations Used:</span>
-                <span className="font-mono font-bold text-indigo-400">
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Editorial Operations Used</span>
+                <span className="font-mono tabular-nums font-bold text-[#1a73e8] dark:text-[#8ab4f8]">
                   {planUtilization?.aiUsed} / {planUtilization?.aiLimit}
                 </span>
               </div>
-              <div className="flex justify-between py-1 border-b border-slate-800/60">
-                <span className="text-slate-400">News Articles:</span>
-                <span className="font-mono text-slate-200">
+              <div className="flex justify-between py-1.5 border-b border-[#f1f3f4] dark:border-[#3c4043]">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">News Articles</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">
                   {planUtilization?.newsProcessed} / {planUtilization?.newsProcessingLimit}
                 </span>
               </div>
-              <div className="flex justify-between py-1">
-                <span className="text-slate-400">Storage Capacity:</span>
-                <span className="font-mono text-slate-200">
+              <div className="flex justify-between py-1.5">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6]">Storage Capacity</span>
+                <span className="font-mono tabular-nums font-semibold text-black dark:text-white">
                   {planUtilization?.storageUsedMb} MB / {planUtilization?.storageLimitMb} MB
                 </span>
               </div>

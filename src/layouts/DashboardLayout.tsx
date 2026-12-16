@@ -80,22 +80,22 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         <div
           className={`transition-all duration-200 flex-1 flex flex-col min-w-0 w-full max-w-full ${
             isFullBleed
-              ? 'h-[calc(100dvh-66px-56px)] sm:h-[calc(100dvh-70px-56px)] lg:h-[calc(100vh-70px)] overflow-hidden'
-              : 'min-h-[calc(100dvh-66px)] sm:min-h-[calc(100dvh-70px)] overflow-x-clip'
+              ? 'h-[calc(100dvh-58px-56px)] sm:h-[calc(100dvh-66px-56px)] lg:h-[calc(100vh-66px)] overflow-hidden'
+              : 'min-h-[calc(100dvh-58px)] sm:min-h-[calc(100dvh-66px)] overflow-x-clip'
           } ${isCollapsed ? 'lg:pl-20' : 'lg:pl-60'}`}
         >
           {!isPlatformAdmin && !isEntitlementLoading && !hasPaidAccess && currentPath !== '/finance/billing' && (
-            <div className="bg-amber-50 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/60 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs sm:text-sm text-amber-900 dark:text-amber-200 font-medium">
-                <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" />
+            <div className="bg-amber-50/90 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/60 px-3.5 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
+              <div className="flex items-start sm:items-center gap-2.5 text-xs sm:text-[13px] text-amber-950 dark:text-amber-200 font-medium leading-relaxed">
+                <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
-                  Account Status: Plan Required — Activate a publishing plan to unlock Print Editions, Digital Broadcast Studio, Editorial Desk, and Marketplace.
+                  <strong>Plan Required:</strong> Activate a publishing plan to unlock Print Editions, Digital Broadcast Studio, Editorial Desk, and Marketplace.
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('/finance/billing')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>Activate Plan</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -104,14 +104,14 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           )}
 
           {isActiveFreeTrial && currentPath !== '/finance/billing' && (
-            <div className="bg-blue-50/80 dark:bg-blue-950/30 border-b border-blue-200 dark:border-blue-800/60 px-4 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-blue-900 dark:text-blue-200 font-medium tabular-nums">
+            <div className="bg-[#e8f0fe]/70 dark:bg-blue-950/30 border-b border-blue-200 dark:border-blue-800/60 px-3.5 sm:px-6 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4">
+              <div className="text-xs text-[#174ea6] dark:text-blue-200 font-medium tabular-nums">
                 Free Trial Active · {trialEditionsRemaining} of {entitlement?.usage?.editionsLimit ?? 2} print editions &amp; {trialVideosRemaining} of {entitlement?.usage?.videosLimit ?? 2} broadcast videos remaining
               </div>
               <button
                 type="button"
                 onClick={() => onNavigate('/finance/billing')}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>Upgrade / Pay Now</span>
                 <ArrowRight className="w-3.5 h-3.5" />

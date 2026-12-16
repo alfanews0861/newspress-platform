@@ -173,37 +173,37 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
         <div
           className={`p-4 rounded-xl border flex items-center justify-between text-xs font-sans ${
             feedback.type === 'success'
-              ? 'bg-emerald-950/50 border-emerald-800 text-emerald-300'
-              : 'bg-rose-950/50 border-rose-800 text-rose-300'
+              ? 'bg-[#e6f4ea] dark:bg-emerald-950/50 border-[#a8dab5] dark:border-emerald-800 text-[#137333] dark:text-emerald-300'
+              : 'bg-[#fce8e6] dark:bg-rose-950/50 border-[#f6aea9] dark:border-rose-800 text-[#c5221f] dark:text-rose-300'
           }`}
         >
           <div className="flex items-center gap-2">
             {feedback.type === 'success' ? (
-              <CheckCircle className="w-4 h-4 text-emerald-400 shrink-0" />
+              <CheckCircle className="w-4 h-4 text-[#1e8e3e] shrink-0" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <AlertTriangle className="w-4 h-4 text-[#d93025] shrink-0" />
             )}
             <span>{feedback.message}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-slate-400 hover:text-slate-200">
+          <button type="button" onClick={() => setFeedback(null)} className="text-[#5f6368] hover:text-black dark:hover:text-white cursor-pointer">
             &times;
           </button>
         </div>
       )}
 
       {/* Main Balance Hero Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Available Payable Balance */}
-        <Card variant="editorial" className="p-5 bg-gradient-to-br from-amber-950/30 via-slate-900 to-slate-950 border-amber-500/30">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
+        <Card variant="editorial" className="p-5 bg-[#fef7e0]/50 dark:bg-[#1e1f20] border-[#fbbc04]/60">
+          <div className="flex items-center justify-between text-[#5f6368] dark:text-[#9aa0a6] mb-2">
             <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Available Payable Balance</span>
-            <Coins className="w-4 h-4 text-amber-400" />
+            <Coins className="w-4 h-4 text-[#e37400]" />
           </div>
-          <div className="text-2xl font-mono font-bold text-amber-400">
+          <div className="text-2xl font-mono font-bold text-[#b06000] dark:text-[#fdd663]">
             {formatINR(availableRupees)}
           </div>
-          <div className="mt-3 flex items-center justify-between pt-3 border-t border-slate-800/80">
-            <span className="text-[10px] text-slate-400 font-mono">Min Threshold: {formatINR(minThresholdRupees)}</span>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043]">
+            <span className="text-[10px] text-[#5f6368] dark:text-[#9aa0a6] font-mono">Min Threshold: {formatINR(minThresholdRupees)}</span>
             <Button
               size="sm"
               variant="primary"
@@ -219,43 +219,43 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
 
         {/* Card 2: Settlement Hold */}
         <Card variant="editorial" className="p-5">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
+          <div className="flex items-center justify-between text-[#5f6368] dark:text-[#9aa0a6] mb-2">
             <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">7-Day Settlement Hold</span>
-            <Clock className="w-4 h-4 text-sky-400" />
+            <Clock className="w-4 h-4 text-[#1a73e8]" />
           </div>
-          <div className="text-2xl font-mono font-bold text-sky-300">
+          <div className="text-2xl font-mono font-bold text-[#1a73e8] dark:text-[#8ab4f8]">
             {formatINR(pendingHoldRupees)}
           </div>
-          <p className="mt-2 text-[10px] text-slate-400">
+          <p className="mt-2 text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
             Fresh sales transition to available balance after hold clearance.
           </p>
         </Card>
 
         {/* Card 3: Gross Lifetime Earnings */}
         <Card variant="editorial" className="p-5">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
+          <div className="flex items-center justify-between text-[#5f6368] dark:text-[#9aa0a6] mb-2">
             <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Gross Earned</span>
-            <Wallet className="w-4 h-4 text-emerald-400" />
+            <Wallet className="w-4 h-4 text-[#1e8e3e]" />
           </div>
-          <div className="text-2xl font-mono font-bold text-emerald-400">
+          <div className="text-2xl font-mono font-bold text-[#1e8e3e] dark:text-[#81c995]">
             {formatINR(grossEarnedRupees)}
           </div>
-          <p className="mt-2 text-[10px] text-slate-400">
+          <p className="mt-2 text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
             Total net royalties credited to reporter ledger.
           </p>
         </Card>
 
         {/* Card 4: Disbursed & Reversed */}
         <Card variant="editorial" className="p-5">
-          <div className="flex items-center justify-between text-slate-400 mb-2">
+          <div className="flex items-center justify-between text-[#5f6368] dark:text-[#9aa0a6] mb-2">
             <span className="text-[11px] font-mono uppercase tracking-wider font-semibold">Paid & Reversals</span>
-            <ShieldCheck className="w-4 h-4 text-slate-400" />
+            <ShieldCheck className="w-4 h-4 text-[#5f6368]" />
           </div>
-          <div className="text-xl font-mono font-bold text-slate-200">
-            {formatINR(paidRupees)} <span className="text-xs text-slate-400 font-normal">paid</span>
+          <div className="text-xl font-mono font-bold text-black dark:text-white">
+            {formatINR(paidRupees)} <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] font-normal">paid</span>
           </div>
           {reversedRupees > 0 && (
-            <p className="mt-1 text-[11px] font-mono text-rose-400">
+            <p className="mt-1 text-[11px] font-mono text-[#d93025] dark:text-[#f28b82]">
               -{formatINR(reversedRupees)} refunds / chargebacks
             </p>
           )}
@@ -263,14 +263,14 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
       </div>
 
       {/* Payout Profile & Eligibility Status Bar */}
-      <Card variant="editorial" className="p-4 bg-slate-900/60 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <Card variant="editorial" className="p-4 bg-[#f8fafd] dark:bg-[#1e1f20] flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400 font-mono font-bold shrink-0">
+          <div className="w-10 h-10 rounded-lg bg-[#fef7e0] dark:bg-amber-500/10 border border-[#fdd663] dark:border-amber-500/30 flex items-center justify-center text-[#b06000] dark:text-[#fdd663] font-mono font-bold shrink-0">
             KYC
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-slate-200">{profile?.legalName || reporterName}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-black dark:text-white">{profile?.legalName || reporterName}</span>
               <Badge variant={profile?.verificationStatus === 'VERIFIED' ? 'emerald' : 'amber'} size="sm">
                 {profile?.verificationStatus || 'NOT_CONFIGURED'}
               </Badge>
@@ -278,7 +278,7 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
                 {profile?.payoutMethod || 'UPI'}
               </Badge>
             </div>
-            <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+            <p className="text-[11px] font-mono text-[#5f6368] dark:text-[#9aa0a6] mt-0.5">
               {profile?.payoutMethod === 'UPI' ? `UPI: ${profile.UPIReference || 'Not set'}` : `Bank Account: Tokenized (${profile?.bankAccountToken || 'Not set'})`}
               {profile?.taxIdReference && ` • Tax ID: ${profile.taxIdReference}`}
             </p>
@@ -295,8 +295,8 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
 
       {/* Payout Requests History Table */}
       <Card variant="editorial" className="overflow-hidden">
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
-          <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-slate-300">
+        <div className="p-4 border-b border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between">
+          <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-black dark:text-white">
             Payout Settlement History
           </h3>
           <Button variant="ghost" size="sm" onClick={refreshData} className="text-xs">
@@ -307,7 +307,7 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-slate-900/80 text-slate-400 font-mono uppercase text-[10px] border-b border-slate-800">
+            <thead className="bg-[#f8fafd] dark:bg-[#242629] text-[#5f6368] dark:text-[#9aa0a6] font-mono uppercase text-[10px] border-b border-[#e0e3e7] dark:border-[#3c4043]">
               <tr>
                 <th className="p-3.5">Payout ID</th>
                 <th className="p-3.5">Requested Amount</th>
@@ -317,22 +317,22 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
                 <th className="p-3.5">Completed Date</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80 text-slate-300 font-mono">
+            <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] text-[#3c4043] dark:text-[#e8eaed] font-mono">
               {payouts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500 font-sans">
+                  <td colSpan={6} className="p-8 text-center text-[#5f6368] dark:text-[#9aa0a6] font-sans">
                     No payout requests submitted yet.
                   </td>
                 </tr>
               ) : (
                 payouts.map(p => (
-                  <tr key={p.id} className="hover:bg-slate-900/40 transition-colors">
-                    <td className="p-3.5 font-bold text-slate-200">{p.id}</td>
-                    <td className="p-3.5 font-bold text-amber-400">
+                  <tr key={p.id} className="hover:bg-[#f8fafd] dark:hover:bg-[#242629] transition-colors">
+                    <td className="p-3.5 font-bold text-black dark:text-white">{p.id}</td>
+                    <td className="p-3.5 font-bold text-[#1e8e3e] dark:text-[#81c995]">
                       {formatINR(p.amountMinor / 100)}
                     </td>
-                    <td className="p-3.5 text-slate-400">{p.provider}</td>
-                    <td className="p-3.5 text-slate-400">{formatDateTime(p.requestedAt)}</td>
+                    <td className="p-3.5 text-[#5f6368] dark:text-[#9aa0a6]">{p.provider}</td>
+                    <td className="p-3.5 text-[#5f6368] dark:text-[#9aa0a6]">{formatDateTime(p.requestedAt)}</td>
                     <td className="p-3.5 font-sans">
                       <Badge
                         variant={
@@ -349,10 +349,10 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
                         {p.status}
                       </Badge>
                       {p.failureReason && (
-                        <p className="text-[10px] text-rose-400 mt-0.5">{p.failureReason}</p>
+                        <p className="text-[10px] text-[#d93025] dark:text-[#f28b82] mt-0.5">{p.failureReason}</p>
                       )}
                     </td>
-                    <td className="p-3.5 text-slate-400">
+                    <td className="p-3.5 text-[#5f6368] dark:text-[#9aa0a6]">
                       {p.completedAt ? formatDateTime(p.completedAt) : '—'}
                     </td>
                   </tr>
@@ -370,23 +370,23 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
         title="Request Royalty Payout"
       >
         <form onSubmit={handleExecutePayoutRequest} className="space-y-4">
-          <p className="text-xs text-slate-300">
+          <p className="text-xs text-[#3c4043] dark:text-[#e8eaed]">
             Submit a payout request from your available balance. Approved payouts are processed via your tokenized banking or UPI profile.
           </p>
 
-          <div className="p-3 bg-slate-900 rounded-lg text-xs font-mono space-y-1">
-            <div className="flex justify-between text-slate-400">
+          <div className="p-3 bg-[#f8fafd] dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-lg text-xs font-mono space-y-1">
+            <div className="flex justify-between text-[#5f6368] dark:text-[#9aa0a6]">
               <span>Available Payable Balance:</span>
-              <span className="text-amber-400 font-bold">{formatINR(availableRupees)}</span>
+              <span className="text-[#1e8e3e] dark:text-[#81c995] font-bold">{formatINR(availableRupees)}</span>
             </div>
-            <div className="flex justify-between text-slate-400">
+            <div className="flex justify-between text-[#5f6368] dark:text-[#9aa0a6]">
               <span>Minimum Threshold:</span>
-              <span>{formatINR(minThresholdRupees)}</span>
+              <span className="text-black dark:text-white">{formatINR(minThresholdRupees)}</span>
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-mono font-medium text-slate-300 mb-1">
+            <label className="block text-xs font-mono font-medium text-[#3c4043] dark:text-[#e8eaed] mb-1">
               Payout Amount (₹)
             </label>
             <Input
@@ -400,7 +400,7 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
             />
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e3e7] dark:border-[#3c4043]">
             <Button type="button" variant="outline" size="sm" onClick={() => setIsRequestModalOpen(false)}>
               Cancel
             </Button>
@@ -418,12 +418,12 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
         title="Payout Profile & Banking Details"
       >
         <form onSubmit={handleSaveProfile} className="space-y-4 text-xs">
-          <p className="text-slate-400">
+          <p className="text-[#5f6368] dark:text-[#9aa0a6]">
             Configure tokenized payout details. NewsPress never stores raw account credentials, PINs, or CVVs.
           </p>
 
           <div>
-            <label className="block font-mono font-medium text-slate-300 mb-1">Legal Beneficiary Name</label>
+            <label className="block font-mono font-medium text-[#3c4043] dark:text-[#e8eaed] mb-1">Legal Beneficiary Name</label>
             <Input
               type="text"
               value={legalName}
@@ -434,7 +434,7 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
           </div>
 
           <div>
-            <label className="block font-mono font-medium text-slate-300 mb-1">Tax ID / PAN Reference</label>
+            <label className="block font-mono font-medium text-[#3c4043] dark:text-[#e8eaed] mb-1">Tax ID / PAN Reference</label>
             <Input
               type="text"
               value={taxIdRef}
@@ -444,8 +444,8 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
           </div>
 
           <div>
-            <label className="block font-mono font-medium text-slate-300 mb-1">Payout Method</label>
-            <div className="flex gap-4">
+            <label className="block font-mono font-medium text-[#3c4043] dark:text-[#e8eaed] mb-1">Payout Method</label>
+            <div className="flex flex-wrap gap-4">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="radio"
@@ -454,7 +454,7 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
                   checked={payoutMethod === 'UPI'}
                   onChange={() => setPayoutMethod('UPI')}
                 />
-                <span className="text-slate-200">UPI Virtual Payment Address</span>
+                <span className="text-black dark:text-white">UPI Virtual Payment Address</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
@@ -464,14 +464,14 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
                   checked={payoutMethod === 'BANK_TRANSFER'}
                   onChange={() => setPayoutMethod('BANK_TRANSFER')}
                 />
-                <span className="text-slate-200">Bank Direct Transfer</span>
+                <span className="text-black dark:text-white">Bank Direct Transfer</span>
               </label>
             </div>
           </div>
 
           {payoutMethod === 'UPI' ? (
             <div>
-              <label className="block font-mono font-medium text-slate-300 mb-1">UPI ID Reference</label>
+              <label className="block font-mono font-medium text-[#3c4043] dark:text-[#e8eaed] mb-1">UPI ID Reference</label>
               <Input
                 type="text"
                 value={upiRef}
@@ -482,7 +482,7 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
             </div>
           ) : (
             <div>
-              <label className="block font-mono font-medium text-slate-300 mb-1">Tokenized Bank Account Reference</label>
+              <label className="block font-mono font-medium text-[#3c4043] dark:text-[#e8eaed] mb-1">Tokenized Bank Account Reference</label>
               <Input
                 type="text"
                 value={bankToken}
@@ -493,7 +493,7 @@ export const ReporterWalletUI: React.FC<ReporterWalletUIProps> = ({
             </div>
           )}
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e3e7] dark:border-[#3c4043]">
             <Button type="button" variant="outline" size="sm" onClick={() => setIsProfileModalOpen(false)}>
               Cancel
             </Button>

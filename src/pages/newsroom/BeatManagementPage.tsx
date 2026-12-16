@@ -196,7 +196,7 @@ export const BeatManagementPage: React.FC = () => {
             ]}
           />
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
+          <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
             <Button type="button" variant="outline" onClick={() => setIsAddBeatModalOpen(false)}>
               Cancel
             </Button>
@@ -220,7 +220,7 @@ export const BeatManagementPage: React.FC = () => {
             }))}
           />
 
-          <div className="flex justify-end gap-3 pt-4 border-t border-slate-800">
+          <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
             <Button type="button" variant="outline" onClick={() => setIsAssignModalOpen(false)}>
               Cancel
             </Button>

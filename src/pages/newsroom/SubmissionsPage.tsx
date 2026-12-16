@@ -337,12 +337,12 @@ export const SubmissionsPage: React.FC = () => {
 
       {/* Success Notification Banner */}
       {successBanner && (
-        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm flex items-center justify-between">
+        <div className="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 text-sm flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
             <span>{successBanner}</span>
           </div>
-          <button onClick={() => setSuccessBanner(null)} className="text-xs text-emerald-400 hover:underline">
+          <button onClick={() => setSuccessBanner(null)} className="text-xs text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer">
             Dismiss
           </button>
         </div>
@@ -359,8 +359,8 @@ export const SubmissionsPage: React.FC = () => {
           <div className="text-lg font-bold text-emerald-600 dark:text-emerald-400 font-mono mt-0.5">{reporterMetrics.approved}</div>
         </div>
         <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
-          <div className="text-[10px] uppercase font-mono text-purple-600 dark:text-purple-400">Published</div>
-          <div className="text-lg font-bold text-purple-600 dark:text-purple-400 font-mono mt-0.5">{reporterMetrics.published}</div>
+          <div className="text-[10px] uppercase font-mono text-[#1a73e8] dark:text-blue-400">Published</div>
+          <div className="text-lg font-bold text-[#1a73e8] dark:text-blue-400 font-mono mt-0.5">{reporterMetrics.published}</div>
         </div>
         <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           <div className="text-[10px] uppercase font-mono text-blue-600 dark:text-blue-400">Marketplace OK</div>
@@ -475,10 +475,10 @@ export const SubmissionsPage: React.FC = () => {
                 width: '160px',
                 render: (row) => (
                   <div>
-                    <div className="text-slate-200 text-xs font-mono">
+                    <div className="text-slate-900 dark:text-slate-200 text-xs font-mono">
                       {formatDate(row.serverSubmittedAt || row.createdAt)}
                     </div>
-                    <div className="text-[10px] text-slate-400 font-mono">
+                    <div className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
                       {row.serverSubmittedAt ? 'Authoritative Server' : 'Local Draft'}
                     </div>
                   </div>

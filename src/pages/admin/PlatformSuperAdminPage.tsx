@@ -114,12 +114,12 @@ export const PlatformSuperAdminPage: React.FC = () => {
   if (!isPlatformAdmin) {
     return (
       <div className="max-w-4xl mx-auto py-12 px-4">
-        <Card className="p-8 text-center border-rose-900/40 bg-rose-950/20">
-          <div className="w-12 h-12 rounded-full bg-rose-900/30 text-rose-400 flex items-center justify-center mx-auto mb-4">
+        <Card className="p-8 text-center border-rose-200 dark:border-rose-900/40 bg-rose-50/70 dark:bg-rose-950/20">
+          <div className="w-12 h-12 rounded-full bg-rose-100 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 flex items-center justify-center mx-auto mb-4">
             <Lock className="w-6 h-6" />
           </div>
-          <h2 className="text-xl font-bold text-slate-100 mb-2">Access Denied: Platform Super Admin Required</h2>
-          <p className="text-sm text-slate-400 max-w-md mx-auto mb-6">
+          <h2 className="text-xl font-bold text-slate-900 dark:text-slate-100 mb-2">Access Denied: Platform Super Admin Required</h2>
+          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto mb-6">
             This console provides cross-tenant administrative oversight, global commercial plan configuration, and launch gate authorization. Access is strictly restricted to platform super administrators.
           </p>
           <div className="text-xs text-slate-500 font-mono">
@@ -205,11 +205,11 @@ export const PlatformSuperAdminPage: React.FC = () => {
       {/* Top Banner & Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
         <div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               Platform Super Admin Console
             </h1>
-            <Badge variant="purple" size="sm">
+            <Badge variant="rose" size="sm">
               SUPER_ADMIN
             </Badge>
             <Badge variant={launchDecision.decision === 'GO' ? 'emerald' : launchDecision.decision === 'CONDITIONAL_GO' ? 'amber' : 'rose'} size="sm">
@@ -427,9 +427,9 @@ export const PlatformSuperAdminPage: React.FC = () => {
       {/* TAB 2: PUBLISHERS & ONBOARDING */}
       {activeTab === 'publishers' && (
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Publisher Tenants & Onboarding Pipeline</h2>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Publisher Tenants &amp; Onboarding Pipeline</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Controlled 6-stage lifecycle progression: INVITED → REGISTRATION_PENDING → VERIFICATION_PENDING → CONFIGURATION_PENDING → TRIAL_OR_SUBSCRIPTION_ACTIVE → ONBOARDING_COMPLETE.
               </p>
@@ -445,8 +445,8 @@ export const PlatformSuperAdminPage: React.FC = () => {
               <table className="w-full text-left text-xs min-w-[640px]">
                 <thead className="bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-400 uppercase font-mono tracking-wider border-b border-slate-200 dark:border-slate-800">
                   <tr>
-                    <th className="py-3 px-4">Organization & Imprint</th>
-                    <th className="py-3 px-4">Owner & Contact</th>
+                    <th className="py-3 px-4">Organization &amp; Imprint</th>
+                    <th className="py-3 px-4">Owner &amp; Contact</th>
                     <th className="py-3 px-4">Target Plan</th>
                     <th className="py-3 px-4">Timezone / Region</th>
                     <th className="py-3 px-4">Status</th>
@@ -465,7 +465,7 @@ export const PlatformSuperAdminPage: React.FC = () => {
                         <div className="text-[11px] text-slate-400 dark:text-slate-500 font-mono">{pub.contactPhone || 'No phone'}</div>
                       </td>
                       <td className="py-3 px-4 font-mono">
-                        <Badge variant={pub.targetPlan === 'PREMIUM' ? 'purple' : pub.targetPlan === 'STANDARD' ? 'blue' : 'amber'} size="sm">
+                        <Badge variant={pub.targetPlan === 'PREMIUM' ? 'emerald' : pub.targetPlan === 'STANDARD' ? 'blue' : 'amber'} size="sm">
                           {pub.targetPlan}
                         </Badge>
                       </td>
@@ -634,9 +634,9 @@ export const PlatformSuperAdminPage: React.FC = () => {
       {/* TAB 4: COMMERCIAL PLANS & BILLING */}
       {activeTab === 'billing' && (
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Commercial Publishing Plans & Billing Audit</h2>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Commercial Publishing Plans &amp; Billing Audit</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Verification of BASIC, STANDARD, and PREMIUM pricing, tax calculation (GSTIN), and entitlement enforcement.
               </p>
@@ -663,7 +663,7 @@ export const PlatformSuperAdminPage: React.FC = () => {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500 dark:text-slate-400">Editorial Assistance Tier:</span>
-                    <Badge variant={plan.aiTierAllowed === 'NONE' ? 'amber' : plan.aiTierAllowed === 'LIGHT' ? 'blue' : 'purple'} size="sm">
+                    <Badge variant={plan.aiTierAllowed === 'NONE' ? 'amber' : plan.aiTierAllowed === 'LIGHT' ? 'blue' : 'emerald'} size="sm">
                       {plan.aiTierAllowed}
                     </Badge>
                   </div>

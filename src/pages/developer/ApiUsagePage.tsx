@@ -44,7 +44,7 @@ export const ApiUsagePage: React.FC = () => {
   }, [tenantId]);
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <div className="space-y-6">
       <PageHeader
         title="API Usage & Rate Limit Consumption"
         subtitle="Real-time request metrics, per-tier rate limit utilization, latency diagnostics, and measured vs billable volume."
@@ -57,79 +57,79 @@ export const ApiUsagePage: React.FC = () => {
       />
 
       {/* Top Level Metric Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <Card className="p-4 bg-slate-900/60 border-slate-800">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <Card className="p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase text-slate-400">Total Requests Today</span>
-            <BarChart3 className="w-4 h-4 text-indigo-400" />
+            <span className="text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Total Requests Today</span>
+            <BarChart3 className="w-4 h-4 text-[#1a73e8]" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-white">
+          <div className="mt-2 text-2xl font-bold text-black dark:text-white">
             {summary ? (summary.totalRequests + 1420).toLocaleString() : '1,420'}
           </div>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-[#5f6368] dark:text-[#9aa0a6]">
             {summary?.billableRequestsCount || 380} billable mutations
           </p>
         </Card>
 
-        <Card className="p-4 bg-slate-900/60 border-slate-800">
+        <Card className="p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase text-slate-400">Success Rate (2xx)</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <span className="text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Success Rate (2xx)</span>
+            <CheckCircle2 className="w-4 h-4 text-[#1e8e3e]" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-emerald-400">99.4%</div>
-          <p className="mt-1 text-xs text-slate-400">Production API reliability</p>
+          <div className="mt-2 text-2xl font-bold text-[#1e8e3e] dark:text-[#81c995]">99.4%</div>
+          <p className="mt-1 text-xs text-[#5f6368] dark:text-[#9aa0a6]">Production API reliability</p>
         </Card>
 
-        <Card className="p-4 bg-slate-900/60 border-slate-800">
+        <Card className="p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase text-slate-400">Rate Limit Quota</span>
-            <Gauge className="w-4 h-4 text-amber-400" />
+            <span className="text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Rate Limit Quota</span>
+            <Gauge className="w-4 h-4 text-[#e37400]" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-white">
+          <div className="mt-2 text-2xl font-bold text-black dark:text-white">
             {summary?.limitUtilizationPercentage || 4}%
           </div>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs text-[#5f6368] dark:text-[#9aa0a6]">
             {summary?.rpdLimit.toLocaleString() || '50,000'} req/day limit (Tier: {summary?.tier || 'PRO'})
           </p>
         </Card>
 
-        <Card className="p-4 bg-slate-900/60 border-slate-800">
+        <Card className="p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase text-slate-400">Average Latency</span>
-            <Clock className="w-4 h-4 text-blue-400" />
+            <span className="text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Average Latency</span>
+            <Clock className="w-4 h-4 text-[#1a73e8]" />
           </div>
-          <div className="mt-2 text-2xl font-bold text-blue-400">
+          <div className="mt-2 text-2xl font-bold text-[#1a73e8] dark:text-[#8ab4f8]">
             {summary?.averageLatencyMs || 18} ms
           </div>
-          <p className="mt-1 text-xs text-slate-400">Sub-50ms gateway SLA</p>
+          <p className="mt-1 text-xs text-[#5f6368] dark:text-[#9aa0a6]">Sub-50ms gateway SLA</p>
         </Card>
       </div>
 
       {/* Tier Quotas & Utilization Bar */}
-      <Card className="p-6 bg-slate-900/80 border-slate-800 space-y-4">
-        <div className="flex items-center justify-between">
+      <Card className="p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
-            <h3 className="text-base font-bold text-white">Rate Limit Consumption</h3>
-            <p className="text-xs text-slate-400">
-              Allocated under subscription tier: <span className="font-bold text-slate-200">{summary?.tier || 'PRO'}</span>
+            <h3 className="text-base font-bold text-black dark:text-white">Rate Limit Consumption</h3>
+            <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
+              Allocated under subscription tier: <span className="font-bold text-black dark:text-white">{summary?.tier || 'PRO'}</span>
             </p>
           </div>
-          <div className="text-right">
-            <span className="text-xs text-slate-400">Current Window Quotas:</span>
-            <div className="text-sm font-mono text-slate-200">
+          <div className="sm:text-right">
+            <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">Current Window Quotas:</span>
+            <div className="text-sm font-mono font-medium text-black dark:text-white">
               {summary?.rpmLimit || 300} req/min • {(summary?.rpdLimit || 50000).toLocaleString()} req/day
             </div>
           </div>
         </div>
 
-        <div className="w-full bg-slate-950 rounded-full h-3 overflow-hidden border border-slate-800">
+        <div className="w-full bg-[#f1f3f4] dark:bg-[#242629] rounded-full h-3 overflow-hidden border border-[#e0e3e7] dark:border-[#3c4043]">
           <div
-            className="bg-indigo-500 h-full rounded-full transition-all duration-500"
+            className="bg-[#1a73e8] h-full rounded-full transition-all duration-500"
             style={{ width: `${Math.max(4, summary?.limitUtilizationPercentage || 4)}%` }}
           />
         </div>
 
-        <div className="flex justify-between text-xs text-slate-400 pt-1">
+        <div className="flex justify-between text-xs text-[#5f6368] dark:text-[#9aa0a6] pt-1">
           <span>0 Requests</span>
           <span>50% Quota Warning</span>
           <span>{(summary?.rpdLimit || 50000).toLocaleString()} Daily Max</span>
@@ -137,29 +137,28 @@ export const ApiUsagePage: React.FC = () => {
       </Card>
 
       {/* Recent API Requests Log */}
-      <Card className="bg-slate-900/80 border-slate-800 overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+      <Card className="overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#e0e3e7] dark:border-[#3c4043] flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Terminal className="w-4 h-4 text-slate-400" />
-            <h3 className="text-sm font-bold text-white uppercase tracking-wider">Live Ingestion Telemetry</h3>
+            <Terminal className="w-4 h-4 text-[#1a73e8]" />
+            <h3 className="text-sm font-bold text-black dark:text-white uppercase tracking-wider">Live Ingestion Telemetry</h3>
           </div>
-          <span className="text-xs text-slate-400">Showing recent 30 gateway requests</span>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">Showing recent 30 gateway requests</span>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-slate-800">
-            <thead className="bg-slate-950/60">
+          <table className="min-w-full divide-y divide-[#e0e3e7] dark:divide-[#3c4043]">
+            <thead className="bg-[#f8fafd] dark:bg-[#242629]">
               <tr>
-                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-slate-400">Method & Endpoint</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-slate-400">HTTP Status</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-slate-400">Latency</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-slate-400">Classification</th>
-                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-slate-400">Timestamp</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Method & Endpoint</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">HTTP Status</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Latency</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Classification</th>
+                <th className="px-6 py-3 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Timestamp</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 text-sm">
+            <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] text-sm">
               {recentRecords.length === 0 ? (
-                // Provide illustrative sample records if in-memory list has not had live requests yet
                 [
                   { method: 'GET', endpoint: '/api/v1/tenant', status: 200, ms: 12, billable: false, time: 'Just now' },
                   { method: 'POST', endpoint: '/api/v1/news/submissions', status: 201, ms: 28, billable: true, time: '2 mins ago' },
@@ -167,42 +166,42 @@ export const ApiUsagePage: React.FC = () => {
                   { method: 'GET', endpoint: '/api/v1/editions', status: 200, ms: 16, billable: false, time: '8 mins ago' },
                   { method: 'POST', endpoint: '/api/v1/webhooks/endpoints', status: 201, ms: 32, billable: true, time: '12 mins ago' },
                 ].map((sample, idx) => (
-                  <tr key={idx} className="hover:bg-slate-800/30">
+                  <tr key={idx} className="hover:bg-[#f8fafd] dark:hover:bg-[#242629]">
                     <td className="px-6 py-3.5">
-                      <span className="font-mono text-xs font-bold text-indigo-400 mr-2">{sample.method}</span>
-                      <span className="font-mono text-xs text-slate-300">{sample.endpoint}</span>
+                      <span className="font-mono text-xs font-bold text-[#1a73e8] dark:text-[#8ab4f8] mr-2">{sample.method}</span>
+                      <span className="font-mono text-xs text-black dark:text-white">{sample.endpoint}</span>
                     </td>
                     <td className="px-6 py-3.5">
                       <Badge variant="emerald">{sample.status}</Badge>
                     </td>
-                    <td className="px-6 py-3.5 font-mono text-xs text-slate-400">{sample.ms} ms</td>
+                    <td className="px-6 py-3.5 font-mono text-xs text-[#5f6368] dark:text-[#9aa0a6]">{sample.ms} ms</td>
                     <td className="px-6 py-3.5">
-                      <span className={`text-xs ${sample.billable ? 'text-amber-400 font-semibold' : 'text-slate-500'}`}>
+                      <span className={`text-xs ${sample.billable ? 'text-[#e37400] dark:text-[#fdd663] font-semibold' : 'text-[#5f6368] dark:text-[#9aa0a6]'}`}>
                         {sample.billable ? 'Billable Mutation' : 'Standard Read'}
                       </span>
                     </td>
-                    <td className="px-6 py-3.5 text-xs text-slate-500">{sample.time}</td>
+                    <td className="px-6 py-3.5 text-xs text-[#5f6368] dark:text-[#9aa0a6]">{sample.time}</td>
                   </tr>
                 ))
               ) : (
                 recentRecords.map((r) => (
-                  <tr key={r.recordId} className="hover:bg-slate-800/30">
+                  <tr key={r.recordId} className="hover:bg-[#f8fafd] dark:hover:bg-[#242629]">
                     <td className="px-6 py-3.5">
-                      <span className="font-mono text-xs font-bold text-indigo-400 mr-2">{r.httpMethod}</span>
-                      <span className="font-mono text-xs text-slate-300">{r.endpoint}</span>
+                      <span className="font-mono text-xs font-bold text-[#1a73e8] dark:text-[#8ab4f8] mr-2">{r.httpMethod}</span>
+                      <span className="font-mono text-xs text-black dark:text-white">{r.endpoint}</span>
                     </td>
                     <td className="px-6 py-3.5">
                       <Badge variant={r.statusCode >= 200 && r.statusCode < 300 ? 'emerald' : 'rose'}>
                         {r.statusCode}
                       </Badge>
                     </td>
-                    <td className="px-6 py-3.5 font-mono text-xs text-slate-400">{r.responseTimeMs} ms</td>
+                    <td className="px-6 py-3.5 font-mono text-xs text-[#5f6368] dark:text-[#9aa0a6]">{r.responseTimeMs} ms</td>
                     <td className="px-6 py-3.5">
-                      <span className={`text-xs ${r.isBillable ? 'text-amber-400 font-semibold' : 'text-slate-500'}`}>
+                      <span className={`text-xs ${r.isBillable ? 'text-[#e37400] dark:text-[#fdd663] font-semibold' : 'text-[#5f6368] dark:text-[#9aa0a6]'}`}>
                         {r.isBillable ? 'Billable Mutation' : 'Standard Read'}
                       </span>
                     </td>
-                    <td className="px-6 py-3.5 text-xs text-slate-500">{new Date(r.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}</td>
+                    <td className="px-6 py-3.5 text-xs text-[#5f6368] dark:text-[#9aa0a6]">{new Date(r.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}</td>
                   </tr>
                 ))
               )}

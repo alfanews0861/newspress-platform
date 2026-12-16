@@ -293,8 +293,9 @@ function probeHasAudio(filePath) {
 }
 
 const GOOGLE_OAUTH_CLIENT_ID_REGEX = /^[0-9]+-[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/;
-const YOUTUBE_VIDEO_UPLOAD_UNITS = 1600;
+const YOUTUBE_VIDEO_UPLOAD_UNITS = 1; // Current YouTube Data API v3 cost: 1 unit per upload in separate 100/day bucket
 const YOUTUBE_THUMBNAIL_UNITS = 50;
+const YOUTUBE_DEFAULT_DAILY_UPLOADS = 100;
 const PLATFORM_ADMIN_EMAILS = ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
 
 function getYouTubePtDateKey(date = new Date()) {
@@ -399,21 +400,32 @@ async function loadQuotaPoolSnapshot() {
   const nodes = poolDocs
     .map((node) => {
       const usage = usageMap.get(node.nodeId) || {};
-      const dailyUnitLimit = Math.max(1600, Number(node.dailyUnitLimit) || 10000);
+      const dailyUnitLimit = Math.max(100, Number(node.dailyUnitLimit) || 10000);
+      const dailyUploadLimit = Math.max(
+        1,
+        Number(node.dailyUploadLimit) ||
+          (dailyUnitLimit > 10000 ? Math.max(YOUTUBE_DEFAULT_DAILY_UPLOADS, Math.floor(dailyUnitLimit / 100)) : YOUTUBE_DEFAULT_DAILY_UPLOADS)
+      );
       const unitsUsedToday = Math.max(0, Number(usage.unitsUsed) || 0);
       const uploadsCompletedToday = Math.max(0, Number(usage.uploadsCompleted) || 0);
       const cooldownUntil = typeof usage.cooldownUntil === 'string' ? usage.cooldownUntil : null;
       const inCooldown = Boolean(cooldownUntil && new Date(cooldownUntil).getTime() > nowMs);
       const remainingUnitsToday = inCooldown ? 0 : Math.max(0, dailyUnitLimit - unitsUsedToday);
-      const utilizationPercent = Math.min(100, Math.round((unitsUsedToday / dailyUnitLimit) * 100));
-      const estimatedUploadsRemaining = Math.floor(
+      const remainingUploadsByBucket = inCooldown ? 0 : Math.max(0, dailyUploadLimit - uploadsCompletedToday);
+      const remainingUploadsByUnits = Math.floor(
         remainingUnitsToday / (YOUTUBE_VIDEO_UPLOAD_UNITS + YOUTUBE_THUMBNAIL_UNITS)
       );
+      const estimatedUploadsRemaining = inCooldown
+        ? 0
+        : Math.min(remainingUploadsByBucket, remainingUploadsByUnits);
+      const unitUtil = Math.round((unitsUsedToday / dailyUnitLimit) * 100);
+      const uploadUtil = Math.round((uploadsCompletedToday / dailyUploadLimit) * 100);
+      const utilizationPercent = Math.min(100, Math.max(unitUtil, uploadUtil));
       const enabled = node.enabled !== false;
 
       let status = 'active';
       if (!enabled) status = 'paused';
-      else if (inCooldown || remainingUnitsToday < YOUTUBE_VIDEO_UPLOAD_UNITS) status = 'cooling_down';
+      else if (inCooldown || estimatedUploadsRemaining <= 0) status = 'cooling_down';
       else if (utilizationPercent >= 75) status = 'near_limit';
 
       return {

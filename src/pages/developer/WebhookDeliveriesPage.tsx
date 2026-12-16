@@ -99,7 +99,7 @@ export const WebhookDeliveriesPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <div className="space-y-6">
       <PageHeader
         title="Webhook Delivery History & Event Replay"
         subtitle="Inspect outbound HTTP response codes, latency diagnostics, retry schedules, and dead-letter event queues."
@@ -112,49 +112,49 @@ export const WebhookDeliveriesPage: React.FC = () => {
       />
 
       {replaySuccessMessage && (
-        <div className="p-3 bg-emerald-950/70 border border-emerald-800 rounded-md text-sm text-emerald-200 flex items-center justify-between">
+        <div className="p-3 bg-[#e6f4ea] dark:bg-emerald-950/50 border border-[#a8dab5] dark:border-emerald-800 rounded-xl text-sm text-[#137333] dark:text-emerald-200 flex items-center justify-between">
           <span>{replaySuccessMessage}</span>
         </div>
       )}
 
       {/* Deliveries Table */}
-      <Card className="bg-slate-900/80 border-slate-800 overflow-hidden">
+      <Card className="overflow-hidden">
         <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-slate-800">
-            <thead className="bg-slate-950/60">
+          <table className="min-w-full divide-y divide-[#e0e3e7] dark:divide-[#3c4043]">
+            <thead className="bg-[#f8fafd] dark:bg-[#242629]">
               <tr>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Delivery ID & Event</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Destination URL</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Status</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">HTTP Status</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Attempts</th>
-                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-slate-400">Timestamp</th>
-                <th className="px-6 py-3.5 text-right text-xs font-semibold uppercase text-slate-400">Actions</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Delivery ID & Event</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Destination URL</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Status</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">HTTP Status</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Attempts</th>
+                <th className="px-6 py-3.5 text-left text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Timestamp</th>
+                <th className="px-6 py-3.5 text-right text-xs font-semibold uppercase text-[#5f6368] dark:text-[#9aa0a6]">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 text-sm">
+            <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] text-sm">
               {deliveries.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-6 py-12 text-center text-slate-500">
-                    <Activity className="w-8 h-8 mx-auto mb-2 text-slate-600" />
+                  <td colSpan={7} className="px-6 py-12 text-center text-[#5f6368] dark:text-[#9aa0a6]">
+                    <Activity className="w-8 h-8 mx-auto mb-2 text-[#80868b]" />
                     No webhook deliveries have been dispatched yet. Send a test ping from Webhooks page.
                   </td>
                 </tr>
               ) : (
                 deliveries.map((del) => (
-                  <tr key={del.deliveryId} className="hover:bg-slate-800/30 transition">
+                  <tr key={del.deliveryId} className="hover:bg-[#f8fafd] dark:hover:bg-[#242629] transition">
                     <td className="px-6 py-4">
-                      <div className="font-mono text-xs text-indigo-400 font-bold">{del.eventType}</div>
-                      <div className="font-mono text-xs text-slate-400 mt-0.5">{del.deliveryId}</div>
+                      <div className="font-mono text-xs text-[#1a73e8] dark:text-[#8ab4f8] font-bold">{del.eventType}</div>
+                      <div className="font-mono text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-0.5">{del.deliveryId}</div>
                       {del.isReplay && (
-                        <span className="text-[10px] bg-purple-900/60 text-purple-200 border border-purple-700/60 px-1.5 py-0.2 rounded font-mono mt-1 inline-block">
+                        <span className="text-[10px] bg-[#e8f0fe] dark:bg-[#1a73e8]/20 text-[#174ea6] dark:text-[#8ab4f8] border border-[#d2e3fc] dark:border-[#1a73e8]/40 px-1.5 py-0.5 rounded font-mono mt-1 inline-block">
                           REPLAY
                         </span>
                       )}
                     </td>
 
                     <td className="px-6 py-4">
-                      <div className="text-xs font-mono text-slate-300 truncate max-w-xs" title={del.destinationUrl}>
+                      <div className="text-xs font-mono text-black dark:text-white truncate max-w-xs" title={del.destinationUrl}>
                         {del.destinationUrl}
                       </div>
                     </td>
@@ -168,22 +168,22 @@ export const WebhookDeliveriesPage: React.FC = () => {
                         <span
                           className={`font-mono text-xs font-bold ${
                             del.responseStatusCode >= 200 && del.responseStatusCode < 300
-                              ? 'text-emerald-400'
-                              : 'text-red-400'
+                              ? 'text-[#1e8e3e] dark:text-[#81c995]'
+                              : 'text-[#d93025] dark:text-[#f28b82]'
                           }`}
                         >
                           {del.responseStatusCode}
                         </span>
                       ) : (
-                        <span className="text-xs text-slate-500">—</span>
+                        <span className="text-xs text-[#5f6368]">—</span>
                       )}
                     </td>
 
-                    <td className="px-6 py-4 font-mono text-xs text-slate-300">
+                    <td className="px-6 py-4 font-mono text-xs text-[#3c4043] dark:text-[#e8eaed]">
                       {del.attemptNumber} / {del.maxAttempts}
                     </td>
 
-                    <td className="px-6 py-4 text-xs text-slate-400">
+                    <td className="px-6 py-4 text-xs text-[#5f6368] dark:text-[#9aa0a6]">
                       {new Date(del.requestTimestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })}
                     </td>
 
@@ -226,43 +226,43 @@ export const WebhookDeliveriesPage: React.FC = () => {
       >
         {inspectingDelivery && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-4 text-xs bg-slate-950/60 p-3 rounded border border-slate-800">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs bg-[#f8fafd] dark:bg-[#242629] p-3 rounded-lg border border-[#e0e3e7] dark:border-[#3c4043]">
               <div>
-                <span className="text-slate-400 block">Event Type:</span>
-                <span className="font-mono text-white font-bold">{inspectingDelivery.eventType}</span>
+                <span className="text-[#5f6368] dark:text-[#9aa0a6] block">Event Type:</span>
+                <span className="font-mono text-black dark:text-white font-bold">{inspectingDelivery.eventType}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">Destination:</span>
-                <span className="font-mono text-slate-200 truncate block">{inspectingDelivery.destinationUrl}</span>
+                <span className="text-[#5f6368] dark:text-[#9aa0a6] block">Destination:</span>
+                <span className="font-mono text-[#3c4043] dark:text-[#e8eaed] truncate block">{inspectingDelivery.destinationUrl}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">HTTP Response:</span>
-                <span className="font-mono font-bold text-slate-200">
+                <span className="text-[#5f6368] dark:text-[#9aa0a6] block">HTTP Response:</span>
+                <span className="font-mono font-bold text-black dark:text-white">
                   {inspectingDelivery.responseStatusCode || 'None (Connection Error)'}
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block">Status:</span>
-                <span className="font-mono text-slate-200">{inspectingDelivery.status}</span>
+                <span className="text-[#5f6368] dark:text-[#9aa0a6] block">Status:</span>
+                <span className="font-mono text-black dark:text-white">{inspectingDelivery.status}</span>
               </div>
             </div>
 
             {inspectingDelivery.errorDetails && (
-              <div className="p-3 bg-red-950/40 border border-red-800/70 rounded text-xs text-red-200 font-mono">
+              <div className="p-3 bg-[#fce8e6] dark:bg-red-950/40 border border-[#f6aea9] dark:border-red-800/70 rounded-lg text-xs text-[#c5221f] dark:text-red-200 font-mono">
                 Error: {inspectingDelivery.errorDetails}
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
+              <label className="block text-xs font-semibold uppercase tracking-wider text-[#5f6368] dark:text-[#9aa0a6] mb-1">
                 Response Body Preview
               </label>
-              <pre className="p-3 bg-slate-950 rounded border border-slate-800 text-xs font-mono text-slate-300 max-h-40 overflow-y-auto">
+              <pre className="p-3 bg-[#202124] rounded-lg border border-[#3c4043] text-xs font-mono text-[#e8eaed] max-h-40 overflow-y-auto">
                 {inspectingDelivery.responseBody || '(No response body returned)'}
               </pre>
             </div>
 
-            <div className="flex justify-between items-center pt-3 border-t border-slate-800">
+            <div className="flex justify-between items-center pt-3 border-t border-[#e0e3e7] dark:border-[#3c4043]">
               <Button
                 variant="outline"
                 size="sm"

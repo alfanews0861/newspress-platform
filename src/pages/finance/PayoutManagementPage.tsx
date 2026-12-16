@@ -109,25 +109,25 @@ export const PayoutManagementPage = () => {
       />
 
       {feedback && (
-        <div className="p-3.5 rounded-xl bg-emerald-950/50 border border-emerald-800 text-emerald-300 text-xs font-mono flex items-center justify-between">
+        <div className="p-3.5 rounded-xl bg-[#e6f4ea] dark:bg-emerald-950/50 border border-[#a8dab5] dark:border-emerald-800 text-[#137333] dark:text-emerald-300 text-xs font-mono flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <CheckCircle2 className="w-4 h-4 text-[#1e8e3e] shrink-0" />
             <span>{feedback}</span>
           </div>
-          <button onClick={() => setFeedback(null)} className="text-slate-400 hover:text-slate-200">
+          <button type="button" onClick={() => setFeedback(null)} className="text-[#5f6368] hover:text-black dark:hover:text-white cursor-pointer">
             &times;
           </button>
         </div>
       )}
 
       {/* Filter Bar */}
-      <Card variant="editorial" className="p-4 flex items-center justify-between">
+      <Card variant="editorial" className="p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <label className="text-xs font-mono text-slate-400">Filter Status:</label>
+          <label className="text-xs font-mono text-[#5f6368] dark:text-[#9aa0a6]">Filter Status:</label>
           <select
             value={filterStatus}
             onChange={e => setFilterStatus(e.target.value)}
-            className="bg-slate-950 border border-slate-800 rounded-lg text-xs px-3 py-1.5 text-slate-200 font-mono"
+            className="bg-white dark:bg-[#242629] border border-[#dadce0] dark:border-[#3c4043] rounded-lg text-xs px-3 py-1.5 text-black dark:text-white font-mono focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
           >
             <option value="all">All Requests</option>
             <option value="REQUESTED">REQUESTED</option>
@@ -149,7 +149,7 @@ export const PayoutManagementPage = () => {
       <Card variant="editorial" className="overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs font-mono">
-            <thead className="bg-slate-900/80 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+            <thead className="bg-[#f8fafd] dark:bg-[#242629] text-[#5f6368] dark:text-[#9aa0a6] uppercase text-[10px] border-b border-[#e0e3e7] dark:border-[#3c4043]">
               <tr>
                 <th className="p-3.5">Payout ID</th>
                 <th className="p-3.5">Owner ID</th>
@@ -160,30 +160,30 @@ export const PayoutManagementPage = () => {
                 <th className="p-3.5 text-right">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80 text-slate-300">
+            <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] text-[#3c4043] dark:text-[#e8eaed]">
               {filteredRequests.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-8 text-center text-slate-500 font-sans">
+                  <td colSpan={7} className="p-8 text-center text-[#5f6368] dark:text-[#9aa0a6] font-sans">
                     No payout requests found matching status filter.
                   </td>
                 </tr>
               ) : (
                 filteredRequests.map(r => {
                   const profile = payoutProfileService.getProfile(r.ownerId);
-                  const bal = payableBalanceService.calculatePayableBalance(r.ownerId);
+                  payableBalanceService.calculatePayableBalance(r.ownerId);
 
                   return (
-                    <tr key={r.id} className="hover:bg-slate-900/40 transition-colors">
-                      <td className="p-3.5 font-bold text-slate-100">{r.id}</td>
+                    <tr key={r.id} className="hover:bg-[#f8fafd] dark:hover:bg-[#242629] transition-colors">
+                      <td className="p-3.5 font-bold text-black dark:text-white">{r.id}</td>
                       <td className="p-3.5">
-                        <div className="font-sans font-medium text-slate-200">{profile?.displayName || r.ownerId}</div>
-                        <span className="text-[10px] text-slate-400 font-mono">{r.ownerId}</span>
+                        <div className="font-sans font-medium text-black dark:text-white">{profile?.displayName || r.ownerId}</div>
+                        <span className="text-[10px] text-[#5f6368] dark:text-[#9aa0a6] font-mono">{r.ownerId}</span>
                       </td>
-                      <td className="p-3.5 font-bold text-amber-400">
+                      <td className="p-3.5 font-bold text-[#1e8e3e] dark:text-[#81c995]">
                         {formatINR(r.amountMinor / 100)}
                       </td>
-                      <td className="p-3.5 text-slate-400">{r.provider}</td>
-                      <td className="p-3.5 text-slate-400">{formatDateTime(r.requestedAt)}</td>
+                      <td className="p-3.5 text-[#5f6368] dark:text-[#9aa0a6]">{r.provider}</td>
+                      <td className="p-3.5 text-[#5f6368] dark:text-[#9aa0a6]">{formatDateTime(r.requestedAt)}</td>
                       <td className="p-3.5 font-sans">
                         <Badge
                           variant={
@@ -238,7 +238,7 @@ export const PayoutManagementPage = () => {
                           <Button
                             variant="outline"
                             size="sm"
-                            className="text-[11px] px-2 py-0.5 text-amber-400 border-amber-500/40"
+                            className="text-[11px] px-2 py-0.5"
                             onClick={() => handleOpenAction(r, 'submit')}
                           >
                             Retry
@@ -268,19 +268,19 @@ export const PayoutManagementPage = () => {
       >
         <form onSubmit={handleExecuteModalAction} className="space-y-4 text-xs font-sans">
           {selectedRequest && (
-            <div className="p-3 bg-slate-900 rounded-lg font-mono space-y-1">
-              <div className="flex justify-between text-slate-300 font-bold">
+            <div className="p-3 bg-[#f8fafd] dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-lg font-mono space-y-1">
+              <div className="flex justify-between text-black dark:text-white font-bold">
                 <span>Request ID: {selectedRequest.id}</span>
-                <span className="text-amber-400">{formatINR(selectedRequest.amountMinor / 100)}</span>
+                <span className="text-[#1e8e3e] dark:text-[#81c995]">{formatINR(selectedRequest.amountMinor / 100)}</span>
               </div>
-              <div className="text-slate-400">Owner: {selectedRequest.ownerId}</div>
-              <div className="text-slate-400">Provider: {selectedRequest.provider}</div>
+              <div className="text-[#5f6368] dark:text-[#9aa0a6]">Owner: {selectedRequest.ownerId}</div>
+              <div className="text-[#5f6368] dark:text-[#9aa0a6]">Provider: {selectedRequest.provider}</div>
             </div>
           )}
 
           {modalAction === 'reject' && (
             <div>
-              <label className="block font-mono font-medium text-slate-300 mb-1">
+              <label className="block font-mono font-medium text-[#3c4043] dark:text-[#e8eaed] mb-1">
                 Rejection Reason (Mandatory)
               </label>
               <Input
@@ -294,18 +294,18 @@ export const PayoutManagementPage = () => {
           )}
 
           {modalAction === 'approve' && (
-            <p className="text-slate-300">
+            <p className="text-[#3c4043] dark:text-[#e8eaed]">
               Approving this request will immediately execute a double-entry ledger reservation locking {formatINR((selectedRequest?.amountMinor || 0) / 100)} from the available balance.
             </p>
           )}
 
           {modalAction === 'submit' && (
-            <p className="text-slate-300">
+            <p className="text-[#3c4043] dark:text-[#e8eaed]">
               Submitting payout to provider adapter ({selectedRequest?.provider}). Upon provider clearance, the payout will transition to COMPLETED.
             </p>
           )}
 
-          <div className="flex justify-end gap-2 pt-2">
+          <div className="flex justify-end gap-2 pt-2 border-t border-[#e0e3e7] dark:border-[#3c4043]">
             <Button type="button" variant="outline" size="sm" onClick={() => setIsModalOpen(false)}>
               Cancel
             </Button>

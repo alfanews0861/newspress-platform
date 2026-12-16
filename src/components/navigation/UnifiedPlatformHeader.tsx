@@ -260,14 +260,14 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
     <>
       <header className="sticky top-0 z-40 w-full bg-white dark:bg-[#1a1c1e] border-b border-[#e0e3e7] dark:border-[#3c4043] transition-colors select-none">
         <div className="h-[2px] w-full google-spectrum-bar" />
-        <div className="h-16 sm:h-[68px] px-3 sm:px-5 flex items-center justify-between gap-2">
+        <div className="h-14 sm:h-[64px] px-2.5 sm:px-5 flex items-center justify-between gap-2">
           {/* Left: Mobile Menu + Brand + Organization */}
-          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-1 sm:gap-3 min-w-0 flex-1">
             {onToggleSidebarMobile && (
               <button
                 type="button"
                 onClick={onToggleSidebarMobile}
-                className="lg:hidden min-h-[44px] min-w-[44px] -ml-1.5 flex items-center justify-center rounded-full text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
+                className="lg:hidden min-h-[40px] min-w-[40px] -ml-1 flex items-center justify-center rounded-full text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
                 aria-label="Open menu"
               >
                 <MenuIcon className="w-5 h-5" />
@@ -276,7 +276,7 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
 
             <button
               type="button"
-              className="flex items-center cursor-pointer shrink-0"
+              className="flex items-center cursor-pointer shrink-0 min-w-0"
               onClick={() => navigateTo('/dashboard')}
               title="YouPress Home"
               aria-label="YouPress Home"
@@ -323,12 +323,12 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
             })}
           </nav>
 
-          {/* Right: Write + Theme + Account */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Right: Write + Messages + Alerts + Voice + Account */}
+          <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => (onQuickNewStory ? onQuickNewStory() : navigateTo('/newsroom/compose'))}
-              className="hidden lg:inline-flex min-h-[38px] px-4 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              className="hidden lg:inline-flex min-h-[38px] px-4 rounded-full bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 mr-0.5"
               title="Write a new story"
             >
               <Plus className="w-4 h-4 shrink-0" />
@@ -338,7 +338,7 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
             <button
               type="button"
               onClick={() => navigateTo('/messages')}
-              className="relative min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
+              className="relative min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
               title={
                 unreadMessagesCount > 0
                   ? `Internal Messages (${unreadMessagesCount} unread)`
@@ -367,7 +367,7 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
                   new CustomEvent('newspress_open_help_chat', { detail: { voiceMode: true } })
                 )
               }
-              className="min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
+              className="min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] rounded-full flex items-center justify-center text-[#5f6368] dark:text-[#bdc1c6] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer shrink-0"
               title="Voice Chat"
               aria-label="Open Voice Chat"
             >
@@ -379,14 +379,14 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
               <button
                 type="button"
                 onClick={() => setIsProfileMenuOpen(!isProfileMenuOpen)}
-                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer"
+                className="min-h-[38px] min-w-[38px] sm:min-h-[40px] sm:min-w-[40px] flex items-center justify-center rounded-full hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] transition-colors cursor-pointer"
                 aria-label="Account menu"
               >
                 <img
                   src={user?.avatarUrl || getInitialsAvatarDataUrl(user?.displayName)}
                   alt={user?.displayName || 'Account'}
                   referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full object-cover border border-[#dadce0] dark:border-[#5f6368]"
+                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover border border-[#dadce0] dark:border-[#5f6368]"
                 />
               </button>
 

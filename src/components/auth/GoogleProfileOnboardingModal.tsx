@@ -138,7 +138,7 @@ export const GoogleProfileOnboardingModal: React.FC<GoogleProfileOnboardingModal
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
         {/* Header */}
-        <div className="bg-linear-to-r from-blue-600 via-indigo-600 to-blue-700 p-5 sm:p-6 text-white relative">
+        <div className="bg-[#1a73e8] p-5 sm:p-6 text-white relative">
           <button
             onClick={onClose}
             className="absolute top-4 right-4 p-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"

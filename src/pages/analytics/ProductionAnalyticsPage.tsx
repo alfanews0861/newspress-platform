@@ -44,94 +44,104 @@ export const ProductionAnalyticsPage: React.FC = () => {
   }, [activeTenantId]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
       {/* Header */}
-      <div className="pb-4 border-b border-slate-800">
-        <div className="flex items-center gap-2">
-          <h1 className="text-xl font-serif font-bold text-slate-100">Production, Press & Distribution Operations</h1>
-          <Badge variant="outline" size="sm">Phase 10 Operations</Badge>
+      <div className="pb-4 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl sm:text-2xl font-bold text-black dark:text-white tracking-tight">
+            Production, Press &amp; Distribution Operations
+          </h1>
+          <Badge variant="outline" size="sm">Press Operations</Badge>
         </div>
-        <p className="text-xs text-slate-400 mt-1">
+        <p className="text-xs sm:text-sm text-[#5f6368] dark:text-[#9aa0a6] mt-1">
           Night Press render queues, preflight pass rates, rotary printing facilities, and regional fulfillment.
         </p>
       </div>
 
       {/* Primary KPI Row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <span className="text-xs font-mono text-slate-400 uppercase">Preflight Pass Rate</span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-emerald-400">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Preflight Pass Rate</span>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-[#1e8e3e] dark:text-emerald-400">
               {productionSummary?.preflightPassRate || 0}%
             </span>
           </div>
-          <span className="text-[11px] text-slate-400">Failure: {productionSummary?.preflightFailureRate}%</span>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+            Failure: {productionSummary?.preflightFailureRate}%
+          </span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <span className="text-xs font-mono text-slate-400 uppercase">Vendor Ack Time</span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-slate-100">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Vendor Ack Time</span>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-black dark:text-white">
               {productionSummary?.averageVendorAcknowledgementMinutes || 0}m
             </span>
           </div>
-          <span className="text-[11px] text-slate-400">Dispatch success: {productionSummary?.vendorDispatchSuccessRate}%</span>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+            Dispatch success: {productionSummary?.vendorDispatchSuccessRate}%
+          </span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <span className="text-xs font-mono text-slate-400 uppercase">Delivery Fulfillment</span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-sky-400">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Delivery Fulfillment</span>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-[#1a73e8] dark:text-[#8ab4f8]">
               {productionSummary?.deliverySuccessRate || 0}%
             </span>
           </div>
-          <span className="text-[11px] text-slate-400">Copies: {productionSummary?.totalCopiesDelivered.toLocaleString()} delivered</span>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+            Copies: {productionSummary?.totalCopiesDelivered.toLocaleString()} delivered
+          </span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <span className="text-xs font-mono text-slate-400 uppercase">Press Reprint Rate</span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-slate-100">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Press Reprint Rate</span>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-black dark:text-white">
               {productionSummary?.reprintRate || 0}%
             </span>
           </div>
-          <span className="text-[11px] text-slate-400">Wastage copies: {productionSummary?.totalCopiesWasted.toLocaleString()}</span>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+            Wastage copies: {productionSummary?.totalCopiesWasted.toLocaleString()}
+          </span>
         </div>
       </div>
 
-      {/* Section 21: Print Vendor Operational KPIs */}
-      <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+      {/* Print Vendor Operational KPIs */}
+      <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
           <div className="flex items-center gap-2">
-            <Building2 className="w-4 h-4 text-amber-400" />
-            <h2 className="text-sm font-semibold text-slate-200">Rotary Print Vendor Performance & SLA Tracking</h2>
+            <Building2 className="w-4 h-4 text-[#fbbc04]" />
+            <h2 className="text-sm font-semibold text-black dark:text-white">Rotary Print Vendor Performance &amp; SLA Tracking</h2>
           </div>
           <Badge variant="outline" size="sm">Measurable KPIs Only</Badge>
         </div>
 
         <div className="overflow-x-auto mt-4">
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="bg-slate-950 font-mono text-[11px] text-slate-400 uppercase border-b border-slate-800">
+          <table className="w-full text-left text-xs text-[#202124] dark:text-[#e8eaed]">
+            <thead className="bg-[#f8fafd] dark:bg-[#2e3135] text-[11px] text-[#5f6368] dark:text-[#9aa0a6] uppercase border-b border-[#e0e3e7] dark:border-[#3c4043]">
               <tr>
-                <th className="py-2.5 px-3">Vendor Name</th>
-                <th className="py-2.5 px-3">Jobs Assigned</th>
-                <th className="py-2.5 px-3">Accepted</th>
-                <th className="py-2.5 px-3">Avg Ack (min)</th>
-                <th className="py-2.5 px-3">Avg Completion (min)</th>
-                <th className="py-2.5 px-3">Reprints</th>
-                <th className="py-2.5 px-3">Delivery Rate</th>
+                <th className="py-2.5 px-3 font-semibold">Vendor Name</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Jobs Assigned</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Accepted</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Avg Ack (min)</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Avg Completion (min)</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Reprints</th>
+                <th className="py-2.5 px-3 font-semibold text-right">Delivery Rate</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/60 font-mono">
+            <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] font-mono tabular-nums">
               {vendors.map((v) => (
-                <tr key={v.vendorId} className="hover:bg-slate-800/40">
-                  <td className="py-2.5 px-3 font-sans font-semibold text-slate-200">{v.vendorName}</td>
-                  <td className="py-2.5 px-3">{v.assignedJobs}</td>
-                  <td className="py-2.5 px-3 text-emerald-400">{v.acceptedJobs}</td>
-                  <td className="py-2.5 px-3">{v.averageAcknowledgementMinutes}m</td>
-                  <td className="py-2.5 px-3">{v.averagePrintCompletionMinutes}m</td>
-                  <td className="py-2.5 px-3 text-amber-400">{v.reprintsCount}</td>
-                  <td className="py-2.5 px-3 text-sky-400">{v.deliverySuccessRate}%</td>
+                <tr key={v.vendorId} className="hover:bg-[#f8fafd] dark:hover:bg-[#2e3135]/60">
+                  <td className="py-2.5 px-3 font-sans font-semibold text-black dark:text-white">{v.vendorName}</td>
+                  <td className="py-2.5 px-3 text-right">{v.assignedJobs}</td>
+                  <td className="py-2.5 px-3 text-right text-[#1e8e3e] dark:text-emerald-400 font-semibold">{v.acceptedJobs}</td>
+                  <td className="py-2.5 px-3 text-right">{v.averageAcknowledgementMinutes}m</td>
+                  <td className="py-2.5 px-3 text-right">{v.averagePrintCompletionMinutes}m</td>
+                  <td className="py-2.5 px-3 text-right text-amber-700 dark:text-amber-400">{v.reprintsCount}</td>
+                  <td className="py-2.5 px-3 text-right text-[#1a73e8] dark:text-[#8ab4f8] font-semibold">{v.deliverySuccessRate}%</td>
                 </tr>
               ))}
             </tbody>
@@ -139,35 +149,35 @@ export const ProductionAnalyticsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Section 22: Regional Distribution & Circulation */}
-      <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+      {/* Regional Distribution & Circulation */}
+      <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
           <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-sky-400" />
-            <h2 className="text-sm font-semibold text-slate-200">Regional Distribution & Circulation Fulfillment</h2>
+            <MapPin className="w-4 h-4 text-[#1a73e8]" />
+            <h2 className="text-sm font-semibold text-black dark:text-white">Regional Distribution &amp; Circulation Fulfillment</h2>
           </div>
-          <Badge variant="outline" size="sm">Phase 10 Regions</Badge>
+          <Badge variant="outline" size="sm">Regional Tracking</Badge>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
           {regions.map((r) => (
-            <div key={r.regionId} className="bg-slate-950 border border-slate-800 rounded p-3 text-xs">
+            <div key={r.regionId} className="bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl p-3.5 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200">{r.regionName}</span>
-                <span className="font-mono text-emerald-400 font-bold">{r.fulfillmentRate}%</span>
+                <span className="font-semibold text-black dark:text-white">{r.regionName}</span>
+                <span className="font-mono tabular-nums text-[#1e8e3e] dark:text-emerald-400 font-bold">{r.fulfillmentRate}%</span>
               </div>
-              <div className="mt-2 space-y-1 text-slate-400 font-mono text-[11px]">
+              <div className="mt-2.5 space-y-1 text-[#5f6368] dark:text-[#9aa0a6] font-mono tabular-nums text-[11px]">
                 <div className="flex justify-between">
                   <span>Planned Print:</span>
                   <span>{r.printQuantity.toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Delivered:</span>
-                  <span className="text-slate-200">{r.deliveredQuantity.toLocaleString()}</span>
+                  <span className="text-black dark:text-white font-semibold">{r.deliveredQuantity.toLocaleString()}</span>
                 </div>
                 <div className="flex justify-between">
                   <span>Wastage:</span>
-                  <span className="text-amber-400">{r.wastageQuantity.toLocaleString()}</span>
+                  <span className="text-amber-700 dark:text-amber-400">{r.wastageQuantity.toLocaleString()}</span>
                 </div>
               </div>
             </div>

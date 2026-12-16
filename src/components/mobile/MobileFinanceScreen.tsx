@@ -38,28 +38,28 @@ export const MobileFinanceScreen: React.FC = () => {
     <div className="p-4 space-y-4 max-w-2xl mx-auto">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-base font-bold text-slate-100 flex items-center space-x-2">
-            <Wallet className="w-5 h-5 text-emerald-400" />
-            <span>Reporter Royalty & Wallet</span>
+          <h2 className="text-base font-bold text-[#202124] dark:text-slate-100 flex items-center space-x-2">
+            <Wallet className="w-5 h-5 text-[#1e8e3e] dark:text-emerald-400" />
+            <span>Reporter Royalty &amp; Wallet</span>
           </h2>
-          <p className="text-xs text-slate-400">Syndication revenue & assignment disbursements</p>
+          <p className="text-xs text-[#5f6368] dark:text-slate-400">Syndication revenue &amp; assignment disbursements</p>
         </div>
       </div>
 
       {/* Available Balance Card */}
-      <div className="p-5 bg-gradient-to-br from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-500/30 rounded-2xl space-y-3">
+      <div className="p-5 bg-white dark:bg-slate-900 border border-[#ceead6] dark:border-emerald-500/30 rounded-2xl space-y-3 shadow-2xs">
         <div className="flex items-center justify-between">
-          <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest">
+          <span className="text-[10px] font-bold text-[#137333] dark:text-emerald-400 uppercase tracking-widest">
             Available for Payout
           </span>
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+          <ShieldCheck className="w-4 h-4 text-[#1e8e3e] dark:text-emerald-400" />
         </div>
 
         <div>
-          <h3 className="text-3xl font-black text-slate-100">
+          <h3 className="text-3xl font-black text-[#202124] dark:text-slate-100">
             ₹{earnings.availableBalance.toLocaleString()}
           </h3>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs text-[#5f6368] dark:text-slate-400 mt-1">
             + ₹{earnings.pendingBalance.toLocaleString()} in 14-day escrow hold
           </p>
         </div>
@@ -69,7 +69,7 @@ export const MobileFinanceScreen: React.FC = () => {
             type="button"
             onClick={handleRequestPayout}
             disabled={requestedPayout}
-            className="w-full py-2.5 bg-emerald-500 hover:bg-emerald-400 active:scale-95 disabled:opacity-50 text-slate-950 font-bold rounded-xl text-xs transition shadow-lg shadow-emerald-950/40"
+            className="w-full py-2.5 bg-[#1e8e3e] hover:bg-[#137333] active:scale-95 disabled:opacity-50 text-white font-bold rounded-xl text-xs transition shadow-sm cursor-pointer"
           >
             {requestedPayout ? 'Payout Request Submitted to Controller' : 'Request Instant Payout Transfer'}
           </button>
@@ -78,30 +78,30 @@ export const MobileFinanceScreen: React.FC = () => {
 
       {/* Financial Metrics */}
       <div className="grid grid-cols-2 gap-2 text-xs">
-        <div className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-          <p className="text-slate-400 text-[10px]">Pending Escrow</p>
-          <p className="font-bold text-slate-200 text-sm">₹{earnings.pendingBalance.toLocaleString()}</p>
+        <div className="p-3.5 bg-white dark:bg-slate-900 border border-[#e0e3e7] dark:border-slate-800 rounded-xl space-y-1 shadow-2xs">
+          <p className="text-[#5f6368] dark:text-slate-400 text-[10px]">Pending Escrow</p>
+          <p className="font-bold text-[#202124] dark:text-slate-200 text-sm">₹{earnings.pendingBalance.toLocaleString()}</p>
         </div>
-        <div className="p-3.5 bg-slate-900 border border-slate-800 rounded-xl space-y-1">
-          <p className="text-slate-400 text-[10px]">Lifetime Recognized</p>
-          <p className="font-bold text-slate-200 text-sm">₹{earnings.lifetimeEarnings.toLocaleString()}</p>
+        <div className="p-3.5 bg-white dark:bg-slate-900 border border-[#e0e3e7] dark:border-slate-800 rounded-xl space-y-1 shadow-2xs">
+          <p className="text-[#5f6368] dark:text-slate-400 text-[10px]">Lifetime Recognized</p>
+          <p className="font-bold text-[#202124] dark:text-slate-200 text-sm">₹{earnings.lifetimeEarnings.toLocaleString()}</p>
         </div>
       </div>
 
       {/* Payout History */}
       <div className="space-y-2 pt-2">
-        <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider">Settlement History</h3>
+        <h3 className="text-xs font-bold text-[#5f6368] dark:text-slate-400 uppercase tracking-wider">Settlement History</h3>
         <div className="space-y-2">
           {earnings.payoutHistory.map((p) => (
             <div
               key={p.id}
-              className="p-3 bg-slate-900 border border-slate-800 rounded-xl flex items-center justify-between text-xs"
+              className="p-3 bg-white dark:bg-slate-900 border border-[#e0e3e7] dark:border-slate-800 rounded-xl flex items-center justify-between text-xs shadow-2xs"
             >
               <div>
-                <p className="font-bold text-slate-200">₹{p.amount.toLocaleString()}</p>
-                <p className="text-[10px] text-slate-500">{p.date} • {p.method}</p>
+                <p className="font-bold text-[#202124] dark:text-slate-200">₹{p.amount.toLocaleString()}</p>
+                <p className="text-[10px] text-[#5f6368] dark:text-slate-400">{p.date} • {p.method}</p>
               </div>
-              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400">
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#e6f4ea] text-[#137333] dark:bg-emerald-500/20 dark:text-emerald-400">
                 {p.status}
               </span>
             </div>

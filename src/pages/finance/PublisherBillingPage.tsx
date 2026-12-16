@@ -259,7 +259,6 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
             : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'}) + 18% GST`,
           customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
           customerEmail: user?.email || undefined,
-          preferUpi: true,
           notes: {
             planId: selectedPlanForChange.planId,
             billingPeriod,
@@ -349,7 +348,6 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
         description: `${selectedAddOnPack.name} (${selectedAddOnPack.allowanceSummary}) + 18% GST`,
         customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
         customerEmail: user?.email || undefined,
-        preferUpi: true,
         notes: {
           addOnPackId: selectedAddOnPack.packId,
           packId: selectedAddOnPack.packId,
@@ -416,7 +414,6 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
         description: `${desc} (₹${parsedInr} + 18% GST)`,
         customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
         customerEmail: user?.email || undefined,
-        preferUpi: true,
         notes: {
           source: 'quick_checkout',
           tenantId: currentTenant.tenantId,
@@ -1162,7 +1159,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
               disabled={quickCheckoutLoading}
               className="w-full justify-center whitespace-nowrap shrink-0"
             >
-              {quickCheckoutLoading ? 'Opening Checkout...' : 'Pay with Razorpay'}
+              {quickCheckoutLoading ? 'Opening Checkout...' : 'Proceed to Pay'}
             </Button>
           </div>
         </form>
@@ -1326,7 +1323,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                   </span>
                 </div>
                 <div className="border-t border-slate-200 dark:border-slate-700 pt-2 flex justify-between font-bold text-sm text-slate-900 dark:text-white">
-                  <span>Total Due via Razorpay:</span>
+                  <span>Total Due:</span>
                   <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
                     ₹{totalDue.toLocaleString('en-IN')}
                   </span>
@@ -1349,8 +1346,8 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                   className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
                 >
                   {processingPayment
-                    ? 'Opening Razorpay...'
-                    : `Pay ₹${totalDue.toLocaleString('en-IN')} via Razorpay`}
+                    ? 'Opening Checkout...'
+                    : `Pay ₹${totalDue.toLocaleString('en-IN')}`}
                 </Button>
               </div>
             </div>
@@ -1388,7 +1385,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                   </span>
                 </div>
                 <div className="border-t border-slate-200 dark:border-slate-700 pt-2 flex justify-between font-bold text-sm text-slate-900 dark:text-white">
-                  <span>Total Due via Razorpay:</span>
+                  <span>Total Due:</span>
                   <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
                     ₹{totalDue.toLocaleString('en-IN')}
                   </span>

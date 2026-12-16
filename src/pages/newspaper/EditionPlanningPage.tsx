@@ -287,7 +287,7 @@ export const EditionPlanningPage: React.FC = () => {
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="text-rose-400 hover:text-rose-300 text-[11px]"
+                          className="text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 text-[11px]"
                           onClick={() => {
                             setWithdrawingStoryId(item.article.articleId);
                             setShowWithdrawModal(true);
@@ -392,7 +392,7 @@ export const EditionPlanningPage: React.FC = () => {
                               <Button
                                 variant="ghost"
                                 size="sm"
-                                className="text-rose-400 hover:text-rose-300 text-[11px] h-7"
+                                className="text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300 text-[11px] h-7"
                                 onClick={() => {
                                   setWithdrawingStoryId(res.newsId);
                                   setShowWithdrawModal(true);
@@ -431,7 +431,7 @@ export const EditionPlanningPage: React.FC = () => {
         }
       >
         <div className="space-y-3 text-xs">
-          <p className="text-slate-300">
+          <p className="text-slate-600 dark:text-slate-300">
             Inserting breaking news preserves existing commercially locked advertisements and editor locks, while automatically reflowing unlocked editorial content.
           </p>
           <Input
@@ -471,7 +471,7 @@ export const EditionPlanningPage: React.FC = () => {
         }
       >
         <div className="space-y-3 text-xs">
-          <p className="text-slate-300">
+          <p className="text-slate-600 dark:text-slate-300">
             A valid editorial or legal reason is strictly required to withdraw content from a planned edition. Historical records are preserved in audit logs.
           </p>
           <Select

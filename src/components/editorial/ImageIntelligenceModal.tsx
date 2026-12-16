@@ -70,8 +70,8 @@ export const ImageIntelligenceModal: React.FC<ImageIntelligenceModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title="Image Intelligence & Non-Generative Optical Enhancer"
-      subtitle="Technical photo diagnostics, broadsheet print DPI rating, and non-manipulative optical processing."
+      title="Image Desk & Optical Photo Enhancer"
+      subtitle="Technical photo diagnostics, broadsheet print DPI rating, and lossless optical processing."
       maxWidth="xl"
     >
       <div className="space-y-6 font-sans">
@@ -113,7 +113,7 @@ export const ImageIntelligenceModal: React.FC<ImageIntelligenceModalProps> = ({
         {/* Optical Processing Controls */}
         <div className="bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-            <Sliders className="w-4 h-4 text-blue-600 dark:text-blue-400" /> Non-Generative Optical Processing Options
+            <Sliders className="w-4 h-4 text-blue-600 dark:text-blue-400" /> Optical Processing Options
           </h4>
 
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
@@ -168,7 +168,7 @@ export const ImageIntelligenceModal: React.FC<ImageIntelligenceModalProps> = ({
                 <Check className="w-4 h-4" /> Optical Derivative Created Separately
               </span>
               <span className="px-2 py-0.5 rounded text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950 dark:text-emerald-300 dark:border-emerald-800">
-                Safety Verified (Non-Generative)
+                Editorial Integrity Verified
               </span>
             </div>
 

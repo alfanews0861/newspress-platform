@@ -33,98 +33,110 @@ export const EditionAnalyticsPage: React.FC = () => {
   }, [activeTenantId]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 font-sans">
       {/* Header */}
-      <div className="pb-4 border-b border-slate-800">
-        <div className="flex items-center gap-2">
-          <h1 className="text-xl font-serif font-bold text-slate-100">Edition Planning & Content Utilization</h1>
-          <Badge variant="outline" size="sm">Phase 9 Integration</Badge>
+      <div className="pb-4 border-b border-[#e0e3e7] dark:border-[#3c4043]">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="text-xl sm:text-2xl font-bold text-black dark:text-white tracking-tight">
+            Edition Planning &amp; Content Utilization
+          </h1>
+          <Badge variant="outline" size="sm">Edition Metrics</Badge>
         </div>
-        <p className="text-xs text-slate-400 mt-1">
+        <p className="text-xs sm:text-sm text-[#5f6368] dark:text-[#9aa0a6] mt-1">
           Newspaper edition lifecycle tracking, front-page lead usage, readiness rates, and story utilization.
         </p>
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <span className="text-xs font-mono text-slate-400 uppercase">Editions Published</span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-purple-400">{summary?.editionsPublished || 0}</span>
-            <span className="text-xs text-slate-400">of {summary?.editionsPlanned || 0} planned</span>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Editions Published</span>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-[#1a73e8] dark:text-[#8ab4f8]">
+              {summary?.editionsPublished || 0}
+            </span>
+            <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+              of {summary?.editionsPlanned || 0} planned
+            </span>
           </div>
-          <span className="text-[11px] text-slate-400">Finalized: {summary?.editionsFinalized || 0}</span>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
+            Finalized: {summary?.editionsFinalized || 0}
+          </span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <span className="text-xs font-mono text-slate-400 uppercase">Content Utilization</span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-emerald-400">
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Content Utilization</span>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-[#1e8e3e] dark:text-emerald-400">
               {summary?.contentUtilization.contentUtilizationRate || 0}%
             </span>
           </div>
-          <span className="text-[11px] text-slate-400">
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6] tabular-nums">
             {summary?.contentUtilization.storiesPlacedInEditions || 0} stories placed in editions
           </span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <span className="text-xs font-mono text-slate-400 uppercase">Front-Page Lead Usage</span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-slate-100">{summary?.frontPageLeadUsageRate || 0}%</span>
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Front-Page Lead Usage</span>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-black dark:text-white">
+              {summary?.frontPageLeadUsageRate || 0}%
+            </span>
           </div>
-          <span className="text-[11px] text-slate-400">A1 lead hero headline allocation</span>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">A1 lead hero headline allocation</span>
         </div>
 
-        <div className="bg-slate-900 border border-slate-800 rounded-lg p-4">
-          <span className="text-xs font-mono text-slate-400 uppercase">Readiness Pass Rate</span>
-          <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-2xl font-bold font-mono text-slate-100">{summary?.editionReadinessRate || 0}%</span>
+        <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-4 shadow-2xs">
+          <span className="text-xs font-medium text-[#5f6368] dark:text-[#9aa0a6]">Readiness Pass Rate</span>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="text-2xl font-bold font-mono tabular-nums text-black dark:text-white">
+              {summary?.editionReadinessRate || 0}%
+            </span>
           </div>
-          <span className="text-[11px] text-slate-400">Preflight constraint satisfaction</span>
+          <span className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">Preflight constraint satisfaction</span>
         </div>
       </div>
 
-      {/* Content Utilization Breakdown (Section 19) */}
-      <div className="bg-slate-900 border border-slate-800 rounded-lg p-5">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+      {/* Content Utilization Breakdown */}
+      <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl p-5 shadow-2xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#e0e3e7] dark:border-[#3c4043]">
           <div className="flex items-center gap-2">
-            <PieChart className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-semibold text-slate-200">Content Pool Utilization Breakdown</h2>
+            <PieChart className="w-4 h-4 text-[#1e8e3e]" />
+            <h2 className="text-sm font-semibold text-black dark:text-white">Content Pool Utilization Breakdown</h2>
           </div>
-          <Badge variant="outline" size="sm">Section 19 Formula</Badge>
+          <Badge variant="outline" size="sm">Audit Formula</Badge>
         </div>
 
-        <div className="bg-slate-950 border border-slate-800/80 rounded p-3 text-xs mt-3">
-          <span className="font-mono text-amber-300 font-bold">Calculation Definition:</span>
-          <span className="font-mono text-slate-300 ml-2">{summary?.contentUtilization.formula}</span>
+        <div className="bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl p-3 text-xs mt-3">
+          <span className="font-mono text-[#1a73e8] dark:text-[#8ab4f8] font-bold">Calculation Definition:</span>
+          <span className="font-mono text-[#202124] dark:text-[#e8eaed] ml-2">{summary?.contentUtilization.formula}</span>
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 text-xs">
-          <div className="bg-slate-950 p-3 rounded border border-slate-800">
-            <span className="text-slate-400">Approved Stories:</span>
-            <span className="font-mono font-bold text-slate-100 block text-lg mt-1">
+          <div className="bg-[#f8fafd] dark:bg-[#1a1c1e] p-3.5 rounded-xl border border-[#e0e3e7] dark:border-[#3c4043]">
+            <span className="text-[#5f6368] dark:text-[#9aa0a6]">Approved Stories</span>
+            <span className="font-mono tabular-nums font-bold text-black dark:text-white block text-lg mt-1">
               {summary?.contentUtilization.storiesApproved || 0}
             </span>
           </div>
 
-          <div className="bg-slate-950 p-3 rounded border border-slate-800">
-            <span className="text-slate-400">Used in Editions:</span>
-            <span className="font-mono font-bold text-emerald-400 block text-lg mt-1">
+          <div className="bg-[#f8fafd] dark:bg-[#1a1c1e] p-3.5 rounded-xl border border-[#e0e3e7] dark:border-[#3c4043]">
+            <span className="text-[#5f6368] dark:text-[#9aa0a6]">Used in Editions</span>
+            <span className="font-mono tabular-nums font-bold text-[#1e8e3e] dark:text-emerald-400 block text-lg mt-1">
               {summary?.contentUtilization.storiesPlacedInEditions || 0}
             </span>
           </div>
 
-          <div className="bg-slate-950 p-3 rounded border border-slate-800">
-            <span className="text-slate-400">Unused Approved:</span>
-            <span className="font-mono font-bold text-amber-400 block text-lg mt-1">
+          <div className="bg-[#f8fafd] dark:bg-[#1a1c1e] p-3.5 rounded-xl border border-[#e0e3e7] dark:border-[#3c4043]">
+            <span className="text-[#5f6368] dark:text-[#9aa0a6]">Unused Approved</span>
+            <span className="font-mono tabular-nums font-bold text-amber-700 dark:text-amber-400 block text-lg mt-1">
               {summary?.contentUtilization.unusedApprovedStories || 0}
             </span>
           </div>
 
-          <div className="bg-slate-950 p-3 rounded border border-slate-800">
-            <span className="text-slate-400">Marketplace Syndicated Used:</span>
-            <span className="font-mono font-bold text-sky-400 block text-lg mt-1">
+          <div className="bg-[#f8fafd] dark:bg-[#1a1c1e] p-3.5 rounded-xl border border-[#e0e3e7] dark:border-[#3c4043]">
+            <span className="text-[#5f6368] dark:text-[#9aa0a6]">Marketplace Syndicated Used</span>
+            <span className="font-mono tabular-nums font-bold text-[#1a73e8] dark:text-[#8ab4f8] block text-lg mt-1">
               {summary?.contentUtilization.marketplaceStoriesUsed || 0}
             </span>
           </div>

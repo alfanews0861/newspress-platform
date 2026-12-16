@@ -92,32 +92,32 @@ export const MobileCameraCapture: React.FC<MobileCameraCaptureProps> = ({
   };
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-white space-y-4">
-      <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+    <div className="bg-white dark:bg-slate-900 border border-[#e0e3e7] dark:border-slate-800 rounded-xl p-4 text-[#202124] dark:text-white space-y-4 font-sans shadow-xs">
+      <div className="flex items-center justify-between pb-2 border-b border-[#e0e3e7] dark:border-slate-800">
         <div className="flex items-center space-x-2">
-          <div className="p-2 rounded-full bg-amber-500/20 text-amber-400">
+          <div className="p-2 rounded-full bg-[#e8f0fe] text-[#1a73e8] dark:bg-blue-500/20 dark:text-[#8ab4f8]">
             <Camera className="w-5 h-5" />
           </div>
           <div>
-            <h4 className="font-semibold text-sm text-slate-100">Field Camera & Evidence Capture</h4>
-            <p className="text-xs text-slate-400">Authentic unmanipulated photo verification</p>
+            <h4 className="font-semibold text-sm text-[#202124] dark:text-slate-100">Field Camera &amp; Evidence Capture</h4>
+            <p className="text-xs text-[#5f6368] dark:text-slate-400">Authentic unmanipulated photo verification</p>
           </div>
         </div>
       </div>
 
       {!capturedPhotoUri ? (
         <div className="space-y-3">
-          <label className="block text-xs font-medium text-slate-400">Select Field Scene / Lens Target</label>
+          <label className="block text-xs font-medium text-[#3c4043] dark:text-slate-400">Select Field Scene / Lens Target</label>
           <div className="grid grid-cols-3 gap-2">
             {SAMPLE_PHOTO_PRESETS.map((preset, idx) => (
               <button
                 key={idx}
                 type="button"
                 onClick={() => setSelectedPresetIndex(idx)}
-                className={`relative rounded-lg overflow-hidden border-2 transition-all p-1 text-left ${
+                className={`relative rounded-lg overflow-hidden border-2 transition-all p-1 text-left cursor-pointer ${
                   selectedPresetIndex === idx
-                    ? 'border-amber-500 bg-slate-800/80'
-                    : 'border-slate-800 bg-slate-950 hover:border-slate-700'
+                    ? 'border-[#1a73e8] bg-[#e8f0fe]/60 dark:bg-slate-800/80'
+                    : 'border-[#e0e3e7] bg-[#f8fafd] hover:border-[#bdc1c6] dark:border-slate-800 dark:bg-slate-950 dark:hover:border-slate-700'
                 }`}
               >
                 <img
@@ -125,7 +125,7 @@ export const MobileCameraCapture: React.FC<MobileCameraCaptureProps> = ({
                   alt={preset.title}
                   className="w-full h-16 object-cover rounded"
                 />
-                <p className="text-[10px] text-slate-300 font-medium truncate mt-1">{preset.title}</p>
+                <p className="text-[10px] text-[#202124] dark:text-slate-300 font-medium truncate mt-1">{preset.title}</p>
               </button>
             ))}
           </div>
@@ -134,7 +134,7 @@ export const MobileCameraCapture: React.FC<MobileCameraCaptureProps> = ({
             <button
               type="button"
               onClick={handleSnapPhoto}
-              className="flex items-center space-x-2 px-6 py-2.5 bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold rounded-lg text-sm transition shadow-lg shadow-amber-950/40"
+              className="flex items-center space-x-2 px-6 py-2.5 bg-[#1a73e8] hover:bg-[#1557b0] active:scale-95 text-white font-bold rounded-lg text-sm transition shadow-sm cursor-pointer"
             >
               <Camera className="w-4 h-4" />
               <span>Capture Photo Evidence</span>
@@ -144,45 +144,45 @@ export const MobileCameraCapture: React.FC<MobileCameraCaptureProps> = ({
       ) : (
         <div className="space-y-3">
           {/* Photo Preview */}
-          <div className="relative rounded-lg overflow-hidden border border-slate-800 bg-slate-950 max-h-56">
+          <div className="relative rounded-lg overflow-hidden border border-[#e0e3e7] dark:border-slate-800 bg-slate-950 max-h-56">
             <img
               src={capturedPhotoUri}
               alt="Preview"
               className="w-full h-44 object-cover"
             />
-            <div className="absolute top-2 right-2 bg-slate-950/80 backdrop-blur-md px-2 py-1 rounded text-[10px] text-slate-300 font-mono border border-slate-800">
+            <div className="absolute top-2 right-2 bg-slate-950/80 backdrop-blur-md px-2 py-1 rounded text-[10px] text-slate-200 font-mono border border-slate-700">
               Raw JPEG • 2.45 MB
             </div>
           </div>
 
           {/* Caption Input */}
           <div>
-            <label className="block text-xs font-medium text-slate-400 mb-1">Caption / Field Description</label>
+            <label className="block text-xs font-medium text-[#3c4043] dark:text-slate-400 mb-1">Caption / Field Description</label>
             <input
               type="text"
               value={caption}
               onChange={(e) => setCaption(e.target.value)}
               placeholder="Describe what this photograph documents..."
-              className="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-xs text-slate-200 focus:outline-none focus:border-amber-500"
+              className="w-full px-3 py-1.5 bg-white dark:bg-slate-950 border border-[#dadce0] dark:border-slate-800 rounded-lg text-xs text-[#202124] dark:text-slate-200 focus:outline-none focus:border-[#1a73e8]"
             />
           </div>
 
           {/* GPS Location Opt-in */}
-          <div className="flex items-start space-x-2 p-2.5 bg-slate-950 rounded-lg border border-slate-800/80">
+          <div className="flex items-start space-x-2 p-2.5 bg-[#f8fafd] dark:bg-slate-950 rounded-lg border border-[#e0e3e7] dark:border-slate-800/80">
             <input
               type="checkbox"
               id="gps-opt"
               checked={includeGps}
               onChange={(e) => setIncludeGps(e.target.checked)}
-              className="mt-0.5 rounded border-slate-700 text-amber-500 focus:ring-amber-500"
+              className="mt-0.5 rounded border-[#dadce0] text-[#1a73e8] focus:ring-[#1a73e8]"
             />
-            <label htmlFor="gps-opt" className="text-xs text-slate-300 cursor-pointer">
-              <span className="font-semibold text-slate-100 flex items-center space-x-1">
-                <MapPin className="w-3.5 h-3.5 text-amber-400" />
+            <label htmlFor="gps-opt" className="text-xs text-[#3c4043] dark:text-slate-300 cursor-pointer">
+              <span className="font-semibold text-[#202124] dark:text-slate-100 flex items-center space-x-1">
+                <MapPin className="w-3.5 h-3.5 text-[#1a73e8] dark:text-[#8ab4f8]" />
                 <span>Attach GPS Verification Coordinates</span>
               </span>
-              <span className="block text-[11px] text-slate-400 mt-0.5">
-                {SAMPLE_PHOTO_PRESETS[selectedPresetIndex].location.label} (40.75°N, -73.97°W)
+              <span className="block text-[11px] text-[#5f6368] dark:text-slate-400 mt-0.5">
+                {SAMPLE_PHOTO_PRESETS[selectedPresetIndex].location.label}
               </span>
             </label>
           </div>
@@ -191,7 +191,7 @@ export const MobileCameraCapture: React.FC<MobileCameraCaptureProps> = ({
             <button
               type="button"
               onClick={() => setCapturedPhotoUri(null)}
-              className="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200"
+              className="px-3 py-1.5 text-xs font-medium text-[#5f6368] hover:text-[#202124] dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
             >
               Retake
             </button>
@@ -200,7 +200,7 @@ export const MobileCameraCapture: React.FC<MobileCameraCaptureProps> = ({
                 <button
                   type="button"
                   onClick={onCancel}
-                  className="px-3 py-1.5 text-xs text-slate-400 hover:text-slate-200"
+                  className="px-3 py-1.5 text-xs font-medium text-[#5f6368] hover:text-[#202124] dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer"
                 >
                   Cancel
                 </button>
@@ -208,7 +208,7 @@ export const MobileCameraCapture: React.FC<MobileCameraCaptureProps> = ({
               <button
                 type="button"
                 onClick={handleAttach}
-                className="flex items-center space-x-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold rounded-lg text-xs transition"
+                className="flex items-center space-x-1.5 px-4 py-2 bg-[#1a73e8] hover:bg-[#1557b0] active:scale-95 text-white font-bold rounded-lg text-xs transition shadow-xs cursor-pointer"
               >
                 <Check className="w-3.5 h-3.5" />
                 <span>Save Evidence to Story</span>
