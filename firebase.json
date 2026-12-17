@@ -143,6 +143,34 @@
         }
       },
       {
+        "source": "/api/admin/**",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/coupons/**",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/user/heartbeat",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/telemetry/failure",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

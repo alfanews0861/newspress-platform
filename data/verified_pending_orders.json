@@ -42,5 +42,27 @@
     "createdAt": "2026-12-17T13:17:20.454Z",
     "verifiedAt": "2026-12-17T13:17:20.454Z",
     "paymentId": "pay_a_1797513440452"
+  },
+  "ord_a_1797519276863": {
+    "orderId": "ord_a_1797519276863",
+    "uid": "cpn_user_a_1797519276863",
+    "tenantId": "tenant_cpn_user_a_1797519276863",
+    "email": "user.a.1797519276863@example.com",
+    "purpose": "SUBSCRIPTION_UPGRADE",
+    "planId": "STANDARD",
+    "billingInterval": "MONTHLY",
+    "couponId": "cpn_1797519276863_lhwv4a",
+    "couponCode": "CAMP20_1797519276863",
+    "couponType": "CAMPAIGN_MULTI_USER",
+    "originalSubtotalInr": 2999,
+    "discountInr": 600,
+    "subtotalInr": 2399,
+    "gstInr": 432,
+    "totalInr": 2831,
+    "amountPaise": 283100,
+    "currency": "INR",
+    "createdAt": "2026-12-17T14:54:36.865Z",
+    "verifiedAt": "2026-12-17T14:54:36.865Z",
+    "paymentId": "pay_a_1797519276863"
   }
 }

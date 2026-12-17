@@ -10,7 +10,29 @@
       "updatedAt": "2026-12-17T13:16:42.209Z",
       "lastActivityAt": "2026-12-17T13:16:42.209Z",
       "lastActivityType": "ENTITLEMENT_CHECK"
+    },
+    {
+      "uid": "test_uid_1797519212641",
+      "email": "publisher.test@example.com",
+      "tenantId": "tenant_test_uid_1797519212641",
+      "status": "active",
+      "reason": "Restored after review",
+      "updatedBy": "alfanews0861@gmail.com",
+      "updatedAt": "2026-12-17T14:53:32.646Z",
+      "lastActivityAt": "2026-12-17T14:53:32.645Z",
+      "lastActivityType": "ENTITLEMENT_CHECK"
+    },
+    {
+      "uid": "test_uid_1797519273850",
+      "email": "publisher.test@example.com",
+      "tenantId": "tenant_test_uid_1797519273850",
+      "status": "active",
+      "reason": "Restored after review",
+      "updatedBy": "alfanews0861@gmail.com",
+      "updatedAt": "2026-12-17T14:54:33.854Z",
+      "lastActivityAt": "2026-12-17T14:54:33.853Z",
+      "lastActivityType": "ENTITLEMENT_CHECK"
     }
   ],
-  "updatedAt": "2026-12-17T13:16:42.209Z"
+  "updatedAt": "2026-12-17T14:54:33.854Z"
 }

@@ -142,7 +142,7 @@ function applyCorsHeaders(req, res) {
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Credentials', 'true');
   }
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Tenant-Id, X-Razorpay-Signature');
 }
 
@@ -423,6 +423,43 @@ async function resolveEntitlementForCaller(caller, requestedTenantId) {
         deskOpsLimit: -1,
       },
     };
+  }
+
+  try {
+    const db = getBillingDb();
+    const stateSnap = await db.collection('userAccountStates').doc(sanitizeDocId(caller.uid)).get();
+    if (stateSnap.exists) {
+      const stateData = stateSnap.data() || {};
+      if (stateData.status === 'suspended' || stateData.status === 'deleted') {
+        return {
+          hasPaidAccess: false,
+          isPlatformAdmin: false,
+          status: stateData.status === 'deleted' ? 'CANCELLED' : 'SUSPENDED',
+          planId: 'BASIC',
+          planName: stateData.status === 'deleted' ? 'Account Removed' : 'Account Suspended',
+          billingInterval: 'MONTHLY',
+          source: 'ADMIN_ACTION',
+          tenantId,
+          uid: caller.uid,
+          email: caller.email,
+          walletBalanceInr: 0,
+          usage: {
+            editionsUsed: 0,
+            editionsLimit: 0,
+            videosUsed: 0,
+            videosLimit: 0,
+            deskOpsUsed: 0,
+            deskOpsLimit: 0,
+          },
+          reason:
+            stateData.status === 'deleted'
+              ? 'This account has been deactivated and removed by an administrator.'
+              : stateData.reason || 'Your account has been suspended by a platform administrator.',
+        };
+      }
+    }
+  } catch {
+    // Non-fatal state lookup fallback
   }
 
   let found = await fetchSubscriptionDoc(caller.uid, tenantId);
@@ -1576,6 +1613,941 @@ const billingApi = onRequest(
           hasPaidAccess: entitlement.hasPaidAccess,
           entitlement,
         });
+      }
+
+      // 11. Platform Admin Control Center Endpoints (Strictly Platform Admin RBAC)
+      if (rawPath === '/api/admin/users' && req.method === 'GET') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const db = getBillingDb();
+        const [subSnap, stateSnap, failSnap, auditSnap] = await Promise.all([
+          db.collection('publisherSubscriptions').limit(500).get(),
+          db.collection('userAccountStates').limit(500).get(),
+          db.collection('operationFailures').limit(300).get(),
+          db.collection('adminAuditLogs').limit(200).get(),
+        ]);
+        const subscriptions = subSnap.docs
+          .map((d) => ({ subscriptionId: d.id, ...d.data() }))
+          .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+        const userStates = stateSnap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+        const failures = failSnap.docs
+          .map((d) => ({ failureId: d.id, ...d.data() }))
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        const auditLogs = auditSnap.docs
+          .map((d) => {
+            const data = d.data() || {};
+            return { auditId: d.id, ...data, timestamp: data.timestamp || data.createdAt || '' };
+          })
+          .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+        return res.status(200).json({ subscriptions, userStates, failures, auditLogs });
+      }
+
+      if (rawPath === '/api/admin/overview' && req.method === 'GET') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const db = getBillingDb();
+        const [subSnap, stateSnap, failSnap, auditSnap] = await Promise.all([
+          db.collection('publisherSubscriptions').limit(500).get(),
+          db.collection('userAccountStates').limit(500).get(),
+          db.collection('operationFailures').limit(300).get(),
+          db.collection('adminAuditLogs').limit(200).get(),
+        ]);
+        const subscriptions = subSnap.docs
+          .map((d) => ({ subscriptionId: d.id, ...d.data() }))
+          .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+        const userStates = stateSnap.docs.map((d) => ({ uid: d.id, ...d.data() }));
+        const failures = failSnap.docs
+          .map((d) => ({ failureId: d.id, ...d.data() }))
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        const auditLogs = auditSnap.docs
+          .map((d) => {
+            const data = d.data() || {};
+            return { auditId: d.id, ...data, timestamp: data.timestamp || data.createdAt || '' };
+          })
+          .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+
+        let totalManualCreditsInr = 0;
+        let totalWalletLiabilityInr = 0;
+        let totalGatewayPaidInr = 0;
+        let totalVideosRecorded = 0;
+        let totalEditionsRecorded = 0;
+        for (const s of subscriptions) {
+          totalManualCreditsInr += Number(s.manualCreditsInr || 0);
+          totalWalletLiabilityInr += Number(s.walletBalanceInr || 0);
+          totalGatewayPaidInr += Number(s.amountPaidInr || 0);
+          totalVideosRecorded += Number(s.videosUsed || 0);
+          totalEditionsRecorded += Number(s.editionsUsed || 0);
+        }
+
+        return res.status(200).json({
+          totals: {
+            subscriptionsCount: subscriptions.length,
+            suspendedCount: userStates.filter((u) => u.status === 'suspended').length,
+            deletedCount: userStates.filter((u) => u.status === 'deleted').length,
+            unresolvedFailuresCount: failures.filter((f) => !f.resolved).length,
+            totalFailuresCount: failures.length,
+            totalManualCreditsInr,
+            totalWalletLiabilityInr,
+            totalGatewayPaidInr,
+            totalVideosRecorded,
+            totalEditionsRecorded,
+          },
+          subscriptions,
+          userStates,
+          failures,
+          auditLogs,
+        });
+      }
+
+      const statusMatch = rawPath.match(/^\/api\/admin\/users\/([^/]+)\/status$/);
+      if (statusMatch && req.method === 'POST') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const targetUid = decodeURIComponent(statusMatch[1] || '').trim();
+        const statusRaw = String(body.status || '').trim().toLowerCase();
+        if (!targetUid || !['active', 'suspended', 'deleted'].includes(statusRaw)) {
+          return res.status(400).json({ error: 'Valid target uid and status (active, suspended, deleted) are required.' });
+        }
+        const reason = String(body.reason || '').trim().slice(0, 320);
+        if (!reason) {
+          return res.status(400).json({ error: 'An audit reason is required for account status changes.' });
+        }
+
+        const cleanEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+        if (cleanEmail && PLATFORM_ADMIN_EMAILS.has(cleanEmail) && statusRaw !== 'active') {
+          return res.status(400).json({ error: 'Protected platform administrator accounts cannot be suspended or deleted.' });
+        }
+
+        const db = getBillingDb();
+        const stateRef = db.collection('userAccountStates').doc(sanitizeDocId(targetUid));
+        const subDocId = `sub_${sanitizeDocId(targetUid)}`;
+        const subRef = db.collection('publisherSubscriptions').doc(subDocId);
+        const [prevStateSnap, subSnap] = await Promise.all([stateRef.get(), subRef.get()]);
+        const prevState = prevStateSnap.exists ? prevStateSnap.data() : null;
+        const existingSub = subSnap.exists ? subSnap.data() : null;
+
+        if (existingSub?.email && PLATFORM_ADMIN_EMAILS.has(String(existingSub.email).toLowerCase()) && statusRaw !== 'active') {
+          return res.status(400).json({ error: 'Protected platform administrator accounts cannot be suspended or deleted.' });
+        }
+
+        const nowIso = new Date().toISOString();
+        const resolvedTenantId =
+          (typeof body.tenantId === 'string' && body.tenantId.trim()) ||
+          existingSub?.tenantId ||
+          prevState?.tenantId ||
+          `tenant_${targetUid}`;
+        const resolvedEmail = cleanEmail || existingSub?.email || prevState?.email || '';
+
+        const nextState = {
+          uid: targetUid,
+          email: resolvedEmail,
+          tenantId: resolvedTenantId,
+          status: statusRaw,
+          reason,
+          updatedBy: caller.email || caller.uid,
+          updatedAt: nowIso,
+          ...(prevState?.lastLoginAt ? { lastLoginAt: prevState.lastLoginAt } : {}),
+          ...(prevState?.lastActivityAt ? { lastActivityAt: prevState.lastActivityAt } : {}),
+          ...(statusRaw === 'suspended' ? { suspendedAt: nowIso } : {}),
+          ...(statusRaw === 'deleted' ? { deletedAt: nowIso } : {}),
+        };
+        await stateRef.set(nextState, { merge: true });
+
+        let updatedSub = existingSub;
+        const purgeSubscription = Boolean(body.purgeSubscription);
+        if (statusRaw === 'deleted' && purgeSubscription) {
+          await Promise.all([
+            subRef.delete().catch(() => {}),
+            db.collection('users').doc(sanitizeDocId(targetUid)).delete().catch(() => {}),
+          ]);
+          updatedSub = null;
+        } else {
+          await db
+            .collection('users')
+            .doc(sanitizeDocId(targetUid))
+            .set(
+              {
+                status: statusRaw,
+                ...(statusRaw === 'suspended'
+                  ? { suspendedReason: reason, suspendedAt: nowIso }
+                  : statusRaw === 'deleted'
+                  ? { deletedReason: reason, deletedAt: nowIso }
+                  : { suspendedReason: '', deletedReason: '' }),
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            )
+            .catch(() => {});
+
+          if (existingSub) {
+            const nextSubStatus =
+              statusRaw === 'suspended'
+                ? 'SUSPENDED'
+                : statusRaw === 'deleted'
+                ? 'CANCELLED'
+                : existingSub.planId === 'BASIC'
+                ? 'TRIALING'
+                : 'ACTIVE';
+            updatedSub = {
+              ...existingSub,
+              status: nextSubStatus,
+              reason,
+              grantedBy: caller.email || caller.uid,
+              updatedAt: nowIso,
+            };
+            await subRef.set(updatedSub, { merge: true });
+          }
+        }
+
+        const actionMap = {
+          suspended: 'SUSPEND_USER',
+          active: 'ACTIVATE_USER',
+          deleted: 'DELETE_USER',
+        };
+        const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        await db
+          .collection('adminAuditLogs')
+          .doc(auditId)
+          .set({
+            auditId,
+            actorUid: caller.uid,
+            actorEmail: caller.email || caller.uid,
+            action: actionMap[statusRaw],
+            targetUid,
+            targetEmail: resolvedEmail,
+            targetTenantId: resolvedTenantId,
+            reason,
+            metadata: { purgeSubscription, previousStatus: prevState?.status || 'active' },
+            timestamp: nowIso,
+            createdAt: nowIso,
+          });
+
+        return res.status(200).json({ success: true, state: nextState, subscription: updatedSub });
+      }
+
+      const planMatch = rawPath.match(/^\/api\/admin\/users\/([^/]+)\/plan$/);
+      if (planMatch && req.method === 'POST') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const targetUid = decodeURIComponent(planMatch[1] || '').trim();
+        if (!targetUid) {
+          return res.status(400).json({ error: 'Target uid is required.' });
+        }
+        const planId = String(body.planId || 'STANDARD').trim().toUpperCase();
+        const billingInterval = String(body.billingInterval || '').toUpperCase() === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
+        const statusRaw = String(body.status || (planId === 'BASIC' ? 'TRIALING' : 'ACTIVE')).trim().toUpperCase();
+        const status = ['TRIALING', 'CANCELLED', 'SUSPENDED'].includes(statusRaw) ? statusRaw : 'ACTIVE';
+        const durationDays = Math.min(1825, Math.max(1, Number(body.durationDays) || (billingInterval === 'ANNUAL' ? 365 : 30)));
+        const walletBalanceInr =
+          body.walletBalanceInr !== undefined && body.walletBalanceInr !== ''
+            ? Math.max(0, Number(body.walletBalanceInr) || 0)
+            : undefined;
+        const resetUsage = Boolean(body.resetUsage);
+        const reason = String(body.reason || 'Manual plan upgrade by Platform Admin').trim().slice(0, 320);
+
+        const db = getBillingDb();
+        const subDocId = `sub_${sanitizeDocId(targetUid)}`;
+        const subRef = db.collection('publisherSubscriptions').doc(subDocId);
+        const existingSnap = await subRef.get();
+        const existing = existingSnap.exists ? existingSnap.data() : null;
+        const now = new Date();
+        const nowIso = now.toISOString();
+        const periodEnd = new Date(now.getTime() + durationDays * 86400 * 1000);
+        const targetTenantId =
+          (typeof body.tenantId === 'string' && body.tenantId.trim()) ||
+          existing?.tenantId ||
+          `tenant_${targetUid}`;
+        const targetEmail =
+          (typeof body.email === 'string' && body.email.trim().toLowerCase()) ||
+          existing?.email ||
+          '';
+
+        const record = {
+          subscriptionId: subDocId,
+          uid: targetUid,
+          tenantId: targetTenantId,
+          email: targetEmail,
+          planId,
+          billingInterval,
+          status,
+          source: 'ADMIN_GRANT',
+          provider: 'ADMIN',
+          price: Number(COMMERCIAL_PLAN_CATALOG[planId]?.price || 0),
+          amountPaidInr: Number(existing?.amountPaidInr || 0),
+          walletBalanceInr:
+            typeof walletBalanceInr === 'number'
+              ? walletBalanceInr
+              : planId === 'PAY_AS_YOU_GO'
+              ? Math.max(499, Number(existing?.walletBalanceInr || 0))
+              : Number(existing?.walletBalanceInr || 0),
+          currentPeriodStart: nowIso,
+          currentPeriodEnd: periodEnd.toISOString(),
+          editionsUsed: resetUsage ? 0 : Number(existing?.editionsUsed || 0),
+          videosUsed: resetUsage ? 0 : Number(existing?.videosUsed || 0),
+          deskOpsUsed: resetUsage ? 0 : Number(existing?.deskOpsUsed || 0),
+          bonusEditions: Number(existing?.bonusEditions || 0),
+          bonusVideos: Number(existing?.bonusVideos || 0),
+          bonusDeskOps: Number(existing?.bonusDeskOps || 0),
+          manualCreditsInr: Number(existing?.manualCreditsInr || 0),
+          hasUsedFreeTrial: existing?.hasUsedFreeTrial ?? (planId === 'BASIC'),
+          reason,
+          grantedBy: caller.email || caller.uid,
+          updatedAt: nowIso,
+        };
+        await subRef.set(record, { merge: true });
+
+        if (status === 'ACTIVE' || status === 'TRIALING') {
+          await db
+            .collection('userAccountStates')
+            .doc(sanitizeDocId(targetUid))
+            .set({ uid: targetUid, email: targetEmail, tenantId: targetTenantId, status: 'active', updatedAt: nowIso }, { merge: true })
+            .catch(() => {});
+        }
+
+        const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        await db.collection('adminAuditLogs').doc(auditId).set({
+          auditId,
+          actorUid: caller.uid,
+          actorEmail: caller.email || caller.uid,
+          action: 'UPGRADE_PLAN',
+          targetUid,
+          targetEmail,
+          targetTenantId,
+          reason,
+          metadata: { previousPlanId: existing?.planId || 'NONE', newPlanId: planId, status, durationDays, resetUsage },
+          timestamp: nowIso,
+          createdAt: nowIso,
+        });
+
+        return res.status(200).json({ success: true, subscription: record });
+      }
+
+      const creditsMatch = rawPath.match(/^\/api\/admin\/users\/([^/]+)\/credits$/);
+      if (creditsMatch && req.method === 'POST') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const targetUid = decodeURIComponent(creditsMatch[1] || '').trim();
+        if (!targetUid) {
+          return res.status(400).json({ error: 'Target uid is required.' });
+        }
+        const reason = String(body.reason || '').trim().slice(0, 320);
+        if (!reason) {
+          return res.status(400).json({ error: 'A clear reason or dispute note is required when issuing manual credits.' });
+        }
+
+        const walletDelta = Math.max(0, Math.round(Number(body.walletDeltaInr || 0)));
+        const edDelta = Math.max(0, Math.round(Number(body.bonusEditionsDelta || 0)));
+        const vidDelta = Math.max(0, Math.round(Number(body.bonusVideosDelta || 0)));
+        const deskDelta = Math.max(0, Math.round(Number(body.bonusDeskOpsDelta || 0)));
+        if (walletDelta === 0 && edDelta === 0 && vidDelta === 0 && deskDelta === 0) {
+          return res.status(400).json({ error: 'Specify at least one positive credit amount (Wallet INR, Editions, Videos, or Editorial Ops).' });
+        }
+
+        const db = getBillingDb();
+        const subDocId = `sub_${sanitizeDocId(targetUid)}`;
+        const subRef = db.collection('publisherSubscriptions').doc(subDocId);
+        const existingSnap = await subRef.get();
+        const existing = existingSnap.exists ? existingSnap.data() : null;
+        const now = new Date();
+        const nowIso = now.toISOString();
+        const end1Yr = new Date(now);
+        end1Yr.setFullYear(now.getFullYear() + 1);
+        const end30d = new Date(now.getTime() + 30 * 86400 * 1000);
+        const existingEndMs = existing?.currentPeriodEnd ? new Date(existing.currentPeriodEnd).getTime() : 0;
+        const isExpiredOrMissing = !existing || existingEndMs <= now.getTime();
+
+        let nextPlanId = existing?.planId || (walletDelta > 0 ? 'PAY_AS_YOU_GO' : 'BASIC');
+        let nextStatus = existing?.status || (walletDelta > 0 ? 'ACTIVE' : 'TRIALING');
+        let nextPeriodEnd = existing?.currentPeriodEnd || (walletDelta > 0 ? end1Yr.toISOString() : end30d.toISOString());
+        if (walletDelta > 0 && (nextPlanId === 'BASIC' || nextStatus !== 'ACTIVE' || isExpiredOrMissing)) {
+          if (nextPlanId === 'BASIC' || nextPlanId === 'PAY_AS_YOU_GO') nextPlanId = 'PAY_AS_YOU_GO';
+          nextStatus = 'ACTIVE';
+          nextPeriodEnd = end1Yr.toISOString();
+        } else if ((edDelta > 0 || vidDelta > 0 || deskDelta > 0) && (nextStatus === 'EXPIRED' || isExpiredOrMissing)) {
+          nextStatus = nextPlanId === 'BASIC' ? 'TRIALING' : 'ACTIVE';
+          nextPeriodEnd = end30d.toISOString();
+        }
+
+        const targetTenantId =
+          (typeof body.tenantId === 'string' && body.tenantId.trim()) ||
+          existing?.tenantId ||
+          `tenant_${targetUid}`;
+        const targetEmail =
+          (typeof body.email === 'string' && body.email.trim().toLowerCase()) ||
+          existing?.email ||
+          '';
+
+        const record = {
+          subscriptionId: subDocId,
+          uid: targetUid,
+          tenantId: targetTenantId,
+          email: targetEmail,
+          planId: nextPlanId,
+          billingInterval: existing?.billingInterval || 'MONTHLY',
+          status: nextStatus,
+          source: existing?.source || 'ADMIN_GRANT',
+          amountPaidInr: Number(existing?.amountPaidInr || 0),
+          walletBalanceInr: Number(existing?.walletBalanceInr || 0) + walletDelta,
+          currentPeriodStart: existing?.currentPeriodStart || nowIso,
+          currentPeriodEnd: nextPeriodEnd,
+          editionsUsed: Number(existing?.editionsUsed || 0),
+          videosUsed: Number(existing?.videosUsed || 0),
+          deskOpsUsed: Number(existing?.deskOpsUsed || 0),
+          bonusEditions: Number(existing?.bonusEditions || 0) + edDelta,
+          bonusVideos: Number(existing?.bonusVideos || 0) + vidDelta,
+          bonusDeskOps: Number(existing?.bonusDeskOps || 0) + deskDelta,
+          manualCreditsInr: Number(existing?.manualCreditsInr || 0) + walletDelta,
+          hasUsedFreeTrial: existing?.hasUsedFreeTrial ?? (nextPlanId === 'BASIC'),
+          reason,
+          grantedBy: caller.email || caller.uid,
+          updatedAt: nowIso,
+        };
+        await subRef.set(record, { merge: true });
+
+        const disputeRef = typeof body.disputeRef === 'string' ? body.disputeRef.trim().slice(0, 120) : '';
+        const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        await db.collection('adminAuditLogs').doc(auditId).set({
+          auditId,
+          actorUid: caller.uid,
+          actorEmail: caller.email || caller.uid,
+          action: 'ADD_CREDITS',
+          targetUid,
+          targetEmail,
+          targetTenantId,
+          reason,
+          disputeRef,
+          metadata: {
+            walletDeltaInr: walletDelta,
+            bonusEditionsDelta: edDelta,
+            bonusVideosDelta: vidDelta,
+            bonusDeskOpsDelta: deskDelta,
+            newWalletBalanceInr: record.walletBalanceInr,
+            resultingPlanId: record.planId,
+          },
+          timestamp: nowIso,
+          createdAt: nowIso,
+        });
+
+        return res.status(200).json({ success: true, subscription: record });
+      }
+
+      if (rawPath === '/api/admin/failures' && req.method === 'GET') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const db = getBillingDb();
+        const snap = await db.collection('operationFailures').limit(500).get();
+        const failures = snap.docs
+          .map((d) => ({ failureId: d.id, ...d.data() }))
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        return res.status(200).json({ failures });
+      }
+
+      const failResolveMatch = rawPath.match(/^\/api\/admin\/failures\/([^/]+)\/resolve$/);
+      if (failResolveMatch && req.method === 'POST') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const failureId = decodeURIComponent(failResolveMatch[1] || '').trim();
+        const note = typeof body.note === 'string' && body.note.trim() ? body.note.trim().slice(0, 240) : 'Resolved by Platform Admin';
+        const db = getBillingDb();
+        const ref = db.collection('operationFailures').doc(sanitizeDocId(failureId));
+        const snap = await ref.get();
+        const nowIso = new Date().toISOString();
+        if (!snap.exists) {
+          return res.status(404).json({ error: 'Failure record not found.' });
+        }
+        const updated = {
+          ...snap.data(),
+          failureId,
+          resolved: true,
+          resolvedBy: caller.email || caller.uid,
+          resolvedAt: nowIso,
+          resolutionNote: note,
+        };
+        await ref.set(updated, { merge: true });
+        const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        await db.collection('adminAuditLogs').doc(auditId).set({
+          auditId,
+          actorUid: caller.uid,
+          actorEmail: caller.email || caller.uid,
+          action: 'RESOLVE_FAILURE',
+          targetUid: updated.uid || '',
+          targetEmail: updated.email || '',
+          targetTenantId: updated.tenantId || '',
+          reason: note,
+          metadata: { failureId, category: updated.category, operation: updated.operation },
+          timestamp: nowIso,
+          createdAt: nowIso,
+        });
+        return res.status(200).json({ success: true, failure: updated });
+      }
+
+      if (rawPath === '/api/admin/audit-logs' && req.method === 'GET') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const db = getBillingDb();
+        const snap = await db.collection('adminAuditLogs').limit(300).get();
+        const auditLogs = snap.docs
+          .map((d) => {
+            const data = d.data() || {};
+            return { auditId: d.id, ...data, timestamp: data.timestamp || data.createdAt || '' };
+          })
+          .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+        return res.status(200).json({ auditLogs });
+      }
+
+      // Admin Promo Coupons CRUD
+      if (rawPath === '/api/admin/coupons' && req.method === 'GET') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const db = getBillingDb();
+        const [cpnSnap, rdmSnap] = await Promise.all([
+          db.collection('promoCoupons').limit(300).get(),
+          db.collection('couponRedemptions').limit(400).get(),
+        ]);
+        const coupons = cpnSnap.docs
+          .map((d) => ({ couponId: d.id, ...d.data() }))
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        const redemptions = rdmSnap.docs
+          .map((d) => ({ redemptionId: d.id, ...d.data() }))
+          .sort((a, b) => String(b.redeemedAt || '').localeCompare(String(a.redeemedAt || '')));
+        return res.status(200).json({ coupons, redemptions });
+      }
+
+      if (rawPath === '/api/admin/coupons' && req.method === 'POST') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const code = String(body.code || '').trim().toUpperCase();
+        if (!/^[A-Z0-9][A-Z0-9_-]{2,31}$/.test(code)) {
+          return res.status(400).json({
+            error: 'Coupon code must be 3 to 32 characters using uppercase letters, digits, hyphens, or underscores.',
+          });
+        }
+        const type = body.type === 'SPECIAL_SINGLE_USE' ? 'SPECIAL_SINGLE_USE' : 'CAMPAIGN_MULTI_USER';
+        const discountMode = body.discountMode === 'FIXED_INR' ? 'FIXED_INR' : 'PERCENT';
+        const discountValue = Number(body.discountValue);
+        if (!Number.isFinite(discountValue) || discountValue <= 0) {
+          return res.status(400).json({ error: 'Discount value must be greater than zero.' });
+        }
+        if (discountMode === 'PERCENT' && (discountValue < 1 || discountValue > 100)) {
+          return res.status(400).json({ error: 'Percentage discount must be between 1% and 100%.' });
+        }
+        if (discountMode === 'FIXED_INR' && discountValue > 250000) {
+          return res.status(400).json({ error: 'Fixed INR discount cannot exceed ₹2,50,000.' });
+        }
+
+        const db = getBillingDb();
+        const existingCodeSnap = await db.collection('promoCoupons').where('code', '==', code).limit(1).get();
+        if (!existingCodeSnap.empty) {
+          return res.status(400).json({ error: `Coupon code "${code}" already exists. Choose a unique code.` });
+        }
+
+        const targetAudience = ['INACTIVE_USERS', 'FIRST_PAID_ONLY', 'SPECIFIC_EMAIL'].includes(body.targetAudience)
+          ? body.targetAudience
+          : 'ALL_USERS';
+        const targetEmail = typeof body.targetEmail === 'string' ? body.targetEmail.trim().toLowerCase() : '';
+        if (targetAudience === 'SPECIFIC_EMAIL' && (!targetEmail || !targetEmail.includes('@'))) {
+          return res.status(400).json({ error: 'A valid target user email is required for single-user locked coupons.' });
+        }
+        const applicableScope = ['SUBSCRIPTION_UPGRADE', 'ADDON_PACK', 'WALLET_TOPUP'].includes(body.applicableScope)
+          ? body.applicableScope
+          : 'ALL';
+
+        const now = new Date();
+        const nowIso = now.toISOString();
+        const validityMonths = Math.min(24, Math.max(1, Math.round(Number(body.validityMonths) || 3)));
+        const exp = new Date(now);
+        exp.setMonth(exp.getMonth() + validityMonths);
+        const expiresAt =
+          typeof body.expiresAt === 'string' && !Number.isNaN(new Date(body.expiresAt).getTime())
+            ? new Date(body.expiresAt).toISOString()
+            : exp.toISOString();
+
+        const couponId = `cpn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const maxGlobalRedemptions =
+          type === 'SPECIAL_SINGLE_USE'
+            ? 1
+            : body.maxGlobalRedemptions && Number(body.maxGlobalRedemptions) >= 2
+            ? Math.round(Number(body.maxGlobalRedemptions))
+            : null;
+
+        const record = {
+          couponId,
+          code,
+          type,
+          discountMode,
+          discountValue: Math.round(discountValue),
+          ...(body.maxDiscountInr && Number(body.maxDiscountInr) > 0
+            ? { maxDiscountInr: Math.round(Number(body.maxDiscountInr)) }
+            : {}),
+          ...(body.minOrderInr && Number(body.minOrderInr) > 0
+            ? { minOrderInr: Math.round(Number(body.minOrderInr)) }
+            : {}),
+          applicableScope,
+          targetAudience,
+          ...(targetEmail ? { targetEmail } : {}),
+          ...(targetAudience === 'INACTIVE_USERS'
+            ? { inactivityDaysThreshold: Math.min(90, Math.max(3, Math.round(Number(body.inactivityDaysThreshold) || 14))) }
+            : {}),
+          validityMonths,
+          validFrom: nowIso,
+          expiresAt,
+          maxGlobalRedemptions,
+          maxRedemptionsPerUser: 1,
+          redemptionCount: 0,
+          redeemedByUids: [],
+          redeemedByEmails: [],
+          totalDiscountGivenInr: 0,
+          status: 'ACTIVE',
+          ...(typeof body.description === 'string' && body.description.trim()
+            ? { description: body.description.trim().slice(0, 200) }
+            : {}),
+          createdByUid: caller.uid,
+          createdByEmail: caller.email || caller.uid,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        await db.collection('promoCoupons').doc(couponId).set(record);
+        return res.status(201).json({ success: true, coupon: record });
+      }
+
+      const couponIdMatch = rawPath.match(/^\/api\/admin\/coupons\/([^/]+)$/);
+      if (couponIdMatch && req.method === 'PATCH') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const couponId = decodeURIComponent(couponIdMatch[1] || '').trim();
+        const db = getBillingDb();
+        const ref = db.collection('promoCoupons').doc(sanitizeDocId(couponId));
+        const snap = await ref.get();
+        if (!snap.exists) {
+          return res.status(404).json({ error: 'Coupon not found.' });
+        }
+        const coupon = snap.data();
+        if (
+          coupon.status === 'EXHAUSTED' ||
+          (coupon.maxGlobalRedemptions !== null && coupon.redemptionCount >= coupon.maxGlobalRedemptions)
+        ) {
+          return res.status(400).json({ error: 'Single-use or exhausted coupons cannot be reactivated after redemption.' });
+        }
+        const nextStatus = body.enabled ? 'ACTIVE' : 'DISABLED';
+        const nowIso = new Date().toISOString();
+        const updated = { ...coupon, status: nextStatus, updatedAt: nowIso };
+        await ref.set({ status: nextStatus, updatedAt: nowIso }, { merge: true });
+        return res.status(200).json({ success: true, coupon: updated });
+      }
+
+      if (couponIdMatch && req.method === 'DELETE') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const couponId = decodeURIComponent(couponIdMatch[1] || '').trim();
+        const db = getBillingDb();
+        const ref = db.collection('promoCoupons').doc(sanitizeDocId(couponId));
+        const snap = await ref.get();
+        if (!snap.exists) {
+          return res.status(404).json({ error: 'Coupon not found.' });
+        }
+        const coupon = snap.data();
+        if (Number(coupon.redemptionCount || 0) > 0) {
+          return res.status(400).json({ error: 'Redeemed coupons cannot be deleted for financial audit integrity.' });
+        }
+        await ref.delete();
+        return res.status(200).json({ success: true, deletedCode: coupon.code });
+      }
+
+      // 12. Publisher Coupon Validation & 100% Free Redemption Endpoints
+      if (rawPath === '/api/coupons/validate' && req.method === 'POST') {
+        const normalizedCode = String(body.code || '').trim().toUpperCase();
+        if (!normalizedCode) {
+          return res.status(400).json({ valid: false, error: 'Please enter a coupon code.' });
+        }
+        const db = getBillingDb();
+        const snap = await db.collection('promoCoupons').where('code', '==', normalizedCode).limit(1).get();
+        if (snap.empty) {
+          return res.status(400).json({ valid: false, error: 'Invalid coupon code. Please verify the code and try again.' });
+        }
+        const coupon = snap.docs[0].data();
+        if (
+          coupon.status === 'EXHAUSTED' ||
+          (coupon.maxGlobalRedemptions !== null && Number(coupon.redemptionCount || 0) >= coupon.maxGlobalRedemptions)
+        ) {
+          return res.status(400).json({
+            valid: false,
+            error:
+              coupon.type === 'SPECIAL_SINGLE_USE'
+                ? 'This special single-use coupon code has already been redeemed and is permanently inactive.'
+                : 'This promotional campaign code has reached its maximum redemption limit.',
+          });
+        }
+        if (coupon.status === 'DISABLED') {
+          return res.status(400).json({ valid: false, error: 'This coupon code is currently disabled.' });
+        }
+        const nowMs = Date.now();
+        if (nowMs < new Date(coupon.validFrom).getTime()) {
+          return res.status(400).json({ valid: false, error: 'This coupon code is not active yet.' });
+        }
+        if (nowMs > new Date(coupon.expiresAt).getTime()) {
+          return res.status(400).json({ valid: false, error: 'This coupon code has expired.' });
+        }
+        const callerEmail = String(caller.email || '').trim().toLowerCase();
+        const redeemedUids = Array.isArray(coupon.redeemedByUids) ? coupon.redeemedByUids : [];
+        const redeemedEmails = Array.isArray(coupon.redeemedByEmails) ? coupon.redeemedByEmails : [];
+        if (redeemedUids.includes(caller.uid) || (callerEmail && redeemedEmails.includes(callerEmail))) {
+          return res.status(400).json({
+            valid: false,
+            error: 'You have already redeemed this coupon code. Each coupon works only once per account.',
+          });
+        }
+        const rawPurpose = String(body.purpose || 'SUBSCRIPTION_UPGRADE').toUpperCase();
+        const purpose = ['ADDON_PACK', 'WALLET_TOPUP'].includes(rawPurpose) ? rawPurpose : 'SUBSCRIPTION_UPGRADE';
+        if (coupon.applicableScope !== 'ALL' && coupon.applicableScope !== purpose) {
+          return res.status(400).json({ valid: false, error: `Coupon "${coupon.code}" is not valid for this purchase type.` });
+        }
+        if (coupon.targetAudience === 'SPECIFIC_EMAIL' && callerEmail !== String(coupon.targetEmail || '').toLowerCase()) {
+          return res.status(400).json({ valid: false, error: 'This special coupon code is assigned to a different publisher account.' });
+        }
+        const base = calculateAuthoritativeCheckoutAmount({
+          purpose,
+          planId: typeof body.planId === 'string' ? body.planId : undefined,
+          billingInterval: typeof body.billingInterval === 'string' ? body.billingInterval : undefined,
+          packId: typeof body.packId === 'string' ? body.packId : undefined,
+          requestedAmountInr: typeof body.amountInr === 'number' ? body.amountInr : undefined,
+        });
+        if (coupon.minOrderInr && base.subtotalInr < coupon.minOrderInr) {
+          return res.status(400).json({
+            valid: false,
+            error: `Minimum order subtotal of ₹${Number(coupon.minOrderInr).toLocaleString('en-IN')} is required to use "${coupon.code}".`,
+          });
+        }
+        let rawDiscount =
+          coupon.discountMode === 'PERCENT'
+            ? Math.round((base.subtotalInr * Number(coupon.discountValue)) / 100)
+            : Math.round(Number(coupon.discountValue));
+        if (coupon.discountMode === 'PERCENT' && coupon.maxDiscountInr && coupon.maxDiscountInr > 0) {
+          rawDiscount = Math.min(rawDiscount, Number(coupon.maxDiscountInr));
+        }
+        const discountInr = Math.min(base.subtotalInr, Math.max(0, rawDiscount));
+        const discountedSubtotalInr = Math.max(0, base.subtotalInr - discountInr);
+        const totalInr = discountedSubtotalInr === 0 ? 0 : Math.round(discountedSubtotalInr * (1 + GST_RATE));
+        const gstInr = totalInr - discountedSubtotalInr;
+
+        return res.status(200).json({
+          valid: true,
+          quote: {
+            coupon: {
+              couponId: coupon.couponId,
+              code: coupon.code,
+              type: coupon.type,
+              discountMode: coupon.discountMode,
+              discountValue: coupon.discountValue,
+              description: coupon.description,
+              expiresAt: coupon.expiresAt,
+            },
+            originalSubtotalInr: base.subtotalInr,
+            discountInr,
+            discountedSubtotalInr,
+            gstInr,
+            totalInr,
+            amountPaise: totalInr * 100,
+            isFreeFullDiscount: totalInr === 0,
+            resolvedPlanId: base.resolvedPlanId,
+            resolvedInterval: base.resolvedInterval,
+            resolvedPackId: base.resolvedPackId,
+            description: `${base.description} [Coupon ${coupon.code}: -₹${discountInr}]`,
+          },
+        });
+      }
+
+      if (rawPath === '/api/coupons/redeem-free' && req.method === 'POST') {
+        const normalizedCode = String(body.code || '').trim().toUpperCase();
+        const tenantId =
+          typeof body.tenantId === 'string' && body.tenantId.trim()
+            ? body.tenantId.trim().slice(0, 128)
+            : `tenant_${caller.uid}`;
+        const rawPurpose = String(body.purpose || 'SUBSCRIPTION_UPGRADE').toUpperCase();
+        const purpose = ['ADDON_PACK', 'WALLET_TOPUP'].includes(rawPurpose) ? rawPurpose : 'SUBSCRIPTION_UPGRADE';
+        const db = getBillingDb();
+        const snap = await db.collection('promoCoupons').where('code', '==', normalizedCode).limit(1).get();
+        if (snap.empty) {
+          return res.status(400).json({ success: false, error: 'Invalid coupon code.' });
+        }
+        const couponRef = snap.docs[0].ref;
+        const base = calculateAuthoritativeCheckoutAmount({
+          purpose,
+          planId: typeof body.planId === 'string' ? body.planId : undefined,
+          billingInterval: typeof body.billingInterval === 'string' ? body.billingInterval : undefined,
+          packId: typeof body.packId === 'string' ? body.packId : undefined,
+          requestedAmountInr: typeof body.amountInr === 'number' ? body.amountInr : undefined,
+        });
+
+        const txResult = await db.runTransaction(async (tx) => {
+          const cSnap = await tx.get(couponRef);
+          const coupon = cSnap.data();
+          if (!coupon || coupon.status === 'EXHAUSTED' || coupon.status === 'DISABLED') {
+            throw new Error('Coupon is inactive or already exhausted.');
+          }
+          const callerEmail = String(caller.email || '').trim().toLowerCase();
+          const redeemedUids = Array.isArray(coupon.redeemedByUids) ? coupon.redeemedByUids : [];
+          const redeemedEmails = Array.isArray(coupon.redeemedByEmails) ? coupon.redeemedByEmails : [];
+          if (redeemedUids.includes(caller.uid) || (callerEmail && redeemedEmails.includes(callerEmail))) {
+            throw new Error('You have already redeemed this coupon code.');
+          }
+          if (coupon.maxGlobalRedemptions !== null && Number(coupon.redemptionCount || 0) >= coupon.maxGlobalRedemptions) {
+            throw new Error('This coupon has reached its maximum redemption limit.');
+          }
+          let rawDiscount =
+            coupon.discountMode === 'PERCENT'
+              ? Math.round((base.subtotalInr * Number(coupon.discountValue)) / 100)
+              : Math.round(Number(coupon.discountValue));
+          if (coupon.discountMode === 'PERCENT' && coupon.maxDiscountInr && coupon.maxDiscountInr > 0) {
+            rawDiscount = Math.min(rawDiscount, Number(coupon.maxDiscountInr));
+          }
+          const discountInr = Math.min(base.subtotalInr, Math.max(0, rawDiscount));
+          const discountedSubtotalInr = Math.max(0, base.subtotalInr - discountInr);
+          if (discountedSubtotalInr > 0) {
+            throw new Error('This coupon does not cover 100% of the order amount.');
+          }
+
+          const nowIso = new Date().toISOString();
+          const nextCount = Number(coupon.redemptionCount || 0) + 1;
+          const nextExhausted =
+            coupon.type === 'SPECIAL_SINGLE_USE' ||
+            (coupon.maxGlobalRedemptions !== null && nextCount >= coupon.maxGlobalRedemptions);
+          tx.set(
+            couponRef,
+            {
+              redemptionCount: nextCount,
+              redeemedByUids: [...redeemedUids, caller.uid],
+              redeemedByEmails: callerEmail ? [...redeemedEmails, callerEmail] : redeemedEmails,
+              totalDiscountGivenInr: Number(coupon.totalDiscountGivenInr || 0) + discountInr,
+              status: nextExhausted ? 'EXHAUSTED' : coupon.status,
+              ...(nextExhausted ? { exhaustedAt: nowIso, exhaustedByUid: caller.uid, exhaustedByEmail: callerEmail } : {}),
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+
+          const redemptionId = `rdm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+          const redemption = {
+            redemptionId,
+            couponId: coupon.couponId,
+            code: coupon.code,
+            couponType: coupon.type,
+            uid: caller.uid,
+            tenantId,
+            email: callerEmail,
+            purpose,
+            originalSubtotalInr: base.subtotalInr,
+            discountInr,
+            discountedSubtotalInr: 0,
+            gstInr: 0,
+            finalTotalInr: 0,
+            redeemedAt: nowIso,
+          };
+          tx.set(db.collection('couponRedemptions').doc(redemptionId), redemption);
+
+          return { coupon, discountInr, redemption };
+        });
+
+        const subscription = await activateSubscriptionFromVerifiedPayment({
+          orderId: `free_cpn_${Date.now()}`,
+          paymentId: `coupon_${txResult.coupon.code}`,
+          uid: caller.uid,
+          tenantId,
+          email: caller.email,
+          paidAmountPaise: 0,
+          source: 'COUPON_100_OFF',
+          fallbackPlanId: base.resolvedPlanId,
+          fallbackBillingInterval: base.resolvedInterval,
+        });
+        const entitlement = await resolveEntitlementForCaller(caller, tenantId);
+        return res.status(200).json({
+          success: true,
+          quote: {
+            coupon: {
+              couponId: txResult.coupon.couponId,
+              code: txResult.coupon.code,
+              type: txResult.coupon.type,
+              discountMode: txResult.coupon.discountMode,
+              discountValue: txResult.coupon.discountValue,
+            },
+            originalSubtotalInr: base.subtotalInr,
+            discountInr: txResult.discountInr,
+            discountedSubtotalInr: 0,
+            gstInr: 0,
+            totalInr: 0,
+            amountPaise: 0,
+            isFreeFullDiscount: true,
+          },
+          subscription,
+          redemption: txResult.redemption,
+          entitlement,
+        });
+      }
+
+      // 13. Authenticated Telemetry & Session Heartbeat Hooks
+      if (rawPath === '/api/telemetry/failure' && req.method === 'POST') {
+        const rawCat = String(body.category || 'VIDEO').toUpperCase();
+        const category = ['EDITION', 'PAYMENT', 'STUDIO'].includes(rawCat) ? rawCat : 'VIDEO';
+        const failureId = `fail_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        const rec = {
+          failureId,
+          uid: caller.uid,
+          tenantId:
+            typeof body.tenantId === 'string' && body.tenantId.trim()
+              ? body.tenantId.trim().slice(0, 128)
+              : `tenant_${caller.uid}`,
+          email: caller.email || '',
+          category,
+          operation: String(body.operation || 'CLIENT_OPERATION').slice(0, 120),
+          ...(typeof body.entityId === 'string' ? { entityId: body.entityId.slice(0, 160) } : {}),
+          ...(typeof body.title === 'string' ? { title: body.title.slice(0, 220) } : {}),
+          errorMessage: String(body.errorMessage || 'Operation failed').slice(0, 600),
+          ...(typeof body.errorCode === 'string' ? { errorCode: body.errorCode.slice(0, 80) } : {}),
+          severity: body.severity === 'warning' ? 'warning' : 'critical',
+          resolved: false,
+          createdAt: new Date().toISOString(),
+        };
+        const db = getBillingDb();
+        await db.collection('operationFailures').doc(failureId).set(rec);
+        return res.status(200).json({ ok: true, failureId });
+      }
+
+      if (rawPath === '/api/user/heartbeat' && req.method === 'POST') {
+        const tenantId =
+          typeof body.tenantId === 'string' && body.tenantId.trim()
+            ? body.tenantId.trim().slice(0, 128)
+            : `tenant_${caller.uid}`;
+        const activityType = body.type === 'LOGIN' ? 'LOGIN' : 'HEARTBEAT';
+        const nowIso = new Date().toISOString();
+        const db = getBillingDb();
+        await db
+          .collection('userAccountStates')
+          .doc(sanitizeDocId(caller.uid))
+          .set(
+            {
+              uid: caller.uid,
+              email: caller.email || '',
+              tenantId,
+              lastActivityAt: nowIso,
+              lastActivityType: activityType,
+              ...(activityType === 'LOGIN' ? { lastLoginAt: nowIso } : {}),
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          )
+          .catch(() => {});
+        return res.status(200).json({ ok: true });
       }
 
       return res.status(404).json({ error: `Unknown billing endpoint: ${req.method} ${rawPath}` });

@@ -8,7 +8,7 @@
  */
 
 import { collection, deleteDoc, doc, getDocs, limit, query, setDoc, updateDoc } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import { isFirebaseConfigured } from '../config/firebase';
 import { isPlatformAdminEmail } from './authService';
 import { PlanCatalogService } from './planCatalogService';
@@ -320,6 +320,29 @@ async function fetchBoundedCollection(collectionName: string, maxRows = 500): Pr
   }
 }
 
+async function safeParseJsonResponse(resp: Response | null): Promise<{
+  okJson: boolean;
+  data: any;
+  isHtmlFallback: boolean;
+}> {
+  if (!resp) {
+    return { okJson: false, data: null, isHtmlFallback: true };
+  }
+  const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+  const rawText = await resp.text().catch(() => '');
+  if (contentType.includes('text/html') || /^\s*<!doctype|^\s*<html/i.test(rawText)) {
+    return { okJson: false, data: null, isHtmlFallback: true };
+  }
+  if (!rawText.trim()) {
+    return { okJson: true, data: {}, isHtmlFallback: false };
+  }
+  try {
+    return { okJson: true, data: JSON.parse(rawText), isHtmlFallback: false };
+  } catch {
+    return { okJson: false, data: null, isHtmlFallback: false };
+  }
+}
+
 export const AdminPanelService = {
   async loadDashboardSnapshot(inactiveThresholdDays = 14): Promise<AdminDashboardSnapshot> {
     const [
@@ -335,7 +358,7 @@ export const AdminPanelService = {
       fsPayments,
       fsSupportCases,
     ] = await Promise.all([
-      authFetch('/api/admin/overview', { method: 'GET' }),
+      authFetch('/api/admin/overview', { method: 'GET' }).catch(() => null),
       fetchBoundedCollection('users', 500),
       fetchBoundedCollection('tenants', 500),
       fetchBoundedCollection('youtube_broadcasts', 500),
@@ -348,20 +371,53 @@ export const AdminPanelService = {
       fetchBoundedCollection('supportCases', 300),
     ]);
 
-    if (!serverResp.ok) {
-      const errJson = await serverResp.json().catch(() => ({}));
-      throw new Error(errJson?.error || `Failed to load admin overview (HTTP ${serverResp.status}).`);
+    const parsed = await safeParseJsonResponse(serverResp);
+    if (serverResp && !serverResp.ok && parsed.okJson && (serverResp.status === 401 || serverResp.status === 403)) {
+      throw new Error(parsed.data?.error || `Failed to load admin overview (HTTP ${serverResp.status}).`);
     }
 
-    const serverData = await serverResp.json();
+    const serverData = parsed.okJson && serverResp?.ok ? parsed.data : null;
     const serverSubs: ServerSubscriptionSnapshot[] = Array.isArray(serverData?.subscriptions)
       ? serverData.subscriptions
       : [];
     const serverStates: ServerUserStateSnapshot[] = Array.isArray(serverData?.userStates)
       ? serverData.userStates
-      : [];
+      : fsUsers
+          .filter((u) => u.status === 'suspended' || u.status === 'deleted' || u.lastActivityAt || u.lastLoginAt)
+          .map((u) => ({
+            uid: String(u.uid || u.__docId || ''),
+            email: typeof u.email === 'string' ? u.email : undefined,
+            tenantId: String(u.activeTenantId || `tenant_${u.uid || u.__docId}`),
+            status:
+              u.status === 'suspended' || u.status === 'deleted'
+                ? u.status
+                : ('active' as const),
+            reason: u.suspendedReason || u.deletedReason || undefined,
+            updatedBy: 'firestore',
+            updatedAt: String(u.updatedAt || u.createdAt || new Date().toISOString()),
+            suspendedAt: u.suspendedAt,
+            deletedAt: u.deletedAt,
+            lastLoginAt: u.lastLoginAt,
+            lastActivityAt: u.lastActivityAt,
+          }));
     const serverFailures: any[] = Array.isArray(serverData?.failures) ? serverData.failures : [];
-    const auditLogs: AdminAuditLogEntry[] = Array.isArray(serverData?.auditLogs) ? serverData.auditLogs : [];
+    let auditLogs: AdminAuditLogEntry[] = Array.isArray(serverData?.auditLogs) ? serverData.auditLogs : [];
+    if (!serverData && auditLogs.length === 0) {
+      const fsAuditLogs = await fetchBoundedCollection('auditLogs', 200);
+      auditLogs = fsAuditLogs
+        .map((a) => ({
+          auditId: String(a.auditId || a.__docId || ''),
+          actorUid: String(a.actorId || a.actorUid || ''),
+          actorEmail: String(a.actorEmail || a.actorId || ''),
+          action: (a.action || 'UPGRADE_PLAN') as AdminAuditLogEntry['action'],
+          targetUid: String(a.targetUid || a.entityId || ''),
+          targetEmail: typeof a.targetEmail === 'string' ? a.targetEmail : undefined,
+          targetTenantId: typeof a.tenantId === 'string' ? a.tenantId : undefined,
+          reason: String(a.reason || a.summary || a.action || ''),
+          timestamp: String(a.timestamp || a.createdAt || ''),
+        }))
+        .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+    }
 
     // Lookup maps by uid and tenantId
     const serverSubByUid = new Map<string, ServerSubscriptionSnapshot>();
@@ -894,10 +950,14 @@ export const AdminPanelService = {
         reason: params.reason,
         purgeSubscription: Boolean(params.purgeSubscription),
       }),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
+    }).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    const data = parsed.okJson ? parsed.data : {};
+    if (resp && !resp.ok && parsed.okJson) {
       throw new Error(data?.error || 'Failed to update account status on server.');
+    }
+    if ((!resp || parsed.isHtmlFallback || !parsed.okJson) && (!isFirebaseConfigured || !db)) {
+      throw new Error('Failed to update account status on server.');
     }
 
     if (isFirebaseConfigured && db) {
@@ -961,10 +1021,37 @@ export const AdminPanelService = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
+    }).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    let data = parsed.okJson ? parsed.data : {};
+    if (resp && !resp.ok && parsed.okJson) {
       throw new Error(data?.error || 'Failed to update plan on server.');
+    }
+    if ((!resp || parsed.isHtmlFallback || !parsed.okJson) && isFirebaseConfigured && db) {
+      const now = new Date();
+      const periodEnd = new Date(now.getTime() + Math.max(1, params.durationDays) * 86400 * 1000);
+      data = {
+        subscription: {
+          uid: params.uid,
+          tenantId: params.tenantId || `tenant_${params.uid}`,
+          email: params.email || '',
+          planId: params.planId,
+          billingInterval: params.billingInterval,
+          status: params.status,
+          walletBalanceInr: params.walletBalanceInr ?? 0,
+          currentPeriodStart: now.toISOString(),
+          currentPeriodEnd: periodEnd.toISOString(),
+          editionsUsed: 0,
+          videosUsed: 0,
+          deskOpsUsed: 0,
+          bonusEditions: 0,
+          bonusVideos: 0,
+          bonusDeskOps: 0,
+          updatedAt: now.toISOString(),
+        },
+      };
+    } else if (!resp || parsed.isHtmlFallback || !parsed.okJson) {
+      throw new Error('Failed to update plan on server.');
     }
 
     if (isFirebaseConfigured && db && data?.subscription) {
@@ -1026,10 +1113,38 @@ export const AdminPanelService = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
+    }).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    let data = parsed.okJson ? parsed.data : {};
+    if (resp && !resp.ok && parsed.okJson) {
       throw new Error(data?.error || 'Failed to apply manual credits.');
+    }
+    if ((!resp || parsed.isHtmlFallback || !parsed.okJson) && (!isFirebaseConfigured || !db)) {
+      throw new Error('Failed to apply manual credits.');
+    }
+    if ((!resp || parsed.isHtmlFallback || !parsed.okJson) && isFirebaseConfigured && db) {
+      const now = new Date();
+      const end1Yr = new Date(now);
+      end1Yr.setFullYear(now.getFullYear() + 1);
+      const fsSubs = await fetchBoundedCollection('publisherSubscriptions', 500);
+      const existing = fsSubs.find((s) => s.uid === params.uid || s.__docId === `sub_${params.uid}`);
+      data = {
+        subscription: {
+          uid: params.uid,
+          tenantId: params.tenantId || existing?.tenantId || `tenant_${params.uid}`,
+          email: params.email || existing?.email || '',
+          planId: existing?.planId || (params.walletDeltaInr > 0 ? 'PAY_AS_YOU_GO' : 'BASIC'),
+          status: params.walletDeltaInr > 0 ? 'ACTIVE' : existing?.status || 'TRIALING',
+          source: existing?.source || 'ADMIN_GRANT',
+          walletBalanceInr: Number(existing?.walletBalanceInr || 0) + Math.max(0, Math.round(params.walletDeltaInr)),
+          bonusEditions: Number(existing?.bonusEditions || 0) + Math.max(0, Math.round(params.bonusEditionsDelta)),
+          bonusVideos: Number(existing?.bonusVideos || 0) + Math.max(0, Math.round(params.bonusVideosDelta)),
+          bonusDeskOps: Number(existing?.bonusDeskOps || 0) + Math.max(0, Math.round(params.bonusDeskOpsDelta)),
+          manualCreditsInr: Number(existing?.manualCreditsInr || 0) + Math.max(0, Math.round(params.walletDeltaInr)),
+          currentPeriodStart: existing?.currentPeriodStart || now.toISOString(),
+          currentPeriodEnd: existing?.currentPeriodEnd || end1Yr.toISOString(),
+        },
+      };
     }
 
     if (isFirebaseConfigured && db && data?.subscription) {
@@ -1087,10 +1202,13 @@ export const AdminPanelService = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ note }),
-    });
-    const data = await resp.json().catch(() => ({}));
+    }).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    if (!resp || parsed.isHtmlFallback || !parsed.okJson) {
+      throw new Error('Admin failure resolution API is unavailable in static preview.');
+    }
     if (!resp.ok) {
-      throw new Error(data?.error || 'Unable to resolve failure item.');
+      throw new Error(parsed.data?.error || 'Unable to resolve failure item.');
     }
   },
 
@@ -1156,14 +1274,33 @@ export const AdminPanelService = {
     coupons: PromoCouponRecord[];
     redemptions: CouponRedemptionRecord[];
   }> {
-    const resp = await authFetch('/api/admin/coupons');
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(data?.error || 'Unable to load promotional coupons.');
+    const resp = await authFetch('/api/admin/coupons').catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    if (resp && resp.ok && parsed.okJson) {
+      return {
+        coupons: Array.isArray(parsed.data?.coupons) ? parsed.data.coupons : [],
+        redemptions: Array.isArray(parsed.data?.redemptions) ? parsed.data.redemptions : [],
+      };
     }
+    if (resp && !resp.ok && parsed.okJson && (resp.status === 401 || resp.status === 403)) {
+      throw new Error(parsed.data?.error || 'Unable to load promotional coupons.');
+    }
+    const [fsCoupons, fsRedemptions] = await Promise.all([
+      fetchBoundedCollection('promoCoupons', 300),
+      fetchBoundedCollection('couponRedemptions', 400),
+    ]);
     return {
-      coupons: Array.isArray(data?.coupons) ? data.coupons : [],
-      redemptions: Array.isArray(data?.redemptions) ? data.redemptions : [],
+      coupons: fsCoupons
+        .map((c) => ({
+          ...c,
+          couponId: String(c.couponId || c.__docId || ''),
+          redeemedByUids: Array.isArray(c.redeemedByUids) ? c.redeemedByUids : [],
+          redeemedByEmails: Array.isArray(c.redeemedByEmails) ? c.redeemedByEmails : [],
+        }))
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))) as PromoCouponRecord[],
+      redemptions: fsRedemptions
+        .map((r) => ({ ...r, redemptionId: String(r.redemptionId || r.__docId || '') }))
+        .sort((a, b) => String(b.redeemedAt || '').localeCompare(String(a.redeemedAt || ''))) as CouponRedemptionRecord[],
     };
   },
 
@@ -1186,12 +1323,56 @@ export const AdminPanelService = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data?.coupon) {
-      throw new Error(data?.error || 'Failed to create coupon code.');
+    }).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    if (resp && !resp.ok && parsed.okJson) {
+      throw new Error(parsed.data?.error || 'Failed to create coupon code.');
     }
-    const created: PromoCouponRecord = data.coupon;
+
+    let created: PromoCouponRecord | null =
+      resp && resp.ok && parsed.okJson && parsed.data?.coupon ? parsed.data.coupon : null;
+
+    if (!created && isFirebaseConfigured && db && auth?.currentUser?.uid) {
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const exp = new Date(now);
+      exp.setMonth(exp.getMonth() + Math.min(24, Math.max(1, Math.round(Number(params.validityMonths) || 3))));
+      const code = String(params.code || '').trim().toUpperCase();
+      created = {
+        couponId: `cpn_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+        code,
+        type: params.type,
+        discountMode: params.discountMode,
+        discountValue: Math.round(Number(params.discountValue)),
+        ...(params.maxDiscountInr && Number(params.maxDiscountInr) > 0 ? { maxDiscountInr: Math.round(Number(params.maxDiscountInr)) } : {}),
+        ...(params.minOrderInr && Number(params.minOrderInr) > 0 ? { minOrderInr: Math.round(Number(params.minOrderInr)) } : {}),
+        applicableScope: params.applicableScope,
+        targetAudience: params.targetAudience,
+        ...(params.targetEmail ? { targetEmail: params.targetEmail.trim().toLowerCase() } : {}),
+        ...(params.targetAudience === 'INACTIVE_USERS'
+          ? { inactivityDaysThreshold: Math.min(90, Math.max(3, Math.round(Number(params.inactivityDaysThreshold) || 14))) }
+          : {}),
+        validityMonths: Math.min(24, Math.max(1, Math.round(Number(params.validityMonths) || 3))),
+        validFrom: nowIso,
+        expiresAt: exp.toISOString(),
+        maxGlobalRedemptions: params.type === 'SPECIAL_SINGLE_USE' ? 1 : params.maxGlobalRedemptions || null,
+        maxRedemptionsPerUser: 1,
+        redemptionCount: 0,
+        redeemedByUids: [],
+        redeemedByEmails: [],
+        totalDiscountGivenInr: 0,
+        status: 'ACTIVE',
+        ...(params.description ? { description: params.description.trim().slice(0, 200) } : {}),
+        createdByUid: auth.currentUser.uid,
+        createdByEmail: auth.currentUser.email || '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+    }
+
+    if (!created) {
+      throw new Error('Failed to create coupon code.');
+    }
 
     if (isFirebaseConfigured && db) {
       try {
@@ -1236,34 +1417,45 @@ export const AdminPanelService = {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ enabled }),
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok || !data?.coupon) {
-      throw new Error(data?.error || 'Failed to update coupon status.');
+    }).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    if (resp && !resp.ok && parsed.okJson) {
+      throw new Error(parsed.data?.error || 'Failed to update coupon status.');
     }
-    const updated: PromoCouponRecord = data.coupon;
+    const nowIso = new Date().toISOString();
+    const nextStatus: CouponStatus = enabled ? 'ACTIVE' : 'DISABLED';
+    const updated: PromoCouponRecord | null =
+      resp && resp.ok && parsed.okJson && parsed.data?.coupon ? parsed.data.coupon : null;
 
     if (isFirebaseConfigured && db) {
-      updateDoc(doc(db, 'promoCoupons', couponId), {
-        status: updated.status,
-        updatedAt: updated.updatedAt,
+      await updateDoc(doc(db, 'promoCoupons', couponId), {
+        status: updated ? updated.status : nextStatus,
+        updatedAt: updated ? updated.updatedAt : nowIso,
       }).catch(() => {});
     }
 
-    return updated;
+    if (updated) return updated;
+    if (!resp || parsed.isHtmlFallback || !parsed.okJson) {
+      const fsCoupons = await fetchBoundedCollection('promoCoupons', 300);
+      const found = fsCoupons.find((c) => c.couponId === couponId || c.__docId === couponId);
+      if (found) {
+        return { ...found, status: nextStatus, updatedAt: nowIso } as PromoCouponRecord;
+      }
+    }
+    throw new Error('Failed to update coupon status.');
   },
 
   async deleteCoupon(couponId: string): Promise<void> {
     const resp = await authFetch(`/api/admin/coupons/${encodeURIComponent(couponId)}`, {
       method: 'DELETE',
-    });
-    const data = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      throw new Error(data?.error || 'Failed to delete coupon.');
+    }).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    if (resp && !resp.ok && parsed.okJson) {
+      throw new Error(parsed.data?.error || 'Failed to delete coupon.');
     }
 
     if (isFirebaseConfigured && db) {
-      deleteDoc(doc(db, 'promoCoupons', couponId)).catch(() => {});
+      await deleteDoc(doc(db, 'promoCoupons', couponId)).catch(() => {});
     }
   },
 };
