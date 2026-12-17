@@ -26,9 +26,11 @@ import {
   Play,
   Video,
   Wallet,
+  Mail,
 } from 'lucide-react';
 import { BroadcastHistoryPanel } from '../../components/editorial/BroadcastHistoryPanel';
 import { UserPortalService } from '../../services/userPortalService';
+import { MarketingConsentService } from '../../services/marketingConsentService';
 import { GoogleProfileOnboardingModal } from '../../components/auth/GoogleProfileOnboardingModal';
 import { PublisherBillingPage } from '../finance/PublisherBillingPage';
 import { useAuth } from '../../hooks/useAuth';
@@ -111,6 +113,9 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
   const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
   const [requiresReauthMode, setRequiresReauthMode] = useState<'google' | 'password' | null>(null);
   const [reauthPassword, setReauthPassword] = useState('');
+  const [keepMarketingEmail, setKeepMarketingEmail] = useState(false);
+  const [marketingSubscribed, setMarketingSubscribed] = useState(false);
+  const [marketingLoading, setMarketingLoading] = useState(false);
   const [walletTopupInr, setWalletTopupInr] = useState<string>('499');
   const [walletCouponQuote, setWalletCouponQuote] = useState<CouponQuote | null>(null);
   const [walletCheckoutLoading, setWalletCheckoutLoading] = useState(false);
@@ -167,6 +172,44 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
       setBillingInvoices(InvoiceService.getTenantInvoices(currentTenant.tenantId));
     }
   }, [currentTenant?.tenantId, entitlement]);
+
+  useEffect(() => {
+    const targetEmail = user?.email || profile.email;
+    if (!targetEmail) return;
+    let active = true;
+    MarketingConsentService.getMarketingStatus(targetEmail)
+      .then((res) => {
+        if (active) setMarketingSubscribed(Boolean(res.consentGranted));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.email, profile.email]);
+
+  const handleToggleMarketingSubscription = async () => {
+    const targetEmail = user?.email || profile.email;
+    if (!targetEmail) return;
+    setMarketingLoading(true);
+    try {
+      const nextConsent = !marketingSubscribed;
+      await MarketingConsentService.saveMarketingPreference({
+        email: targetEmail,
+        consentGranted: nextConsent,
+        consentSource: 'user_portal',
+      });
+      setMarketingSubscribed(nextConsent);
+      showNotification(
+        nextConsent
+          ? 'Email updates preference enabled. You can unsubscribe anytime.'
+          : 'You have been unsubscribed from product update emails.'
+      );
+    } catch {
+      showNotification('Unable to update email preferences right now.');
+    } finally {
+      setMarketingLoading(false);
+    }
+  };
 
   const handleSelectTab = (tabId: UserPortalTabKey) => {
     setActiveTab(tabId);
@@ -410,6 +453,44 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
               </div>
             </div>
 
+            {/* Email Updates & Marketing Preferences */}
+            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white uppercase">
+                  <Mail className="w-4 h-4 text-[#1a73e8]" />
+                  <span>Email Preferences</span>
+                </div>
+                <span
+                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                    marketingSubscribed
+                      ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {marketingSubscribed ? 'Subscribed' : 'Not Subscribed'}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                Receive optional product updates, feature announcements, and special offers via email. You can opt out anytime.
+              </p>
+              <button
+                type="button"
+                disabled={marketingLoading}
+                onClick={handleToggleMarketingSubscription}
+                className={`w-full py-2 rounded-xl text-xs font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                  marketingSubscribed
+                    ? 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    : 'bg-[#1a73e8] hover:bg-[#1557b0] text-white'
+                }`}
+              >
+                {marketingLoading
+                  ? 'Updating...'
+                  : marketingSubscribed
+                  ? 'Unsubscribe from Updates'
+                  : 'Subscribe to Email Updates'}
+              </button>
+            </div>
+
             {/* Google Play Store Account Deletion Box */}
             <div className="bg-red-50/60 dark:bg-red-950/20 rounded-2xl border border-red-200 dark:border-red-900/40 p-4 space-y-2.5">
               <div className="flex items-center gap-2 text-xs font-bold text-red-700 dark:text-red-400 uppercase">
@@ -424,6 +505,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                   setDeleteAccountError(null);
                   setRequiresReauthMode(null);
                   setReauthPassword('');
+                  setKeepMarketingEmail(false);
                   setIsDeleteAccountModalOpen(true);
                 }}
                 className="w-full py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
@@ -1224,6 +1306,19 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
               Permanently deleting your account will immediately erase your user account, profile, press credentials, credit wallet balance, workspace records, and all stored YouTube API data (tokens, channel metadata, and cached broadcast records). Deleting data in YouPress does not affect or delete videos or data stored on YouTube. This action cannot be undone.
             </p>
 
+            <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 cursor-pointer text-xs text-slate-700 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={keepMarketingEmail}
+                onChange={(e) => setKeepMarketingEmail(e.target.checked)}
+                disabled={isDeletingAccount}
+                className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+              />
+              <span className="leading-relaxed">
+                Optional: Keep only my email address for future product updates and offers after my account is erased (all other personal data is deleted; unsubscribe anytime).
+              </span>
+            </label>
+
             {deleteAccountError && (
               <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
                 {deleteAccountError}
@@ -1247,7 +1342,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                       setIsDeletingAccount(true);
                       setDeleteAccountError(null);
                       try {
-                        await deleteAccount({ reauthenticateGoogle: true });
+                        await deleteAccount({ reauthenticateGoogle: true, keepMarketingEmail });
                         setIsDeleteAccountModalOpen(false);
                         setRequiresReauthMode(null);
                         setReauthPassword('');
@@ -1285,7 +1380,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                         setIsDeletingAccount(true);
                         setDeleteAccountError(null);
                         try {
-                          await deleteAccount({ passwordForReauth: reauthPassword });
+                          await deleteAccount({ passwordForReauth: reauthPassword, keepMarketingEmail });
                           setIsDeleteAccountModalOpen(false);
                           setRequiresReauthMode(null);
                           setReauthPassword('');
@@ -1320,6 +1415,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                   setDeleteAccountError(null);
                   setRequiresReauthMode(null);
                   setReauthPassword('');
+                  setKeepMarketingEmail(false);
                 }}
                 className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
@@ -1333,7 +1429,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                     setIsDeletingAccount(true);
                     setDeleteAccountError(null);
                     try {
-                      await deleteAccount();
+                      await deleteAccount({ keepMarketingEmail });
                       setIsDeleteAccountModalOpen(false);
                       setRequiresReauthMode(null);
                       setReauthPassword('');

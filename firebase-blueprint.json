@@ -1667,6 +1667,41 @@
         "redeemedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["redemptionId", "couponId", "code", "couponType", "uid", "tenantId", "purpose", "orderId", "originalSubtotalInr", "discountInr", "discountedSubtotalInr", "gstInr", "finalTotalInr", "redeemedAt"]
+    },
+    "MarketingContact": {
+      "title": "MarketingContact",
+      "description": "Explicitly opted-in email contact record for promotional updates, decoupled from deleted user account profiles.",
+      "type": "object",
+      "properties": {
+        "contactId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "consentGranted": { "type": "boolean" },
+        "consentSource": { "type": "string", "enum": ["signup", "google_onboarding", "user_portal", "account_deletion_opt_in", "admin_import"] },
+        "consentTextVersion": { "type": "string", "maxLength": 64 },
+        "consentedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "unsubscribedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["contactId", "email", "consentGranted", "consentSource", "consentTextVersion", "consentedAt", "updatedAt"]
+    },
+    "UserAccountState": {
+      "title": "UserAccountState",
+      "description": "Administrative account lifecycle state (active, suspended, or deactivated) indexed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["active", "suspended", "deleted"] },
+        "reason": { "type": "string", "maxLength": 320 },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "suspendedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "deletedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "lastLoginAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "lastActivityAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["uid", "status", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -2097,6 +2132,14 @@
     "/couponRedemptions/{redemptionId}": {
       "schema": "CouponRedemption",
       "description": "Immutable coupon redemption audit ledger enforcing one-time use per user."
+    },
+    "/marketingContacts/{contactId}": {
+      "schema": "MarketingContact",
+      "description": "Opt-in promotional email contacts stored solely with explicit user consent."
+    },
+    "/userAccountStates/{uid}": {
+      "schema": "UserAccountState",
+      "description": "Administrative account suspension and deactivation state records."
     }
   }
 }

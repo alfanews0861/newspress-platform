@@ -25,7 +25,7 @@ async function runTests() {
 
   const testUid = `test_uid_${Date.now()}`;
   const testTenant = `tenant_${testUid}`;
-  const testEmail = 'publisher.test@example.com';
+  const testEmail = `publisher.test.${Date.now()}@example.com`;
 
   // Clean start for test user
   serverEntitlementGate.deleteUserEntitlementData(testUid, testTenant);
@@ -139,10 +139,71 @@ async function runTests() {
   );
   assert.equal(resolvedFail?.resolved, true);
 
-  // Clean up test record from disk stores so dev workspace stays clean
-  serverEntitlementGate.deleteUserEntitlementData(testUid, testTenant);
+  // 7. Soft delete keeps blocked state; permanent purge erases user state, subscription, and failures cleanly
+  serverEntitlementGate.setUserAccountStatus({
+    uid: testUid,
+    email: testEmail,
+    tenantId: testTenant,
+    status: 'deleted',
+    reason: 'Soft delete check',
+    actorUid: 'admin_1',
+    actorEmail: 'alfanews0861@gmail.com',
+    purgeSubscription: false,
+  });
+  const blockAfterSoftDelete = serverEntitlementGate.isAccountBlocked(testUid, testEmail);
+  assert.equal(blockAfterSoftDelete.blocked, true);
+  assert.equal(blockAfterSoftDelete.status, 'deleted');
+  assert.ok(serverEntitlementGate.getUserAccountState(testUid, testEmail));
 
-  console.log('All Admin RBAC & Control Center tests PASSED.');
+  serverEntitlementGate.setUserAccountStatus({
+    uid: testUid,
+    email: testEmail,
+    tenantId: testTenant,
+    status: 'deleted',
+    reason: 'Permanent purge check',
+    actorUid: 'admin_1',
+    actorEmail: 'alfanews0861@gmail.com',
+    purgeSubscription: true,
+  });
+  assert.equal(serverEntitlementGate.isAccountBlocked(testUid, testEmail).blocked, false);
+  assert.equal(serverEntitlementGate.getUserAccountState(testUid, testEmail), null);
+  assert.equal(
+    serverEntitlementGate.getAllFailures(1000).some((f) => f.uid === testUid),
+    false,
+    'Failures for permanently purged user must be removed'
+  );
+
+  // 8. Opt-in marketing consent lifecycle (separate from account deletion)
+  const marketingEmail = `marketing.test.${Date.now()}@example.com`;
+  const optedIn = serverEntitlementGate.upsertMarketingConsent({
+    email: marketingEmail,
+    consentGranted: true,
+    consentSource: 'account_deletion_opt_in',
+  });
+  assert.equal(optedIn.consentGranted, true);
+  assert.equal(optedIn.email, marketingEmail);
+  assert.equal(serverEntitlementGate.getMarketingConsentByEmail(marketingEmail)?.consentGranted, true);
+  assert.equal(
+    serverEntitlementGate.listMarketingContacts().some((c) => c.contactId === optedIn.contactId),
+    true
+  );
+
+  const optedOut = serverEntitlementGate.upsertMarketingConsent({
+    email: marketingEmail,
+    consentGranted: false,
+    consentSource: 'user_portal',
+  });
+  assert.equal(optedOut.consentGranted, false);
+  assert.ok(optedOut.unsubscribedAt);
+
+  const deletedContact = serverEntitlementGate.deleteMarketingContact(optedIn.contactId);
+  assert.equal(deletedContact, true);
+  assert.equal(serverEntitlementGate.getMarketingConsentByEmail(marketingEmail), null);
+
+  // Clean up test record from disk stores so dev workspace stays clean
+  serverEntitlementGate.purgeUserAccountCompletely(testUid, testTenant, testEmail);
+
+  console.log('All Admin RBAC, Permanent Purge & Marketing Consent tests PASSED.');
 }
 
 runTests().catch((err) => {

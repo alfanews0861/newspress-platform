@@ -11,6 +11,7 @@ import { BillingInterval, PublishingPlanId } from '../../types/billing';
 import { auth } from '../../services/firebase';
 import { AuthService, isPlatformAdminEmail } from '../../services/authService';
 import { UserPortalService } from '../../services/userPortalService';
+import { MarketingConsentService } from '../../services/marketingConsentService';
 import { RBACService } from '../../services/rbacService';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
 import { writeLocalString } from '../../utils/localStore';
@@ -61,10 +62,19 @@ export interface AuthContextValue {
   isEntitlementLoading: boolean;
   refreshEntitlement: () => Promise<void>;
   loginWithEmail: (email: string, pass: string) => Promise<void>;
-  registerWithEmail: (email: string, pass: string, displayName: string) => Promise<void>;
+  registerWithEmail: (
+    email: string,
+    pass: string,
+    displayName: string,
+    marketingOptIn?: boolean
+  ) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
-  deleteAccount: (options?: { passwordForReauth?: string; reauthenticateGoogle?: boolean }) => Promise<void>;
+  deleteAccount: (options?: {
+    passwordForReauth?: string;
+    reauthenticateGoogle?: boolean;
+    keepMarketingEmail?: boolean;
+  }) => Promise<void>;
   switchSimulatedPersona: (userId: string) => void;
   hasPermission: (permission: AppPermission) => boolean;
   hasAnyPermission: (permissions: AppPermission[]) => boolean;
@@ -265,7 +275,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     }
   };
 
-  const registerWithEmail = async (email: string, pass: string, displayName: string) => {
+  const registerWithEmail = async (
+    email: string,
+    pass: string,
+    displayName: string,
+    marketingOptIn = false
+  ) => {
     const fbUser = await AuthService.signUpWithEmail(email, pass, displayName);
     setSimulatedUserId('');
     writeLocalString(AUTH_SIMULATED_USER_KEY, '');
@@ -273,6 +288,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     if (fbUser) {
       const hyd = await AuthService.hydrateSession(fbUser, activeTenantId, '');
       setSession(hyd);
+      if (marketingOptIn) {
+        await MarketingConsentService.saveMarketingPreference({
+          email: fbUser.email || email,
+          consentGranted: true,
+          consentSource: 'signup',
+        }).catch(() => {});
+      }
     }
   };
 
@@ -303,6 +325,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   const deleteAccount = async (options?: {
     passwordForReauth?: string;
     reauthenticateGoogle?: boolean;
+    keepMarketingEmail?: boolean;
   }) => {
     const currentUser = auth?.currentUser || firebaseUser;
     if (!currentUser) {
@@ -336,6 +359,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
       const uid = currentUser.uid;
       const email = currentUser.email || '';
       const idToken = await currentUser.getIdToken(true);
+
+      // Persist explicit post-deletion marketing opt-in BEFORE purging PII and deleting Auth
+      if (email) {
+        if (options?.keepMarketingEmail) {
+          await MarketingConsentService.saveMarketingPreference({
+            email,
+            consentGranted: true,
+            consentSource: 'account_deletion_opt_in',
+          }).catch(() => {});
+        } else {
+          await MarketingConsentService.deleteMarketingPreferenceForEmail(email).catch(() => {});
+        }
+      }
 
       await UserPortalService.purgeAllAccountData(uid, email, idToken, activeTenantId);
       await AuthService.deleteFirebaseAuthUser();

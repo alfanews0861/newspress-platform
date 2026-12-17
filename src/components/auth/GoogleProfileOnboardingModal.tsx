@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { UserPortalService } from '../../services/userPortalService';
+import { MarketingConsentService } from '../../services/marketingConsentService';
 import type { UserRoleType, UserPortalProfile } from '../../types/userPortal';
 
 interface GoogleProfileOnboardingModalProps {
@@ -54,6 +55,7 @@ export const GoogleProfileOnboardingModal: React.FC<GoogleProfileOnboardingModal
   const [acceptedPrivacy, setAcceptedPrivacy] = useState(false);
   const [acceptedGoogleYouTube, setAcceptedGoogleYouTube] = useState(false);
   const [acceptedPciEthics, setAcceptedPciEthics] = useState(false);
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -78,7 +80,7 @@ export const GoogleProfileOnboardingModal: React.FC<GoogleProfileOnboardingModal
     }
   };
 
-  const handleSubmitProfile = () => {
+  const handleSubmitProfile = async () => {
     setErrorMsg(null);
     if (!displayName.trim()) {
       setErrorMsg('Please enter your full name');
@@ -124,6 +126,14 @@ export const GoogleProfileOnboardingModal: React.FC<GoogleProfileOnboardingModal
           pciEthicsCode: acceptedPciEthics,
         },
       });
+
+      if (marketingOptIn && email) {
+        await MarketingConsentService.saveMarketingPreference({
+          email,
+          consentGranted: true,
+          consentSource: 'google_onboarding',
+        }).catch(() => {});
+      }
 
       onSuccess(updated);
       onClose();
@@ -504,6 +514,19 @@ export const GoogleProfileOnboardingModal: React.FC<GoogleProfileOnboardingModal
                     <span>
                       <strong>Press Council of India (PCI) Code of Ethics: </strong>
                       I certify that all published content meets minimum 85% originality with verified factual grounding.
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2.5 cursor-pointer pt-2.5 border-t border-blue-200/70 dark:border-blue-900/50">
+                    <input
+                      type="checkbox"
+                      checked={marketingOptIn}
+                      onChange={(e) => setMarketingOptIn(e.target.checked)}
+                      className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-slate-700 dark:text-slate-300">
+                      <strong>Optional Communication Updates: </strong>
+                      Send me product updates, release notes, and special offers by email (unsubscribe anytime).
                     </span>
                   </label>
                 </div>

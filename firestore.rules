@@ -1751,7 +1751,10 @@ service cloud.firestore {
            request.resource.data.generationCount == resource.data.generationCount + 1 &&
            request.resource.data.generationCount <= 3)
         );
-      allow delete: if isPlatformAdmin();
+      allow delete: if isSignedIn() && isValidId(quotaId) && (
+        isPlatformAdmin() ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
     }
 
     // =========================================================================
@@ -2281,6 +2284,73 @@ service cloud.firestore {
         request.resource.data.redemptionId == redemptionId &&
         isValidCouponRedemption(request.resource.data);
       allow update, delete: if false;
+    }
+
+    // --- Opt-In Marketing Contacts (Strict Consent & PII Isolation) ---
+    function isValidMarketingContact(data) {
+      return data.keys().hasAll([
+          'contactId', 'email', 'consentGranted', 'consentSource',
+          'consentTextVersion', 'consentedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'contactId', 'email', 'consentGranted', 'consentSource',
+          'consentTextVersion', 'consentedAt', 'unsubscribedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.contactId) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.consentGranted is bool &&
+        data.consentSource in ['signup', 'google_onboarding', 'user_portal', 'account_deletion_opt_in', 'admin_import'] &&
+        data.consentTextVersion is string && data.consentTextVersion.size() > 0 && data.consentTextVersion.size() <= 64 &&
+        data.consentedAt is string && data.consentedAt.size() > 0 && data.consentedAt.size() <= 64 &&
+        (!('unsubscribedAt' in data) || (data.unsubscribedAt is string && data.unsubscribedAt.size() <= 64)) &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    match /marketingContacts/{contactId} {
+      allow get: if isSignedIn() && isValidId(contactId) && (
+        isPlatformAdmin() ||
+        resource == null ||
+        resource.data.email == request.auth.token.email
+      );
+      allow list: if isPlatformAdmin();
+      allow create: if isSignedIn() &&
+        isValidId(contactId) &&
+        request.resource.data.contactId == contactId &&
+        isValidMarketingContact(request.resource.data) && (
+          isPlatformAdmin() ||
+          (request.resource.data.email == request.auth.token.email &&
+           request.resource.data.consentGranted == true)
+        );
+      allow update: if isSignedIn() &&
+        isValidId(contactId) &&
+        isValidMarketingContact(request.resource.data) &&
+        request.resource.data.contactId == resource.data.contactId &&
+        request.resource.data.email == resource.data.email && (
+          isPlatformAdmin() ||
+          (resource.data.email == request.auth.token.email &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'consentGranted', 'consentSource', 'consentTextVersion',
+             'consentedAt', 'unsubscribedAt', 'updatedAt'
+           ]))
+        );
+      allow delete: if isSignedIn() && isValidId(contactId) && (
+        isPlatformAdmin() ||
+        (resource != null && resource.data.email == request.auth.token.email)
+      );
+    }
+
+    // --- User Account Lifecycle States (Admin Oversight & Self-Delete Cleanup) ---
+    match /userAccountStates/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (
+        isPlatformAdmin() ||
+        request.auth.uid == uid
+      );
+      allow list: if isPlatformAdmin();
+      allow create, update: if isPlatformAdmin() && isValidId(uid);
+      allow delete: if isSignedIn() && isValidId(uid) && (
+        isPlatformAdmin() ||
+        request.auth.uid == uid
+      );
     }
   }
 }

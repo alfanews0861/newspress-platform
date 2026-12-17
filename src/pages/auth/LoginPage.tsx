@@ -25,6 +25,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [marketingOptIn, setMarketingOptIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
@@ -62,7 +63,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
       if (mode === 'signin') {
         await loginWithEmail(email, password);
       } else {
-        await registerWithEmail(email, password, displayName);
+        await registerWithEmail(email, password, displayName, marketingOptIn);
       }
       onSuccess();
     } catch (err: unknown) {
@@ -214,6 +215,20 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                     leftIcon={<Lock className="w-4 h-4" />}
                   />
 
+                  {mode === 'register' && (
+                    <label className="flex items-start gap-2.5 text-xs text-[#5f6368] dark:text-[#bdc1c6] cursor-pointer select-none pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={marketingOptIn}
+                        onChange={(e) => setMarketingOptIn(e.target.checked)}
+                        className="mt-0.5 rounded border-[#dadce0] text-[#1a73e8] focus:ring-[#1a73e8]"
+                      />
+                      <span className="leading-relaxed">
+                        Optional: Send me product updates, special offers, and news (unsubscribe anytime).
+                      </span>
+                    </label>
+                  )}
+
                   {error && (
                     <div className="p-3 rounded-xl google-surface-red border text-xs text-[#c5221f] dark:text-[#f28b82]">
                       {error}
@@ -236,6 +251,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                     type="button"
                     onClick={() => {
                       setMode(mode === 'signin' ? 'register' : 'signin');
+                      setMarketingOptIn(false);
                       setError(null);
                     }}
                     className="text-[#1a73e8] dark:text-[#8ab4f8] hover:underline font-semibold cursor-pointer py-1"

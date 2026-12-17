@@ -592,9 +592,9 @@ export const AccountStatusModal: React.FC<AccountStatusModalProps> = ({
           ? 'Account temporarily suspended pending verification / billing review'
           : actionType === 'activate'
           ? 'Account verified and restored to active standing'
-          : 'Account deactivated and removed by Platform Administrator'
+          : 'Permanently deleted and purged by Platform Administrator'
       );
-      setPurgeSubscription(false);
+      setPurgeSubscription(actionType === 'delete');
       setError(null);
     }
   }, [isOpen, targetUser, actionType]);
@@ -677,18 +677,55 @@ export const AccountStatusModal: React.FC<AccountStatusModalProps> = ({
           {actionType === 'delete' && (
             <div className="space-y-2.5">
               <p className="text-[#d93025] dark:text-[#f28b82] leading-relaxed font-medium">
-                This will immediately block the account and revoke subscription access.
+                Choose how to remove this account:
               </p>
-              <label className="flex items-start gap-2 text-[#202124] dark:text-[#f8f9fa] cursor-pointer">
+
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
+                  purgeSubscription
+                    ? 'border-[#d93025] bg-[#fce8e6]/60 dark:bg-[#3c1816]/60'
+                    : 'border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1a1c1e]'
+                }`}
+              >
                 <input
-                  type="checkbox"
+                  type="radio"
+                  name="deleteMode"
                   checked={purgeSubscription}
-                  onChange={(e) => setPurgeSubscription(e.target.checked)}
-                  className="mt-0.5 rounded border-[#dadce0]"
+                  onChange={() => setPurgeSubscription(true)}
+                  className="mt-0.5 text-[#d93025]"
                 />
-                <span>
-                  Also permanently purge Firestore user profile and server subscription records (cannot be undone).
-                </span>
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                    Permanent Delete &amp; Purge (Recommended)
+                  </div>
+                  <p className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] leading-relaxed">
+                    Completely erases profile, workspace records, account state, subscription data, and authentication login. Removes the entry from Deleted accounts and lets the user re-register with the same email as a brand-new account.
+                  </p>
+                </div>
+              </label>
+
+              <label
+                className={`flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors ${
+                  !purgeSubscription
+                    ? 'border-[#1a73e8] bg-[#e8f0fe]/60 dark:bg-[#1e293b]/60'
+                    : 'border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1a1c1e]'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="deleteMode"
+                  checked={!purgeSubscription}
+                  onChange={() => setPurgeSubscription(false)}
+                  className="mt-0.5 text-[#1a73e8]"
+                />
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                    Deactivate Only (Soft Delete)
+                  </div>
+                  <p className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] leading-relaxed">
+                    Blocks login access and moves the account to the Deleted cohort for audit review or later reactivation.
+                  </p>
+                </div>
               </label>
             </div>
           )}
@@ -730,7 +767,9 @@ export const AccountStatusModal: React.FC<AccountStatusModalProps> = ({
                 ? 'Confirm Suspend'
                 : actionType === 'activate'
                 ? 'Activate Account'
-                : 'Delete Account'}
+                : purgeSubscription
+                ? 'Permanently Delete & Purge'
+                : 'Deactivate Account'}
             </button>
           </div>
         </form>

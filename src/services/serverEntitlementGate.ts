@@ -18,6 +18,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response, NextFunction } from 'express';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
@@ -37,6 +38,7 @@ const FAILURES_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'operation_failures.j
 const ADMIN_AUDIT_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'admin_audit_logs.json');
 const PROMO_COUPONS_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'promo_coupons.json');
 const COUPON_REDEMPTIONS_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'coupon_redemptions.json');
+const MARKETING_CONTACTS_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'marketing_contacts.json');
 
 export const PLATFORM_ADMIN_EMAILS = new Set([
   'alfanews0861@gmail.com',
@@ -147,6 +149,24 @@ export interface AdminAuditRecord {
   disputeRef?: string;
   metadata?: Record<string, unknown>;
   timestamp: string;
+}
+
+export type MarketingConsentSource =
+  | 'signup'
+  | 'google_onboarding'
+  | 'user_portal'
+  | 'account_deletion_opt_in'
+  | 'admin_import';
+
+export interface MarketingContactRecord {
+  contactId: string;
+  email: string;
+  consentGranted: boolean;
+  consentSource: MarketingConsentSource;
+  consentTextVersion: string;
+  consentedAt: string;
+  unsubscribedAt?: string;
+  updatedAt: string;
 }
 
 export type CouponType = 'CAMPAIGN_MULTI_USER' | 'SPECIAL_SINGLE_USE';
@@ -322,6 +342,7 @@ const adminAuditLogsList: AdminAuditRecord[] = [];
 const promoCouponsByCode = new Map<string, PromoCouponRecord>();
 const promoCouponsById = new Map<string, PromoCouponRecord>();
 const couponRedemptionsList: CouponRedemptionRecord[] = [];
+const marketingContactsById = new Map<string, MarketingContactRecord>();
 const lastActivityFlushByUid = new Map<string, number>();
 
 // Short-lived cache for Firestore REST entitlement lookups (prevents excessive reads)
@@ -431,6 +452,21 @@ function loadStoresFromDisk(): void {
   } catch (err) {
     console.warn('[EntitlementGate] Could not load coupon redemptions store:', err);
   }
+
+  try {
+    if (fs.existsSync(MARKETING_CONTACTS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(MARKETING_CONTACTS_FILE, 'utf8'));
+      if (Array.isArray(parsed?.records)) {
+        for (const rec of parsed.records as MarketingContactRecord[]) {
+          if (rec && typeof rec.contactId === 'string' && typeof rec.email === 'string') {
+            marketingContactsById.set(rec.contactId, rec);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[EntitlementGate] Could not load marketing contacts store:', err);
+  }
 }
 
 function persistSubscriptions(): void {
@@ -522,6 +558,26 @@ function persistPromoCoupons(): void {
   } catch (err) {
     console.warn('[EntitlementGate] Could not persist promo coupons:', err);
   }
+}
+
+function persistMarketingContacts(): void {
+  try {
+    const dir = path.dirname(MARKETING_CONTACTS_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      MARKETING_CONTACTS_FILE,
+      JSON.stringify({ records: Array.from(marketingContactsById.values()), updatedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    );
+  } catch (err) {
+    console.warn('[EntitlementGate] Could not persist marketing contacts:', err);
+  }
+}
+
+function buildMarketingContactId(email: string): string {
+  const normalized = email.trim().toLowerCase();
+  const hash = crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 28);
+  return `mc_${hash}`;
 }
 
 function persistCouponRedemptions(): void {
@@ -1156,6 +1212,7 @@ export const serverEntitlementGate = {
     const resolvedTenantId = params.tenantId || existingSub?.tenantId || prevState?.tenantId || `tenant_${params.uid}`;
     const resolvedEmail = cleanEmail || existingSub?.email || prevState?.email;
 
+    const isPermanentPurge = params.status === 'deleted' && Boolean(params.purgeSubscription);
     const nextState: UserAccountStateRecord = {
       uid: params.uid,
       email: resolvedEmail,
@@ -1170,31 +1227,33 @@ export const serverEntitlementGate = {
       suspendedAt: params.status === 'suspended' ? nowIso : undefined,
       deletedAt: params.status === 'deleted' ? nowIso : undefined,
     };
-    userStatesByUid.set(params.uid, nextState);
-    persistUserStates();
 
     let updatedSub: VerifiedServerSubscription | null = existingSub;
-    if (params.status === 'deleted' && params.purgeSubscription) {
-      this.deleteUserEntitlementData(params.uid, resolvedTenantId);
+    if (isPermanentPurge) {
+      this.purgeUserAccountCompletely(params.uid, resolvedTenantId, resolvedEmail);
       updatedSub = null;
-    } else if (existingSub) {
-      if (params.status === 'suspended') {
-        existingSub.status = 'SUSPENDED';
-        existingSub.reason = params.reason;
-      } else if (params.status === 'deleted') {
-        existingSub.status = 'CANCELLED';
-        existingSub.reason = params.reason;
-      } else if (params.status === 'active') {
-        existingSub.status = existingSub.planId === 'BASIC' ? 'TRIALING' : 'ACTIVE';
-        existingSub.reason = params.reason || 'Account reactivated by Platform Admin';
+    } else {
+      userStatesByUid.set(params.uid, nextState);
+      persistUserStates();
+      if (existingSub) {
+        if (params.status === 'suspended') {
+          existingSub.status = 'SUSPENDED';
+          existingSub.reason = params.reason;
+        } else if (params.status === 'deleted') {
+          existingSub.status = 'CANCELLED';
+          existingSub.reason = params.reason;
+        } else if (params.status === 'active') {
+          existingSub.status = existingSub.planId === 'BASIC' ? 'TRIALING' : 'ACTIVE';
+          existingSub.reason = params.reason || 'Account reactivated by Platform Admin';
+        }
+        existingSub.grantedBy = params.actorEmail;
+        existingSub.updatedAt = nowIso;
+        if (existingSub.uid) subscriptionByUid.set(existingSub.uid, existingSub);
+        if (existingSub.tenantId) subscriptionByTenant.set(existingSub.tenantId, existingSub);
+        persistSubscriptions();
+        firestoreSubCache.clear();
+        updatedSub = existingSub;
       }
-      existingSub.grantedBy = params.actorEmail;
-      existingSub.updatedAt = nowIso;
-      if (existingSub.uid) subscriptionByUid.set(existingSub.uid, existingSub);
-      if (existingSub.tenantId) subscriptionByTenant.set(existingSub.tenantId, existingSub);
-      persistSubscriptions();
-      firestoreSubCache.clear();
-      updatedSub = existingSub;
     }
 
     const actionMap: Record<'active' | 'suspended' | 'deleted', AdminAuditRecord['action']> = {
@@ -1208,16 +1267,129 @@ export const serverEntitlementGate = {
       actorEmail: params.actorEmail,
       action: actionMap[params.status],
       targetUid: params.uid,
-      targetEmail: resolvedEmail,
+      targetEmail: isPermanentPurge ? '[permanently_purged]' : resolvedEmail,
       targetTenantId: resolvedTenantId,
       reason: params.reason,
       metadata: {
         purgeSubscription: Boolean(params.purgeSubscription),
+        permanentPurge: isPermanentPurge,
         previousStatus: prevState?.status || 'active',
       },
     });
 
     return { state: nextState, subscription: updatedSub };
+  },
+
+  purgeUserAccountCompletely(uid: string, tenantId?: string, email?: string): void {
+    const cleanEmail = email ? email.trim().toLowerCase() : '';
+    this.deleteUserEntitlementData(uid, tenantId);
+
+    let subChanged = false;
+    if (cleanEmail) {
+      for (const [k, rec] of Array.from(subscriptionByUid.entries())) {
+        if (rec?.email?.trim().toLowerCase() === cleanEmail) {
+          subscriptionByUid.delete(k);
+          subChanged = true;
+        }
+      }
+      for (const [k, rec] of Array.from(subscriptionByTenant.entries())) {
+        if (rec?.email?.trim().toLowerCase() === cleanEmail) {
+          subscriptionByTenant.delete(k);
+          subChanged = true;
+        }
+      }
+      if (subChanged) {
+        persistSubscriptions();
+        firestoreSubCache.clear();
+      }
+    }
+
+    let stateChanged = false;
+    if (uid && userStatesByUid.has(uid)) {
+      userStatesByUid.delete(uid);
+      stateChanged = true;
+    }
+    if (cleanEmail) {
+      for (const [k, state] of Array.from(userStatesByUid.entries())) {
+        if (state?.email?.trim().toLowerCase() === cleanEmail) {
+          userStatesByUid.delete(k);
+          stateChanged = true;
+        }
+      }
+    }
+    if (stateChanged) {
+      persistUserStates();
+    }
+
+    if (uid || cleanEmail) {
+      let failuresChanged = false;
+      for (let i = failuresList.length - 1; i >= 0; i--) {
+        const f = failuresList[i];
+        const matchesUid = Boolean(uid && f?.uid === uid);
+        const matchesEmail = Boolean(cleanEmail && f?.email?.trim().toLowerCase() === cleanEmail);
+        if (matchesUid || matchesEmail) {
+          failuresList.splice(i, 1);
+          failuresChanged = true;
+        }
+      }
+      if (failuresChanged) {
+        persistFailures();
+      }
+      if (uid) {
+        lastActivityFlushByUid.delete(uid);
+      }
+    }
+  },
+
+  upsertMarketingConsent(params: {
+    email: string;
+    consentGranted: boolean;
+    consentSource: MarketingConsentSource;
+    consentTextVersion?: string;
+  }): MarketingContactRecord {
+    const cleanEmail = String(params.email || '').trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+      throw new Error('Valid email address is required.');
+    }
+    const contactId = buildMarketingContactId(cleanEmail);
+    const existing = marketingContactsById.get(contactId);
+    const nowIso = new Date().toISOString();
+    const record: MarketingContactRecord = {
+      contactId,
+      email: cleanEmail,
+      consentGranted: Boolean(params.consentGranted),
+      consentSource: params.consentSource,
+      consentTextVersion: params.consentTextVersion || 'YouPress-Marketing-OptIn-v1.0',
+      consentedAt: params.consentGranted ? nowIso : existing?.consentedAt || nowIso,
+      ...(params.consentGranted ? {} : { unsubscribedAt: nowIso }),
+      updatedAt: nowIso,
+    };
+    marketingContactsById.set(contactId, record);
+    persistMarketingContacts();
+    return record;
+  },
+
+  getMarketingConsentByEmail(email?: string): MarketingContactRecord | null {
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!cleanEmail) return null;
+    return marketingContactsById.get(buildMarketingContactId(cleanEmail)) || null;
+  },
+
+  listMarketingContacts(): MarketingContactRecord[] {
+    return Array.from(marketingContactsById.values()).sort((a, b) =>
+      String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))
+    );
+  },
+
+  deleteMarketingContact(contactIdOrEmail: string): boolean {
+    const raw = String(contactIdOrEmail || '').trim();
+    if (!raw) return false;
+    const targetId = raw.includes('@') ? buildMarketingContactId(raw) : raw;
+    const existed = marketingContactsById.delete(targetId);
+    if (existed) {
+      persistMarketingContacts();
+    }
+    return existed;
   },
 
   /**

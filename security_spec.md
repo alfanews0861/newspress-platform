@@ -77,3 +77,11 @@
 4. **PII Isolation on Public Roadmap**: `featureRequests` contains zero email, phone, or private contact metadata.
 5. **Single-Vote Integrity**: `featureVotes/{requestId}_{uid}` enforces deterministic per-user IDs and prevents arbitrary `upvotesCount` inflation (`+1`/`-1` only).
 
+---
+
+## Phase 22 — Permanent Account Purge & Opt-In Marketing Contacts Security
+
+### Data Invariants
+1. **Explicit Consent Gate**: `marketingContacts/{contactId}` accepts records only with `consentGranted: true` from the verified email owner (`request.auth.token.email == email`) or Platform Admin, and allows owners to revoke consent (`consentGranted: false`) or delete their contact at any time.
+2. **Admin-Only Contact Listing**: `allow list` on `marketingContacts` is strictly restricted to `isPlatformAdmin()` so no user can enumerate other users' email addresses.
+3. **Complete Erasure on Permanent Delete**: When an account is permanently purged, `users`, `persons`, `tenants`, `publisherSubscriptions`, and `userAccountStates` are erased and `adminAuditLogs` redacts `targetEmail` to `[permanently_purged]`.

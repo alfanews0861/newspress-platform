@@ -831,6 +831,98 @@ async function createApp() {
     }
   );
 
+  // --- Opt-In Marketing Contacts & Consent Preferences ---
+  app.get(
+    '/api/marketing/status',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      const caller = req.verifiedCaller!;
+      const contact = serverEntitlementGate.getMarketingConsentByEmail(caller.email);
+      return res.json({
+        email: caller.email,
+        subscribed: Boolean(contact?.consentGranted),
+        contact,
+      });
+    }
+  );
+
+  app.post(
+    '/api/marketing/opt-in',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const requestedEmail = String(req.body?.email || caller.email || '').trim().toLowerCase();
+        if (!requestedEmail || (caller.email && requestedEmail !== caller.email && !caller.isPlatformAdmin)) {
+          return res.status(403).json({ error: 'You can only manage marketing preferences for your own email address.' });
+        }
+        const allowedSources = new Set([
+          'signup',
+          'google_onboarding',
+          'user_portal',
+          'account_deletion_opt_in',
+          'admin_import',
+        ]);
+        const rawSource = String(req.body?.consentSource || 'user_portal');
+        const consentSource = (allowedSources.has(rawSource) ? rawSource : 'user_portal') as any;
+        const contact = serverEntitlementGate.upsertMarketingConsent({
+          email: requestedEmail,
+          consentGranted: req.body?.consentGranted !== false,
+          consentSource,
+          consentTextVersion: typeof req.body?.consentTextVersion === 'string'
+            ? req.body.consentTextVersion.slice(0, 64)
+            : 'YouPress-Marketing-OptIn-v1.0',
+        });
+        return res.json({ success: true, contact });
+      } catch (err: any) {
+        return res.status(400).json({ error: err?.message || 'Unable to save marketing preference.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/marketing/unsubscribe',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const targetEmail = caller.email;
+        if (!targetEmail) {
+          return res.status(400).json({ error: 'Authenticated email is required.' });
+        }
+        const contact = serverEntitlementGate.upsertMarketingConsent({
+          email: targetEmail,
+          consentGranted: false,
+          consentSource: 'user_portal',
+        });
+        return res.json({ success: true, contact });
+      } catch (err: any) {
+        return res.status(400).json({ error: err?.message || 'Unable to unsubscribe.' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/admin/marketing-contacts',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (_req: AuthenticatedRequest, res: Response) => {
+      return res.json({ contacts: serverEntitlementGate.listMarketingContacts() });
+    }
+  );
+
+  app.delete(
+    '/api/admin/marketing-contacts/:contactId',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      const targetId = String(req.params.contactId || '').trim();
+      if (!targetId) {
+        return res.status(400).json({ error: 'Contact ID is required.' });
+      }
+      const deleted = serverEntitlementGate.deleteMarketingContact(targetId);
+      return res.json({ success: true, deleted });
+    }
+  );
+
   // Standard Razorpay Order Creation (Authenticated + Server-Authoritative Catalog Pricing)
   app.post(
     '/api/create-order',
@@ -2147,7 +2239,7 @@ ${newsText.slice(0, 10000)}`;
             ? req.body.tenantId.trim().slice(0, 128)
             : `tenant_${caller.uid}`;
 
-        serverEntitlementGate.deleteUserEntitlementData(caller.uid, requestedTenantId);
+        serverEntitlementGate.purgeUserAccountCompletely(caller.uid, requestedTenantId, caller.email);
 
         const safeUid = sanitizeQuotaUser(caller.uid);
         let quotaChanged = false;

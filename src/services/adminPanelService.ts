@@ -7,14 +7,17 @@
  * Firestore collection queries for strict 2-admin operational oversight.
  */
 
-import { collection, deleteDoc, doc, getDocs, limit, query, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, limit, query, setDoc, updateDoc, where } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { isFirebaseConfigured } from '../config/firebase';
 import { isPlatformAdminEmail } from './authService';
 import { PlanCatalogService } from './planCatalogService';
 import { authFetch } from '../utils/authFetch';
 import { handleFirestoreError, OperationType } from '../utils/firestoreError';
+import type { MarketingContactRecord, MarketingConsentSource } from './marketingConsentService';
 import type { BillingInterval, PublishingPlanId } from '../types/billing';
+
+export type { MarketingContactRecord, MarketingConsentSource };
 
 export type AdminAccountStatus = 'active' | 'suspended' | 'deleted' | 'invited';
 
@@ -964,8 +967,42 @@ export const AdminPanelService = {
       const nowIso = new Date().toISOString();
       try {
         if (params.status === 'deleted' && params.purgeSubscription) {
-          await deleteDoc(doc(db, 'users', params.uid)).catch(() => {});
-          await deleteDoc(doc(db, 'publisherSubscriptions', `sub_${params.uid}`)).catch(() => {});
+          const resolvedTenantId = params.tenantId || `tenant_${params.uid}`;
+          const deleteByField = async (collectionName: string, field: string, value?: string) => {
+            if (!value || !db) return;
+            try {
+              const snap = await getDocs(
+                query(collection(db, collectionName), where(field, '==', value), limit(100))
+              );
+              for (const d of snap.docs) {
+                await deleteDoc(d.ref).catch(() => {});
+              }
+            } catch {
+              // Best-effort cleanup
+            }
+          };
+
+          await Promise.all([
+            deleteDoc(doc(db, 'userAccountStates', params.uid)).catch(() => {}),
+            deleteDoc(doc(db, 'users', params.uid)).catch(() => {}),
+            deleteDoc(doc(db, 'persons', `person_${params.uid}`)).catch(() => {}),
+            deleteDoc(doc(db, 'tenants', resolvedTenantId)).catch(() => {}),
+            deleteDoc(doc(db, 'publisherSubscriptions', `sub_${params.uid}`)).catch(() => {}),
+            deleteDoc(doc(db, 'publisherSubscriptions', `sub_${resolvedTenantId}`)).catch(() => {}),
+            deleteDoc(doc(db, 'publisherSubscriptions', resolvedTenantId)).catch(() => {}),
+            deleteDoc(doc(db, 'publisherSubscriptions', params.uid)).catch(() => {}),
+          ]);
+
+          await Promise.all([
+            params.email ? deleteByField('persons', 'email', params.email) : Promise.resolve(),
+            deleteByField('reporterProfiles', 'userId', params.uid),
+            deleteByField('payoutProfiles', 'ownerId', params.uid),
+            deleteByField('notifications', 'recipientUserId', params.uid),
+            deleteByField('youtube_broadcasts', 'createdBy', params.uid),
+            deleteByField('youtube_video_queue', 'userId', params.uid),
+            deleteByField('tenantMembers', 'userId', params.uid),
+            deleteByField('editionPdfQuotas', 'userId', params.uid),
+          ]);
         } else {
           await setDoc(
             doc(db, 'users', params.uid),
@@ -1457,5 +1494,81 @@ export const AdminPanelService = {
     if (isFirebaseConfigured && db) {
       await deleteDoc(doc(db, 'promoCoupons', couponId)).catch(() => {});
     }
+  },
+
+  async loadMarketingContacts(): Promise<MarketingContactRecord[]> {
+    const resp = await authFetch('/api/admin/marketing-contacts', { method: 'GET' }).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    if (resp && resp.ok && parsed.okJson && Array.isArray(parsed.data?.contacts)) {
+      return parsed.data.contacts as MarketingContactRecord[];
+    }
+    if (resp && !resp.ok && parsed.okJson && (resp.status === 401 || resp.status === 403)) {
+      throw new Error(parsed.data?.error || 'Unable to load marketing contacts.');
+    }
+    const fsContacts = await fetchBoundedCollection('marketingContacts', 1000);
+    return fsContacts
+      .map((c) => ({
+        contactId: String(c.contactId || c.__docId || ''),
+        email: String(c.email || ''),
+        consentGranted: Boolean(c.consentGranted),
+        consentSource: (c.consentSource || 'signup') as MarketingConsentSource,
+        consentTextVersion: String(c.consentTextVersion || 'YouPress-Marketing-OptIn-v1.0'),
+        consentedAt: String(c.consentedAt || c.updatedAt || ''),
+        ...(c.unsubscribedAt ? { unsubscribedAt: String(c.unsubscribedAt) } : {}),
+        updatedAt: String(c.updatedAt || c.consentedAt || ''),
+      }))
+      .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  },
+
+  async deleteMarketingContact(contactId: string): Promise<void> {
+    const resp = await authFetch(
+      `/api/admin/marketing-contacts/${encodeURIComponent(contactId)}`,
+      { method: 'DELETE' }
+    ).catch(() => null);
+    const parsed = await safeParseJsonResponse(resp);
+    if (resp && !resp.ok && parsed.okJson) {
+      throw new Error(parsed.data?.error || 'Failed to delete marketing contact.');
+    }
+    if (isFirebaseConfigured && db) {
+      await deleteDoc(doc(db, 'marketingContacts', contactId)).catch(() => {});
+    }
+  },
+
+  exportMarketingContactsCsv(contacts: MarketingContactRecord[]): void {
+    const headers = [
+      'Contact ID',
+      'Email',
+      'Consent Status',
+      'Consent Source',
+      'Consent Version',
+      'Consented At',
+      'Unsubscribed At',
+      'Updated At',
+    ];
+    const escape = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = contacts.map((c) =>
+      [
+        c.contactId,
+        c.email,
+        c.consentGranted ? 'SUBSCRIBED' : 'UNSUBSCRIBED',
+        c.consentSource,
+        c.consentTextVersion,
+        c.consentedAt,
+        c.unsubscribedAt || '',
+        c.updatedAt,
+      ]
+        .map(escape)
+        .join(',')
+    );
+    const csv = [headers.map(escape).join(','), ...rows].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `youpress-marketing-contacts-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   },
 };

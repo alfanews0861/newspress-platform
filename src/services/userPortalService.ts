@@ -553,7 +553,9 @@ export class UserPortalService {
       await deleteByQuery('youtube_broadcasts', 'createdBy', uid);
       await deleteByQuery('youtube_video_queue', 'userId', uid);
       await deleteByQuery('tenantMembers', 'userId', uid);
+      await deleteByQuery('editionPdfQuotas', 'userId', uid);
 
+      await deleteDirectIfExists('userAccountStates', uid);
       await deleteDirectDoc('tenants', `tenant_${uid}`);
       if (email) {
         await deleteByQuery('persons', 'email', email);

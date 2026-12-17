@@ -34,6 +34,7 @@ import {
   Ticket,
   Copy,
   Plus,
+  Mail,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { isPlatformAdminEmail } from '../../services/authService';
@@ -44,6 +45,7 @@ import {
   type AdminUserSummary,
   type PromoCouponRecord,
   type CouponRedemptionRecord,
+  type MarketingContactRecord,
 } from '../../services/adminPanelService';
 import {
   AccountStatusModal,
@@ -54,7 +56,15 @@ import { CouponCreateModal, type CouponCreatePrefill } from '../../components/ad
 import { UserInspectorDrawer } from '../../components/admin/UserInspectorDrawer';
 import { navigateTo } from '../../utils/navigation';
 
-type AdminTab = 'overview' | 'accounts' | 'inactivity' | 'failures' | 'credits' | 'coupons' | 'tools';
+type AdminTab =
+  | 'overview'
+  | 'accounts'
+  | 'inactivity'
+  | 'failures'
+  | 'credits'
+  | 'coupons'
+  | 'marketing'
+  | 'tools';
 type AccountCohortFilter =
   | 'all'
   | 'paid'
@@ -121,6 +131,11 @@ export const AdminControlCenterPage: React.FC = () => {
   const [couponModalOpen, setCouponModalOpen] = useState<boolean>(false);
   const [couponModalPrefill, setCouponModalPrefill] = useState<CouponCreatePrefill | null>(null);
 
+  // Opt-In Marketing Contacts
+  const [marketingContacts, setMarketingContacts] = useState<MarketingContactRecord[]>([]);
+  const [marketingFilter, setMarketingFilter] = useState<'SUBSCRIBED' | 'ALL' | 'UNSUBSCRIBED'>('SUBSCRIBED');
+  const [marketingSearch, setMarketingSearch] = useState<string>('');
+
   // Inspector & Modals state
   const [inspectedUid, setInspectedUid] = useState<string | null>(null);
   const [planModalUser, setPlanModalUser] = useState<AdminUserSummary | null>(null);
@@ -139,13 +154,15 @@ export const AdminControlCenterPage: React.FC = () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [next, couponData] = await Promise.all([
+      const [next, couponData, contactsData] = await Promise.all([
         AdminPanelService.loadDashboardSnapshot(inactiveThresholdDays),
         AdminPanelService.loadCoupons().catch(() => ({ coupons: [], redemptions: [] })),
+        AdminPanelService.loadMarketingContacts().catch(() => []),
       ]);
       setSnapshot(next);
       setCoupons(couponData.coupons);
       setCouponRedemptions(couponData.redemptions);
+      setMarketingContacts(contactsData);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load platform administration telemetry.');
     } finally {
@@ -270,6 +287,29 @@ export const AdminControlCenterPage: React.FC = () => {
     [coupons]
   );
 
+  const subscribedMarketingCount = useMemo(
+    () => marketingContacts.filter((c) => c.consentGranted).length,
+    [marketingContacts]
+  );
+
+  const unsubscribedMarketingCount = useMemo(
+    () => marketingContacts.filter((c) => !c.consentGranted).length,
+    [marketingContacts]
+  );
+
+  const filteredMarketingContacts = useMemo(() => {
+    const q = marketingSearch.trim().toLowerCase();
+    return marketingContacts.filter((c) => {
+      if (marketingFilter === 'SUBSCRIBED' && !c.consentGranted) return false;
+      if (marketingFilter === 'UNSUBSCRIBED' && c.consentGranted) return false;
+      if (q) {
+        const hay = `${c.email} ${c.consentSource} ${c.consentTextVersion}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [marketingContacts, marketingFilter, marketingSearch]);
+
   if (!hasStrictAdminAccess) {
     return (
       <div className="min-h-[65vh] flex items-center justify-center p-6">
@@ -345,8 +385,22 @@ export const AdminControlCenterPage: React.FC = () => {
     purgeSubscription: boolean;
   }) => {
     await AdminPanelService.updateUserAccountStatus(payload);
-    showToast(`Account status set to ${payload.status.toUpperCase()} for ${payload.email || payload.uid}.`);
+    showToast(
+      payload.status === 'deleted' && payload.purgeSubscription
+        ? `Account permanently deleted and purged for ${payload.email || payload.uid}.`
+        : `Account status set to ${payload.status.toUpperCase()} for ${payload.email || payload.uid}.`
+    );
     await loadData();
+  };
+
+  const handleDeleteMarketingContact = async (contact: MarketingContactRecord) => {
+    try {
+      await AdminPanelService.deleteMarketingContact(contact.contactId);
+      showToast(`Removed ${contact.email} from Marketing Contacts.`);
+      await loadData();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to remove marketing contact.');
+    }
   };
 
   const handleResolveFailure = async (f: AdminFailureRecord) => {
@@ -517,6 +571,7 @@ export const AdminControlCenterPage: React.FC = () => {
           { id: 'failures', label: `Failures & Diagnostics (${metrics?.unresolvedFailures ?? 0})` },
           { id: 'credits', label: 'Dispute Credits & Audit' },
           { id: 'coupons', label: `Promo & Coupons (${activeCouponCount})` },
+          { id: 'marketing', label: `Marketing Contacts (${subscribedMarketingCount})` },
           { id: 'tools', label: 'Operations Suite' },
         ].map((t) => {
           const active = activeTab === t.id;
@@ -786,6 +841,12 @@ export const AdminControlCenterPage: React.FC = () => {
               </select>
             </div>
           </div>
+
+          {cohortFilter === 'deleted' && filteredUsers.length > 0 && (
+            <div className="px-4 py-2.5 rounded-lg border border-[#f5c2c7] dark:border-[#692320] bg-[#fce8e6]/60 dark:bg-[#3c1816]/40 text-xs text-[#b3261e] dark:text-[#f28b82]">
+              Deactivated accounts stay listed here until permanently purged. Click the red Delete icon next to an account and select <strong>Permanent Delete &amp; Purge</strong> to erase its profile, account state, and authentication login so the user can re-register cleanly with the same email.
+            </div>
+          )}
 
           <div className="rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] overflow-hidden">
             <div className="overflow-x-auto">
@@ -1764,7 +1825,167 @@ export const AdminControlCenterPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 7: OPERATIONS SUITE LAUNCHPAD */}
+      {/* TAB 7: OPT-IN MARKETING CONTACTS */}
+      {activeTab === 'marketing' && (
+        <div className="space-y-5">
+          <div className="p-5 rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-bold text-[#202124] dark:text-[#f8f9fa] flex items-center gap-2">
+                <Mail className="w-4 h-4 text-[#1a73e8]" />
+                <span>Opt-In Marketing Contacts (Consent Ledger)</span>
+              </h2>
+              <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-0.5 leading-relaxed">
+                Stores only email addresses where users explicitly opted in via an unchecked-by-default consent checkbox during sign-up, onboarding, portal preferences, or account deletion. Workspace personal data is never stored here.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={filteredMarketingContacts.length === 0}
+              onClick={() => AdminPanelService.exportMarketingContactsCsv(filteredMarketingContacts)}
+              className="h-9 px-3.5 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1a1c1e] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] text-xs font-semibold text-[#202124] dark:text-[#f8f9fa] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export Marketing CSV</span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="p-4 rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="text-[11px] font-medium text-[#5f6368] dark:text-[#9aa0a6]">Subscribed (Opted-In)</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[#137333] dark:text-[#81c995] mt-1">
+                {subscribedMarketingCount}
+              </div>
+              <div className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] mt-1">
+                Eligible for product &amp; offer campaigns
+              </div>
+            </div>
+            <div className="p-4 rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="text-[11px] font-medium text-[#5f6368] dark:text-[#9aa0a6]">Unsubscribed</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[#b45309] dark:text-[#fbbf24] mt-1">
+                {unsubscribedMarketingCount}
+              </div>
+              <div className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] mt-1">
+                Opted out (excluded from mailings)
+              </div>
+            </div>
+            <div className="p-4 rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043]">
+              <div className="text-[11px] font-medium text-[#5f6368] dark:text-[#9aa0a6]">Total Consent Records</div>
+              <div className="text-2xl font-bold font-mono tabular-nums text-[#202124] dark:text-[#f8f9fa] mt-1">
+                {marketingContacts.length}
+              </div>
+              <div className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6] mt-1">
+                Auditable timestamp &amp; source stored
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'SUBSCRIBED', label: `Subscribed (${subscribedMarketingCount})` },
+                  { id: 'ALL', label: `All Records (${marketingContacts.length})` },
+                  { id: 'UNSUBSCRIBED', label: `Unsubscribed (${unsubscribedMarketingCount})` },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setMarketingFilter(f.id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium border cursor-pointer ${
+                    marketingFilter === f.id
+                      ? 'bg-[#e8f0fe] dark:bg-[#1e293b] border-[#1a73e8] text-[#1a73e8] dark:text-[#8ab4f8] font-semibold'
+                      : 'bg-white dark:bg-[#242629] border-[#dadce0] dark:border-[#3c4043] text-[#5f6368] dark:text-[#e8eaed]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-[#5f6368] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={marketingSearch}
+                onChange={(e) => setMarketingSearch(e.target.value)}
+                placeholder="Search email or consent source..."
+                className="w-full h-8 pl-8 pr-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#242629] text-xs text-[#202124] dark:text-[#f8f9fa]"
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[#e0e3e7] dark:border-[#3c4043] bg-[#f8fafd] dark:bg-[#1a1c1e] text-[11px] font-semibold uppercase tracking-wider text-[#5f6368] dark:text-[#9aa0a6]">
+                    <th className="py-2.5 px-4">Email Address</th>
+                    <th className="py-2.5 px-3">Consent Status</th>
+                    <th className="py-2.5 px-3">Consent Source</th>
+                    <th className="py-2.5 px-3">Policy Version</th>
+                    <th className="py-2.5 px-3">Consented / Updated</th>
+                    <th className="py-2.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043]">
+                  {filteredMarketingContacts.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-[#5f6368] dark:text-[#9aa0a6]">
+                        No opt-in marketing contacts found matching this filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredMarketingContacts.map((c) => (
+                      <tr key={c.contactId} className="hover:bg-[#f8fafd] dark:hover:bg-[#2a2d31]">
+                        <td className="py-3 px-4 font-mono font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                          {c.email}
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          {c.consentGranted ? (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#137333] dark:text-[#81c995]">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#137333]" />
+                              Subscribed
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#b45309] dark:text-[#fbbf24]">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#d97706]" />
+                              Unsubscribed
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-3 text-[#202124] dark:text-[#f8f9fa] font-mono text-[11px]">
+                          {c.consentSource.replace(/_/g, ' ')}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
+                          {c.consentTextVersion}
+                        </td>
+                        <td className="py-3 px-3 font-mono text-[11px] text-[#5f6368] dark:text-[#9aa0a6] whitespace-nowrap">
+                          <div>{fmtDateTime(c.consentGranted ? c.consentedAt : c.updatedAt)}</div>
+                          {!c.consentGranted && c.unsubscribedAt && (
+                            <div className="text-[10px]">Opted out {fmtShortDate(c.unsubscribedAt)}</div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteMarketingContact(c)}
+                            className="text-xs font-semibold text-[#d93025] hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 8: OPERATIONS SUITE LAUNCHPAD */}
       {activeTab === 'tools' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[

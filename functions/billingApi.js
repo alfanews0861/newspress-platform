@@ -1741,6 +1741,8 @@ const billingApi = onRequest(
           `tenant_${targetUid}`;
         const resolvedEmail = cleanEmail || existingSub?.email || prevState?.email || '';
 
+        const purgeSubscription = Boolean(body.purgeSubscription);
+        const isPermanentPurge = statusRaw === 'deleted' && purgeSubscription;
         const nextState = {
           uid: targetUid,
           email: resolvedEmail,
@@ -1754,17 +1756,45 @@ const billingApi = onRequest(
           ...(statusRaw === 'suspended' ? { suspendedAt: nowIso } : {}),
           ...(statusRaw === 'deleted' ? { deletedAt: nowIso } : {}),
         };
-        await stateRef.set(nextState, { merge: true });
 
         let updatedSub = existingSub;
-        const purgeSubscription = Boolean(body.purgeSubscription);
-        if (statusRaw === 'deleted' && purgeSubscription) {
+        let authDeleted = false;
+        if (isPermanentPurge) {
+          const deleteQueryMatches = async (collectionName, field, value) => {
+            if (!value) return;
+            const snap = await db.collection(collectionName).where(field, '==', value).limit(100).get().catch(() => null);
+            if (!snap || snap.empty) return;
+            await Promise.all(snap.docs.map((d) => d.ref.delete().catch(() => {})));
+          };
+
           await Promise.all([
+            stateRef.delete().catch(() => {}),
             subRef.delete().catch(() => {}),
             db.collection('users').doc(sanitizeDocId(targetUid)).delete().catch(() => {}),
+            db.collection('persons').doc(`person_${sanitizeDocId(targetUid)}`).delete().catch(() => {}),
+            db.collection('tenants').doc(sanitizeDocId(resolvedTenantId)).delete().catch(() => {}),
+            deleteQueryMatches('reporterProfiles', 'userId', targetUid),
+            deleteQueryMatches('payoutProfiles', 'ownerId', targetUid),
+            deleteQueryMatches('notifications', 'recipientUserId', targetUid),
+            deleteQueryMatches('youtube_broadcasts', 'createdBy', targetUid),
+            deleteQueryMatches('youtube_video_queue', 'userId', targetUid),
+            deleteQueryMatches('tenantMembers', 'userId', targetUid),
+            deleteQueryMatches('editionPdfQuotas', 'userId', targetUid),
+            deleteQueryMatches('operationFailures', 'uid', targetUid),
           ]);
+          try {
+            await admin.auth().deleteUser(targetUid);
+            authDeleted = true;
+          } catch (authErr) {
+            if (authErr?.code === 'auth/user-not-found') {
+              authDeleted = true;
+            } else {
+              console.warn('[billingApi] Auth user delete warning:', authErr?.message || authErr);
+            }
+          }
           updatedSub = null;
         } else {
+          await stateRef.set(nextState, { merge: true });
           await db
             .collection('users')
             .doc(sanitizeDocId(targetUid))
@@ -1817,15 +1847,26 @@ const billingApi = onRequest(
             actorEmail: caller.email || caller.uid,
             action: actionMap[statusRaw],
             targetUid,
-            targetEmail: resolvedEmail,
+            targetEmail: isPermanentPurge ? '[permanently_purged]' : resolvedEmail,
             targetTenantId: resolvedTenantId,
             reason,
-            metadata: { purgeSubscription, previousStatus: prevState?.status || 'active' },
+            metadata: {
+              purgeSubscription,
+              permanentPurge: isPermanentPurge,
+              authDeleted,
+              previousStatus: prevState?.status || 'active',
+            },
             timestamp: nowIso,
             createdAt: nowIso,
           });
 
-        return res.status(200).json({ success: true, state: nextState, subscription: updatedSub });
+        return res.status(200).json({
+          success: true,
+          permanentPurge: isPermanentPurge,
+          authDeleted,
+          state: isPermanentPurge ? null : nextState,
+          subscription: updatedSub,
+        });
       }
 
       const planMatch = rawPath.match(/^\/api\/admin\/users\/([^/]+)\/plan$/);
@@ -2548,6 +2589,131 @@ const billingApi = onRequest(
           )
           .catch(() => {});
         return res.status(200).json({ ok: true });
+      }
+
+      if (rawPath === '/api/account/delete' && req.method === 'POST') {
+        const db = getBillingDb();
+        const safeUid = sanitizeDocId(caller.uid);
+        const failSnap = await db.collection('operationFailures').where('uid', '==', caller.uid).limit(100).get().catch(() => null);
+        const quotaSnap = await db.collection('editionPdfQuotas').where('userId', '==', caller.uid).limit(50).get().catch(() => null);
+        await Promise.all([
+          db.collection('userAccountStates').doc(safeUid).delete().catch(() => {}),
+          db.collection('publisherSubscriptions').doc(`sub_${safeUid}`).delete().catch(() => {}),
+          ...(failSnap ? failSnap.docs.map((d) => d.ref.delete().catch(() => {})) : []),
+          ...(quotaSnap ? quotaSnap.docs.map((d) => d.ref.delete().catch(() => {})) : []),
+        ]);
+        return res.status(200).json({ success: true });
+      }
+
+      // 14. Opt-In Marketing Contacts & Consent Management
+      const buildContactId = (email) =>
+        `mc_${crypto.createHash('sha256').update(String(email || '').trim().toLowerCase()).digest('hex').slice(0, 28)}`;
+
+      if (rawPath === '/api/marketing/status' && req.method === 'GET') {
+        const cleanEmail = String(caller.email || '').trim().toLowerCase();
+        if (!cleanEmail) {
+          return res.status(200).json({ email: '', subscribed: false, contact: null });
+        }
+        const db = getBillingDb();
+        const snap = await db.collection('marketingContacts').doc(buildContactId(cleanEmail)).get();
+        const contact = snap.exists ? snap.data() : null;
+        return res.status(200).json({
+          email: cleanEmail,
+          subscribed: Boolean(contact?.consentGranted),
+          contact,
+        });
+      }
+
+      if (rawPath === '/api/marketing/opt-in' && req.method === 'POST') {
+        const requestedEmail = String(body.email || caller.email || '').trim().toLowerCase();
+        if (!requestedEmail || !requestedEmail.includes('@')) {
+          return res.status(400).json({ error: 'Valid email address is required.' });
+        }
+        if (caller.email && requestedEmail !== caller.email && !caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'You can only manage marketing preferences for your own email address.' });
+        }
+        const allowedSources = new Set([
+          'signup',
+          'google_onboarding',
+          'user_portal',
+          'account_deletion_opt_in',
+          'admin_import',
+        ]);
+        const rawSource = String(body.consentSource || 'user_portal');
+        const consentSource = allowedSources.has(rawSource) ? rawSource : 'user_portal';
+        const consentGranted = body.consentGranted !== false;
+        const contactId = buildContactId(requestedEmail);
+        const nowIso = new Date().toISOString();
+        const db = getBillingDb();
+        const docRef = db.collection('marketingContacts').doc(contactId);
+        const prevSnap = await docRef.get();
+        const prev = prevSnap.exists ? prevSnap.data() : null;
+        const contact = {
+          contactId,
+          email: requestedEmail,
+          consentGranted,
+          consentSource,
+          consentTextVersion:
+            typeof body.consentTextVersion === 'string' && body.consentTextVersion.trim()
+              ? body.consentTextVersion.trim().slice(0, 64)
+              : 'YouPress-Marketing-OptIn-v1.0',
+          consentedAt: consentGranted ? nowIso : prev?.consentedAt || nowIso,
+          ...(consentGranted ? {} : { unsubscribedAt: nowIso }),
+          updatedAt: nowIso,
+        };
+        await docRef.set(contact);
+        return res.status(200).json({ success: true, contact });
+      }
+
+      if (rawPath === '/api/marketing/unsubscribe' && req.method === 'POST') {
+        const cleanEmail = String(caller.email || '').trim().toLowerCase();
+        if (!cleanEmail) {
+          return res.status(400).json({ error: 'Authenticated email is required.' });
+        }
+        const contactId = buildContactId(cleanEmail);
+        const nowIso = new Date().toISOString();
+        const db = getBillingDb();
+        const docRef = db.collection('marketingContacts').doc(contactId);
+        const prevSnap = await docRef.get();
+        const prev = prevSnap.exists ? prevSnap.data() : null;
+        const contact = {
+          contactId,
+          email: cleanEmail,
+          consentGranted: false,
+          consentSource: prev?.consentSource || 'user_portal',
+          consentTextVersion: prev?.consentTextVersion || 'YouPress-Marketing-OptIn-v1.0',
+          consentedAt: prev?.consentedAt || nowIso,
+          unsubscribedAt: nowIso,
+          updatedAt: nowIso,
+        };
+        await docRef.set(contact);
+        return res.status(200).json({ success: true, contact });
+      }
+
+      if (rawPath === '/api/admin/marketing-contacts' && req.method === 'GET') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const db = getBillingDb();
+        const snap = await db.collection('marketingContacts').limit(1000).get();
+        const contacts = snap.docs
+          .map((d) => ({ contactId: d.id, ...d.data() }))
+          .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+        return res.status(200).json({ contacts });
+      }
+
+      const deleteMarketingMatch = rawPath.match(/^\/api\/admin\/marketing-contacts\/([^/]+)$/);
+      if (deleteMarketingMatch && req.method === 'DELETE') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform Administrator access required.' });
+        }
+        const targetId = decodeURIComponent(deleteMarketingMatch[1] || '').trim();
+        if (!targetId) {
+          return res.status(400).json({ error: 'Contact ID is required.' });
+        }
+        const db = getBillingDb();
+        await db.collection('marketingContacts').doc(sanitizeDocId(targetId)).delete();
+        return res.status(200).json({ success: true, deleted: true });
       }
 
       return res.status(404).json({ error: `Unknown billing endpoint: ${req.method} ${rawPath}` });

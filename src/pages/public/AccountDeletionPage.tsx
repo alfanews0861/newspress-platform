@@ -34,6 +34,7 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
   const [reason, setReason] = useState('no_longer_needed');
   const [remarks, setRemarks] = useState('');
   const [acknowledged, setAcknowledged] = useState(false);
+  const [keepMarketingEmail, setKeepMarketingEmail] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [requiresReauthMode, setRequiresReauthMode] = useState<'google' | 'password' | null>(null);
@@ -56,7 +57,7 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
     setIsDeleting(true);
     setErrorMsg(null);
     try {
-      await deleteAccount(options);
+      await deleteAccount({ ...options, keepMarketingEmail });
       setRequiresReauthMode(null);
       setReauthPassword('');
       const generatedTicket = `DEL-ALFA-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -198,7 +199,7 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
                 />
               </div>
 
-              <div className="pt-2">
+              <div className="pt-2 space-y-2.5">
                 <label className="flex items-start gap-2.5 cursor-pointer">
                   <input
                     type="checkbox"
@@ -208,6 +209,19 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
                   />
                   <span className="text-slate-700 dark:text-slate-300">
                     I understand and confirm that my account and personal data will be permanently erased, and any remaining wallet balance credits will be forfeited.
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={keepMarketingEmail}
+                    onChange={(e) => setKeepMarketingEmail(e.target.checked)}
+                    disabled={isDeleting}
+                    className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                  />
+                  <span className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Optional: Keep only my email address for future product updates and offers after my account is erased (all other personal data is deleted; unsubscribe anytime).
                   </span>
                 </label>
               </div>
