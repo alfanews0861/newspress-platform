@@ -69,23 +69,10 @@ export function sanitizeQuotaUserId(rawId?: string | null): string {
  * Publication owners, tenant administrators, editors, and reporters follow the 3/day cap.
  */
 export function isUnlimitedPdfAdmin(user?: User | null): boolean {
-  if (!user) return false;
-  if (
-    user.platformRole === 'super_admin' ||
-    user.platformRole === 'platform_admin' ||
-    user.platformRole === 'support_admin'
-  ) {
-    return true;
-  }
-  const customRole = (user.role || '').trim().toLowerCase();
-  if (customRole === 'admin' || customRole === 'super_admin' || customRole === 'platform_admin') {
-    return true;
-  }
-  const email = (user.email || auth?.currentUser?.email || '').trim().toLowerCase();
-  if (email && PLATFORM_ADMIN_EMAILS.has(email)) {
-    return true;
-  }
-  return false;
+  const email = (auth?.currentUser?.email || user?.email || '').trim().toLowerCase();
+  if (!email) return false;
+  if (auth?.currentUser && auth.currentUser.emailVerified === false) return false;
+  return PLATFORM_ADMIN_EMAILS.has(email);
 }
 
 function readLocalQuota(quotaId: string): LocalQuotaRecord | null {

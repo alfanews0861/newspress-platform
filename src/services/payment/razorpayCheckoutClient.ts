@@ -28,6 +28,7 @@ export interface RazorpayCheckoutRequest {
   planId?: string;
   billingInterval?: 'MONTHLY' | 'ANNUAL';
   packId?: string;
+  couponCode?: string;
   description: string;
   customerName?: string;
   customerEmail?: string;
@@ -41,6 +42,26 @@ export interface RazorpayCheckoutRequest {
     holdWindowHours?: number;
     notes?: Record<string, string>;
   };
+}
+
+export interface CouponQuote {
+  coupon: {
+    couponId: string;
+    code: string;
+    type: 'CAMPAIGN_MULTI_USER' | 'SPECIAL_SINGLE_USE';
+    discountMode: 'PERCENT' | 'FIXED_INR';
+    discountValue: number;
+    description?: string;
+    expiresAt: string;
+  };
+  originalSubtotalInr: number;
+  discountInr: number;
+  discountedSubtotalInr: number;
+  gstInr: number;
+  totalInr: number;
+  amountPaise: number;
+  isFreeFullDiscount: boolean;
+  description: string;
 }
 
 export interface RazorpayCheckoutSuccess {
@@ -131,6 +152,52 @@ export async function fetchRazorpayConfig(): Promise<RazorpayClientConfig> {
   }
 }
 
+export async function validateCouponCode(params: {
+  code: string;
+  tenantId: string;
+  purpose: 'SUBSCRIPTION_UPGRADE' | 'ADDON_PACK' | 'WALLET_TOPUP';
+  planId?: string;
+  billingInterval?: 'MONTHLY' | 'ANNUAL';
+  packId?: string;
+  amountInr?: number;
+}): Promise<CouponQuote> {
+  const res = await authFetch('/api/coupons/validate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.quote) {
+    throw new Error(data?.error || 'Invalid coupon code.');
+  }
+  return data.quote as CouponQuote;
+}
+
+export async function redeemFreeCouponOrder(params: {
+  code: string;
+  tenantId: string;
+  purpose: 'SUBSCRIPTION_UPGRADE' | 'ADDON_PACK' | 'WALLET_TOPUP';
+  planId?: string;
+  billingInterval?: 'MONTHLY' | 'ANNUAL';
+  packId?: string;
+  amountInr?: number;
+}): Promise<{ quote: CouponQuote; subscription: any; entitlement: any }> {
+  const res = await authFetch('/api/coupons/redeem-free', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || 'Unable to redeem 100% discount coupon.');
+  }
+  return {
+    quote: data.quote,
+    subscription: data.subscription,
+    entitlement: data.entitlement,
+  };
+}
+
 export async function openRazorpayCheckout(
   req: RazorpayCheckoutRequest
 ): Promise<RazorpayCheckoutSuccess> {
@@ -152,6 +219,7 @@ export async function openRazorpayCheckout(
       planId: req.planId,
       billingInterval: req.billingInterval,
       packId: req.packId,
+      couponCode: req.couponCode ? req.couponCode.trim().toUpperCase() : undefined,
       notes: req.notes,
       routeTransfer: req.routeTransfer,
     }),

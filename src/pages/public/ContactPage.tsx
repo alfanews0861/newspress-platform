@@ -383,14 +383,17 @@ export const ContactPage: React.FC<ContactPageProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="max-w-2xl space-y-3">
             {!embedded && (
-              <button
-                type="button"
-                onClick={() => navigate('/')}
+              <a
+                href="/"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/');
+                }}
                 className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/90 hover:text-white cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>Back to YouPress</span>
-              </button>
+              </a>
             )}
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/15 text-xs font-semibold">
               <Mail className="w-3.5 h-3.5" />
@@ -955,9 +958,12 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                 </span>
                 <span className="text-[#1a73e8]">Guides &amp; Tickets</span>
               </button>
-              <button
-                type="button"
-                onClick={() => navigate('/grievance')}
+              <a
+                href="/grievance"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/grievance');
+                }}
                 className="w-full p-2.5 rounded-xl bg-[#f8fafd] dark:bg-[#1a1c1e] hover:bg-[#e8f0fe] dark:hover:bg-[#173054] border border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between text-left transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2 font-semibold text-[#202124] dark:text-[#f8f9fa]">
@@ -965,10 +971,13 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   <span>Grievance Redressal</span>
                 </span>
                 <span className="text-[#1a73e8]">IT Rules</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/legal')}
+              </a>
+              <a
+                href="/legal"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigate('/legal');
+                }}
                 className="w-full p-2.5 rounded-xl bg-[#f8fafd] dark:bg-[#1a1c1e] hover:bg-[#e8f0fe] dark:hover:bg-[#173054] border border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between text-left transition-colors cursor-pointer"
               >
                 <span className="flex items-center gap-2 font-semibold text-[#202124] dark:text-[#f8f9fa]">
@@ -976,7 +985,7 @@ export const ContactPage: React.FC<ContactPageProps> = ({
                   <span>Legal &amp; Compliance Center</span>
                 </span>
                 <span className="text-[#1a73e8]">Terms &amp; Privacy</span>
-              </button>
+              </a>
             </div>
           </Card>
         </div>

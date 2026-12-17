@@ -13,12 +13,9 @@ service cloud.firestore {
     }
 
     function isPlatformAdmin() {
-      return isSignedIn() && (
-        (request.auth.token.email_verified == true &&
-         request.auth.token.email in ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com']) ||
-        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.platformRole in ['super_admin', 'platform_admin'])
-      );
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email in ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
     }
 
     function isValidId(id) {
@@ -64,7 +61,7 @@ service cloud.firestore {
          request.resource.data.email == resource.data.email &&
          request.resource.data.platformRole == resource.data.platformRole)
       );
-      allow delete: if isPlatformAdmin();
+      allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isPlatformAdmin());
     }
 
     // --- Persons Collection (Strict Owner/Admin PII Isolation) ---
@@ -87,7 +84,11 @@ service cloud.firestore {
         (resource.data.email == request.auth.token.email &&
          request.resource.data.email == resource.data.email)
       );
-      allow delete: if isPlatformAdmin();
+      allow delete: if isSignedIn() && isValidId(personId) && (
+        isPlatformAdmin() ||
+        personId == ('person_' + request.auth.uid) ||
+        (resource != null && resource.data.email == request.auth.token.email)
+      );
     }
 
     // --- Tenants Collection ---
@@ -96,7 +97,11 @@ service cloud.firestore {
       allow list: if isSignedIn() && isPlatformAdmin();
       allow create: if isSignedIn() && isValidId(tenantId);
       allow update: if isTenantAdmin(tenantId);
-      allow delete: if isPlatformAdmin();
+      allow delete: if isSignedIn() && isValidId(tenantId) && (
+        isPlatformAdmin() ||
+        tenantId == ('tenant_' + request.auth.uid) ||
+        isTenantAdmin(tenantId)
+      );
     }
 
     // --- Tenant Members Collection ---
@@ -119,8 +124,9 @@ service cloud.firestore {
         isTenantAdmin(resource.data.tenantId) ||
         isPlatformAdmin()
       );
-      allow delete: if isSignedIn() && (
-        isTenantAdmin(resource.data.tenantId) ||
+      allow delete: if isSignedIn() && isValidId(memberId) && (
+        (resource != null && resource.data.userId == request.auth.uid) ||
+        (resource != null && isTenantAdmin(resource.data.tenantId)) ||
         isPlatformAdmin()
       );
     }
@@ -143,7 +149,10 @@ service cloud.firestore {
          request.resource.data.marketplaceSales == resource.data.marketplaceSales &&
          request.resource.data.marketplaceRevenue == resource.data.marketplaceRevenue)
       );
-      allow delete: if isPlatformAdmin();
+      allow delete: if isSignedIn() && isValidId(reporterId) && (
+        isPlatformAdmin() ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
     }
 
     // --- News Articles Collection ---
@@ -1197,7 +1206,10 @@ service cloud.firestore {
         (resource.data.ownerId == request.auth.uid &&
          request.resource.data.ownerId == resource.data.ownerId)
       );
-      allow delete: if isPlatformAdmin();
+      allow delete: if isSignedIn() && isValidId(profileId) && (
+        isPlatformAdmin() ||
+        (resource != null && resource.data.ownerId == request.auth.uid)
+      );
     }
 
     // --- Phase 11: Payout Reservations (Strict Owner/Admin Isolation) ---
@@ -1399,9 +1411,10 @@ service cloud.firestore {
           resource.data.createdBy == request.auth.uid ||
           (resource.data.tenantId is string && isTenantEditor(resource.data.tenantId))
         );
-      allow delete: if isSignedIn() && (
+      allow delete: if isSignedIn() && isValidId(videoId) && (
         isPlatformAdmin() ||
-        (resource.data.tenantId is string && isTenantAdmin(resource.data.tenantId))
+        (resource != null && resource.data.createdBy == request.auth.uid) ||
+        (resource != null && resource.data.tenantId is string && isTenantAdmin(resource.data.tenantId))
       );
     }
 
@@ -1664,6 +1677,7 @@ service cloud.firestore {
     match /reporterSettlementKyc/{reporterId} {
       allow get: if isSignedIn() && (
         isPlatformAdmin() ||
+        resource == null ||
         resource.data.userId == request.auth.uid
       );
       allow list: if isPlatformAdmin();
@@ -1679,7 +1693,10 @@ service cloud.firestore {
          request.resource.data.reporterId == resource.data.reporterId &&
          isValidSettlementKyc(request.resource.data))
       );
-      allow delete: if isPlatformAdmin();
+      allow delete: if isSignedIn() && isValidId(reporterId) && (
+        isPlatformAdmin() ||
+        (resource != null && resource.data.userId == request.auth.uid)
+      );
     }
 
     // =========================================================================
@@ -1925,6 +1942,85 @@ service cloud.firestore {
         data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64;
     }
 
+    function isValidPromoCoupon(data) {
+      return data.keys().hasAll([
+          'couponId', 'code', 'type', 'discountMode', 'discountValue',
+          'applicableScope', 'targetAudience', 'validityMonths', 'validFrom',
+          'expiresAt', 'maxRedemptionsPerUser', 'redemptionCount',
+          'totalDiscountGivenInr', 'status', 'createdByUid', 'createdByEmail',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'couponId', 'code', 'type', 'discountMode', 'discountValue',
+          'maxDiscountInr', 'minOrderInr', 'applicableScope', 'targetAudience',
+          'targetEmail', 'inactivityDaysThreshold', 'validityMonths', 'validFrom',
+          'expiresAt', 'maxGlobalRedemptions', 'maxRedemptionsPerUser',
+          'redemptionCount', 'totalDiscountGivenInr', 'status', 'exhaustedAt',
+          'exhaustedByUid', 'exhaustedByEmail', 'description', 'createdByUid',
+          'createdByEmail', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.couponId) &&
+        data.code is string && data.code.size() >= 3 && data.code.size() <= 32 &&
+        data.type in ['CAMPAIGN_MULTI_USER', 'SPECIAL_SINGLE_USE'] &&
+        data.discountMode in ['PERCENT', 'FIXED_INR'] &&
+        data.discountValue is number && data.discountValue > 0 && data.discountValue <= 250000 &&
+        (!('maxDiscountInr' in data) || (data.maxDiscountInr is number && data.maxDiscountInr >= 0)) &&
+        (!('minOrderInr' in data) || (data.minOrderInr is number && data.minOrderInr >= 0)) &&
+        data.applicableScope in ['ALL', 'SUBSCRIPTION_UPGRADE', 'ADDON_PACK', 'WALLET_TOPUP'] &&
+        data.targetAudience in ['ALL_USERS', 'INACTIVE_USERS', 'FIRST_PAID_ONLY', 'SPECIFIC_EMAIL'] &&
+        (!('targetEmail' in data) || (data.targetEmail is string && data.targetEmail.size() <= 160)) &&
+        (!('inactivityDaysThreshold' in data) || (data.inactivityDaysThreshold is number && data.inactivityDaysThreshold >= 3 && data.inactivityDaysThreshold <= 90)) &&
+        data.validityMonths is number && data.validityMonths >= 1 && data.validityMonths <= 24 &&
+        data.validFrom is string && data.validFrom.size() > 0 && data.validFrom.size() <= 64 &&
+        data.expiresAt is string && data.expiresAt.size() > 0 && data.expiresAt.size() <= 64 &&
+        (!('maxGlobalRedemptions' in data) || data.maxGlobalRedemptions == null || (data.maxGlobalRedemptions is number && data.maxGlobalRedemptions >= 1)) &&
+        data.maxRedemptionsPerUser is int && data.maxRedemptionsPerUser == 1 &&
+        data.redemptionCount is int && data.redemptionCount >= 0 &&
+        data.totalDiscountGivenInr is number && data.totalDiscountGivenInr >= 0 &&
+        data.status in ['ACTIVE', 'DISABLED', 'EXHAUSTED', 'EXPIRED'] &&
+        (!('exhaustedAt' in data) || (data.exhaustedAt is string && data.exhaustedAt.size() <= 64)) &&
+        (!('exhaustedByUid' in data) || (data.exhaustedByUid is string && data.exhaustedByUid.size() <= 128)) &&
+        (!('exhaustedByEmail' in data) || (data.exhaustedByEmail is string && data.exhaustedByEmail.size() <= 160)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 200)) &&
+        data.createdByUid is string && data.createdByUid.size() > 0 && data.createdByUid.size() <= 128 &&
+        data.createdByEmail is string && data.createdByEmail.size() > 0 && data.createdByEmail.size() <= 160 &&
+        data.createdAt is string && data.createdAt.size() > 0 && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() > 0 && data.updatedAt.size() <= 64;
+    }
+
+    function isValidCouponRedemption(data) {
+      return data.keys().hasAll([
+          'redemptionId', 'couponId', 'code', 'couponType', 'uid', 'tenantId',
+          'purpose', 'orderId', 'originalSubtotalInr', 'discountInr',
+          'discountedSubtotalInr', 'gstInr', 'finalTotalInr', 'redeemedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'redemptionId', 'couponId', 'code', 'couponType', 'uid', 'tenantId',
+          'email', 'purpose', 'planId', 'billingInterval', 'packId', 'orderId',
+          'paymentId', 'originalSubtotalInr', 'discountInr',
+          'discountedSubtotalInr', 'gstInr', 'finalTotalInr', 'redeemedAt'
+        ]) &&
+        isValidId(data.redemptionId) &&
+        isValidId(data.couponId) &&
+        data.code is string && data.code.size() >= 3 && data.code.size() <= 32 &&
+        data.couponType in ['CAMPAIGN_MULTI_USER', 'SPECIAL_SINGLE_USE'] &&
+        data.uid is string && data.uid.size() > 0 && data.uid.size() <= 128 &&
+        data.tenantId is string && data.tenantId.size() > 0 && data.tenantId.size() <= 128 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        data.purpose in ['SUBSCRIPTION_UPGRADE', 'ADDON_PACK', 'WALLET_TOPUP'] &&
+        (!('planId' in data) || (data.planId is string && data.planId.size() <= 40)) &&
+        (!('billingInterval' in data) || (data.billingInterval is string && data.billingInterval.size() <= 20)) &&
+        (!('packId' in data) || (data.packId is string && data.packId.size() <= 64)) &&
+        data.orderId is string && data.orderId.size() > 0 && data.orderId.size() <= 128 &&
+        (!('paymentId' in data) || (data.paymentId is string && data.paymentId.size() <= 128)) &&
+        data.originalSubtotalInr is number && data.originalSubtotalInr >= 0 &&
+        data.discountInr is number && data.discountInr >= 0 &&
+        data.discountedSubtotalInr is number && data.discountedSubtotalInr >= 0 &&
+        data.gstInr is number && data.gstInr >= 0 &&
+        data.finalTotalInr is number && data.finalTotalInr >= 0 &&
+        data.redeemedAt is string && data.redeemedAt.size() > 0 && data.redeemedAt.size() <= 64;
+    }
+
     // --- User-Scoped Real-Time Notifications ---
     match /notifications/{notificationId} {
       allow get: if isSignedIn() && isValidId(notificationId) && (
@@ -2156,6 +2252,35 @@ service cloud.firestore {
         isPlatformAdmin() ||
         resource.data.voterId == request.auth.uid
       );
+    }
+
+    // --- Promotional & Single-Use Special Coupons (Strictly Platform Admin Only) ---
+    match /promoCoupons/{couponId} {
+      allow get, list: if isPlatformAdmin();
+      allow create: if isPlatformAdmin() &&
+        isValidId(couponId) &&
+        request.resource.data.couponId == couponId &&
+        request.resource.data.createdByUid == request.auth.uid &&
+        isValidPromoCoupon(request.resource.data);
+      allow update: if isPlatformAdmin() &&
+        isValidId(couponId) &&
+        request.resource.data.couponId == resource.data.couponId &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        isValidPromoCoupon(request.resource.data) &&
+        resource.data.status != 'EXHAUSTED';
+      allow delete: if isPlatformAdmin() &&
+        isValidId(couponId) &&
+        resource.data.redemptionCount == 0;
+    }
+
+    // --- Coupon Redemptions Audit Ledger (Strictly Platform Admin Only) ---
+    match /couponRedemptions/{redemptionId} {
+      allow get, list: if isPlatformAdmin();
+      allow create: if isPlatformAdmin() &&
+        isValidId(redemptionId) &&
+        request.resource.data.redemptionId == redemptionId &&
+        isValidCouponRedemption(request.resource.data);
+      allow update, delete: if false;
     }
   }
 }

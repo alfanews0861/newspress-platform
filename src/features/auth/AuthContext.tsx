@@ -3,15 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { User, Person, TenantMember, UserSession } from '../../types/user';
 import { AppPermission } from '../../types/rbac';
 import { BillingInterval, PublishingPlanId } from '../../types/billing';
-import { AuthService } from '../../services/authService';
+import { auth } from '../../services/firebase';
+import { AuthService, isPlatformAdminEmail } from '../../services/authService';
+import { UserPortalService } from '../../services/userPortalService';
 import { RBACService } from '../../services/rbacService';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
-import { isUnlimitedPdfAdmin } from '../../services/editionPdfQuotaService';
 import { writeLocalString } from '../../utils/localStore';
 import { authFetch } from '../../utils/authFetch';
 
@@ -54,12 +55,16 @@ export interface AuthContextValue {
   simulatedUserId: string;
   entitlement: ClientEntitlementState | null;
   hasPaidAccess: boolean;
+  isAccountBlocked: boolean;
+  accountBlockedStatus?: 'suspended' | 'deleted';
+  accountBlockedReason?: string;
   isEntitlementLoading: boolean;
   refreshEntitlement: () => Promise<void>;
   loginWithEmail: (email: string, pass: string) => Promise<void>;
   registerWithEmail: (email: string, pass: string, displayName: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
+  deleteAccount: (options?: { passwordForReauth?: string; reauthenticateGoogle?: boolean }) => Promise<void>;
   switchSimulatedPersona: (userId: string) => void;
   hasPermission: (permission: AppPermission) => boolean;
   hasAnyPermission: (permissions: AppPermission[]) => boolean;
@@ -78,6 +83,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [entitlement, setEntitlement] = useState<ClientEntitlementState | null>(null);
   const [isEntitlementLoading, setIsEntitlementLoading] = useState<boolean>(false);
+  const isDeletingAccountRef = useRef<boolean>(false);
 
   // Sync auth state on initial mount
   useEffect(() => {
@@ -87,11 +93,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     });
 
     const unsubscribe = AuthService.onAuthStateChanged(async (fbUser) => {
-      if (!mounted) return;
+      if (!mounted || isDeletingAccountRef.current) return;
       setFirebaseUser(fbUser);
       try {
         const hyd = await AuthService.hydrateSession(fbUser, activeTenantId, simulatedUserId);
-        if (mounted) {
+        if (mounted && !isDeletingAccountRef.current) {
           setSession(hyd);
         }
       } catch (err) {
@@ -111,15 +117,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
 
   // Re-hydrate if activeTenantId, simulatedUserId, or firebaseUser changes without unmounting LoginPage
   useEffect(() => {
-    if (!firebaseUser) {
-      setSession(null);
+    if (!firebaseUser || isDeletingAccountRef.current) {
+      if (!firebaseUser) {
+        setSession(null);
+      }
       return;
     }
     let isCurrent = true;
 
     AuthService.hydrateSession(firebaseUser, activeTenantId, simulatedUserId)
       .then((hyd) => {
-        if (isCurrent) {
+        if (isCurrent && !isDeletingAccountRef.current) {
           setSession(hyd);
         }
       })
@@ -132,7 +140,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     };
   }, [activeTenantId, simulatedUserId, firebaseUser]);
 
-  const isAdminSession = Boolean(session?.isPlatformAdmin || isUnlimitedPdfAdmin(session?.user));
+  const isAdminSession = Boolean(
+    session?.isPlatformAdmin &&
+      isPlatformAdminEmail(firebaseUser?.email || session?.user?.email) &&
+      firebaseUser?.emailVerified !== false
+  );
 
   useEffect(() => {
     SubscriptionEntitlementService.setPlatformAdminContext(isAdminSession);
@@ -140,6 +152,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
       SubscriptionEntitlementService.setPlatformAdminContext(false);
     };
   }, [isAdminSession]);
+
+  // Record login/session heartbeat on server for admin activity tracking
+  useEffect(() => {
+    if (!firebaseUser || isLoading) return;
+    const resolvedTenantId =
+      activeTenantId || session?.user?.activeTenantId || `tenant_${firebaseUser.uid}`;
+    authFetch('/api/user/heartbeat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'LOGIN', tenantId: resolvedTenantId }),
+    }).catch(() => {});
+  }, [firebaseUser?.uid, isLoading]);
 
   // Fetch authoritative commercial entitlement from server (verifies Firebase ID token + Razorpay/Firestore state)
   const refreshEntitlement = useCallback(async () => {
@@ -276,6 +300,57 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     }
   };
 
+  const deleteAccount = async (options?: {
+    passwordForReauth?: string;
+    reauthenticateGoogle?: boolean;
+  }) => {
+    const currentUser = auth?.currentUser || firebaseUser;
+    if (!currentUser) {
+      UserPortalService.clearLocalAccountData();
+      setFirebaseUser(null);
+      setSession(null);
+      setEntitlement(null);
+      setSimulatedUserId('');
+      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
+      return;
+    }
+
+    // 1. Ensure fresh authentication BEFORE purging Firestore/server records
+    if (options?.reauthenticateGoogle) {
+      await AuthService.reauthenticateWithGoogle();
+    } else if (options?.passwordForReauth) {
+      await AuthService.reauthenticateWithPassword(options.passwordForReauth);
+    } else {
+      const recent = await AuthService.hasRecentAuthSession();
+      if (!recent) {
+        const err = new Error(
+          'For security, please verify your login again before permanently deleting your account.'
+        ) as Error & { code?: string };
+        err.code = 'REQUIRES_RECENT_LOGIN';
+        throw err;
+      }
+    }
+
+    isDeletingAccountRef.current = true;
+    try {
+      const uid = currentUser.uid;
+      const email = currentUser.email || '';
+      const idToken = await currentUser.getIdToken(true);
+
+      await UserPortalService.purgeAllAccountData(uid, email, idToken, activeTenantId);
+      await AuthService.deleteFirebaseAuthUser();
+      await AuthService.signOut().catch(() => {});
+
+      setFirebaseUser(null);
+      setSession(null);
+      setEntitlement(null);
+      setSimulatedUserId('');
+      writeLocalString(AUTH_SIMULATED_USER_KEY, '');
+    } finally {
+      isDeletingAccountRef.current = false;
+    }
+  };
+
   const switchSimulatedPersona = (userId: string) => {
     setSimulatedUserId(userId);
     writeLocalString(AUTH_SIMULATED_USER_KEY, userId);
@@ -297,6 +372,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   };
 
   const hasPaidAccess = Boolean(isAdminSession || entitlement?.hasPaidAccess);
+  const isDeletedUser = !isAdminSession && session?.user?.status === 'deleted';
+  const isSuspendedUser =
+    !isAdminSession && (session?.user?.status === 'suspended' || entitlement?.status === 'SUSPENDED');
+  const isAccountBlocked = Boolean(isDeletedUser || isSuspendedUser);
+  const accountBlockedStatus: 'suspended' | 'deleted' | undefined = isDeletedUser
+    ? 'deleted'
+    : isSuspendedUser
+    ? 'suspended'
+    : undefined;
+  const accountBlockedReason = isDeletedUser
+    ? session?.user?.deletedReason || 'This account has been deactivated by a platform administrator.'
+    : isSuspendedUser
+    ? session?.user?.suspendedReason ||
+      entitlement?.reason ||
+      'Your account access has been temporarily suspended by a platform administrator.'
+    : undefined;
 
   const value: AuthContextValue = {
     firebaseUser,
@@ -310,12 +401,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     simulatedUserId,
     entitlement,
     hasPaidAccess,
+    isAccountBlocked,
+    accountBlockedStatus,
+    accountBlockedReason,
     isEntitlementLoading,
     refreshEntitlement,
     loginWithEmail,
     registerWithEmail,
     loginWithGoogle,
     logout,
+    deleteAccount,
     switchSimulatedPersona,
     hasPermission,
     hasAnyPermission,

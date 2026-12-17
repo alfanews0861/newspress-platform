@@ -1,0 +1,89 @@
+{
+  "records": [
+    {
+      "actorUid": "admin_1",
+      "actorEmail": "alfanews0861@gmail.com",
+      "action": "RESOLVE_FAILURE",
+      "targetUid": "test_uid_1797513402205",
+      "targetEmail": "publisher.test@example.com",
+      "targetTenantId": "tenant_test_uid_1797513402205",
+      "reason": "Credited user",
+      "metadata": {
+        "failureId": "fail_1797513402210_y8v93f",
+        "category": "VIDEO",
+        "operation": "YOUTUBE_BROADCAST_PIPELINE"
+      },
+      "auditId": "adm_1797513402210_ptuxjm",
+      "timestamp": "2026-12-17T13:16:42.210Z"
+    },
+    {
+      "actorUid": "admin_1",
+      "actorEmail": "alfanews0861@gmail.com",
+      "action": "ACTIVATE_USER",
+      "targetUid": "test_uid_1797513402205",
+      "targetEmail": "publisher.test@example.com",
+      "targetTenantId": "tenant_test_uid_1797513402205",
+      "reason": "Restored after review",
+      "metadata": {
+        "purgeSubscription": false,
+        "previousStatus": "suspended"
+      },
+      "auditId": "adm_1797513402210_ya3kec",
+      "timestamp": "2026-12-17T13:16:42.210Z"
+    },
+    {
+      "actorUid": "admin_1",
+      "actorEmail": "alfanews0861@gmail.com",
+      "action": "SUSPEND_USER",
+      "targetUid": "test_uid_1797513402205",
+      "targetEmail": "publisher.test@example.com",
+      "targetTenantId": "tenant_test_uid_1797513402205",
+      "reason": "Verification suspend test",
+      "metadata": {
+        "purgeSubscription": false,
+        "previousStatus": "active"
+      },
+      "auditId": "adm_1797513402208_vvf8jp",
+      "timestamp": "2026-12-17T13:16:42.208Z"
+    },
+    {
+      "actorUid": "admin_2",
+      "actorEmail": "alfanewsservice@gmail.com",
+      "action": "ADD_CREDITS",
+      "targetUid": "test_uid_1797513402205",
+      "targetEmail": "publisher.test@example.com",
+      "targetTenantId": "tenant_test_uid_1797513402205",
+      "reason": "Dispute settlement compensation",
+      "disputeRef": "DISP-TEST-01",
+      "metadata": {
+        "walletDeltaInr": 500,
+        "bonusEditionsDelta": 2,
+        "bonusVideosDelta": 3,
+        "bonusDeskOpsDelta": 0,
+        "newWalletBalanceInr": 500,
+        "resultingPlanId": "STANDARD"
+      },
+      "auditId": "adm_1797513402207_gqc6l4",
+      "timestamp": "2026-12-17T13:16:42.207Z"
+    },
+    {
+      "actorUid": "admin_1",
+      "actorEmail": "alfanews0861@gmail.com",
+      "action": "UPGRADE_PLAN",
+      "targetUid": "test_uid_1797513402205",
+      "targetEmail": "publisher.test@example.com",
+      "targetTenantId": "tenant_test_uid_1797513402205",
+      "reason": "Manual verification upgrade test",
+      "metadata": {
+        "previousPlanId": "NONE",
+        "newPlanId": "STANDARD",
+        "status": "ACTIVE",
+        "durationDays": 30,
+        "resetUsage": false
+      },
+      "auditId": "adm_1797513402206_7kw54p",
+      "timestamp": "2026-12-17T13:16:42.206Z"
+    }
+  ],
+  "updatedAt": "2026-12-17T13:16:42.210Z"
+}

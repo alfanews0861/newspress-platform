@@ -11,6 +11,10 @@ import {
   getRedirectResult,
   signOut as fbSignOut,
   onAuthStateChanged,
+  deleteUser,
+  reauthenticateWithPopup,
+  reauthenticateWithCredential,
+  EmailAuthProvider,
   User as FirebaseUser,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
@@ -20,11 +24,11 @@ import { User, Person, TenantMember, UserSession } from '../types/user';
 import { RBACService } from './rbacService';
 import { AuthError } from '../utils/errors';
 
-const PLATFORM_ADMIN_EMAILS = ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
+export const PLATFORM_ADMIN_EMAILS = ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'] as const;
 
 export function isPlatformAdminEmail(email?: string | null): boolean {
   if (!email) return false;
-  return PLATFORM_ADMIN_EMAILS.includes(email.trim().toLowerCase());
+  return (PLATFORM_ADMIN_EMAILS as readonly string[]).includes(email.trim().toLowerCase());
 }
 
 export class AuthService {
@@ -166,6 +170,96 @@ export class AuthService {
   }
 
   /**
+   * Checks whether the current Firebase Auth session was authenticated recently enough
+   * for sensitive operations like permanent account deletion (within 4 minutes).
+   */
+  static async hasRecentAuthSession(maxAgeMs = 4 * 60 * 1000): Promise<boolean> {
+    const currentUser = auth?.currentUser;
+    if (!currentUser) return false;
+    try {
+      const tokenResult = await currentUser.getIdTokenResult();
+      const authTimeMs = new Date(tokenResult.authTime).getTime();
+      if (!Number.isFinite(authTimeMs)) return false;
+      return Date.now() - authTimeMs <= maxAgeMs;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Re-authenticates the current Google user via popup prior to account deletion.
+   */
+  static async reauthenticateWithGoogle(): Promise<FirebaseUser | null> {
+    const currentUser = auth?.currentUser;
+    if (!isFirebaseConfigured || !auth || !googleAuthProvider || !currentUser) {
+      throw new AuthError('Google re-authentication is unavailable.');
+    }
+    try {
+      const cred = await reauthenticateWithPopup(currentUser, googleAuthProvider);
+      return cred.user;
+    } catch (err: unknown) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        throw new AuthError(
+          'Identity verification popup was closed before completing. Please try again.',
+          'REAUTH_CANCELLED',
+          { code },
+          err
+        );
+      }
+      const message = err instanceof Error ? err.message : 'Google verification failed.';
+      throw new AuthError(message, 'REAUTH_FAILED', { code }, err);
+    }
+  }
+
+  /**
+   * Re-authenticates the current email/password user prior to account deletion.
+   */
+  static async reauthenticateWithPassword(password: string): Promise<FirebaseUser | null> {
+    const currentUser = auth?.currentUser;
+    if (!isFirebaseConfigured || !auth || !currentUser || !currentUser.email) {
+      throw new AuthError('Password verification is unavailable for this account.');
+    }
+    try {
+      const credential = EmailAuthProvider.credential(currentUser.email, password);
+      const result = await reauthenticateWithCredential(currentUser, credential);
+      return result.user;
+    } catch (err: unknown) {
+      const code = (err as { code?: string } | null)?.code || '';
+      const message =
+        code === 'auth/wrong-password' || code === 'auth/invalid-credential'
+          ? 'Incorrect password. Please enter your current password to confirm deletion.'
+          : err instanceof Error
+          ? err.message
+          : 'Password verification failed.';
+      throw new AuthError(message, 'REAUTH_FAILED', { code }, err);
+    }
+  }
+
+  /**
+   * Permanently deletes the currently authenticated Firebase Auth user record.
+   */
+  static async deleteFirebaseAuthUser(): Promise<void> {
+    const currentUser = auth?.currentUser;
+    if (!currentUser) return;
+    try {
+      await deleteUser(currentUser);
+    } catch (err: unknown) {
+      const code = (err as { code?: string } | null)?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        throw new AuthError(
+          'For security, please verify your login again before permanently deleting your account.',
+          'REQUIRES_RECENT_LOGIN',
+          { code },
+          err
+        );
+      }
+      const message = err instanceof Error ? err.message : 'Unable to delete authentication account.';
+      throw new AuthError(message, 'DELETE_ACCOUNT_FAILED', { code }, err);
+    }
+  }
+
+  /**
    * Hydrates the complete UserSession strictly for real authenticated Firebase users.
    */
   static async hydrateSession(
@@ -201,12 +295,14 @@ export class AuthService {
 
     const now = new Date().toISOString();
     const resolvedTenantId = activeTenantId || user?.activeTenantId || `tenant_${firebaseUser.uid}`;
+    const verifiedEmail = firebaseUser.email || user?.email || '';
+    const isStrictAdmin = isPlatformAdminEmail(verifiedEmail) && firebaseUser.emailVerified !== false;
 
     if (!user) {
-      const email = firebaseUser.email || '';
+      const email = verifiedEmail;
       const displayName = firebaseUser.displayName || (email ? email.split('@')[0] : 'Publisher');
       const personId = `person_${firebaseUser.uid}`;
-      const platformRole = isPlatformAdminEmail(email) ? 'super_admin' : 'none';
+      const platformRole = isStrictAdmin ? 'super_admin' : 'none';
 
       user = {
         uid: firebaseUser.uid,
@@ -217,6 +313,7 @@ export class AuthService {
         platformRole,
         activeTenantId: resolvedTenantId,
         status: 'active',
+        lastLoginAt: now,
         createdAt: now,
         updatedAt: now,
       };
@@ -237,13 +334,19 @@ export class AuthService {
           console.warn('Could not persist initial user profile to Firestore:', err);
         }
       }
+    } else if (isFirebaseConfigured && db) {
+      const lastLoginMs = user.lastLoginAt ? new Date(user.lastLoginAt).getTime() : 0;
+      if (!lastLoginMs || Date.now() - lastLoginMs > 3600_000) {
+        user = { ...user, lastLoginAt: now };
+        setDoc(doc(db, 'users', firebaseUser.uid), { lastLoginAt: now, updatedAt: now }, { merge: true }).catch(() => {});
+      }
     }
 
     if (!person) {
       person = {
         personId: user.personId || `person_${firebaseUser.uid}`,
         legalName: user.displayName || firebaseUser.displayName || 'Publisher',
-        email: user.email || firebaseUser.email || '',
+        email: verifiedEmail,
         createdAt: user.createdAt || now,
         updatedAt: now,
       };
@@ -265,17 +368,18 @@ export class AuthService {
     const allMemberships: TenantMember[] = [membership];
     const currentMembership: TenantMember = membership;
 
-    if (user && isPlatformAdminEmail(user.email || firebaseUser.email) && user.platformRole === 'none') {
-      user = { ...user, platformRole: 'super_admin' };
+    // STRICT RBAC: Only the two allowlisted emails may ever hold elevated platformRole or isPlatformAdmin
+    if (isStrictAdmin) {
+      if (user.platformRole === 'none') {
+        user = { ...user, platformRole: 'super_admin' };
+      }
+    } else if (user.platformRole !== 'none') {
+      user = { ...user, platformRole: 'none' };
     }
 
     // Resolve RBAC permissions
     const resolvedPermissions = RBACService.resolvePermissions(user, currentMembership);
-    const isPlatformAdmin =
-      user.platformRole === 'super_admin' ||
-      user.platformRole === 'platform_admin' ||
-      user.platformRole === 'support_admin' ||
-      isPlatformAdminEmail(user.email);
+    const isPlatformAdmin = isStrictAdmin;
 
     return {
       user,

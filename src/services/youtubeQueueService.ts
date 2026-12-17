@@ -22,6 +22,7 @@ import { AIVideoEditorialService } from './aiVideoEditorialService';
 import { ThumbnailGeneratorService } from './thumbnailGeneratorService';
 import { VideoCompositorService } from './videoCompositorService';
 import { VOICE_ACTORS, YouTubeBroadcastRecord } from '../types/youtube';
+import { authFetch } from '../utils/authFetch';
 
 const QUEUE_STORAGE_KEY = 'newspress_youtube_video_queue_v1';
 const FIRESTORE_COLLECTION = 'youtube_video_queue';
@@ -752,6 +753,18 @@ export class YouTubeQueueService {
           job.error = err.message || 'Broadcast pipeline failed.';
           job.stageMessage = `Broadcast failed: ${err.message}`;
           job.completedAt = new Date().toISOString();
+          authFetch('/api/telemetry/failure', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              tenantId: job.tenantId,
+              category: 'VIDEO',
+              operation: 'YOUTUBE_BROADCAST_PIPELINE',
+              entityId: job.jobId,
+              title: job.title,
+              errorMessage: job.error,
+            }),
+          }).catch(() => {});
         }
       }
     } finally {

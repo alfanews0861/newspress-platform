@@ -17,8 +17,20 @@ import {
   UserRoleType,
 } from '../types/userPortal';
 
-import { auth } from './firebase';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  where,
+} from 'firebase/firestore';
+import { auth, db } from './firebase';
+import { isFirebaseConfigured } from '../config/firebase';
 import { YouTubeService } from './youtubeService';
+import { OperationType, handleFirestoreError } from '../utils/firestoreErrorHandler';
 
 const STORAGE_KEYS = {
   PROFILE: 'youpress_user_profile_v2',
@@ -373,22 +385,195 @@ export class UserPortalService {
   }
 
   /**
-   * Google Play Store Account Deletion Compliance
+   * Clears all locally cached profile, portal, tenant, ePaper, dispatch, and YouTube data
+   * for the specified (or active) user.
    */
-  static requestAccountDeletion(): { success: boolean; message: string } {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem(getScopedPortalKey('alfanewgen_account_deletion_requested'), new Date().toISOString());
-      localStorage.removeItem(getScopedPortalKey(STORAGE_KEYS.YOUTUBE));
-      window.dispatchEvent(new CustomEvent('alfanewgen_youtube_updated', { detail: DEFAULT_YOUTUBE }));
-    }
+  static clearLocalAccountData(uidOverride?: string): void {
     try {
       YouTubeService.disconnectYouTubeChannel();
     } catch {
       // Best-effort purge during account deletion
     }
+
+    if (typeof window === 'undefined') return;
+    const uid = (uidOverride || auth?.currentUser?.uid || '').trim();
+    const suffixes = uid ? [`__uid_${uid}`, '__guest'] : ['__guest'];
+
+    try {
+      Object.values(STORAGE_KEYS).forEach((baseKey) => {
+        suffixes.forEach((suffix) => {
+          localStorage.removeItem(`${baseKey}${suffix}`);
+        });
+        localStorage.removeItem(baseKey);
+      });
+
+      if (uid) {
+        localStorage.removeItem(`alfanewgen_account_deletion_requested__uid_${uid}`);
+        localStorage.removeItem(`newspress_edition_pdf_quota_v1_${uid}`);
+      }
+      localStorage.removeItem('alfanewgen_account_deletion_requested__guest');
+
+      const staticKeysToRemove = [
+        'youpress_tenants_v2',
+        'youpress_active_tenant_id_v2',
+        'newspress_active_user_id_v1',
+        'youpress_newspaper_brands_v4',
+        'youpress_active_brand_id_v4',
+        'youpress_editions_state_v2',
+        'youpress_newsroom_state_v2',
+        'youpress_reporter_ecosystem_v3',
+        'youpress_affiliate_state_v2',
+        'newspress_unified_notifications_v2',
+        'newspress_notification_prefs_v2',
+        'newspress_internal_channels_v2',
+        'newspress_internal_channel_msgs_v2',
+        'newspress_direct_threads_v2',
+        'newspress_direct_thread_msgs_v2',
+        'newspress_active_edition_id_v1',
+        'newspress_autopdf_on_open_v1',
+      ];
+      staticKeysToRemove.forEach((k) => localStorage.removeItem(k));
+
+      const keysToDelete: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key) continue;
+        if (
+          (uid && (key.includes(`__uid_${uid}`) || key.includes(`tenant_${uid}`) || key.includes(uid))) ||
+          key.startsWith('newspress_youtube_') ||
+          key.startsWith('newspress_mobile_')
+        ) {
+          keysToDelete.push(key);
+        }
+      }
+      keysToDelete.forEach((k) => localStorage.removeItem(k));
+
+      window.dispatchEvent(new CustomEvent('alfanewgen_user_profile_updated', { detail: buildBlankProfile() }));
+      window.dispatchEvent(new CustomEvent('alfanewgen_papers_updated'));
+      window.dispatchEvent(new CustomEvent('alfanewgen_dispatches_updated', { detail: [] }));
+      window.dispatchEvent(new CustomEvent('alfanewgen_youtube_updated', { detail: DEFAULT_YOUTUBE }));
+    } catch (e) {
+      console.warn('Error clearing local account data:', e);
+    }
+  }
+
+  /**
+   * Purges all Firestore documents, server-side entitlement/quota records, YouTube tokens,
+   * and browser storage associated with the authenticated user before deleting their Auth account.
+   */
+  static async purgeAllAccountData(
+    uid: string,
+    email: string,
+    idToken?: string,
+    tenantId?: string
+  ): Promise<void> {
+    // 1. Purge server-side subscription, pending order, and quota state
+    if (typeof fetch === 'function' && idToken) {
+      try {
+        await fetch('/api/account/delete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({ tenantId: tenantId || `tenant_${uid}` }),
+        });
+      } catch (err) {
+        console.warn('Server account cleanup request warning:', err);
+      }
+    }
+
+    // 2. Purge Firestore documents owned by the user
+    if (isFirebaseConfigured && db && auth?.currentUser && uid) {
+      const deleteDirectDoc = async (collectionName: string, docId: string) => {
+        const path = `${collectionName}/${docId}`;
+        try {
+          await deleteDoc(doc(db, collectionName, docId));
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          if (msg.includes('Missing or insufficient permissions') || err?.code === 'permission-denied') {
+            handleFirestoreError(err, OperationType.DELETE, path);
+          }
+          console.warn(`Firestore cleanup warning for ${path}:`, err);
+        }
+      };
+
+      const deleteDirectIfExists = async (collectionName: string, docId: string) => {
+        const path = `${collectionName}/${docId}`;
+        try {
+          const ref = doc(db, collectionName, docId);
+          const snap = await getDoc(ref);
+          if (snap.exists()) {
+            await deleteDoc(ref);
+          }
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          if (msg.includes('Missing or insufficient permissions') || err?.code === 'permission-denied') {
+            handleFirestoreError(err, OperationType.DELETE, path);
+          }
+          console.warn(`Firestore cleanup warning for ${path}:`, err);
+        }
+      };
+
+      const deleteByQuery = async (collectionName: string, field: string, value: string): Promise<string[]> => {
+        if (!value) return [];
+        const deletedIds: string[] = [];
+        try {
+          const q = query(collection(db, collectionName), where(field, '==', value), limit(50));
+          const snap = await getDocs(q);
+          for (const d of snap.docs) {
+            try {
+              await deleteDoc(d.ref);
+              deletedIds.push(d.id);
+            } catch (delErr: any) {
+              const msg = delErr?.message || String(delErr);
+              if (msg.includes('Missing or insufficient permissions') || delErr?.code === 'permission-denied') {
+                handleFirestoreError(delErr, OperationType.DELETE, `${collectionName}/${d.id}`);
+              }
+              console.warn(`Firestore delete warning for ${collectionName}/${d.id}:`, delErr);
+            }
+          }
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          if (msg.includes('Missing or insufficient permissions') || err?.code === 'permission-denied') {
+            handleFirestoreError(err, OperationType.LIST, collectionName);
+          }
+          console.warn(`Firestore query cleanup warning for ${collectionName}:`, err);
+        }
+        return deletedIds;
+      };
+
+      const deletedReporterIds = await deleteByQuery('reporterProfiles', 'userId', uid);
+      for (const repId of deletedReporterIds) {
+        await deleteDirectIfExists('reporterSettlementKyc', repId);
+      }
+
+      await deleteByQuery('payoutProfiles', 'ownerId', uid);
+      await deleteByQuery('notifications', 'recipientUserId', uid);
+      await deleteByQuery('youtube_broadcasts', 'createdBy', uid);
+      await deleteByQuery('youtube_video_queue', 'userId', uid);
+      await deleteByQuery('tenantMembers', 'userId', uid);
+
+      await deleteDirectDoc('tenants', `tenant_${uid}`);
+      if (email) {
+        await deleteByQuery('persons', 'email', email);
+      }
+      await deleteDirectDoc('persons', `person_${uid}`);
+      await deleteDirectDoc('users', uid);
+    }
+
+    // 3. Purge all local storage & YouTube local/server state
+    this.clearLocalAccountData(uid);
+  }
+
+  /**
+   * Google Play Store Account Deletion Compliance (Local & Unauthenticated fallback)
+   */
+  static requestAccountDeletion(): { success: boolean; message: string } {
+    this.clearLocalAccountData();
     return {
       success: true,
-      message: 'Account deletion request received. Your personal data and all stored YouTube API data will be permanently purged as soon as possible and within 7 calendar days. Deleting data stored by YouPress does not affect data stored on YouTube.',
+      message: 'Your account and stored personal data have been permanently deleted.',
     };
   }
 

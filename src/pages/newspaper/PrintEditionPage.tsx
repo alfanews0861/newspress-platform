@@ -1113,10 +1113,21 @@ export const PrintEditionPage: React.FC = () => {
         }, 180);
       } catch (err: any) {
         if (runId !== activeRunIdRef.current) return;
+        const msg =
+          err?.message || 'Unable to retrieve the prepared print edition right now. Please try again.';
+        authFetch('/api/telemetry/failure', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            category: 'EDITION',
+            operation: 'PRINT_EDITION_PDF_BUILD',
+            entityId: cacheKey,
+            title: `${brand.name || 'Print Edition'} (${dateIso})`,
+            errorMessage: msg,
+          }),
+        }).catch(() => {});
         setProgress({ active: false, percent: 0, stage: '' });
-        setErrorMessage(
-          err?.message || 'Unable to retrieve the prepared print edition right now. Please try again.'
-        );
+        setErrorMessage(msg);
       }
     },
     [user, collectFreshStoriesForServer, collectAdvertisementsForServer]

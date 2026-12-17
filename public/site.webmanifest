@@ -1,0 +1,44 @@
+{
+  "name": "YouPress – Newspaper Production, Newsroom & Broadcast Platform",
+  "short_name": "YouPress",
+  "description": "Publish 8-column print newspapers, manage multi-language newsrooms, license verified reporter stories, and broadcast YouTube news bulletins across India.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#ffffff",
+  "theme_color": "#1a73e8",
+  "lang": "en-IN",
+  "categories": ["news", "business", "productivity"],
+  "icons": [
+    {
+      "src": "/assets/aistudio/Colorful_Youpress_Gradient_Logo_46bc1a76.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/aistudio/Colorful_Youpress_Gradient_Logo_46bc1a76.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Newsroom Console",
+      "short_name": "Console",
+      "url": "/dashboard"
+    },
+    {
+      "name": "Contact & Support",
+      "short_name": "Contact",
+      "url": "/contact"
+    },
+    {
+      "name": "Legal Center",
+      "short_name": "Legal",
+      "url": "/legal"
+    }
+  ]
+}

@@ -71,11 +71,7 @@ export const SupportOperationsPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const isSupportOrPlatformAdmin =
-    isPlatformAdmin ||
-    user?.platformRole === 'support_admin' ||
-    user?.platformRole === 'super_admin' ||
-    user?.platformRole === 'platform_admin';
+  const isSupportOrPlatformAdmin = Boolean(isPlatformAdmin);
 
   useEffect(() => {
     loadCases();

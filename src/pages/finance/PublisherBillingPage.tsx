@@ -39,8 +39,11 @@ import { EntitlementGrantService } from '../../services/entitlementGrantService'
 import {
   fetchRazorpayConfig,
   openRazorpayCheckout,
+  redeemFreeCouponOrder,
   RazorpayClientConfig,
+  type CouponQuote,
 } from '../../services/payment/razorpayCheckoutClient';
+import { CouponApplyBox } from '../../components/finance/CouponApplyBox';
 import {
   PublisherSubscription,
   Invoice,
@@ -98,6 +101,9 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
     method?: string;
     currency: string;
   } | null>(null);
+  const [planCouponQuote, setPlanCouponQuote] = useState<CouponQuote | null>(null);
+  const [addOnCouponQuote, setAddOnCouponQuote] = useState<CouponQuote | null>(null);
+  const [quickCouponQuote, setQuickCouponQuote] = useState<CouponQuote | null>(null);
 
   // 4 Core Usage Meters
   const [editionUsage, setEditionUsage] = useState<UsageMeterSummary>({ used: 0, limit: 2, remaining: 2, isLifetimeCap: true });
@@ -212,12 +218,14 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
 
   const handleOpenPlanModal = (plan: PlanRecord) => {
     setSelectedPlanForChange(plan);
+    setPlanCouponQuote(null);
     setShowPlanModal(true);
     setActionError(null);
   };
 
   const handleOpenAddOnModal = (pack: AddOnPack) => {
     setSelectedAddOnPack(pack);
+    setAddOnCouponQuote(null);
     setShowAddOnModal(true);
     setActionError(null);
   };
@@ -247,23 +255,47 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
         (subscription.planId === 'BASIC' && isPayg);
 
       if (isUpgrade) {
-        const checkoutResult = await openRazorpayCheckout({
-          amountInr: chargeSubtotal,
-          currency: selectedPlanForChange.currency || 'INR',
-          tenantId: currentTenant.tenantId,
-          purpose: 'SUBSCRIPTION_UPGRADE',
-          planId: selectedPlanForChange.planId,
-          billingInterval: billingPeriod === 'annual' ? 'ANNUAL' : 'MONTHLY',
-          description: isPayg
-            ? `Pay As You Go Wallet Opening Balance (₹${chargeSubtotal}) + 18% GST`
-            : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'}) + 18% GST`,
-          customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
-          customerEmail: user?.email || undefined,
-          notes: {
+        const appliedCode = planCouponQuote?.coupon.code;
+        let paymentSummary = '';
+        let invoiceSubtotal = chargeSubtotal;
+
+        if (planCouponQuote?.isFreeFullDiscount) {
+          await redeemFreeCouponOrder({
+            code: planCouponQuote.coupon.code,
+            tenantId: currentTenant.tenantId,
+            purpose: 'SUBSCRIPTION_UPGRADE',
             planId: selectedPlanForChange.planId,
-            billingPeriod,
-          },
-        });
+            billingInterval: billingPeriod === 'annual' ? 'ANNUAL' : 'MONTHLY',
+          });
+          invoiceSubtotal = 0;
+          paymentSummary = ` (100% Coupon Applied: ${planCouponQuote.coupon.code})`;
+        } else {
+          const checkoutResult = await openRazorpayCheckout({
+            amountInr: chargeSubtotal,
+            currency: selectedPlanForChange.currency || 'INR',
+            tenantId: currentTenant.tenantId,
+            purpose: 'SUBSCRIPTION_UPGRADE',
+            planId: selectedPlanForChange.planId,
+            billingInterval: billingPeriod === 'annual' ? 'ANNUAL' : 'MONTHLY',
+            couponCode: appliedCode,
+            description: isPayg
+              ? `Pay As You Go Wallet Opening Balance (₹${chargeSubtotal}) + 18% GST`
+              : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'}) + 18% GST`,
+            customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
+            customerEmail: user?.email || undefined,
+            notes: {
+              planId: selectedPlanForChange.planId,
+              billingPeriod,
+              ...(appliedCode ? { couponCode: appliedCode } : {}),
+            },
+          });
+          if (planCouponQuote) {
+            invoiceSubtotal = planCouponQuote.discountedSubtotalInr;
+          }
+          paymentSummary = ` (Payment ID: ${checkoutResult.paymentId}${
+            checkoutResult.method ? ` via ${checkoutResult.method.toUpperCase()}` : ''
+          }${appliedCode ? ` · Coupon ${appliedCode}` : ''})`;
+        }
 
         const now = new Date();
         const periodEnd = new Date(now);
@@ -277,7 +309,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           planName: isPayg
             ? `${selectedPlanForChange.name} (Wallet Recharge)`
             : `${selectedPlanForChange.name} (${billingPeriod === 'annual' ? 'Annual' : 'Monthly'})`,
-          amount: chargeSubtotal,
+          amount: invoiceSubtotal,
           currency: selectedPlanForChange.currency || 'INR',
           billingPeriodStart: now.toISOString(),
           billingPeriodEnd: periodEnd.toISOString(),
@@ -288,10 +320,6 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           now.toISOString()
         );
 
-        const paymentSummary = ` (Payment ID: ${checkoutResult.paymentId}${
-          checkoutResult.method ? ` via ${checkoutResult.method.toUpperCase()}` : ''
-        })`;
-
         SubscriptionUpgradeService.upgradePlan(
           currentTenant.tenantId,
           selectedPlanForChange.planId,
@@ -300,6 +328,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
         );
 
         await refreshEntitlement();
+        setPlanCouponQuote(null);
 
         setActionSuccess(
           isPayg
@@ -338,21 +367,41 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
 
     try {
       const subtotal = selectedAddOnPack.priceInr;
+      const appliedCode = addOnCouponQuote?.coupon.code;
+      let invoiceSubtotal = subtotal;
+      let refMsg = '';
 
-      const checkoutResult = await openRazorpayCheckout({
-        amountInr: subtotal,
-        currency: 'INR',
-        tenantId: currentTenant.tenantId,
-        purpose: 'ADDON_PACK',
-        packId: selectedAddOnPack.packId,
-        description: `${selectedAddOnPack.name} (${selectedAddOnPack.allowanceSummary}) + 18% GST`,
-        customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
-        customerEmail: user?.email || undefined,
-        notes: {
-          addOnPackId: selectedAddOnPack.packId,
+      if (addOnCouponQuote?.isFreeFullDiscount) {
+        await redeemFreeCouponOrder({
+          code: addOnCouponQuote.coupon.code,
+          tenantId: currentTenant.tenantId,
+          purpose: 'ADDON_PACK',
           packId: selectedAddOnPack.packId,
-        },
-      });
+        });
+        invoiceSubtotal = 0;
+        refMsg = `Coupon Applied: ${addOnCouponQuote.coupon.code}`;
+      } else {
+        const checkoutResult = await openRazorpayCheckout({
+          amountInr: subtotal,
+          currency: 'INR',
+          tenantId: currentTenant.tenantId,
+          purpose: 'ADDON_PACK',
+          packId: selectedAddOnPack.packId,
+          couponCode: appliedCode,
+          description: `${selectedAddOnPack.name} (${selectedAddOnPack.allowanceSummary}) + 18% GST`,
+          customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
+          customerEmail: user?.email || undefined,
+          notes: {
+            addOnPackId: selectedAddOnPack.packId,
+            packId: selectedAddOnPack.packId,
+            ...(appliedCode ? { couponCode: appliedCode } : {}),
+          },
+        });
+        if (addOnCouponQuote) {
+          invoiceSubtotal = addOnCouponQuote.discountedSubtotalInr;
+        }
+        refMsg = `Payment ID: ${checkoutResult.paymentId}${appliedCode ? ` · Coupon ${appliedCode}` : ''}`;
+      }
 
       const now = new Date();
       const periodEnd = new Date(now.getTime() + 30 * 86400 * 1000);
@@ -363,7 +412,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
         provider: 'RAZORPAY',
         planId: subscription.planId,
         planName: `Add-On: ${selectedAddOnPack.name}`,
-        amount: subtotal,
+        amount: invoiceSubtotal,
         currency: 'INR',
         billingPeriodStart: now.toISOString(),
         billingPeriodEnd: periodEnd.toISOString(),
@@ -377,9 +426,10 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
       );
 
       await refreshEntitlement();
+      setAddOnCouponQuote(null);
 
       setActionSuccess(
-        `Credited ${selectedAddOnPack.allowanceSummary} (${selectedAddOnPack.name}) to your active cycle. Payment ID: ${checkoutResult.paymentId}`
+        `Credited ${selectedAddOnPack.allowanceSummary} (${selectedAddOnPack.name}) to your active cycle. ${refMsg}`
       );
       setShowAddOnModal(false);
       loadBillingData();
@@ -406,30 +456,65 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
 
     try {
       const desc = quickDescription.trim() || 'Workspace Wallet Top-Up';
+      const appliedCode = quickCouponQuote?.coupon.code;
+
+      if (quickCouponQuote?.isFreeFullDiscount) {
+        await redeemFreeCouponOrder({
+          code: quickCouponQuote.coupon.code,
+          tenantId: currentTenant.tenantId,
+          purpose: 'WALLET_TOPUP',
+          amountInr: parsedInr,
+        });
+        const now = new Date();
+        const periodEnd = new Date(now.getTime() + 365 * 86400 * 1000);
+        const invoice = InvoiceService.createInvoice({
+          tenantId: currentTenant.tenantId,
+          subscriptionId: subscription.subscriptionId,
+          provider: 'RAZORPAY',
+          planId: 'PAY_AS_YOU_GO',
+          planName: `${desc} (Coupon ${quickCouponQuote.coupon.code})`,
+          amount: 0,
+          currency: 'INR',
+          billingPeriodStart: now.toISOString(),
+          billingPeriodEnd: periodEnd.toISOString(),
+        });
+        InvoiceService.markInvoicePaid(currentTenant.tenantId, invoice.invoiceId, now.toISOString());
+        await refreshEntitlement();
+        setQuickCouponQuote(null);
+        setActionSuccess(
+          `Wallet recharge verified (₹${parsedInr} credit) via 100% coupon ${quickCouponQuote.coupon.code}.`
+        );
+        loadBillingData();
+        return;
+      }
+
       const result = await openRazorpayCheckout({
         amountInr: parsedInr,
         currency: 'INR',
         tenantId: currentTenant.tenantId,
         purpose: 'WALLET_TOPUP',
+        couponCode: appliedCode,
         description: `${desc} (₹${parsedInr} + 18% GST)`,
         customerName: user?.displayName || currentTenant.name || 'Publisher Admin',
         customerEmail: user?.email || undefined,
         notes: {
           source: 'quick_checkout',
           tenantId: currentTenant.tenantId,
+          ...(appliedCode ? { couponCode: appliedCode } : {}),
         },
       });
 
       const now = new Date();
       const periodEnd = new Date(now.getTime() + 365 * 86400 * 1000);
-      const totalInr = Math.round((result.amountPaise ?? Math.round(parsedInr * 1.18 * 100)) / 100);
+      const effectiveSubtotal = quickCouponQuote ? quickCouponQuote.discountedSubtotalInr : parsedInr;
+      const totalInr = Math.round((result.amountPaise ?? Math.round(effectiveSubtotal * 1.18 * 100)) / 100);
       const invoice = InvoiceService.createInvoice({
         tenantId: currentTenant.tenantId,
         subscriptionId: subscription.subscriptionId,
         provider: 'RAZORPAY',
         planId: 'PAY_AS_YOU_GO',
-        planName: desc,
-        amount: parsedInr,
+        planName: appliedCode ? `${desc} (Coupon ${appliedCode})` : desc,
+        amount: effectiveSubtotal,
         currency: result.currency || 'INR',
         billingPeriodStart: now.toISOString(),
         billingPeriodEnd: periodEnd.toISOString(),
@@ -437,6 +522,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
       InvoiceService.markInvoicePaid(currentTenant.tenantId, invoice.invoiceId, now.toISOString());
 
       await refreshEntitlement();
+      setQuickCouponQuote(null);
 
       setQuickCheckoutReceipt({
         orderId: result.orderId,
@@ -1090,77 +1176,100 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           )}
         </div>
 
-        <form onSubmit={handleQuickRazorpayCheckout} className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-          <div className="md:col-span-4 space-y-1.5">
-            <label htmlFor="quick-razorpay-amount" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Wallet Credit (INR, excl. 18% GST)
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                id="quick-razorpay-amount"
-                type="number"
-                min="499"
-                step="1"
-                value={quickAmountInr}
-                onChange={(e) => {
-                  setQuickAmountInr(e.target.value);
-                  setQuickCheckoutError(null);
-                }}
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
-                placeholder="499"
-                required
-              />
-              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                {Number.isFinite(Number(quickAmountInr)) && Number(quickAmountInr) >= 499
-                  ? `₹${Math.round(Number(quickAmountInr) * 1.18).toLocaleString('en-IN')} incl. GST`
-                  : 'Min ₹499'}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 pt-1">
-              {[499, 999, 1999].map((preset) => (
-                <button
-                  key={preset}
-                  type="button"
-                  onClick={() => {
-                    setQuickAmountInr(String(preset));
+        <form onSubmit={handleQuickRazorpayCheckout} className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+            <div className="md:col-span-4 space-y-1.5">
+              <label htmlFor="quick-razorpay-amount" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Wallet Credit (INR, excl. 18% GST)
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="quick-razorpay-amount"
+                  type="number"
+                  min="499"
+                  step="1"
+                  value={quickAmountInr}
+                  onChange={(e) => {
+                    setQuickAmountInr(e.target.value);
+                    setQuickCouponQuote(null);
                     setQuickCheckoutError(null);
                   }}
-                  className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                    Number(quickAmountInr) === preset
-                      ? 'bg-[#1a73e8] text-white border-[#1a73e8]'
-                      : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  ₹{preset}
-                </button>
-              ))}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
+                  placeholder="499"
+                  required
+                />
+                <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                  {quickCouponQuote
+                    ? `₹${quickCouponQuote.totalInr.toLocaleString('en-IN')} incl. GST`
+                    : Number.isFinite(Number(quickAmountInr)) && Number(quickAmountInr) >= 499
+                    ? `₹${Math.round(Number(quickAmountInr) * 1.18).toLocaleString('en-IN')} incl. GST`
+                    : 'Min ₹499'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 pt-1">
+                {[499, 999, 1999].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => {
+                      setQuickAmountInr(String(preset));
+                      setQuickCouponQuote(null);
+                      setQuickCheckoutError(null);
+                    }}
+                    className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                      Number(quickAmountInr) === preset
+                        ? 'bg-[#1a73e8] text-white border-[#1a73e8]'
+                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    ₹{preset}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="md:col-span-5 space-y-1.5">
+              <label htmlFor="quick-razorpay-desc" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Payment Description
+              </label>
+              <input
+                id="quick-razorpay-desc"
+                type="text"
+                maxLength={80}
+                value={quickDescription}
+                onChange={(e) => setQuickDescription(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
+                placeholder="Workspace Wallet Top-Up"
+              />
+            </div>
+
+            <div className="md:col-span-3 flex justify-end">
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={quickCheckoutLoading}
+                className="w-full justify-center whitespace-nowrap shrink-0"
+              >
+                {quickCheckoutLoading
+                  ? 'Processing...'
+                  : quickCouponQuote?.isFreeFullDiscount
+                  ? 'Activate Free Credit'
+                  : quickCouponQuote
+                  ? `Pay ₹${quickCouponQuote.totalInr.toLocaleString('en-IN')}`
+                  : 'Proceed to Pay'}
+              </Button>
             </div>
           </div>
 
-          <div className="md:col-span-5 space-y-1.5">
-            <label htmlFor="quick-razorpay-desc" className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-              Payment Description
-            </label>
-            <input
-              id="quick-razorpay-desc"
-              type="text"
-              maxLength={80}
-              value={quickDescription}
-              onChange={(e) => setQuickDescription(e.target.value)}
-              className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
-              placeholder="Workspace Wallet Top-Up"
-            />
-          </div>
-
-          <div className="md:col-span-3 flex justify-end">
-            <Button
-              type="submit"
-              variant="primary"
+          <div className="pt-2 border-t border-slate-100 dark:border-slate-800 max-w-md">
+            <CouponApplyBox
+              tenantId={currentTenant.tenantId}
+              purpose="WALLET_TOPUP"
+              amountInr={Math.max(499, Math.round(Number(quickAmountInr) || 499))}
+              appliedQuote={quickCouponQuote}
+              onApply={setQuickCouponQuote}
               disabled={quickCheckoutLoading}
-              className="w-full justify-center whitespace-nowrap shrink-0"
-            >
-              {quickCheckoutLoading ? 'Opening Checkout...' : 'Proceed to Pay'}
-            </Button>
+            />
           </div>
         </form>
 
@@ -1284,14 +1393,19 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
 
       {/* Plan Change Confirmation Modal */}
       {showPlanModal && selectedPlanForChange && (() => {
-        const subtotal = getEffectivePlanAmountInr(selectedPlanForChange);
-        const gst = Math.round(subtotal * 0.18);
-        const totalDue = subtotal + gst;
+        const baseSubtotal = getEffectivePlanAmountInr(selectedPlanForChange);
+        const discountInr = planCouponQuote?.discountInr || 0;
+        const discountedSubtotal = planCouponQuote ? planCouponQuote.discountedSubtotalInr : baseSubtotal;
+        const gst = planCouponQuote ? planCouponQuote.gstInr : Math.round(baseSubtotal * 0.18);
+        const totalDue = planCouponQuote ? planCouponQuote.totalInr : baseSubtotal + gst;
         const isPayg = selectedPlanForChange.planId === 'PAY_AS_YOU_GO';
         return (
           <Modal
             isOpen={showPlanModal}
-            onClose={() => setShowPlanModal(false)}
+            onClose={() => {
+              setPlanCouponQuote(null);
+              setShowPlanModal(false);
+            }}
             title={`Confirm Switch to ${selectedPlanForChange.name}`}
           >
             <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
@@ -1303,6 +1417,16 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                     }) with ${selectedPlanForChange.limits.editionLimit} editions and ${selectedPlanForChange.limits.youtubeVideoLimit} YouTube bulletins.`}
               </p>
 
+              <CouponApplyBox
+                tenantId={currentTenant.tenantId}
+                purpose="SUBSCRIPTION_UPGRADE"
+                planId={selectedPlanForChange.planId}
+                billingInterval={billingPeriod === 'annual' ? 'ANNUAL' : 'MONTHLY'}
+                appliedQuote={planCouponQuote}
+                onApply={setPlanCouponQuote}
+                disabled={processingPayment}
+              />
+
               <div className="p-3.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
                 <div className="flex justify-between">
                   <span className="text-slate-500 dark:text-slate-400">
@@ -1313,9 +1437,25 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                       : 'Monthly Plan Subtotal:'}
                   </span>
                   <span className="font-mono tabular-nums text-slate-900 dark:text-white">
-                    ₹{subtotal.toLocaleString('en-IN')}
+                    ₹{baseSubtotal.toLocaleString('en-IN')}
                   </span>
                 </div>
+                {discountInr > 0 && planCouponQuote && (
+                  <div className="flex justify-between text-[#137333] dark:text-[#81c995] font-medium">
+                    <span>Coupon ({planCouponQuote.coupon.code}):</span>
+                    <span className="font-mono tabular-nums">
+                      -₹{discountInr.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+                {discountInr > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">Discounted Subtotal:</span>
+                    <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                      ₹{discountedSubtotal.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500 dark:text-slate-400">GST (18%):</span>
                   <span className="font-mono tabular-nums text-slate-900 dark:text-white">
@@ -1337,7 +1477,13 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
               )}
 
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
-                <Button variant="outline" onClick={() => setShowPlanModal(false)}>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setPlanCouponQuote(null);
+                    setShowPlanModal(false);
+                  }}
+                >
                   Cancel
                 </Button>
                 <Button
@@ -1346,7 +1492,9 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                   className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
                 >
                   {processingPayment
-                    ? 'Opening Checkout...'
+                    ? 'Processing...'
+                    : totalDue === 0
+                    ? 'Activate Free with Coupon'
                     : `Pay ₹${totalDue.toLocaleString('en-IN')}`}
                 </Button>
               </div>
@@ -1357,13 +1505,18 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
 
       {/* Add-On Pack Confirmation Modal */}
       {showAddOnModal && selectedAddOnPack && (() => {
-        const subtotal = selectedAddOnPack.priceInr;
-        const gst = Math.round(subtotal * 0.18);
-        const totalDue = subtotal + gst;
+        const baseSubtotal = selectedAddOnPack.priceInr;
+        const discountInr = addOnCouponQuote?.discountInr || 0;
+        const discountedSubtotal = addOnCouponQuote ? addOnCouponQuote.discountedSubtotalInr : baseSubtotal;
+        const gst = addOnCouponQuote ? addOnCouponQuote.gstInr : Math.round(baseSubtotal * 0.18);
+        const totalDue = addOnCouponQuote ? addOnCouponQuote.totalInr : baseSubtotal + gst;
         return (
           <Modal
             isOpen={showAddOnModal}
-            onClose={() => setShowAddOnModal(false)}
+            onClose={() => {
+              setAddOnCouponQuote(null);
+              setShowAddOnModal(false);
+            }}
             title={`Purchase ${selectedAddOnPack.name}`}
           >
             <div className="space-y-4 text-xs text-slate-700 dark:text-slate-300">
@@ -1371,13 +1524,38 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                 Adds <strong className="text-slate-900 dark:text-white">{selectedAddOnPack.allowanceSummary}</strong> immediately to your active workspace cycle.
               </p>
 
+              <CouponApplyBox
+                tenantId={currentTenant.tenantId}
+                purpose="ADDON_PACK"
+                packId={selectedAddOnPack.packId}
+                appliedQuote={addOnCouponQuote}
+                onApply={setAddOnCouponQuote}
+                disabled={processingPayment}
+              />
+
               <div className="p-3.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl space-y-2">
                 <div className="flex justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Add-On Subtotal:</span>
                   <span className="font-mono tabular-nums text-slate-900 dark:text-white">
-                    ₹{subtotal.toLocaleString('en-IN')}
+                    ₹{baseSubtotal.toLocaleString('en-IN')}
                   </span>
                 </div>
+                {discountInr > 0 && addOnCouponQuote && (
+                  <div className="flex justify-between text-[#137333] dark:text-[#81c995] font-medium">
+                    <span>Coupon ({addOnCouponQuote.coupon.code}):</span>
+                    <span className="font-mono tabular-nums">
+                      -₹{discountInr.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
+                {discountInr > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-500 dark:text-slate-400">Discounted Subtotal:</span>
+                    <span className="font-mono tabular-nums text-slate-900 dark:text-white">
+                      ₹{discountedSubtotal.toLocaleString('en-IN')}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-slate-500 dark:text-slate-400">GST (18%):</span>
                   <span className="font-mono tabular-nums text-slate-900 dark:text-white">
@@ -1399,7 +1577,13 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
               )}
 
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-200 dark:border-slate-800">
-                <Button variant="outline" onClick={() => setShowAddOnModal(false)}>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setAddOnCouponQuote(null);
+                    setShowAddOnModal(false);
+                  }}
+                >
                   Cancel
                 </Button>
                 <Button
@@ -1407,7 +1591,11 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                   disabled={processingPayment}
                   className="bg-emerald-600 hover:bg-emerald-500 text-white font-medium"
                 >
-                  {processingPayment ? 'Processing...' : 'Pay & Credit Pack'}
+                  {processingPayment
+                    ? 'Processing...'
+                    : totalDue === 0
+                    ? 'Activate Pack Free'
+                    : `Pay ₹${totalDue.toLocaleString('en-IN')} & Credit Pack`}
                 </Button>
               </div>
             </div>

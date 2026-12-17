@@ -25,6 +25,9 @@ import {
   Bell,
   MessageSquare,
   Lock,
+  ShieldCheck,
+  CreditCard,
+  LifeBuoy,
 } from 'lucide-react';
 import { NAVIGATION_SECTIONS } from '../config/navigation';
 import { usePermission } from '../hooks/usePermission';
@@ -42,6 +45,10 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   marketplace_home: <ShoppingBag className="w-4 h-4" />,
   reporters: <Users className="w-4 h-4" />,
   user_portal: <User className="w-4 h-4" />,
+  admin_console: <ShieldCheck className="w-4 h-4" />,
+  admin_billing: <CreditCard className="w-4 h-4" />,
+  admin_platform: <Sliders className="w-4 h-4" />,
+  admin_support: <LifeBuoy className="w-4 h-4" />,
   wire_feeds: <Rss className="w-4 h-4" />,
   settings: <Settings className="w-4 h-4" />,
   help_center: <HelpCircle className="w-4 h-4" />,
@@ -73,11 +80,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const visibleSections = useMemo(() => {
     return NAVIGATION_SECTIONS.map((section) => ({
       ...section,
-      visibleItems: section.items.filter(
-        (item) => !item.requiredPermission || can(item.requiredPermission)
-      ),
+      visibleItems: section.items.filter((item) => {
+        if (item.requiredPermission === 'platform.admin') {
+          return isPlatformAdmin;
+        }
+        return !item.requiredPermission || can(item.requiredPermission);
+      }),
     })).filter((s) => s.visibleItems.length > 0);
-  }, [can]);
+  }, [can, isPlatformAdmin]);
 
   return (
     <>
@@ -164,6 +174,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         (itemTab === 'credits' && (currentBase === '/user/credits' || currentBase === '/user/wallet')) ||
                         (itemTab === 'paper' && (currentBase === '/user/paper' || currentBase === '/user/epaper')) ||
                         (itemTab === 'reporter' && currentBase === '/user/reporter')
+                      : item.href === '/admin'
+                      ? currentBase === '/admin' || currentBase === '/admin/accounts' || currentBase === '/admin/console'
                       : currentPath.startsWith(item.href);
 
                   const icon = ICON_MAP[item.id] || <FileText className="w-4 h-4" />;

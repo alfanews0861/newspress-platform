@@ -48,7 +48,12 @@
         "avatarUrl": { "type": "string", "description": "Avatar image URL" },
         "platformRole": { "type": "string", "enum": ["none", "support_admin", "platform_admin", "super_admin"], "description": "System-wide platform role" },
         "activeTenantId": { "type": "string", "description": "Currently active tenant workspace" },
-        "status": { "type": "string", "enum": ["active", "suspended", "invited"], "description": "Account status" },
+        "status": { "type": "string", "enum": ["active", "suspended", "deleted", "invited"], "description": "Account status" },
+        "lastLoginAt": { "type": "string", "format": "date-time", "description": "Most recent login timestamp" },
+        "suspendedReason": { "type": "string", "description": "Administrator suspension reason" },
+        "suspendedAt": { "type": "string", "format": "date-time", "description": "Timestamp of suspension" },
+        "deletedReason": { "type": "string", "description": "Administrator deletion reason" },
+        "deletedAt": { "type": "string", "format": "date-time", "description": "Timestamp of deactivation" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Creation timestamp" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Last update timestamp" }
       },
@@ -1600,6 +1605,68 @@
         "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["voteId", "requestId", "voterId", "createdAt"]
+    },
+    "PromoCoupon": {
+      "title": "PromoCoupon",
+      "description": "Platform Administrator managed promotional campaign or single-use exclusive discount coupon.",
+      "type": "object",
+      "properties": {
+        "couponId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "maxLength": 32 },
+        "type": { "type": "string", "enum": ["CAMPAIGN_MULTI_USER", "SPECIAL_SINGLE_USE"] },
+        "discountMode": { "type": "string", "enum": ["PERCENT", "FIXED_INR"] },
+        "discountValue": { "type": "number" },
+        "maxDiscountInr": { "type": "number" },
+        "minOrderInr": { "type": "number" },
+        "applicableScope": { "type": "string", "enum": ["ALL", "SUBSCRIPTION_UPGRADE", "ADDON_PACK", "WALLET_TOPUP"] },
+        "targetAudience": { "type": "string", "enum": ["ALL_USERS", "INACTIVE_USERS", "FIRST_PAID_ONLY", "SPECIFIC_EMAIL"] },
+        "targetEmail": { "type": "string", "maxLength": 160 },
+        "inactivityDaysThreshold": { "type": "number" },
+        "validityMonths": { "type": "number" },
+        "validFrom": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "expiresAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "maxGlobalRedemptions": { "type": "number" },
+        "maxRedemptionsPerUser": { "type": "number" },
+        "redemptionCount": { "type": "number" },
+        "totalDiscountGivenInr": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "DISABLED", "EXHAUSTED", "EXPIRED"] },
+        "exhaustedAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "exhaustedByUid": { "type": "string", "maxLength": 128 },
+        "exhaustedByEmail": { "type": "string", "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 200 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["couponId", "code", "type", "discountMode", "discountValue", "applicableScope", "targetAudience", "validityMonths", "validFrom", "expiresAt", "maxRedemptionsPerUser", "redemptionCount", "totalDiscountGivenInr", "status", "createdByUid", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "CouponRedemption": {
+      "title": "CouponRedemption",
+      "description": "Immutable per-user coupon redemption audit record ensuring one-time use per account.",
+      "type": "object",
+      "properties": {
+        "redemptionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "couponId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 32 },
+        "couponType": { "type": "string", "enum": ["CAMPAIGN_MULTI_USER", "SPECIAL_SINGLE_USE"] },
+        "uid": { "type": "string", "maxLength": 128 },
+        "tenantId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "purpose": { "type": "string", "enum": ["SUBSCRIPTION_UPGRADE", "ADDON_PACK", "WALLET_TOPUP"] },
+        "planId": { "type": "string", "maxLength": 40 },
+        "billingInterval": { "type": "string", "maxLength": 20 },
+        "packId": { "type": "string", "maxLength": 64 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "paymentId": { "type": "string", "maxLength": 128 },
+        "originalSubtotalInr": { "type": "number" },
+        "discountInr": { "type": "number" },
+        "discountedSubtotalInr": { "type": "number" },
+        "gstInr": { "type": "number" },
+        "finalTotalInr": { "type": "number" },
+        "redeemedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["redemptionId", "couponId", "code", "couponType", "uid", "tenantId", "purpose", "orderId", "originalSubtotalInr", "discountInr", "discountedSubtotalInr", "gstInr", "finalTotalInr", "redeemedAt"]
     }
   },
   "firestore": {
@@ -2022,6 +2089,14 @@
     "/featureVotes/{voteId}": {
       "schema": "FeatureSuggestionVote",
       "description": "Per-user upvote records for roadmap suggestions and feature requests."
+    },
+    "/promoCoupons/{couponId}": {
+      "schema": "PromoCoupon",
+      "description": "Platform administrator promotional campaign and single-use exclusive discount coupons."
+    },
+    "/couponRedemptions/{redemptionId}": {
+      "schema": "CouponRedemption",
+      "description": "Immutable coupon redemption audit ledger enforcing one-time use per user."
     }
   }
 }

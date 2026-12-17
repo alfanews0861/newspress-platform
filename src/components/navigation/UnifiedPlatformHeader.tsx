@@ -21,6 +21,7 @@ import {
   HelpCircle,
   Mail,
   MessageSquare,
+  ShieldCheck,
 } from 'lucide-react';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
@@ -46,7 +47,7 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
   onQuickNewStory,
 }) => {
   const { currentTenant } = useTenant();
-  const { user, firebaseUser, logout } = useAuth();
+  const { user, firebaseUser, isPlatformAdmin, logout } = useAuth();
 
   const [isTenantModalOpen, setIsTenantModalOpen] = useState(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
@@ -155,45 +156,60 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
         <div className="h-[2px] w-full google-spectrum-bar" />
         <div className="max-w-[1440px] mx-auto h-16 sm:h-20 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-6">
           {/* Zone 1: Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => navigateTo('/')}
+          <a
+            href="/"
+            onClick={(e) => {
+              e.preventDefault();
+              navigateTo('/');
+            }}
             className="flex items-center cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1a73e8] rounded-lg"
             aria-label="YouPress Home"
           >
             <BrandLogo size="md" />
-          </button>
+          </a>
 
           {/* Zone 2: 4 Concise Nav Links */}
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#5f6368] dark:text-[#bdc1c6]">
-            <button
-              type="button"
-              onClick={() => scrollToSection('suite')}
+          <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-7 text-sm font-medium text-[#5f6368] dark:text-[#bdc1c6]">
+            <a
+              href="/#suite"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('suite');
+              }}
               className="hover:text-[#1a73e8] dark:hover:text-[#8ab4f8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Products
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('pricing')}
+            </a>
+            <a
+              href="/#pricing"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('pricing');
+              }}
               className="hover:text-[#1a73e8] dark:hover:text-[#8ab4f8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Pricing
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('/marketplace')}
+            </a>
+            <a
+              href="/contact"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/contact');
+              }}
               className="hover:text-[#1a73e8] dark:hover:text-[#8ab4f8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
-              Marketplace
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('/legal')}
+              Contact
+            </a>
+            <a
+              href="/legal"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/legal');
+              }}
               className="hover:text-[#1a73e8] dark:hover:text-[#8ab4f8] transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Legal
-            </button>
+            </a>
           </nav>
 
           {/* Zone 3: Mobile Menu */}
@@ -212,34 +228,46 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
         {/* Public Mobile Drawer */}
         {isMobileMenuOpen && (
           <div className="md:hidden bg-white dark:bg-[#1a1c1e] border-t border-[#e0e3e7] dark:border-[#3c4043] px-4 py-3 space-y-1 shadow-lg">
-            <button
-              type="button"
-              onClick={() => scrollToSection('suite')}
-              className="w-full min-h-[44px] text-left px-3 rounded-xl text-sm font-medium text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
+            <a
+              href="/#suite"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('suite');
+              }}
+              className="flex items-center w-full min-h-[44px] text-left px-3 rounded-xl text-sm font-medium text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
             >
               Products
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollToSection('pricing')}
-              className="w-full min-h-[44px] text-left px-3 rounded-xl text-sm font-medium text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
+            </a>
+            <a
+              href="/#pricing"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('pricing');
+              }}
+              className="flex items-center w-full min-h-[44px] text-left px-3 rounded-xl text-sm font-medium text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
             >
               Pricing
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('/marketplace')}
-              className="w-full min-h-[44px] text-left px-3 rounded-xl text-sm font-medium text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
+            </a>
+            <a
+              href="/contact"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/contact');
+              }}
+              className="flex items-center w-full min-h-[44px] text-left px-3 rounded-xl text-sm font-medium text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
             >
-              Marketplace
-            </button>
-            <button
-              type="button"
-              onClick={() => navigateTo('/legal')}
-              className="w-full min-h-[44px] text-left px-3 rounded-xl text-sm font-medium text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
+              Contact
+            </a>
+            <a
+              href="/legal"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateTo('/legal');
+              }}
+              className="flex items-center w-full min-h-[44px] text-left px-3 rounded-xl text-sm font-medium text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
             >
               Legal
-            </button>
+            </a>
             <div className="pt-2 mt-1 border-t border-[#e0e3e7] dark:border-[#3c4043] flex items-center justify-between">
               <button
                 type="button"
@@ -400,6 +428,17 @@ export const UnifiedPlatformHeader: React.FC<UnifiedPlatformHeaderProps> = ({
                       {currentTenant.organizationName}
                     </div>
                   </div>
+
+                  {isPlatformAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('/admin')}
+                      className="w-full min-h-[40px] px-4 text-left text-[#1a73e8] dark:text-[#8ab4f8] hover:bg-[#e8f0fe] dark:hover:bg-[#1e293b] flex items-center gap-2.5 cursor-pointer font-semibold"
+                    >
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                      <span>Admin Control Center</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

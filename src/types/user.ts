@@ -38,8 +38,12 @@ export interface User {
   role?: string;
   reporterRole?: ReporterRole;
   activeTenantId: string;
-  status: 'active' | 'suspended' | 'invited';
+  status: 'active' | 'suspended' | 'deleted' | 'invited';
   lastLoginAt?: string;
+  suspendedReason?: string;
+  suspendedAt?: string;
+  deletedReason?: string;
+  deletedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

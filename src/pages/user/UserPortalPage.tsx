@@ -38,8 +38,11 @@ import { InvoiceService } from '../../services/invoiceService';
 import {
   fetchRazorpayConfig,
   openRazorpayCheckout,
+  redeemFreeCouponOrder,
+  type CouponQuote,
   type RazorpayClientConfig,
 } from '../../services/payment/razorpayCheckoutClient';
+import { CouponApplyBox } from '../../components/finance/CouponApplyBox';
 import type { Invoice } from '../../types/billing';
 import type {
   UserPortalProfile,
@@ -82,7 +85,7 @@ interface UserPortalPageProps {
 }
 
 export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'profile', onNavigate }) => {
-  const { user, entitlement, hasPaidAccess, isPlatformAdmin, refreshEntitlement } = useAuth();
+  const { user, firebaseUser, entitlement, hasPaidAccess, isPlatformAdmin, refreshEntitlement, deleteAccount } = useAuth();
   const { currentTenant } = useTenant();
 
   // Query param & prop tab sync
@@ -104,7 +107,12 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
   const [isOnboardingModalOpen, setIsOnboardingModalOpen] = useState(false);
   const [isDispatchModalOpen, setIsDispatchModalOpen] = useState(false);
   const [isDeleteAccountModalOpen, setIsDeleteAccountModalOpen] = useState(false);
+  const [isDeletingAccount, setIsDeletingAccount] = useState(false);
+  const [deleteAccountError, setDeleteAccountError] = useState<string | null>(null);
+  const [requiresReauthMode, setRequiresReauthMode] = useState<'google' | 'password' | null>(null);
+  const [reauthPassword, setReauthPassword] = useState('');
   const [walletTopupInr, setWalletTopupInr] = useState<string>('499');
+  const [walletCouponQuote, setWalletCouponQuote] = useState<CouponQuote | null>(null);
   const [walletCheckoutLoading, setWalletCheckoutLoading] = useState(false);
   const [walletCheckoutError, setWalletCheckoutError] = useState<string | null>(null);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
@@ -186,29 +194,62 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
     setWalletCheckoutError(null);
     try {
       const tenantId = currentTenant?.tenantId || (user?.uid ? `tenant_${user.uid}` : 'default_tenant');
+      const appliedCode = walletCouponQuote?.coupon.code;
+
+      if (walletCouponQuote?.isFreeFullDiscount) {
+        await redeemFreeCouponOrder({
+          code: walletCouponQuote.coupon.code,
+          tenantId,
+          purpose: 'WALLET_TOPUP',
+          amountInr,
+        });
+        const now = new Date();
+        const periodEnd = new Date(now.getTime() + 365 * 86400 * 1000);
+        const inv = InvoiceService.createInvoice({
+          tenantId,
+          subscriptionId: `sub_${tenantId}`,
+          provider: 'RAZORPAY',
+          planId: 'PAY_AS_YOU_GO',
+          planName: `Prepaid Wallet Recharge (Coupon ${walletCouponQuote.coupon.code})`,
+          amount: 0,
+          currency: 'INR',
+          billingPeriodStart: now.toISOString(),
+          billingPeriodEnd: periodEnd.toISOString(),
+        });
+        InvoiceService.markInvoicePaid(tenantId, inv.invoiceId, now.toISOString());
+        setBillingInvoices(InvoiceService.getTenantInvoices(tenantId));
+        await refreshEntitlement();
+        setWalletCouponQuote(null);
+        showNotification(`₹${amountInr.toLocaleString('en-IN')} prepaid wallet credit activated via 100% coupon ${walletCouponQuote.coupon.code}.`);
+        return;
+      }
+
       const result = await openRazorpayCheckout({
         amountInr,
         currency: 'INR',
         tenantId,
         purpose: 'WALLET_TOPUP',
+        couponCode: appliedCode,
         description: `Pay As You Go Prepaid Wallet Recharge (₹${amountInr} + 18% GST)`,
         customerName: user?.displayName || profile.displayName || 'Publisher',
         customerEmail: user?.email || profile.email || undefined,
         notes: {
           source: 'user_portal_wallet',
           tenantId,
+          ...(appliedCode ? { couponCode: appliedCode } : {}),
         },
       });
 
       const now = new Date();
       const periodEnd = new Date(now.getTime() + 365 * 86400 * 1000);
+      const effectiveSubtotal = walletCouponQuote ? walletCouponQuote.discountedSubtotalInr : amountInr;
       const inv = InvoiceService.createInvoice({
         tenantId,
         subscriptionId: `sub_${tenantId}`,
         provider: 'RAZORPAY',
         planId: 'PAY_AS_YOU_GO',
-        planName: 'Prepaid Wallet Recharge',
-        amount: amountInr,
+        planName: appliedCode ? `Prepaid Wallet Recharge (Coupon ${appliedCode})` : 'Prepaid Wallet Recharge',
+        amount: effectiveSubtotal,
         currency: result.currency || 'INR',
         billingPeriodStart: now.toISOString(),
         billingPeriodEnd: periodEnd.toISOString(),
@@ -217,6 +258,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
       setBillingInvoices(InvoiceService.getTenantInvoices(tenantId));
 
       await refreshEntitlement();
+      setWalletCouponQuote(null);
       showNotification(`₹${amountInr.toLocaleString('en-IN')} prepaid wallet credit verified via Razorpay (Payment ID: ${result.paymentId}).`);
     } catch (err: any) {
       setWalletCheckoutError(err?.message || 'Razorpay wallet recharge did not complete.');
@@ -378,7 +420,12 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                 Under Google Play Developer Policies and DPDP Act 2023, you can permanently request complete deletion of your account and personal data.
               </p>
               <button
-                onClick={() => setIsDeleteAccountModalOpen(true)}
+                onClick={() => {
+                  setDeleteAccountError(null);
+                  setRequiresReauthMode(null);
+                  setReauthPassword('');
+                  setIsDeleteAccountModalOpen(true);
+                }}
                 className="w-full py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors"
               >
                 Delete Account &amp; Personal Data
@@ -504,6 +551,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                     value={walletTopupInr}
                     onChange={(e) => {
                       setWalletTopupInr(e.target.value);
+                      setWalletCouponQuote(null);
                       setWalletCheckoutError(null);
                     }}
                     className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-[#1a73e8]"
@@ -516,6 +564,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                         type="button"
                         onClick={() => {
                           setWalletTopupInr(String(preset));
+                          setWalletCouponQuote(null);
                           setWalletCheckoutError(null);
                         }}
                         className={`px-2.5 py-1 text-xs font-mono tabular-nums rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
@@ -530,6 +579,15 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                   </div>
                 </div>
 
+                <CouponApplyBox
+                  tenantId={currentTenant?.tenantId || (user?.uid ? `tenant_${user.uid}` : 'default_tenant')}
+                  purpose="WALLET_TOPUP"
+                  amountInr={Math.max(499, Math.round(Number(walletTopupInr) || 499))}
+                  appliedQuote={walletCouponQuote}
+                  onApply={setWalletCouponQuote}
+                  disabled={walletCheckoutLoading}
+                />
+
                 {walletCheckoutError && (
                   <p className="text-xs text-rose-600 dark:text-rose-400">{walletCheckoutError}</p>
                 )}
@@ -540,7 +598,11 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                   className="w-full min-h-[40px] px-4 py-2 bg-[#1a73e8] hover:bg-[#1557b0] disabled:opacity-60 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap"
                 >
                   {walletCheckoutLoading
-                    ? 'Opening Checkout...'
+                    ? 'Processing...'
+                    : walletCouponQuote?.isFreeFullDiscount
+                    ? `Activate ₹${Math.max(499, Number(walletTopupInr) || 499).toLocaleString('en-IN')} Credit Free`
+                    : walletCouponQuote
+                    ? `Pay ₹${walletCouponQuote.totalInr.toLocaleString('en-IN')} incl. GST (Saved ₹${walletCouponQuote.discountInr.toLocaleString('en-IN')})`
                     : `Pay ₹${Math.round(Math.max(499, Number(walletTopupInr) || 499) * 1.18).toLocaleString('en-IN')} incl. GST`}
                 </button>
               </form>
@@ -1159,26 +1221,148 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
             </div>
 
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Permanently deleting your account will purge your profile, press credentials, credit wallet balance, and all stored YouTube API data (tokens, channel metadata, and cached broadcast records) within 7 calendar days. Deleting data in YouPress does not affect or delete videos or data stored on YouTube. This action cannot be undone.
+              Permanently deleting your account will immediately erase your user account, profile, press credentials, credit wallet balance, workspace records, and all stored YouTube API data (tokens, channel metadata, and cached broadcast records). Deleting data in YouPress does not affect or delete videos or data stored on YouTube. This action cannot be undone.
             </p>
+
+            {deleteAccountError && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 text-xs text-red-700 dark:text-red-300">
+                {deleteAccountError}
+              </div>
+            )}
+
+            {requiresReauthMode && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3">
+                <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                  Security Verification Required
+                </div>
+                <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                  For your security, please verify your identity before permanently deleting this account.
+                </p>
+
+                {requiresReauthMode === 'google' ? (
+                  <button
+                    type="button"
+                    disabled={isDeletingAccount}
+                    onClick={async () => {
+                      setIsDeletingAccount(true);
+                      setDeleteAccountError(null);
+                      try {
+                        await deleteAccount({ reauthenticateGoogle: true });
+                        setIsDeleteAccountModalOpen(false);
+                        setRequiresReauthMode(null);
+                        setReauthPassword('');
+                        if (onNavigate) {
+                          onNavigate('/login');
+                        } else {
+                          window.dispatchEvent(new CustomEvent('navigate', { detail: '/login' }));
+                        }
+                      } catch (err: any) {
+                        setDeleteAccountError(
+                          err?.message || 'Google verification failed. Please try again.'
+                        );
+                      } finally {
+                        setIsDeletingAccount(false);
+                      }
+                    }}
+                    className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {isDeletingAccount ? 'Deleting Account...' : 'Verify with Google & Permanently Delete'}
+                  </button>
+                ) : (
+                  <div className="space-y-2.5">
+                    <input
+                      type="password"
+                      value={reauthPassword}
+                      onChange={(e) => setReauthPassword(e.target.value)}
+                      placeholder="Enter your account password"
+                      disabled={isDeletingAccount}
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={isDeletingAccount || !reauthPassword.trim()}
+                      onClick={async () => {
+                        setIsDeletingAccount(true);
+                        setDeleteAccountError(null);
+                        try {
+                          await deleteAccount({ passwordForReauth: reauthPassword });
+                          setIsDeleteAccountModalOpen(false);
+                          setRequiresReauthMode(null);
+                          setReauthPassword('');
+                          if (onNavigate) {
+                            onNavigate('/login');
+                          } else {
+                            window.dispatchEvent(new CustomEvent('navigate', { detail: '/login' }));
+                          }
+                        } catch (err: any) {
+                          setDeleteAccountError(
+                            err?.message || 'Password verification failed. Please check your password and try again.'
+                          );
+                        } finally {
+                          setIsDeletingAccount(false);
+                        }
+                      }}
+                      className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      {isDeletingAccount ? 'Deleting Account...' : 'Verify Password & Permanently Delete'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-2">
               <button
-                onClick={() => setIsDeleteAccountModalOpen(false)}
-                className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+                type="button"
+                disabled={isDeletingAccount}
+                onClick={() => {
+                  setIsDeleteAccountModalOpen(false);
+                  setDeleteAccountError(null);
+                  setRequiresReauthMode(null);
+                  setReauthPassword('');
+                }}
+                className="px-4 py-2 border border-slate-300 dark:border-slate-700 rounded-xl text-xs font-semibold cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
-              <button
-                onClick={() => {
-                  UserPortalService.requestAccountDeletion();
-                  setIsDeleteAccountModalOpen(false);
-                  showNotification('Account deletion request registered. All stored user and YouTube API data will be purged within 7 calendar days.');
-                }}
-                className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
-              >
-                Confirm Delete
-              </button>
+              {!requiresReauthMode && (
+                <button
+                  type="button"
+                  disabled={isDeletingAccount}
+                  onClick={async () => {
+                    setIsDeletingAccount(true);
+                    setDeleteAccountError(null);
+                    try {
+                      await deleteAccount();
+                      setIsDeleteAccountModalOpen(false);
+                      setRequiresReauthMode(null);
+                      setReauthPassword('');
+                      if (onNavigate) {
+                        onNavigate('/login');
+                      } else {
+                        window.dispatchEvent(new CustomEvent('navigate', { detail: '/login' }));
+                      }
+                    } catch (err: any) {
+                      if (err?.code === 'REQUIRES_RECENT_LOGIN') {
+                        const usesGoogle = firebaseUser?.providerData?.some(
+                          (provider) => provider.providerId === 'google.com'
+                        );
+                        setRequiresReauthMode(usesGoogle ? 'google' : 'password');
+                        setDeleteAccountError(null);
+                      } else {
+                        setDeleteAccountError(
+                          err?.message || 'Could not delete your account. Please try again.'
+                        );
+                      }
+                    } finally {
+                      setIsDeletingAccount(false);
+                    }
+                  }}
+                  className="px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+                >
+                  {isDeletingAccount ? 'Deleting Account...' : 'Confirm Delete'}
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -248,6 +248,9 @@ const CustomerHandoverDocumentationPage = lazyWithRetry(() =>
     default: m.CustomerHandoverDocumentationPage,
   }))
 );
+const AdminControlCenterPage = lazyWithRetry(() =>
+  import('../pages/admin/AdminControlCenterPage').then((m) => ({ default: m.AdminControlCenterPage }))
+);
 const WireFeedsAdminPage = lazyWithRetry(() =>
   import('../pages/admin/WireFeedsAdminPage').then((m) => ({ default: m.WireFeedsAdminPage }))
 );
@@ -282,6 +285,10 @@ export const AppContent: React.FC = () => {
     user,
     isPlatformAdmin,
     hasPaidAccess,
+    isAccountBlocked,
+    accountBlockedStatus,
+    accountBlockedReason,
+    logout,
     isEntitlementLoading,
     entitlement,
     refreshEntitlement,
@@ -426,8 +433,78 @@ export const AppContent: React.FC = () => {
     );
   }
 
+  // Enforce Suspended / Deleted Account Lockout for non-admin users across workspace routes
+  if (
+    user &&
+    isAccountBlocked &&
+    basePath !== '/contact' &&
+    basePath !== '/contact-us'
+  ) {
+    return (
+      <div className="min-h-screen bg-[#f8fafd] dark:bg-[#1a1c1e] flex items-center justify-center p-6">
+        <div className="max-w-md w-full rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] p-8 text-center shadow-lg">
+          <div className="text-xs font-bold uppercase tracking-wider text-[#d93025] dark:text-[#f28b82] mb-2">
+            {accountBlockedStatus === 'deleted' ? 'Account Deactivated' : 'Account Suspended'}
+          </div>
+          <h1 className="text-lg font-bold text-[#202124] dark:text-[#f8f9fa]">
+            Workspace Access Restricted
+          </h1>
+          <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-2 leading-relaxed">
+            {accountBlockedReason ||
+              'Your account has been suspended by a platform administrator. Please contact support for review.'}
+          </p>
+          <div className="mt-6 flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => navigateTo('/contact')}
+              className="h-9 px-4 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-xs font-semibold text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
+            >
+              Contact Support
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await logout();
+                navigateTo('/login');
+              }}
+              className="h-9 px-4 rounded-lg bg-[#d93025] hover:bg-[#b3261e] text-white text-xs font-semibold cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const renderCurrentPage = () => {
+    if ((basePath === '/admin' || basePath.startsWith('/admin/')) && !isPlatformAdmin) {
+      return (
+        <div className="min-h-[60vh] flex items-center justify-center p-6">
+          <div className="max-w-md w-full rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] p-8 text-center">
+            <h1 className="text-base font-bold text-[#202124] dark:text-[#f8f9fa]">
+              Administrator Access Required
+            </h1>
+            <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-2">
+              Administrative panels are strictly restricted to authorized platform administrator accounts.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigateTo('/dashboard')}
+              className="mt-4 h-9 px-4 rounded-lg bg-[#1a73e8] text-white text-xs font-semibold cursor-pointer"
+            >
+              Return to Dashboard
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     switch (basePath) {
+      case '/admin':
+      case '/admin/accounts':
+      case '/admin/console':
+        return <AdminControlCenterPage />;
       case '/user':
       case '/user/portal':
       case '/user/account':

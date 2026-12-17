@@ -27,6 +27,12 @@ import {
   calculateAuthoritativeCheckoutAmount,
   AuthenticatedRequest,
 } from './src/services/serverEntitlementGate';
+import {
+  buildRobotsTxt,
+  buildSitemapXml,
+  injectSeoIntoHtml,
+  isPrivateWorkspacePath,
+} from './src/config/seoCatalog';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -325,7 +331,7 @@ async function createApp() {
 
   app.get(
     '/api/billing/entitlement-status',
-    serverEntitlementGate.requireAuthenticatedUser(),
+    serverEntitlementGate.requireAuthenticatedUser({ allowSuspendedReadOnly: true }),
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         const caller = req.verifiedCaller!;
@@ -346,11 +352,8 @@ async function createApp() {
 
   app.get(
     '/api/billing/admin/subscriptions',
-    serverEntitlementGate.requireAuthenticatedUser(),
-    (req: AuthenticatedRequest, res: Response) => {
-      if (!req.verifiedCaller?.isPlatformAdmin) {
-        return res.status(403).json({ error: 'Platform Administrator access required.' });
-      }
+    serverEntitlementGate.requirePlatformAdmin(),
+    (_req: AuthenticatedRequest, res: Response) => {
       return res.json({
         subscriptions: serverEntitlementGate.getAllSubscriptions(),
       });
@@ -359,23 +362,23 @@ async function createApp() {
 
   app.post(
     '/api/billing/admin/grant',
-    serverEntitlementGate.requireAuthenticatedUser(),
+    serverEntitlementGate.requirePlatformAdmin(),
     (req: AuthenticatedRequest, res: Response) => {
       const caller = req.verifiedCaller!;
-      if (!caller.isPlatformAdmin) {
-        return res.status(403).json({ error: 'Platform Administrator access required.' });
-      }
       const targetUid = String(req.body?.uid || '').trim();
       const targetTenantId = String(req.body?.tenantId || (targetUid ? `tenant_${targetUid}` : '')).trim();
       const targetEmail = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : undefined;
       const planId = String(req.body?.planId || 'STANDARD').trim().toUpperCase() as any;
       const statusRaw = String(req.body?.status || 'ACTIVE').trim().toUpperCase();
-      const status: 'ACTIVE' | 'CANCELLED' | 'SUSPENDED' =
-        statusRaw === 'CANCELLED' || statusRaw === 'SUSPENDED' ? statusRaw : 'ACTIVE';
+      const status: 'ACTIVE' | 'TRIALING' | 'CANCELLED' | 'SUSPENDED' =
+        statusRaw === 'CANCELLED' || statusRaw === 'SUSPENDED' || statusRaw === 'TRIALING'
+          ? statusRaw
+          : 'ACTIVE';
       const durationDays = Math.min(1825, Math.max(1, Number(req.body?.durationDays) || 30));
       const walletBalanceInr =
         req.body?.walletBalanceInr !== undefined ? Math.max(0, Number(req.body.walletBalanceInr) || 0) : undefined;
       const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 240) : undefined;
+      const resetUsage = Boolean(req.body?.resetUsage);
 
       if (!targetUid && !targetTenantId) {
         return res.status(400).json({ error: 'Target uid or tenantId is required.' });
@@ -386,14 +389,445 @@ async function createApp() {
         tenantId: targetTenantId || `tenant_${targetUid}`,
         email: targetEmail,
         planId,
+        billingInterval: req.body?.billingInterval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY',
         status,
         durationDays,
         walletBalanceInr,
+        resetUsage,
         reason,
         grantedBy: caller.email || caller.uid,
+        grantedByUid: caller.uid,
       });
 
       return res.json({ success: true, subscription: record });
+    }
+  );
+
+  // --- Platform Admin Control Center Endpoints (Strictly 2-email Admin RBAC) ---
+  app.get(
+    '/api/admin/users',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (_req: AuthenticatedRequest, res: Response) => {
+      const subscriptions = serverEntitlementGate.getAllSubscriptions();
+      const userStates = serverEntitlementGate.getAllUserAccountStates();
+      const failures = serverEntitlementGate.getAllFailures(300);
+      const auditLogs = serverEntitlementGate.getAdminAuditLogs(200);
+      return res.json({
+        subscriptions,
+        userStates,
+        failures,
+        auditLogs,
+      });
+    }
+  );
+
+  app.get(
+    '/api/admin/overview',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (_req: AuthenticatedRequest, res: Response) => {
+      const subscriptions = serverEntitlementGate.getAllSubscriptions();
+      const userStates = serverEntitlementGate.getAllUserAccountStates();
+      const failures = serverEntitlementGate.getAllFailures(300);
+      const auditLogs = serverEntitlementGate.getAdminAuditLogs(200);
+
+      let totalManualCreditsInr = 0;
+      let totalWalletLiabilityInr = 0;
+      let totalGatewayPaidInr = 0;
+      let totalVideosRecorded = 0;
+      let totalEditionsRecorded = 0;
+      for (const s of subscriptions) {
+        totalManualCreditsInr += Number(s.manualCreditsInr || 0);
+        totalWalletLiabilityInr += Number(s.walletBalanceInr || 0);
+        totalGatewayPaidInr += Number(s.amountPaidInr || 0);
+        totalVideosRecorded += Number(s.videosUsed || 0);
+        totalEditionsRecorded += Number(s.editionsUsed || 0);
+      }
+
+      return res.json({
+        totals: {
+          subscriptionsCount: subscriptions.length,
+          suspendedCount: userStates.filter((u) => u.status === 'suspended').length,
+          deletedCount: userStates.filter((u) => u.status === 'deleted').length,
+          unresolvedFailuresCount: failures.filter((f) => !f.resolved).length,
+          totalFailuresCount: failures.length,
+          totalManualCreditsInr,
+          totalWalletLiabilityInr,
+          totalGatewayPaidInr,
+          totalVideosRecorded,
+          totalEditionsRecorded,
+        },
+        subscriptions,
+        userStates,
+        failures,
+        auditLogs,
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/users/:uid/status',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const targetUid = String(req.params.uid || '').trim();
+        const statusRaw = String(req.body?.status || '').trim().toLowerCase();
+        if (!targetUid || !['active', 'suspended', 'deleted'].includes(statusRaw)) {
+          return res.status(400).json({ error: 'Valid target uid and status (active, suspended, deleted) are required.' });
+        }
+        const reason = String(req.body?.reason || '').trim().slice(0, 320);
+        if (!reason) {
+          return res.status(400).json({ error: 'An audit reason is required for account status changes.' });
+        }
+
+        const result = serverEntitlementGate.setUserAccountStatus({
+          uid: targetUid,
+          email: typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : undefined,
+          tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId.trim() : undefined,
+          status: statusRaw as 'active' | 'suspended' | 'deleted',
+          reason,
+          actorUid: caller.uid,
+          actorEmail: caller.email,
+          purgeSubscription: Boolean(req.body?.purgeSubscription),
+        });
+
+        return res.json({ success: true, ...result });
+      } catch (err: any) {
+        return res.status(400).json({ error: err?.message || 'Unable to update user account status.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/users/:uid/plan',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const targetUid = String(req.params.uid || '').trim();
+        if (!targetUid) {
+          return res.status(400).json({ error: 'Target uid is required.' });
+        }
+        const planId = String(req.body?.planId || 'STANDARD').trim().toUpperCase() as any;
+        const billingInterval = String(req.body?.billingInterval || '').toUpperCase() === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
+        const statusRaw = String(req.body?.status || (planId === 'BASIC' ? 'TRIALING' : 'ACTIVE')).trim().toUpperCase();
+        const status: 'ACTIVE' | 'TRIALING' | 'CANCELLED' | 'SUSPENDED' =
+          statusRaw === 'TRIALING' || statusRaw === 'CANCELLED' || statusRaw === 'SUSPENDED'
+            ? statusRaw
+            : 'ACTIVE';
+        const durationDays = Math.min(1825, Math.max(1, Number(req.body?.durationDays) || (billingInterval === 'ANNUAL' ? 365 : 30)));
+        const walletBalanceInr =
+          req.body?.walletBalanceInr !== undefined && req.body?.walletBalanceInr !== ''
+            ? Math.max(0, Number(req.body.walletBalanceInr) || 0)
+            : undefined;
+        const reason = String(req.body?.reason || 'Manual plan upgrade by Platform Admin').trim().slice(0, 320);
+
+        const record = serverEntitlementGate.setAdminGrant({
+          uid: targetUid,
+          tenantId: typeof req.body?.tenantId === 'string' && req.body.tenantId.trim() ? req.body.tenantId.trim() : `tenant_${targetUid}`,
+          email: typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : undefined,
+          planId,
+          billingInterval,
+          status,
+          durationDays,
+          walletBalanceInr,
+          resetUsage: Boolean(req.body?.resetUsage),
+          reason,
+          grantedBy: caller.email || caller.uid,
+          grantedByUid: caller.uid,
+        });
+
+        return res.json({ success: true, subscription: record });
+      } catch (err: any) {
+        return res.status(400).json({ error: err?.message || 'Unable to upgrade user plan.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/users/:uid/credits',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const targetUid = String(req.params.uid || '').trim();
+        if (!targetUid) {
+          return res.status(400).json({ error: 'Target uid is required.' });
+        }
+        const reason = String(req.body?.reason || '').trim().slice(0, 320);
+        if (!reason) {
+          return res.status(400).json({ error: 'A clear reason or dispute note is required when issuing manual credits.' });
+        }
+
+        const record = serverEntitlementGate.grantManualCredits({
+          uid: targetUid,
+          tenantId: typeof req.body?.tenantId === 'string' && req.body.tenantId.trim() ? req.body.tenantId.trim() : `tenant_${targetUid}`,
+          email: typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : undefined,
+          walletDeltaInr: Number(req.body?.walletDeltaInr || 0),
+          bonusEditionsDelta: Number(req.body?.bonusEditionsDelta || 0),
+          bonusVideosDelta: Number(req.body?.bonusVideosDelta || 0),
+          bonusDeskOpsDelta: Number(req.body?.bonusDeskOpsDelta || 0),
+          disputeRef: typeof req.body?.disputeRef === 'string' ? req.body.disputeRef.trim().slice(0, 120) : undefined,
+          reason,
+          grantedBy: caller.email || caller.uid,
+          grantedByUid: caller.uid,
+        });
+
+        return res.json({ success: true, subscription: record });
+      } catch (err: any) {
+        return res.status(400).json({ error: err?.message || 'Unable to grant manual credits.' });
+      }
+    }
+  );
+
+  app.get(
+    '/api/admin/failures',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (_req: AuthenticatedRequest, res: Response) => {
+      return res.json({ failures: serverEntitlementGate.getAllFailures(500) });
+    }
+  );
+
+  app.post(
+    '/api/admin/failures/:id/resolve',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      const caller = req.verifiedCaller!;
+      const failureId = String(req.params.id || '').trim();
+      const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 240) : undefined;
+      const updated = serverEntitlementGate.resolveOperationFailure(failureId, caller.uid, caller.email, note);
+      if (!updated) {
+        return res.status(404).json({ error: 'Failure record not found.' });
+      }
+      return res.json({ success: true, failure: updated });
+    }
+  );
+
+  app.get(
+    '/api/admin/audit-logs',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (_req: AuthenticatedRequest, res: Response) => {
+      return res.json({ auditLogs: serverEntitlementGate.getAdminAuditLogs(300) });
+    }
+  );
+
+  // --- Admin Promo & Special Single-Use Coupon Endpoints ---
+  app.get(
+    '/api/admin/coupons',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (_req: AuthenticatedRequest, res: Response) => {
+      return res.json({
+        coupons: serverEntitlementGate.getAllCoupons(),
+        redemptions: serverEntitlementGate.getCouponRedemptions(400),
+      });
+    }
+  );
+
+  app.post(
+    '/api/admin/coupons',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const coupon = serverEntitlementGate.createPromoCoupon({
+          code: String(req.body?.code || ''),
+          type: req.body?.type === 'SPECIAL_SINGLE_USE' ? 'SPECIAL_SINGLE_USE' : 'CAMPAIGN_MULTI_USER',
+          discountMode: req.body?.discountMode === 'FIXED_INR' ? 'FIXED_INR' : 'PERCENT',
+          discountValue: Number(req.body?.discountValue),
+          maxDiscountInr:
+            req.body?.maxDiscountInr !== undefined && req.body?.maxDiscountInr !== ''
+              ? Number(req.body.maxDiscountInr)
+              : undefined,
+          minOrderInr:
+            req.body?.minOrderInr !== undefined && req.body?.minOrderInr !== ''
+              ? Number(req.body.minOrderInr)
+              : undefined,
+          applicableScope: req.body?.applicableScope,
+          targetAudience: req.body?.targetAudience,
+          targetEmail: typeof req.body?.targetEmail === 'string' ? req.body.targetEmail : undefined,
+          inactivityDaysThreshold:
+            req.body?.inactivityDaysThreshold !== undefined
+              ? Number(req.body.inactivityDaysThreshold)
+              : undefined,
+          validityMonths:
+            req.body?.validityMonths !== undefined ? Number(req.body.validityMonths) : undefined,
+          expiresAt: typeof req.body?.expiresAt === 'string' ? req.body.expiresAt : undefined,
+          maxGlobalRedemptions:
+            req.body?.maxGlobalRedemptions !== undefined && req.body?.maxGlobalRedemptions !== ''
+              ? Number(req.body.maxGlobalRedemptions)
+              : undefined,
+          description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+          createdByUid: caller.uid,
+          createdByEmail: caller.email,
+        });
+        return res.status(201).json({ success: true, coupon });
+      } catch (err: any) {
+        return res.status(400).json({ error: err?.message || 'Unable to create coupon.' });
+      }
+    }
+  );
+
+  app.patch(
+    '/api/admin/coupons/:couponId',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const couponId = String(req.params.couponId || '').trim();
+        const enabled = Boolean(req.body?.enabled);
+        const coupon = serverEntitlementGate.togglePromoCouponStatus({
+          couponId,
+          enabled,
+          actorUid: caller.uid,
+          actorEmail: caller.email,
+        });
+        return res.json({ success: true, coupon });
+      } catch (err: any) {
+        return res.status(400).json({ error: err?.message || 'Unable to update coupon status.' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/admin/coupons/:couponId',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const couponId = String(req.params.couponId || '').trim();
+        const result = serverEntitlementGate.deletePromoCoupon({
+          couponId,
+          actorUid: caller.uid,
+          actorEmail: caller.email,
+        });
+        return res.json({ success: true, ...result });
+      } catch (err: any) {
+        return res.status(400).json({ error: err?.message || 'Unable to delete coupon.' });
+      }
+    }
+  );
+
+  // --- Publisher Coupon Validation & 100% Free Redemption Endpoints ---
+  app.post(
+    '/api/coupons/validate',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const tenantId =
+          typeof req.body?.tenantId === 'string' && req.body.tenantId.trim()
+            ? req.body.tenantId.trim().slice(0, 128)
+            : `tenant_${caller.uid}`;
+        const rawPurpose = String(req.body?.purpose || 'SUBSCRIPTION_UPGRADE').toUpperCase();
+        const purpose: 'SUBSCRIPTION_UPGRADE' | 'ADDON_PACK' | 'WALLET_TOPUP' =
+          rawPurpose === 'ADDON_PACK'
+            ? 'ADDON_PACK'
+            : rawPurpose === 'WALLET_TOPUP'
+            ? 'WALLET_TOPUP'
+            : 'SUBSCRIPTION_UPGRADE';
+
+        const quote = serverEntitlementGate.validateCouponForCheckout({
+          code: String(req.body?.code || ''),
+          caller,
+          tenantId,
+          purpose,
+          planId: typeof req.body?.planId === 'string' ? req.body.planId : undefined,
+          billingInterval:
+            typeof req.body?.billingInterval === 'string' ? req.body.billingInterval : undefined,
+          packId: typeof req.body?.packId === 'string' ? req.body.packId : undefined,
+          requestedAmountInr:
+            typeof req.body?.amountInr === 'number' ? req.body.amountInr : undefined,
+        });
+
+        return res.json({ valid: true, quote });
+      } catch (err: any) {
+        return res.status(400).json({ valid: false, error: err?.message || 'Invalid coupon code.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/coupons/redeem-free',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const tenantId =
+          typeof req.body?.tenantId === 'string' && req.body.tenantId.trim()
+            ? req.body.tenantId.trim().slice(0, 128)
+            : `tenant_${caller.uid}`;
+        const rawPurpose = String(req.body?.purpose || 'SUBSCRIPTION_UPGRADE').toUpperCase();
+        const purpose: 'SUBSCRIPTION_UPGRADE' | 'ADDON_PACK' | 'WALLET_TOPUP' =
+          rawPurpose === 'ADDON_PACK'
+            ? 'ADDON_PACK'
+            : rawPurpose === 'WALLET_TOPUP'
+            ? 'WALLET_TOPUP'
+            : 'SUBSCRIPTION_UPGRADE';
+
+        const result = serverEntitlementGate.redeemFullDiscountOrder({
+          code: String(req.body?.code || ''),
+          caller,
+          tenantId,
+          purpose,
+          planId: typeof req.body?.planId === 'string' ? req.body.planId : undefined,
+          billingInterval:
+            typeof req.body?.billingInterval === 'string' ? req.body.billingInterval : undefined,
+          packId: typeof req.body?.packId === 'string' ? req.body.packId : undefined,
+          requestedAmountInr:
+            typeof req.body?.amountInr === 'number' ? req.body.amountInr : undefined,
+        });
+
+        const entitlement = await serverEntitlementGate.resolveEntitlement(caller, tenantId);
+        return res.json({
+          success: true,
+          quote: result.quote,
+          subscription: result.subscription,
+          redemption: result.redemption,
+          entitlement,
+        });
+      } catch (err: any) {
+        return res.status(400).json({ success: false, error: err?.message || 'Unable to redeem coupon.' });
+      }
+    }
+  );
+
+  // Authenticated telemetry hooks for real-time failure & session tracking
+  app.post(
+    '/api/telemetry/failure',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      const caller = req.verifiedCaller!;
+      const rawCat = String(req.body?.category || 'VIDEO').toUpperCase();
+      const category: 'VIDEO' | 'EDITION' | 'PAYMENT' | 'STUDIO' =
+        rawCat === 'EDITION' || rawCat === 'PAYMENT' || rawCat === 'STUDIO' ? rawCat : 'VIDEO';
+      const rec = serverEntitlementGate.recordOperationFailure({
+        uid: caller.uid,
+        tenantId: typeof req.body?.tenantId === 'string' ? req.body.tenantId.trim().slice(0, 128) : `tenant_${caller.uid}`,
+        email: caller.email,
+        category,
+        operation: String(req.body?.operation || 'CLIENT_OPERATION').slice(0, 120),
+        entityId: typeof req.body?.entityId === 'string' ? req.body.entityId : undefined,
+        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+        errorMessage: String(req.body?.errorMessage || 'Operation failed'),
+        errorCode: typeof req.body?.errorCode === 'string' ? req.body.errorCode : undefined,
+        severity: req.body?.severity === 'warning' ? 'warning' : 'critical',
+      });
+      return res.json({ ok: true, failureId: rec.failureId });
+    }
+  );
+
+  app.post(
+    '/api/user/heartbeat',
+    serverEntitlementGate.requireAuthenticatedUser({ allowSuspendedReadOnly: true }),
+    (req: AuthenticatedRequest, res: Response) => {
+      const caller = req.verifiedCaller!;
+      const tenantId =
+        typeof req.body?.tenantId === 'string' && req.body.tenantId.trim()
+          ? req.body.tenantId.trim().slice(0, 128)
+          : `tenant_${caller.uid}`;
+      const activityType = req.body?.type === 'LOGIN' ? 'LOGIN' : 'HEARTBEAT';
+      serverEntitlementGate.touchUserActivity(caller.uid, caller.email, tenantId, activityType);
+      return res.json({ ok: true });
     }
   );
 
@@ -435,14 +869,57 @@ async function createApp() {
             ? Number(req.body.amount) / 100
             : 0;
 
-        // Server calculates authoritative amount for plans, add-ons, and wallet top-ups
-        const priced = calculateAuthoritativeCheckoutAmount({
+        const couponCodeRaw =
+          typeof req.body?.couponCode === 'string'
+            ? req.body.couponCode.trim().toUpperCase()
+            : typeof notes?.couponCode === 'string'
+            ? String(notes.couponCode).trim().toUpperCase()
+            : '';
+
+        let priced = calculateAuthoritativeCheckoutAmount({
           purpose,
           planId,
           billingInterval,
           packId,
           requestedAmountInr,
         });
+
+        let appliedCouponQuote: ReturnType<typeof serverEntitlementGate.validateCouponForCheckout> | null = null;
+        if (couponCodeRaw) {
+          if (
+            purpose !== 'SUBSCRIPTION_UPGRADE' &&
+            purpose !== 'ADDON_PACK' &&
+            purpose !== 'WALLET_TOPUP'
+          ) {
+            return res.status(400).json({ error: 'Coupons apply only to plans, add-on packs, or wallet top-ups.' });
+          }
+          appliedCouponQuote = serverEntitlementGate.validateCouponForCheckout({
+            code: couponCodeRaw,
+            caller,
+            tenantId,
+            purpose,
+            planId,
+            billingInterval,
+            packId,
+            requestedAmountInr,
+          });
+          if (appliedCouponQuote.isFreeFullDiscount || appliedCouponQuote.totalInr <= 0) {
+            return res.status(400).json({
+              error: 'This coupon covers 100% of the order. Use direct coupon redemption without gateway checkout.',
+              code: 'FULL_DISCOUNT_REDEEM_FREE',
+            });
+          }
+          priced = {
+            subtotalInr: appliedCouponQuote.discountedSubtotalInr,
+            gstInr: appliedCouponQuote.gstInr,
+            totalInr: appliedCouponQuote.totalInr,
+            amountPaise: appliedCouponQuote.amountPaise,
+            description: appliedCouponQuote.description,
+            resolvedPlanId: appliedCouponQuote.resolvedPlanId,
+            resolvedInterval: appliedCouponQuote.resolvedInterval,
+            resolvedPackId: appliedCouponQuote.resolvedPackId,
+          };
+        }
 
         const rawRoute = req.body?.routeTransfer;
         const routeTransfer =
@@ -476,12 +953,22 @@ async function createApp() {
             uid: caller.uid,
             email: caller.email,
             purpose,
+            ...(appliedCouponQuote ? { couponCode: appliedCouponQuote.coupon.code } : {}),
             ...(priced.resolvedPlanId ? { planId: priced.resolvedPlanId } : {}),
             ...(priced.resolvedInterval ? { billingInterval: priced.resolvedInterval } : {}),
             ...(priced.resolvedPackId ? { packId: priced.resolvedPackId } : {}),
           },
           routeTransfer,
         });
+
+        if (appliedCouponQuote && appliedCouponQuote.coupon.type === 'SPECIAL_SINGLE_USE') {
+          serverEntitlementGate.reserveSpecialCouponForOrder(
+            appliedCouponQuote.coupon.code,
+            caller.uid,
+            caller.email,
+            order.order_id
+          );
+        }
 
         serverEntitlementGate.recordPendingOrder({
           orderId: order.order_id,
@@ -492,6 +979,11 @@ async function createApp() {
           planId: priced.resolvedPlanId,
           billingInterval: priced.resolvedInterval,
           packId: priced.resolvedPackId,
+          originalSubtotalInr: appliedCouponQuote?.originalSubtotalInr ?? priced.subtotalInr,
+          discountInr: appliedCouponQuote?.discountInr ?? 0,
+          couponId: appliedCouponQuote?.coupon.couponId,
+          couponCode: appliedCouponQuote?.coupon.code,
+          couponType: appliedCouponQuote?.coupon.type,
           subtotalInr: priced.subtotalInr,
           gstInr: priced.gstInr,
           totalInr: priced.totalInr,
@@ -502,6 +994,9 @@ async function createApp() {
 
         return res.json({
           ...order,
+          originalSubtotalInr: appliedCouponQuote?.originalSubtotalInr ?? priced.subtotalInr,
+          discountInr: appliedCouponQuote?.discountInr ?? 0,
+          couponCode: appliedCouponQuote?.coupon.code,
           subtotalInr: priced.subtotalInr,
           gstInr: priced.gstInr,
           totalInr: priced.totalInr,
@@ -548,6 +1043,17 @@ async function createApp() {
         });
 
         if (!result.verified) {
+          serverEntitlementGate.recordOperationFailure({
+            uid: caller.uid,
+            tenantId: pendingOrder?.tenantId || `tenant_${caller.uid}`,
+            email: caller.email,
+            category: 'PAYMENT',
+            operation: 'RAZORPAY_VERIFY_PAYMENT',
+            entityId: razorpay_order_id,
+            title: `Payment Verification Failed (${razorpay_payment_id})`,
+            errorMessage: (result as any)?.error || 'Payment signature verification failed.',
+            errorCode: String(result.statusCode || 400),
+          });
           const statusCode =
             result.statusCode === 401 ? 401 : result.statusCode === 503 ? 503 : result.statusCode === 500 ? 500 : 400;
           return res.status(statusCode).json(result);
@@ -560,15 +1066,23 @@ async function createApp() {
             pendingOrder.purpose === 'ADDON_PACK' ||
             pendingOrder.purpose === 'WALLET_TOPUP')
         ) {
-          serverEntitlementGate.activateFromVerifiedPayment({
-            orderId: razorpay_order_id,
-            paymentId: razorpay_payment_id,
-            uid: caller.uid,
-            tenantId: pendingOrder.tenantId,
-            email: caller.email,
-            paidAmountPaise: result.amountPaise,
-            source: 'RAZORPAY_CHECKOUT',
-          });
+          try {
+            serverEntitlementGate.activateFromVerifiedPayment({
+              orderId: razorpay_order_id,
+              paymentId: razorpay_payment_id,
+              uid: caller.uid,
+              tenantId: pendingOrder.tenantId,
+              email: caller.email,
+              paidAmountPaise: result.amountPaise,
+              source: 'RAZORPAY_CHECKOUT',
+            });
+          } catch (activationErr: any) {
+            return res.status(409).json({
+              success: false,
+              verified: false,
+              error: activationErr?.message || 'Unable to apply coupon or activate payment order.',
+            });
+          }
         }
 
         const entitlement = await serverEntitlementGate.resolveEntitlement(
@@ -986,11 +1500,29 @@ OUTPUT FORMAT (STRICT JSON ONLY):
         }
       }
 
+      serverEntitlementGate.recordOperationFailure({
+        uid: req.verifiedCaller?.uid || 'unknown',
+        tenantId: req.resolvedEntitlement?.tenantId || 'unknown',
+        email: req.verifiedCaller?.email,
+        category: 'STUDIO',
+        operation: 'DRAFT_FROM_VIDEO',
+        errorMessage: 'Editorial footage transcription service unavailable.',
+        errorCode: '503',
+        severity: 'warning',
+      });
       return res.status(503).json({
         error: 'Editorial footage transcription service is currently unavailable. Please enter the story manuscript manually.',
       });
     } catch (err: any) {
       console.error('[Studio API /draft-from-video] Error:', err);
+      serverEntitlementGate.recordOperationFailure({
+        uid: req.verifiedCaller?.uid || 'unknown',
+        tenantId: req.resolvedEntitlement?.tenantId || 'unknown',
+        email: req.verifiedCaller?.email,
+        category: 'STUDIO',
+        operation: 'DRAFT_FROM_VIDEO',
+        errorMessage: err?.message || 'Failed to draft story from footage.',
+      });
       return res.status(500).json({ error: 'Failed to draft story from footage.' });
     }
   });
@@ -1201,11 +1733,29 @@ ${newsText.slice(0, 10000)}`;
         }
       }
 
+      serverEntitlementGate.recordOperationFailure({
+        uid: req.verifiedCaller?.uid || 'unknown',
+        tenantId: req.resolvedEntitlement?.tenantId || 'unknown',
+        email: req.verifiedCaller?.email,
+        category: 'STUDIO',
+        operation: 'ANCHOR_TTS_SYNTHESIS',
+        errorMessage: `Studio anchor audio generation failed: ${lastError.slice(0, 160)}`,
+        errorCode: '502',
+      });
+
       return res.status(502).json({
         error: `Studio anchor audio generation failed: ${lastError.slice(0, 160)}`,
       });
     } catch (err: any) {
       console.error('[Studio API /tts] Error:', err);
+      serverEntitlementGate.recordOperationFailure({
+        uid: req.verifiedCaller?.uid || 'unknown',
+        tenantId: req.resolvedEntitlement?.tenantId || 'unknown',
+        email: req.verifiedCaller?.email,
+        category: 'STUDIO',
+        operation: 'ANCHOR_TTS_SYNTHESIS',
+        errorMessage: err?.message || 'Unexpected error while synthesizing anchor narration.',
+      });
       return res.status(500).json({ error: 'Unexpected error while synthesizing anchor narration.' });
     }
   });
@@ -1440,19 +1990,9 @@ ${newsText.slice(0, 10000)}`;
     return str || 'guest';
   };
 
-  const isUnlimitedAdminContext = (platformRole?: unknown, email?: unknown): boolean => {
-    const roleStr = typeof platformRole === 'string' ? platformRole.trim().toLowerCase() : '';
-    if (
-      roleStr === 'super_admin' ||
-      roleStr === 'platform_admin' ||
-      roleStr === 'support_admin' ||
-      roleStr === 'admin'
-    ) {
-      return true;
-    }
+  const isUnlimitedAdminContext = (_platformRole?: unknown, email?: unknown): boolean => {
     const emailStr = typeof email === 'string' ? email.trim().toLowerCase() : '';
-    if (emailStr && PLATFORM_ADMIN_EMAILS.has(emailStr)) return true;
-    return false;
+    return Boolean(emailStr && PLATFORM_ADMIN_EMAILS.has(emailStr));
   };
 
   const buildServerTrialPayload = (userId: string, isUnlimitedAdmin: boolean) => {
@@ -1593,6 +2133,44 @@ ${newsText.slice(0, 10000)}`;
               (updated.usage.videosLimit === -1 || updated.usage.videosUsed < updated.usage.videosLimit)),
         },
       });
+    }
+  );
+
+  app.post(
+    '/api/account/delete',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const caller = req.verifiedCaller!;
+        const requestedTenantId =
+          typeof req.body?.tenantId === 'string' && req.body.tenantId.trim()
+            ? req.body.tenantId.trim().slice(0, 128)
+            : `tenant_${caller.uid}`;
+
+        serverEntitlementGate.deleteUserEntitlementData(caller.uid, requestedTenantId);
+
+        const safeUid = sanitizeQuotaUser(caller.uid);
+        let quotaChanged = false;
+        for (const key of Array.from(serverQuotaMap.keys())) {
+          if (key === safeUid || key.startsWith(`${safeUid}_`)) {
+            serverQuotaMap.delete(key);
+            quotaChanged = true;
+          }
+        }
+        if (quotaChanged) {
+          persistServerQuotaMap();
+        }
+
+        if (serverTrialQuotaMap.has(safeUid)) {
+          serverTrialQuotaMap.delete(safeUid);
+          persistServerTrialQuotaMap();
+        }
+
+        return res.json({ success: true });
+      } catch (err: any) {
+        console.error('[Account Delete] Server cleanup failed:', err);
+        return res.status(500).json({ error: err?.message || 'Failed to clean up server account data.' });
+      }
     }
   );
 
@@ -1789,6 +2367,16 @@ ${newsText.slice(0, 10000)}`;
       });
     } catch (err: any) {
       console.error('[Print Edition Server PDF] Error:', err);
+      serverEntitlementGate.recordOperationFailure({
+        uid: req.verifiedCaller?.uid || 'unknown',
+        tenantId: req.resolvedEntitlement?.tenantId || 'unknown',
+        email: req.verifiedCaller?.email,
+        category: 'EDITION',
+        operation: 'GENERATE_EDITION_PDF',
+        entityId: typeof req.body?.editionId === 'string' ? req.body.editionId : undefined,
+        title: typeof req.body?.brandName === 'string' ? `${req.body.brandName} Print Edition` : 'Print Edition PDF',
+        errorMessage: err?.message || 'Unable to generate print edition PDF on the server.',
+      });
       return res.status(500).json({
         error: err?.message || 'Unable to generate print edition PDF on the server.',
       });
@@ -2380,18 +2968,11 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
     return res.json({ ok: true, item: items[idx] });
   });
 
-  app.patch('/api/roadmap/:id/status', (req: Request, res: Response) => {
-    const actorEmail = String(req.body?.actorEmail || '').trim().toLowerCase();
-    const platformRole = String(req.body?.platformRole || '').trim();
-    const isAllowedAdmin =
-      ['alfanews0861@gmail.com', 'alfanewsservice@gmail.com'].includes(actorEmail) ||
-      ['super_admin', 'platform_admin'].includes(platformRole);
-
-    if (!isAllowedAdmin) {
-      return res.status(403).json({ error: 'Platform administrator access required.' });
-    }
-
-    const id = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  app.patch(
+    '/api/roadmap/:id/status',
+    serverEntitlementGate.requirePlatformAdmin(),
+    (req: AuthenticatedRequest, res: Response) => {
+      const id = String(req.params.id || '').replace(/[^a-zA-Z0-9_-]/g, '');
     const nextStatus = String(req.body?.status || '').trim();
     if (!['under_review', 'planned', 'in_progress', 'shipped', 'declined'].includes(nextStatus)) {
       return res.status(400).json({ error: 'Invalid roadmap status.' });
@@ -2421,24 +3002,100 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
     });
   });
 
-  // 6. Vite Dev Middleware or Static Production Build
+  // 6. Dynamic Search Engine Crawl Endpoints (/robots.txt, /sitemap.xml, /site.webmanifest)
+  app.get('/robots.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.status(200).send(buildRobotsTxt());
+  });
+
+  app.get('/sitemap.xml', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    return res.status(200).send(buildSitemapXml());
+  });
+
+  app.get('/site.webmanifest', (_req: Request, res: Response) => {
+    const manifestPath = path.resolve(__dirname, 'public', 'site.webmanifest');
+    const distManifestPath = path.resolve(__dirname, 'dist', 'site.webmanifest');
+    const targetPath = fs.existsSync(distManifestPath) ? distManifestPath : manifestPath;
+    if (fs.existsSync(targetPath)) {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.sendFile(targetPath);
+    }
+    return res.status(404).end();
+  });
+
+  const applyServerSeo = (html: string, routePath: string) =>
+    injectSeoIntoHtml(html, {
+      routePath,
+      googleSiteVerification:
+        process.env.GOOGLE_SITE_VERIFICATION || process.env.VITE_GOOGLE_SITE_VERIFICATION,
+      bingSiteVerification:
+        process.env.BING_SITE_VERIFICATION || process.env.VITE_BING_SITE_VERIFICATION,
+    });
+
+  // 7. Vite Dev Middleware or Static Production Build with Server-Side SEO Injection
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.get('*', async (req: Request, res: Response, next: express.NextFunction) => {
+      const reqPath = req.path || '/';
+      const accept = String(req.headers.accept || '');
+      const isHtmlRequest =
+        accept.includes('text/html') ||
+        (!path.extname(reqPath) &&
+          !reqPath.startsWith('/api') &&
+          !reqPath.startsWith('/@') &&
+          !reqPath.startsWith('/src/') &&
+          !reqPath.startsWith('/node_modules/'));
+
+      if (!isHtmlRequest || path.extname(reqPath)) {
+        return next();
+      }
+
+      try {
+        const templatePath = path.resolve(__dirname, 'index.html');
+        const rawTemplate = fs.readFileSync(templatePath, 'utf-8');
+        const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
+        const seoHtml = applyServerSeo(transformed, reqPath);
+        if (isPrivateWorkspacePath(reqPath)) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+        }
+        res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(seoHtml);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
-      const indexFile = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexFile)) {
-        res.sendFile(indexFile);
-      } else {
-        res.status(404).send('Build output not found. Run npm run build first.');
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req: Request, res: Response) => {
+      const reqPath = req.path || '/';
+      const cleanRel = reqPath.replace(/^\/+|\/+$/g, '');
+      const candidateFiles = [
+        ...(cleanRel ? [path.join(distDir, cleanRel, 'index.html'), path.join(distDir, `${cleanRel}.html`)] : []),
+        path.join(distDir, 'index.html'),
+      ];
+      const targetHtmlFile = candidateFiles.find((f) => fs.existsSync(f));
+      if (!targetHtmlFile) {
+        return res.status(404).send('Build output not found. Run npm run build first.');
       }
+      const rawHtml = fs.readFileSync(targetHtmlFile, 'utf-8');
+      const seoHtml = applyServerSeo(rawHtml, reqPath);
+      if (isPrivateWorkspacePath(reqPath)) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.status(200).send(seoHtml);
     });
   }
 

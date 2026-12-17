@@ -4,6 +4,11 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {
+  buildRobotsTxt,
+  buildSitemapXml,
+  injectSeoIntoHtml,
+} from './src/config/seoCatalog';
 
 const SPA_STATIC_ROUTES = [
   'login',
@@ -281,30 +286,29 @@ const STATIC_ACCOUNT_DELETION_HTML = `
   </footer>
 </main>`;
 
-function injectStaticPageContent(baseHtml, { title, description, canonicalUrl, rootInnerHtml }) {
-  let html = baseHtml;
-  html = html.replace(/<title>[\s\S]*?<\/title>/i, `<title>${title}</title>`);
-  html = html.replace(
-    /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
-    `<meta name="description" content="${description}" />`
-  );
-  html = html.replace(
-    /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
-    `<meta property="og:title" content="${title}" />`
-  );
-  html = html.replace(
-    /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
-    `<meta property="og:description" content="${description}" />`
-  );
-  if (canonicalUrl) {
-    html = html.replace(/<link\s+rel="canonical"[^>]*>\s*/gi, '');
-    html = html.replace(
-      /<\/head>/i,
-      `    <link rel="canonical" href="${canonicalUrl}" />\n  </head>`
-    );
-  }
-  html = html.replace('<div id="root"></div>', `<div id="root">${rootInnerHtml}</div>`);
-  return html;
+const STATIC_CONTACT_HTML = `
+<main style="max-width:900px;margin:0 auto;padding:40px 24px;font-family:system-ui,-apple-system,sans-serif;color:#111827;line-height:1.7;">
+  <header style="border-bottom:1px solid #e5e7eb;padding-bottom:20px;margin-bottom:28px;">
+    <h1 style="font-size:30px;font-weight:800;margin:0 0 8px 0;">Connect with the YouPress Team</h1>
+    <p style="font-size:15px;color:#4b5563;margin:0;">Reach YouPress (https://youpress.in) editorial support, enterprise publisher onboarding, print production SFTP setup, billing, syndication, or grievance teams at <a href="mailto:alfanews0861@gmail.com">alfanews0861@gmail.com</a>.</p>
+  </header>
+  <footer style="border-top:1px solid #e5e7eb;padding-top:20px;margin-top:32px;font-size:14px;">
+    <a href="https://youpress.in/">Home</a> &middot;
+    <a href="https://youpress.in/privacy">Privacy Policy</a> &middot;
+    <a href="https://youpress.in/terms">Terms of Service</a> &middot;
+    <a href="https://youpress.in/legal">Legal Center</a>
+  </footer>
+</main>`;
+
+function injectStaticPageContent(baseHtml, { routePath, rootInnerHtml }) {
+  return injectSeoIntoHtml(baseHtml, {
+    routePath,
+    googleSiteVerification:
+      process.env.GOOGLE_SITE_VERIFICATION || process.env.VITE_GOOGLE_SITE_VERIFICATION,
+    bingSiteVerification:
+      process.env.BING_SITE_VERIFICATION || process.env.VITE_BING_SITE_VERIFICATION,
+    rootInnerHtml,
+  });
 }
 
 function enterpriseApiPlugin() {
@@ -317,64 +321,92 @@ function enterpriseApiPlugin() {
         if (!fs.existsSync(indexHtmlPath)) return;
         const rawHtmlContent = fs.readFileSync(indexHtmlPath, 'utf-8');
 
-        // Pre-render static HTML inside #root for public verification & SEO routes
+        // Pre-render static HTML inside #root and complete SEO <head> tags for public routes
         const homepageHtml = injectStaticPageContent(rawHtmlContent, {
-          title: 'YouPress | Newspaper Production, Newsroom & Broadcast Platform',
-          description:
-            'YouPress (youpress.in) is a newspaper production, editorial newsroom, reporter marketplace, and YouTube broadcast publishing platform for Indian media organizations.',
-          canonicalUrl: 'https://youpress.in/',
+          routePath: '/',
           rootInnerHtml: STATIC_HOMEPAGE_HTML,
         });
 
         const privacyHtml = injectStaticPageContent(rawHtmlContent, {
-          title: 'Privacy Policy | YouPress (youpress.in)',
-          description:
-            'YouPress Privacy Policy detailing data collection, usage, storage, Google API Services User Data Policy Limited Use compliance, YouTube scopes, and user rights.',
-          canonicalUrl: 'https://youpress.in/privacy',
+          routePath: '/privacy',
           rootInnerHtml: STATIC_PRIVACY_POLICY_HTML,
         });
 
         const legalHtml = injectStaticPageContent(rawHtmlContent, {
-          title: 'Privacy Policy & Legal Center | YouPress (youpress.in)',
-          description:
-            'YouPress Privacy Policy and Legal Center detailing data collection, usage, Google API Services User Data Policy Limited Use compliance, YouTube scopes, and user rights.',
-          canonicalUrl: 'https://youpress.in/legal',
+          routePath: '/legal',
           rootInnerHtml: STATIC_PRIVACY_POLICY_HTML,
         });
 
         const termsHtml = injectStaticPageContent(rawHtmlContent, {
-          title: 'Terms of Service | YouPress (youpress.in)',
-          description:
-            'YouPress Terms of Service for newspaper production, newsroom workflows, reporter marketplace, and YouTube broadcast publishing.',
-          canonicalUrl: 'https://youpress.in/terms',
+          routePath: '/terms',
           rootInnerHtml: STATIC_TERMS_HTML,
         });
 
         const deletionHtml = injectStaticPageContent(rawHtmlContent, {
-          title: 'Account & Data Deletion | YouPress (youpress.in)',
-          description:
-            'Request permanent deletion of your YouPress account, personal data, and connected YouTube OAuth tokens.',
-          canonicalUrl: 'https://youpress.in/user/account-deletion',
+          routePath: '/user/account-deletion',
           rootInnerHtml: STATIC_ACCOUNT_DELETION_HTML,
+        });
+
+        const contactHtml = injectStaticPageContent(rawHtmlContent, {
+          routePath: '/contact',
+          rootInnerHtml: STATIC_CONTACT_HTML,
         });
 
         fs.writeFileSync(indexHtmlPath, homepageHtml, 'utf-8');
         fs.writeFileSync(path.join(distDir, '404.html'), rawHtmlContent, 'utf-8');
+        fs.writeFileSync(path.join(distDir, 'robots.txt'), buildRobotsTxt(), 'utf-8');
+        fs.writeFileSync(path.join(distDir, 'sitemap.xml'), buildSitemapXml(), 'utf-8');
 
         const routeHtmlOverrides = {
           privacy: privacyHtml,
           legal: legalHtml,
           terms: termsHtml,
-          'editorial-policy': legalHtml,
-          grievance: legalHtml,
-          cookies: legalHtml,
-          'marketplace-terms': termsHtml,
-          'google-youtube-policy': privacyHtml,
-          'play-store-policy': privacyHtml,
-          'liability-refund': termsHtml,
-          'account-deletion': deletionHtml,
+          'editorial-policy': injectStaticPageContent(rawHtmlContent, {
+            routePath: '/editorial-policy',
+            rootInnerHtml: STATIC_PRIVACY_POLICY_HTML,
+          }),
+          grievance: injectStaticPageContent(rawHtmlContent, {
+            routePath: '/grievance',
+            rootInnerHtml: STATIC_PRIVACY_POLICY_HTML,
+          }),
+          cookies: injectStaticPageContent(rawHtmlContent, {
+            routePath: '/cookies',
+            rootInnerHtml: STATIC_PRIVACY_POLICY_HTML,
+          }),
+          'marketplace-terms': injectStaticPageContent(rawHtmlContent, {
+            routePath: '/marketplace-terms',
+            rootInnerHtml: STATIC_TERMS_HTML,
+          }),
+          'google-youtube-policy': injectStaticPageContent(rawHtmlContent, {
+            routePath: '/google-youtube-policy',
+            rootInnerHtml: STATIC_PRIVACY_POLICY_HTML,
+          }),
+          'play-store-policy': injectStaticPageContent(rawHtmlContent, {
+            routePath: '/play-store-policy',
+            rootInnerHtml: STATIC_PRIVACY_POLICY_HTML,
+          }),
+          'liability-refund': injectStaticPageContent(rawHtmlContent, {
+            routePath: '/liability-refund',
+            rootInnerHtml: STATIC_TERMS_HTML,
+          }),
+          'account-deletion': injectStaticPageContent(rawHtmlContent, {
+            routePath: '/account-deletion',
+            rootInnerHtml: STATIC_ACCOUNT_DELETION_HTML,
+          }),
           'user/account-deletion': deletionHtml,
-          landing: homepageHtml,
+          contact: contactHtml,
+          'contact-us': injectStaticPageContent(rawHtmlContent, {
+            routePath: '/contact-us',
+            rootInnerHtml: STATIC_CONTACT_HTML,
+          }),
+          roadmap: injectStaticPageContent(rawHtmlContent, {
+            routePath: '/roadmap',
+            rootInnerHtml: STATIC_CONTACT_HTML,
+          }),
+          landing: injectStaticPageContent(rawHtmlContent, {
+            routePath: '/landing',
+            rootInnerHtml: STATIC_HOMEPAGE_HTML,
+          }),
         };
 
         // Top-level .html files for cleanUrls: true (HTTP 200 with zero trailing-slash redirect)
@@ -387,7 +419,9 @@ function enterpriseApiPlugin() {
         for (const route of SPA_STATIC_ROUTES) {
           const routeDir = path.join(distDir, route);
           fs.mkdirSync(routeDir, { recursive: true });
-          const content = routeHtmlOverrides[route] || rawHtmlContent;
+          const content =
+            routeHtmlOverrides[route] ||
+            injectStaticPageContent(rawHtmlContent, { routePath: `/${route}` });
           fs.writeFileSync(path.join(routeDir, 'index.html'), content, 'utf-8');
         }
       } catch (e) {

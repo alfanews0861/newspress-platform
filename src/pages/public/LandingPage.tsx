@@ -9,9 +9,11 @@ import { BrandLogo } from '../../components/common/BrandLogo';
 import { INDIAN_MEDIA } from '../../data/indianMediaAssets';
 import { PlanCatalogService, ADDON_PACK_CATALOG } from '../../services/planCatalogService';
 import { getPlanGoogleTheme } from '../../config/planThemeConfig';
+import { LANDING_FAQ_ITEMS } from '../../config/seoCatalog';
 import {
   ArrowRight,
   ChevronRight,
+  ChevronDown,
   Check,
   Printer,
   Coins,
@@ -28,6 +30,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
   const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'annual'>('monthly');
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
   const [isHeroPaused, setIsHeroPaused] = useState(false);
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   useEffect(() => {
     if (isHeroPaused) return;
@@ -47,6 +50,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
     <div className="min-h-screen bg-white text-black font-sans selection:bg-[#e8f0fe] selection:text-[#1a73e8] transition-colors">
       <UnifiedPlatformHeader currentPath="/" onNavigate={navigateTo} />
 
+      <main>
       {/* 1. HERO */}
       <section
         id="hero"
@@ -189,6 +193,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 src={INDIAN_MEDIA.heroNewsroom}
                 alt="Indian journalists collaborating in a modern newsroom"
                 referrerPolicy="no-referrer"
+                loading="eager"
+                fetchPriority="high"
+                decoding="async"
                 className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />
@@ -212,6 +219,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                       src={tile.image}
                       alt={tile.alt}
                       referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
                     />
                   </div>
@@ -290,6 +299,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                         src={card.image}
                         alt={card.alt}
                         referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
                       />
                     </div>
@@ -472,7 +483,69 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
         </div>
       </section>
 
-      {/* 4. QUIET FOOTER */}
+      {/* 4. FREQUENTLY ASKED QUESTIONS */}
+      <section
+        id="faq"
+        aria-labelledby="faq-heading"
+        className="py-12 sm:py-16 bg-[#f8fafd] border-b border-[#e0e3e7]"
+      >
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 space-y-6">
+          <div className="max-w-3xl space-y-1.5">
+            <p className="text-xs sm:text-sm font-bold text-[#1a73e8]">
+              Frequently Asked Questions
+            </p>
+            <h2
+              id="faq-heading"
+              className="text-2xl sm:text-3xl font-extrabold text-black tracking-tight text-balance"
+            >
+              Everything Indian publishers ask before launching.
+            </h2>
+            <p className="text-xs sm:text-sm text-[#444746]">
+              Details on multi-language newspaper layout, press-ready PDF compilation, journalist UPI payouts, and broadcast channel workflows.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-[#e0e3e7] bg-white divide-y divide-[#e0e3e7] overflow-hidden">
+            {LANDING_FAQ_ITEMS.map((item, idx) => {
+              const isOpen = openFaqIndex === idx;
+              const panelId = `landing-faq-panel-${idx}`;
+              return (
+                <div key={item.question}>
+                  <h3>
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-controls={panelId}
+                      onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                      className="w-full min-h-[56px] px-5 sm:px-6 py-4 text-left flex items-center justify-between gap-4 hover:bg-[#f8fafd] transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1a73e8]"
+                    >
+                      <span className="text-sm sm:text-base font-bold text-black">
+                        {item.question}
+                      </span>
+                      <ChevronDown
+                        className={`w-4 h-4 shrink-0 text-[#5f6368] transition-transform duration-200 ${
+                          isOpen ? 'rotate-180 text-[#1a73e8]' : ''
+                        }`}
+                      />
+                    </button>
+                  </h3>
+                  {isOpen && (
+                    <div
+                      id={panelId}
+                      className="px-5 sm:px-6 pb-5 pt-0.5 text-xs sm:text-sm text-[#3c4043] leading-relaxed max-w-4xl"
+                    >
+                      {item.answer}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+      </main>
+
+      {/* 5. QUIET FOOTER */}
       <footer className="bg-[#f8f9fa] text-[#1f1f1f] py-10">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 space-y-8">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-6">
@@ -485,16 +558,30 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-semibold text-black">
+            <nav aria-label="Footer navigation" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs font-semibold text-black">
               <button type="button" onClick={() => navigateTo('/dashboard')} className="hover:text-[#1a73e8] cursor-pointer py-1">
                 Console
               </button>
-              <button type="button" onClick={() => navigateTo('/marketplace')} className="hover:text-[#1a73e8] cursor-pointer py-1">
-                Marketplace
-              </button>
-              <button type="button" onClick={() => navigateTo('/newspaper/print-edition')} className="hover:text-[#1a73e8] cursor-pointer py-1">
-                Print Edition
-              </button>
+              <a
+                href="/contact"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/contact');
+                }}
+                className="hover:text-[#1a73e8] cursor-pointer py-1"
+              >
+                Contact Us
+              </a>
+              <a
+                href="/roadmap"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/roadmap');
+                }}
+                className="hover:text-[#1a73e8] cursor-pointer py-1"
+              >
+                Roadmap
+              </a>
               <a
                 href="/privacy"
                 onClick={(e) => {
@@ -516,6 +603,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 Terms of Service
               </a>
               <a
+                href="/editorial-policy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/editorial-policy');
+                }}
+                className="hover:text-[#1a73e8] cursor-pointer py-1"
+              >
+                Editorial Policy
+              </a>
+              <a
                 href="/legal"
                 onClick={(e) => {
                   e.preventDefault();
@@ -525,10 +622,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               >
                 Legal Center
               </a>
-              <button type="button" onClick={() => navigateTo('/contact')} className="hover:text-[#1a73e8] cursor-pointer py-1">
-                Contact Us
-              </button>
-            </div>
+              <a
+                href="/user/account-deletion"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/user/account-deletion');
+                }}
+                className="hover:text-[#1a73e8] cursor-pointer py-1"
+              >
+                Account Deletion
+              </a>
+            </nav>
           </div>
 
           <div className="border-t border-[#e0e3e7] pt-5 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[#262626]">

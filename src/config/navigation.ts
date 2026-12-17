@@ -110,6 +110,43 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
     ],
   },
   {
+    id: 'administration',
+    title: 'Administration',
+    defaultCollapsed: false,
+    items: [
+      {
+        id: 'admin_console',
+        label: 'Admin Control Center',
+        href: '/admin',
+        requiredPermission: 'platform.admin',
+      },
+      {
+        id: 'admin_billing',
+        label: 'Billing & Catalog',
+        href: '/admin/billing',
+        requiredPermission: 'platform.admin',
+      },
+      {
+        id: 'admin_platform',
+        label: 'Platform Config',
+        href: '/admin/platform',
+        requiredPermission: 'platform.admin',
+      },
+      {
+        id: 'admin_support',
+        label: 'Support Desk',
+        href: '/admin/support',
+        requiredPermission: 'platform.admin',
+      },
+      {
+        id: 'wire_feeds',
+        label: 'Wire Feeds',
+        href: '/admin/wire-feeds',
+        requiredPermission: 'platform.admin',
+      },
+    ],
+  },
+  {
     id: 'setup',
     title: 'Manage',
     defaultCollapsed: false,
@@ -119,12 +156,6 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
         label: 'Reporters',
         href: '/newsroom/reporters',
         requiredPermission: 'reporters.read',
-      },
-      {
-        id: 'wire_feeds',
-        label: 'Wire Feeds',
-        href: '/admin/wire-feeds',
-        requiredPermission: 'platform.admin',
       },
       {
         id: 'settings',

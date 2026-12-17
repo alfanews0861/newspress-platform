@@ -203,12 +203,15 @@ export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
               <nav className="flex flex-row overflow-x-auto lg:flex-col gap-1.5 lg:space-y-1.5 pb-1 lg:pb-0 scrollbar-none" aria-label="Policies">
                 {tabs.map((tab) => {
                   const isActive = activeTab === tab.id;
+                  const tabPath = tabToPath[tab.id] || '/legal';
                   return (
-                    <button
+                    <a
                       key={tab.id}
-                      onClick={() => {
+                      href={tabPath}
+                      onClick={(e) => {
+                        e.preventDefault();
                         setActiveTab(tab.id);
-                        navigate(tabToPath[tab.id] || '/legal');
+                        navigate(tabPath);
                       }}
                       className={`shrink-0 lg:w-full flex items-center lg:items-start gap-2.5 sm:gap-3 p-2.5 sm:p-3 rounded-xl text-left transition-all cursor-pointer whitespace-nowrap lg:whitespace-normal ${
                         isActive
@@ -228,7 +231,7 @@ export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
                           isActive ? 'text-blue-600 dark:text-blue-400 translate-x-0.5' : 'text-transparent'
                         }`}
                       />
-                    </button>
+                    </a>
                   );
                 })}
               </nav>

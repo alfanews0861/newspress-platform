@@ -1,0 +1,21 @@
+{
+  "records": [
+    {
+      "failureId": "fail_1797513402210_y8v93f",
+      "uid": "test_uid_1797513402205",
+      "tenantId": "tenant_test_uid_1797513402205",
+      "email": "publisher.test@example.com",
+      "category": "VIDEO",
+      "operation": "YOUTUBE_BROADCAST_PIPELINE",
+      "title": "Test Failure Video",
+      "errorMessage": "Simulated encoder timeout",
+      "severity": "critical",
+      "resolved": true,
+      "createdAt": "2026-12-17T13:16:42.210Z",
+      "resolvedBy": "alfanews0861@gmail.com",
+      "resolvedAt": "2026-12-17T13:16:42.210Z",
+      "resolutionNote": "Credited user"
+    }
+  ],
+  "updatedAt": "2026-12-17T13:16:42.210Z"
+}

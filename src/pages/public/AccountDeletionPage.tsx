@@ -6,7 +6,7 @@
  * Alfa New Gen Platforms - Statutory Compliance with DPDP Act 2023 & Google Play Policies
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Trash2,
   CheckCircle2,
@@ -16,17 +16,28 @@ import {
 } from 'lucide-react';
 import { UnifiedPlatformHeader } from '../../components/navigation/UnifiedPlatformHeader';
 import { UserPortalService } from '../../services/userPortalService';
+import { useAuth } from '../../hooks/useAuth';
 
 interface AccountDeletionPageProps {
   onNavigate?: (path: string) => void;
 }
 
 export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavigate }) => {
-  const [emailOrPhone, setEmailOrPhone] = useState('');
+  const { user, firebaseUser, deleteAccount } = useAuth();
+  const [emailOrPhone, setEmailOrPhone] = useState(user?.email || '');
+
+  useEffect(() => {
+    if (user?.email && !emailOrPhone) {
+      setEmailOrPhone(user.email);
+    }
+  }, [user?.email, emailOrPhone]);
   const [reason, setReason] = useState('no_longer_needed');
   const [remarks, setRemarks] = useState('');
   const [acknowledged, setAcknowledged] = useState(false);
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [requiresReauthMode, setRequiresReauthMode] = useState<'google' | 'password' | null>(null);
+  const [reauthPassword, setReauthPassword] = useState('');
   const [ticketId, setTicketId] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -38,7 +49,34 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const completeSignedInDeletion = async (options?: {
+    passwordForReauth?: string;
+    reauthenticateGoogle?: boolean;
+  }) => {
+    setIsDeleting(true);
+    setErrorMsg(null);
+    try {
+      await deleteAccount(options);
+      setRequiresReauthMode(null);
+      setReauthPassword('');
+      const generatedTicket = `DEL-ALFA-${Math.floor(100000 + Math.random() * 900000)}`;
+      setTicketId(generatedTicket);
+      setIsSubmitted(true);
+    } catch (err: any) {
+      if (err?.code === 'REQUIRES_RECENT_LOGIN') {
+        const usesGoogle = firebaseUser?.providerData?.some(
+          (provider) => provider.providerId === 'google.com'
+        );
+        setRequiresReauthMode(usesGoogle ? 'google' : 'password');
+      } else {
+        setErrorMsg(err?.message || 'Could not delete your account. Please try again.');
+      }
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
@@ -48,6 +86,11 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
     }
     if (!acknowledged) {
       setErrorMsg('Please confirm acknowledgment of the permanent data deletion terms');
+      return;
+    }
+
+    if (user || firebaseUser) {
+      await completeSignedInDeletion();
       return;
     }
 
@@ -169,15 +212,58 @@ export const AccountDeletionPage: React.FC<AccountDeletionPageProps> = ({ onNavi
                 </label>
               </div>
 
-              <div className="pt-3">
-                <button
-                  type="submit"
-                  className="w-full py-3 bg-red-600 hover:bg-red-700 text-white rounded-2xl text-xs font-bold cursor-pointer transition-colors shadow-md flex items-center justify-center gap-2"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  <span>Confirm Account Deletion Request</span>
-                </button>
-              </div>
+              {requiresReauthMode && (
+                <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 space-y-3">
+                  <div className="font-bold text-amber-900 dark:text-amber-200">
+                    Security Verification Required
+                  </div>
+                  <p className="text-[11px] text-amber-800 dark:text-amber-300 leading-relaxed">
+                    Please verify your identity before we permanently erase your active account and data.
+                  </p>
+                  {requiresReauthMode === 'google' ? (
+                    <button
+                      type="button"
+                      disabled={isDeleting}
+                      onClick={() => completeSignedInDeletion({ reauthenticateGoogle: true })}
+                      className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+                    >
+                      {isDeleting ? 'Deleting Account...' : 'Verify with Google & Permanently Delete'}
+                    </button>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <input
+                        type="password"
+                        value={reauthPassword}
+                        onChange={(e) => setReauthPassword(e.target.value)}
+                        placeholder="Enter your account password"
+                        disabled={isDeleting}
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs text-slate-900 dark:text-white"
+                      />
+                      <button
+                        type="button"
+                        disabled={isDeleting || !reauthPassword.trim()}
+                        onClick={() => completeSignedInDeletion({ passwordForReauth: reauthPassword })}
+                        className="w-full py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        {isDeleting ? 'Deleting Account...' : 'Verify Password & Permanently Delete'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {!requiresReauthMode && (
+                <div className="pt-3">
+                  <button
+                    type="submit"
+                    disabled={isDeleting}
+                    className="w-full py-3 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-2xl text-xs font-bold cursor-pointer transition-colors shadow-md flex items-center justify-center gap-2"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>{isDeleting ? 'Deleting Account...' : 'Confirm Account Deletion Request'}</span>
+                  </button>
+                </div>
+              )}
             </form>
           ) : (
             <div className="p-6 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 space-y-3 text-center animate-in zoom-in-95 duration-200">
