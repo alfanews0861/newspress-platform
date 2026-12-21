@@ -196,7 +196,8 @@ async function runBroadsheetQualityVerification() {
     },
   });
 
-  const outPdfPath = path.resolve(workspaceRoot, 'public/assets/aistudio/Samhitha-Publications-2026-12-09-upgraded.pdf');
+  const outPdfPath = path.resolve(workspaceRoot, '.qa_tmp/Samhitha-Publications-2026-12-09-upgraded.pdf');
+  fs.mkdirSync(path.dirname(outPdfPath), { recursive: true });
   fs.writeFileSync(outPdfPath, compiled.pdfBuffer);
   console.log(`✓ Generated 8-page PDF: ${outPdfPath} (${(compiled.sizeBytes / 1024).toFixed(1)} KB, ${compiled.pageCount} pages)`);
 
@@ -213,7 +214,7 @@ async function runBroadsheetQualityVerification() {
   });
 
   // Also analyze the original reference PDF pixels for direct page-by-page comparison
-  const refPdfPath = path.resolve(workspaceRoot, 'public/assets/aistudio/Samhitha-Publications-2026-12-09_fb1cabc3.pdf');
+  const refPdfPath = path.resolve(workspaceRoot, 'src/tests/fixtures/Samhitha-Publications-2026-12-09_fb1cabc3.pdf');
   let refVisualMetrics: ReturnType<typeof PdfVisualQualityInspector.analyzeRenderedPngs> = [];
   if (fs.existsSync(refPdfPath)) {
     const refPngs = PdfVisualQualityInspector.renderPdfPagesToPng({

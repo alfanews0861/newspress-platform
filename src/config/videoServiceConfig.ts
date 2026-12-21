@@ -6,7 +6,7 @@
  * Co-located in Mumbai (asia-south1) alongside PDF, Wire, and Firebase Storage pipelines.
  */
 
-import appletConfig from '../../firebase-applet-config.json';
+import { GCP_FIREBASE_CONFIG } from './gcpFirebaseConfig';
 
 export const VIDEO_SERVICE_REGION = 'asia-south1';
 
@@ -26,18 +26,12 @@ export const MAX_BROADCAST_VIDEO_SIZE_BYTES = MAX_BROADCAST_VIDEO_SIZE_MB * 1024
 
 export function isPreviewOrLocalOrigin(origin: string): boolean {
   const lower = origin.toLowerCase();
-  return (
-    lower.includes('localhost') ||
-    lower.includes('127.0.0.1') ||
-    lower.includes('ais-dev-') ||
-    lower.includes('ais-pre-') ||
-    lower.includes('aistudio.google.com')
-  );
+  return lower.includes('localhost') || lower.includes('127.0.0.1');
 }
 
 /**
  * Resolves the dedicated production origin for this platform.
- * Never returns AI Studio preview URLs or localhost origins.
+ * Never returns localhost origins.
  */
 export function getProductionOrigin(): string {
   const configured = (import.meta as any).env?.VITE_PRODUCTION_ORIGIN;
@@ -86,7 +80,7 @@ export function getDefaultPlatformYouTubeClientId(): string {
   if (typeof envClientId === 'string' && envClientId.trim().length > 0) {
     return envClientId.trim();
   }
-  const fbOAuth = (appletConfig as any)?.oAuthClientId;
+  const fbOAuth = GCP_FIREBASE_CONFIG.oAuthClientId;
   if (typeof fbOAuth === 'string' && fbOAuth.trim().length > 0) {
     return fbOAuth.trim();
   }

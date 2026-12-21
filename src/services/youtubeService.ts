@@ -16,8 +16,10 @@ import {
   setPersistence,
   inMemoryPersistence,
 } from 'firebase/auth';
-import { doc, setDoc, getDocs, collection, query, orderBy, limit, where } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import { doc, getDoc, setDoc, updateDoc, getDocs, collection, query, orderBy, limit, where } from 'firebase/firestore';
+import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { auth, db, storage } from './firebase';
+import { authFetch } from '../utils/authFetch';
 import { firebaseConfig, isFirebaseConfigured } from '../config/firebase';
 import { sanitizeFirestore } from '../utils/sanitizeFirestore';
 import {
@@ -94,6 +96,7 @@ export const DEFAULT_BRANDING_SETTINGS: YouTubeChannelBrandingSettings = {
 };
 
 export const YOUTUBE_ACCOUNT_UPDATED_EVENT = 'youtube-account-updated';
+export const YOUTUBE_SETTINGS_UPDATED_EVENT = 'youtube-settings-updated';
 
 export class YouTubeService {
   private static _inFlightTokenRefresh = new Map<string, Promise<string>>();
@@ -102,6 +105,16 @@ export class YouTubeService {
     try {
       if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
         window.dispatchEvent(new CustomEvent(YOUTUBE_ACCOUNT_UPDATED_EVENT, { detail: account }));
+      }
+    } catch {
+      // Non-browser test environments
+    }
+  }
+
+  private static notifySettingsUpdated(settings: YouTubeChannelBrandingSettings): void {
+    try {
+      if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(YOUTUBE_SETTINGS_UPDATED_EVENT, { detail: settings }));
       }
     } catch {
       // Non-browser test environments
@@ -492,48 +505,329 @@ export class YouTubeService {
     }
   }
   /**
+   * Builds a safe, localStorage- and Firestore-friendly copy of branding settings
+   * (omits Blob instances and ephemeral blob: object URLs).
+   */
+  private static buildStorableSettings(
+    merged: YouTubeChannelBrandingSettings,
+    options?: { omitLargeLogoDataUrl?: boolean }
+  ): YouTubeChannelBrandingSettings {
+    const stripEphemeralBlobUrl = (val?: string) =>
+      val && val.startsWith('blob:') ? undefined : val;
+
+    const rawLogoDataUrl = merged.watermark?.logoDataUrl;
+    const safeLogoDataUrl =
+      options?.omitLargeLogoDataUrl || (rawLogoDataUrl && rawLogoDataUrl.length > 250_000)
+        ? undefined
+        : rawLogoDataUrl;
+
+    return {
+      ...merged,
+      privacyStatus: 'public',
+      introVideoUrl: stripEphemeralBlobUrl(merged.introVideoUrl),
+      outroVideoUrl: stripEphemeralBlobUrl(merged.outroVideoUrl),
+      lowerThirdBannerUrl: stripEphemeralBlobUrl(merged.lowerThirdBannerUrl),
+      watermark: {
+        ...DEFAULT_BRANDING_SETTINGS.watermark,
+        ...(merged.watermark || {}),
+        logoVideoUrl: stripEphemeralBlobUrl(merged.watermark?.logoVideoUrl),
+        logoDataUrl: safeLogoDataUrl,
+        logoVideoBlob: undefined,
+      },
+    };
+  }
+
+  /**
    * Retrieves stored branding and production settings.
    */
   static getSettings(): YouTubeChannelBrandingSettings {
     try {
       const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
-      const stored = localStorage.getItem(scopedKey);
+      let stored = localStorage.getItem(scopedKey);
+      // Migrate legacy unscoped settings into the user-scoped key on first access
+      if (!stored && scopedKey !== SETTINGS_STORAGE_KEY) {
+        const legacy = localStorage.getItem(SETTINGS_STORAGE_KEY);
+        if (legacy) {
+          stored = legacy;
+          try {
+            localStorage.setItem(scopedKey, legacy);
+          } catch {
+            // Non-fatal if storage is tight
+          }
+        }
+      }
       if (stored) {
         const parsed = JSON.parse(stored);
         return {
           ...DEFAULT_BRANDING_SETTINGS,
           ...parsed,
+          watermark: {
+            ...DEFAULT_BRANDING_SETTINGS.watermark,
+            ...(parsed.watermark || {}),
+          },
           voiceActorId: parsed.voiceActorId || 'ravi_shankar',
           emotionalStyle: parsed.emotionalStyle || 'emotional_breaking',
-          speechRate: (parsed.speechRate && parsed.speechRate !== 1.0) ? parsed.speechRate : 1.3,
+          speechRate: parsed.speechRate && parsed.speechRate !== 1.0 ? parsed.speechRate : 1.3,
         };
       }
     } catch (e) {
       console.warn('Failed to parse YouTube settings from localStorage:', e);
     }
-    return DEFAULT_BRANDING_SETTINGS;
+    return {
+      ...DEFAULT_BRANDING_SETTINGS,
+      watermark: { ...DEFAULT_BRANDING_SETTINGS.watermark },
+    };
   }
 
   /**
    * Saves branding and production settings.
    */
-  static saveSettings(settings: Partial<YouTubeChannelBrandingSettings>): YouTubeChannelBrandingSettings {
-    const merged = { ...this.getSettings(), ...settings };
-    // Never serialize raw Blob objects into localStorage (animated logo blob is persisted in IndexedDB)
-    const storable: YouTubeChannelBrandingSettings = {
-      ...merged,
+  static saveSettings(
+    settings: Partial<YouTubeChannelBrandingSettings>,
+    options?: { skipCloudSync?: boolean }
+  ): YouTubeChannelBrandingSettings {
+    const existing = this.getSettings();
+    const merged: YouTubeChannelBrandingSettings & { updatedAt?: string } = {
+      ...existing,
+      ...settings,
       privacyStatus: 'public',
+      ...(options?.skipCloudSync ? {} : { updatedAt: new Date().toISOString() }),
       watermark: {
-        ...merged.watermark,
-        logoVideoBlob: undefined,
+        ...DEFAULT_BRANDING_SETTINGS.watermark,
+        ...existing.watermark,
+        ...(settings.watermark || {}),
       },
     };
+
+    const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
+    const storable = this.buildStorableSettings(merged);
     try {
-      localStorage.setItem(getUserScopedKey(SETTINGS_STORAGE_KEY), JSON.stringify(storable));
+      localStorage.setItem(scopedKey, JSON.stringify(storable));
     } catch (e) {
-      console.error('Failed to save YouTube settings:', e);
+      // Retry without inline logoDataUrl if localStorage quota is tight (full blob lives in IndexedDB / Firebase Storage)
+      try {
+        const compact = this.buildStorableSettings(merged, { omitLargeLogoDataUrl: true });
+        localStorage.setItem(scopedKey, JSON.stringify(compact));
+      } catch (retryErr) {
+        console.error('Failed to save YouTube settings:', retryErr || e);
+      }
     }
+
+    this.notifySettingsUpdated(merged);
+
+    if (!options?.skipCloudSync) {
+      void this.syncSettingsToCloud(storable);
+    }
+
     return merged;
+  }
+
+  /**
+   * Flushes settings to local cache and awaits Firestore cloud persistence.
+   */
+  static async saveSettingsToCloud(
+    settings: Partial<YouTubeChannelBrandingSettings>
+  ): Promise<YouTubeChannelBrandingSettings> {
+    const merged = this.saveSettings(settings, { skipCloudSync: true });
+    await this.syncSettingsToCloud(this.buildStorableSettings(merged));
+    return merged;
+  }
+
+  /**
+   * Uploads a channel branding asset (logo, intro, outro, lower-third banner) to Firebase Storage
+   * so settings persist across devices, browsers, and cache clears.
+   */
+  static async uploadBrandingAssetToCloud(
+    blob: Blob,
+    assetKey: 'logo_image' | 'logo_video' | 'intro_video' | 'outro_video' | 'lower_third_banner',
+    previousStoragePath?: string
+  ): Promise<{ url?: string; storagePath?: string }> {
+    const uid = getActiveUid();
+    if (!isFirebaseConfigured || !storage || !uid) {
+      return {};
+    }
+
+    const mime = (blob.type || '').toLowerCase();
+    const origName = ((blob as File).name || '').toLowerCase();
+    let ext = 'bin';
+    if (mime.includes('png') || origName.endsWith('.png')) ext = 'png';
+    else if (mime.includes('jpeg') || mime.includes('jpg') || origName.endsWith('.jpg') || origName.endsWith('.jpeg')) ext = 'jpg';
+    else if (mime.includes('gif') || origName.endsWith('.gif')) ext = 'gif';
+    else if (mime.includes('webp') || origName.endsWith('.webp')) ext = 'webp';
+    else if (mime.includes('svg') || origName.endsWith('.svg')) ext = 'svg';
+    else if (mime.includes('webm') || origName.endsWith('.webm')) ext = 'webm';
+    else if (mime.includes('quicktime') || origName.endsWith('.mov')) ext = 'mov';
+    else if (mime.includes('mp4') || origName.endsWith('.mp4')) ext = 'mp4';
+
+    const storagePath = `youtube_branding/${uid}/${assetKey}_${Date.now()}.${ext}`;
+    const storageRef = ref(storage, storagePath);
+    await uploadBytes(storageRef, blob, blob.type ? { contentType: blob.type } : undefined);
+    const url = await getDownloadURL(storageRef);
+
+    if (previousStoragePath && previousStoragePath !== storagePath) {
+      await deleteObject(ref(storage, previousStoragePath)).catch(() => {});
+    }
+
+    return { url, storagePath };
+  }
+
+  /**
+   * Removes a channel branding asset from Firebase Storage.
+   */
+  static async deleteBrandingAssetFromCloud(storagePath?: string): Promise<void> {
+    if (!isFirebaseConfigured || !storage || !storagePath) return;
+    await deleteObject(ref(storage, storagePath)).catch(() => {});
+  }
+
+  /**
+   * Best-effort cloud sync of branding metadata to users/{uid} in Firestore.
+   */
+  private static async syncSettingsToCloud(storable: YouTubeChannelBrandingSettings): Promise<void> {
+    if (!isFirebaseConfigured || !db || !auth?.currentUser?.uid) return;
+    try {
+      const uid = auth.currentUser.uid;
+      const userRef = doc(db, 'users', uid);
+      const snap = await getDoc(userRef);
+      if (!snap.exists()) return;
+      const compactCloud = this.buildStorableSettings(storable, { omitLargeLogoDataUrl: true });
+      await updateDoc(userRef, {
+        youtubeChannelSettings: sanitizeFirestore({
+          ...compactCloud,
+          updatedAt: new Date().toISOString(),
+        }),
+      });
+    } catch (err) {
+      console.warn('[YouTubeService] Cloud settings sync warning:', err);
+    }
+  }
+
+  /**
+   * Loads cloud-persisted channel branding settings for the signed-in user and merges with local cache.
+   */
+  static async loadSettingsFromCloud(): Promise<YouTubeChannelBrandingSettings> {
+    const local = this.getSettings();
+    if (!isFirebaseConfigured || !db || !auth?.currentUser?.uid) return local;
+    try {
+      const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
+      const hasLocalStored = Boolean(localStorage.getItem(scopedKey));
+      const snap = await getDoc(doc(db, 'users', auth.currentUser.uid));
+      const cloud = snap.exists() ? (snap.data()?.youtubeChannelSettings as any) : null;
+      if (cloud && typeof cloud === 'object') {
+        const localUpdatedAt = typeof (local as any).updatedAt === 'string' ? (local as any).updatedAt : '';
+        const cloudUpdatedAt = typeof cloud.updatedAt === 'string' ? cloud.updatedAt : '';
+        const preferCloud = !hasLocalStored || (cloudUpdatedAt && (!localUpdatedAt || cloudUpdatedAt >= localUpdatedAt));
+
+        const pickHttps = (primary?: string, secondary?: string) =>
+          primary && !primary.startsWith('blob:')
+            ? primary
+            : secondary && !secondary.startsWith('blob:')
+            ? secondary
+            : primary || secondary;
+
+        const merged: YouTubeChannelBrandingSettings = preferCloud
+          ? {
+              ...DEFAULT_BRANDING_SETTINGS,
+              ...cloud,
+              introVideoUrl: pickHttps(cloud.introVideoUrl, local.introVideoUrl),
+              outroVideoUrl: pickHttps(cloud.outroVideoUrl, local.outroVideoUrl),
+              lowerThirdBannerUrl: pickHttps(cloud.lowerThirdBannerUrl, local.lowerThirdBannerUrl),
+              watermark: {
+                ...DEFAULT_BRANDING_SETTINGS.watermark,
+                ...(cloud.watermark || {}),
+                logoUrl: pickHttps(cloud.watermark?.logoUrl, local.watermark?.logoUrl),
+                logoVideoUrl: pickHttps(cloud.watermark?.logoVideoUrl, local.watermark?.logoVideoUrl),
+                logoDataUrl: local.watermark?.logoDataUrl || cloud.watermark?.logoDataUrl,
+                logoVideoBlob: local.watermark?.logoVideoBlob,
+              },
+            }
+          : {
+              ...DEFAULT_BRANDING_SETTINGS,
+              ...cloud,
+              ...local,
+              introVideoUrl: pickHttps(local.introVideoUrl, cloud.introVideoUrl),
+              outroVideoUrl: pickHttps(local.outroVideoUrl, cloud.outroVideoUrl),
+              lowerThirdBannerUrl: pickHttps(local.lowerThirdBannerUrl, cloud.lowerThirdBannerUrl),
+              watermark: {
+                ...DEFAULT_BRANDING_SETTINGS.watermark,
+                ...(cloud.watermark || {}),
+                ...(local.watermark || {}),
+                logoUrl: pickHttps(local.watermark?.logoUrl, cloud.watermark?.logoUrl),
+                logoVideoUrl: pickHttps(local.watermark?.logoVideoUrl, cloud.watermark?.logoVideoUrl),
+                logoDataUrl: local.watermark?.logoDataUrl || cloud.watermark?.logoDataUrl,
+                logoVideoBlob: local.watermark?.logoVideoBlob,
+              },
+            };
+        this.saveSettings(merged, { skipCloudSync: true });
+        return merged;
+      }
+    } catch {
+      // Ignore offline/permission errors and keep local cache
+    }
+    return local;
+  }
+
+  /**
+   * Restores connected YouTube channels from the server-side Firestore registry
+   * so channel connections work seamlessly across browsers and devices.
+   */
+  static async syncConnectedChannelsFromServer(): Promise<YouTubeConnectedAccount[]> {
+    const localList = this.getConnectedAccountsList();
+    if (!isFirebaseConfigured || !auth?.currentUser?.uid) return localList;
+    try {
+      const resp = await authFetch(`${getComposeVideoBaseUrl()}?action=list_connected_channels`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+          ? AbortSignal.timeout(8000)
+          : undefined,
+      });
+      if (!resp.ok) return localList;
+      const data = await resp.json().catch(() => null);
+      const serverChannels: any[] = Array.isArray(data?.channels) ? data.channels : [];
+      if (serverChannels.length === 0) return localList;
+
+      const byId = new Map<string, YouTubeConnectedAccount>();
+      for (const acc of localList) {
+        if (acc.channelId) byId.set(acc.channelId, acc);
+      }
+      for (const srv of serverChannels) {
+        if (!srv?.channelId) continue;
+        const existing = byId.get(srv.channelId);
+        byId.set(srv.channelId, {
+          ...(existing || {}),
+          isConnected: true,
+          channelId: srv.channelId,
+          channelTitle: srv.channelTitle || existing?.channelTitle || 'YouTube Channel',
+          channelCustomUrl: srv.channelCustomUrl || existing?.channelCustomUrl,
+          channelAvatar: srv.channelAvatar || existing?.channelAvatar,
+          subscriberCount: typeof srv.subscriberCount === 'number' ? srv.subscriberCount : existing?.subscriberCount,
+          googleEmail: srv.googleEmail || existing?.googleEmail,
+          clientId: srv.clientId || existing?.clientId,
+          poolNodeId: srv.poolNodeId || existing?.poolNodeId,
+          oauthMode: 'platform_pool',
+          hasRefreshToken: Boolean(srv.hasRefreshToken || existing?.hasRefreshToken || existing?.refreshToken),
+          connectedAt: existing?.connectedAt || srv.updatedAt || new Date().toISOString(),
+        });
+      }
+      const mergedList = Array.from(byId.values());
+      const currentActive = this.getConnectedAccount();
+      const activeAccount =
+        (currentActive.isConnected && currentActive.channelId && byId.get(currentActive.channelId)) ||
+        mergedList[0];
+
+      try {
+        localStorage.setItem(getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY), JSON.stringify(mergedList));
+        if (activeAccount) {
+          localStorage.setItem(getUserScopedKey(ACCOUNT_STORAGE_KEY), JSON.stringify(activeAccount));
+          this.notifyAccountUpdated(activeAccount);
+        }
+      } catch {
+        // Ignore storage cache errors
+      }
+      return mergedList;
+    } catch {
+      return localList;
+    }
   }
 
   /**
@@ -1468,7 +1762,8 @@ export class YouTubeService {
   }
 
   /**
-   * Direct video and thumbnail upload to YouTube Data API v3.
+   * Direct video and thumbnail upload to YouTube Data API v3 using chunked resumable upload (8 MB chunks).
+   * Supports optional language metadata, scheduled publishAt, auto captions (SRT), playlist assignment, and first comment.
    * Uses automatic background token renewal for permanent 24/7 autonomous uptime.
    */
   static async uploadVideoAndThumbnail(params: {
@@ -1479,9 +1774,28 @@ export class YouTubeService {
     tags: string[];
     categoryId?: string;
     privacyStatus?: 'public' | 'unlisted' | 'private';
+    language?: string;
+    publishAt?: string;
+    playlistId?: string;
+    firstCommentText?: string;
+    captionsSrt?: string;
     onProgress?: (percent: number, message: string) => void;
   }): Promise<YouTubePublishResult> {
-    const { videoBlob, thumbnailBlob, title, description, tags, categoryId = '25', privacyStatus = 'public', onProgress } = params;
+    const {
+      videoBlob,
+      thumbnailBlob,
+      title,
+      description,
+      tags,
+      categoryId = '25',
+      privacyStatus = 'public',
+      language,
+      publishAt,
+      playlistId,
+      firstCommentText,
+      captionsSrt,
+      onProgress,
+    } = params;
     
     // Automatically retrieve or silently refresh active OAuth credentials
     let accessToken = await this.getValidAccessToken();
@@ -1491,18 +1805,41 @@ export class YouTubeService {
     try {
       const sanitizedMeta = this.sanitizeYouTubeMetadata({ title, description, tags });
 
+      const validLang = language && /^[a-z]{2}(-[A-Z]{2})?$/i.test(language.trim())
+        ? language.trim().toLowerCase()
+        : '';
+      let scheduledPublishAt = '';
+      if (publishAt) {
+        const parsed = new Date(publishAt);
+        if (!isNaN(parsed.getTime()) && parsed.getTime() > Date.now() + 60 * 1000) {
+          scheduledPublishAt = parsed.toISOString();
+        }
+      }
+
+      const snippet: Record<string, any> = {
+        title: sanitizedMeta.title,
+        description: sanitizedMeta.description,
+        tags: sanitizedMeta.tags,
+        categoryId,
+      };
+      if (validLang) {
+        snippet.defaultLanguage = validLang;
+        snippet.defaultAudioLanguage = validLang;
+      }
+
+      const status: Record<string, any> = {
+        // YouTube API requires privacyStatus='private' when publishAt is specified
+        privacyStatus: scheduledPublishAt ? 'private' : privacyStatus,
+        selfDeclaredMadeForKids: false,
+      };
+      if (scheduledPublishAt) {
+        status.publishAt = scheduledPublishAt;
+      }
+
       // Resumable YouTube Video Upload
       const metadata = {
-        snippet: {
-          title: sanitizedMeta.title,
-          description: sanitizedMeta.description,
-          tags: sanitizedMeta.tags,
-          categoryId,
-        },
-        status: {
-          privacyStatus,
-          selfDeclaredMadeForKids: false,
-        },
+        snippet,
+        status,
       };
 
       const startUploadInit = (tok: string) =>
@@ -1566,14 +1903,67 @@ export class YouTubeService {
           throw new Error('YouTube did not return a valid upload link. Please try again.');
         }
 
-        onProgress?.(35, 'Transmitting 1080p broadcast video to YouTube...');
-        const uploadResp = await fetch(uploadUrl, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': videoBlob.type || 'video/mp4',
-          },
-          body: videoBlob,
-        });
+        onProgress?.(25, 'Transmitting 1080p broadcast video in resumable chunks...');
+        const contentType = videoBlob.type || 'video/mp4';
+        const totalSize = videoBlob.size;
+        const CHUNK_SIZE = 8 * 1024 * 1024; // 8 MB chunks (multiple of 256 KB)
+        const MAX_RETRIES = 3;
+        let offset = 0;
+        let uploadResp: Response | null = null;
+
+        while (offset < totalSize) {
+          const end = Math.min(offset + CHUNK_SIZE, totalSize);
+          const chunk = videoBlob.slice(offset, end);
+          let attempt = 0;
+          let chunkDone = false;
+
+          while (attempt < MAX_RETRIES && !chunkDone) {
+            attempt += 1;
+            try {
+              const resp = await fetch(uploadUrl, {
+                method: 'PUT',
+                headers: {
+                  'Content-Type': contentType,
+                  'Content-Range': `bytes ${offset}-${end - 1}/${totalSize}`,
+                },
+                body: chunk,
+              });
+
+              if (resp.status === 308) {
+                const rangeHeader = resp.headers?.get?.('Range') || '';
+                const match = rangeHeader.match(/bytes=\d+-(\d+)/i);
+                offset = match ? parseInt(match[1], 10) + 1 : end;
+                const pct = 25 + Math.round((offset / Math.max(1, totalSize)) * 50);
+                onProgress?.(Math.min(75, pct), 'Uploading broadcast video to YouTube...');
+                chunkDone = true;
+                continue;
+              }
+
+              if (resp.ok) {
+                uploadResp = resp;
+                offset = totalSize;
+                chunkDone = true;
+                continue;
+              }
+
+              if (resp.status >= 500 && attempt < MAX_RETRIES) {
+                await new Promise((r) => setTimeout(r, 1000 * Math.pow(2, attempt - 1)));
+                continue;
+              }
+
+              uploadResp = resp;
+              offset = totalSize;
+              chunkDone = true;
+            } catch (netErr) {
+              if (attempt >= MAX_RETRIES) throw netErr;
+              await new Promise((r) => setTimeout(r, 1000 * Math.pow(2, attempt - 1)));
+            }
+          }
+        }
+
+        if (!uploadResp) {
+          throw new Error('YouTube Video Upload Failed: No response received from upload server.');
+        }
 
         if (!uploadResp.ok) {
           const errBody = await uploadResp.json().catch(() => ({}));
@@ -1615,14 +2005,97 @@ export class YouTubeService {
           }
         }
 
-        onProgress?.(100, 'Published directly to YouTube as Public!');
+        // Non-blocking optional captions upload (.srt)
+        if (captionsSrt && captionsSrt.trim().length > 0 && videoId) {
+          try {
+            const boundary = `newspress_srt_${Date.now()}`;
+            const captionMeta = JSON.stringify({
+              snippet: {
+                videoId,
+                language: validLang || 'en',
+                name: 'Broadcast Captions',
+                isDraft: false,
+              },
+            });
+            const multipartBody = [
+              `--${boundary}`,
+              'Content-Type: application/json; charset=UTF-8',
+              '',
+              captionMeta,
+              `--${boundary}`,
+              'Content-Type: application/x-subrip; charset=UTF-8',
+              '',
+              captionsSrt,
+              `--${boundary}--`,
+            ].join('\r\n');
+            await fetch(
+              'https://www.googleapis.com/upload/youtube/v3/captions?part=snippet&uploadType=multipart',
+              {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${accessToken}`,
+                  'Content-Type': `multipart/related; boundary=${boundary}`,
+                },
+                body: multipartBody,
+              }
+            );
+          } catch (capErr) {
+            console.warn('Non-critical captions upload warning:', capErr);
+          }
+        }
+
+        // Non-blocking optional playlist assignment
+        if (playlistId && playlistId.trim().length > 0 && videoId) {
+          try {
+            await fetch('https://www.googleapis.com/youtube/v3/playlistItems?part=snippet', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                snippet: {
+                  playlistId: playlistId.trim(),
+                  resourceId: { kind: 'youtube#video', videoId },
+                },
+              }),
+            });
+          } catch (plErr) {
+            console.warn('Non-critical playlist insert warning:', plErr);
+          }
+        }
+
+        // Non-blocking optional first comment (skip if scheduled/private)
+        if (firstCommentText && firstCommentText.trim().length > 0 && !scheduledPublishAt && videoId) {
+          try {
+            await fetch('https://www.googleapis.com/youtube/v3/commentThreads?part=snippet', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                snippet: {
+                  videoId,
+                  topLevelComment: {
+                    snippet: { textOriginal: firstCommentText.trim().slice(0, 1000) },
+                  },
+                },
+              }),
+            });
+          } catch (cErr) {
+            console.warn('Non-critical first comment warning:', cErr);
+          }
+        }
+
+        onProgress?.(100, scheduledPublishAt ? 'Scheduled on YouTube successfully!' : 'Published directly to YouTube as Public!');
         return {
           videoId,
           youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
           embedUrl: `https://www.youtube.com/embed/${videoId}`,
           title,
           publishedAt: new Date().toISOString(),
-          privacyStatus,
+          privacyStatus: scheduledPublishAt ? 'private' : privacyStatus,
           thumbnailUploaded: thumbSuccess,
         };
       } catch (err: any) {
@@ -1862,25 +2335,28 @@ export class YouTubeService {
   }
 
   /**
-   * Rehydrates persisted intro, outro, and animated logo blobs from IndexedDB
-   * so user branding bumpers and animated channel bugs work seamlessly after browser reloads.
+   * Rehydrates persisted intro, outro, logo, and lower-third banner blobs from IndexedDB
+   * so user branding bumpers, logos, and banners work seamlessly after browser reloads.
    */
   static async getHydratedIntroOutroBlobs(): Promise<{
     introVideoBlob?: Blob;
     outroVideoBlob?: Blob;
     animatedLogoBlob?: Blob;
+    logoImageBlob?: Blob;
     lowerThirdBannerBlob?: Blob;
   }> {
-    const [introBlob, outroBlob, logoBlob, lowerThirdBannerBlob] = await Promise.all([
+    const [introBlob, outroBlob, logoBlob, logoImageBlob, lowerThirdBannerBlob] = await Promise.all([
       loadMediaBlob('youtube_intro_video_blob'),
       loadMediaBlob('youtube_outro_video_blob'),
       loadMediaBlob('youtube_animated_logo_blob'),
+      loadMediaBlob('youtube_logo_image_blob'),
       loadMediaBlob('youtube_lower_third_banner_blob'),
     ]);
     return {
       introVideoBlob: introBlob || undefined,
       outroVideoBlob: outroBlob || undefined,
       animatedLogoBlob: logoBlob || undefined,
+      logoImageBlob: logoImageBlob || undefined,
       lowerThirdBannerBlob: lowerThirdBannerBlob || undefined,
     };
   }

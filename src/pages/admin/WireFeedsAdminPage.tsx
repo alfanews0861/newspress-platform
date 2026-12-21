@@ -318,7 +318,7 @@ export const WireFeedsAdminPage: React.FC = () => {
   }
 
   const gcpProjectId = firebaseConfig.projectId || 'alfa-news-service-test-project';
-  const firestoreDbId = firebaseConfig.firestoreDatabaseId || 'ai-studio-9028c422-4dc9-4d54-bb36-aecf77ecd094';
+  const firestoreDbId = firebaseConfig.firestoreDatabaseId || '(default)';
 
   const provisionVmCmd = `gcloud compute instances create newspress-wire-worker \\
   --project=${gcpProjectId} \\

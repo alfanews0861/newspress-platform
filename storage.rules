@@ -1,8 +1,38 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    // Persistent per-user channel branding assets (logo, intro, outro, lower-third banner)
+    match /youtube_branding/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource != null
+        && request.resource.size <= 105 * 1024 * 1024;
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Temporary broadcast staging footage & overlays (purged after render)
+    match /news_footage/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null
+        && request.resource != null
+        && request.resource.size <= 105 * 1024 * 1024;
+      allow delete: if request.auth != null;
+    }
+
+    // Server-rendered broadcast packages & edition PDFs (Admin SDK writes only)
+    match /broadcast_packages/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
+    match /edition_pdfs/{allPaths=**} {
+      allow read: if request.auth != null;
+      allow write: if false;
+    }
+
     match /{allPaths=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

@@ -23,7 +23,7 @@ import { fileURLToPath } from 'node:url';
 import type { Request, Response, NextFunction } from 'express';
 import { initializeApp, getApps, getApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
-import firebaseAppletConfig from '../../firebase-applet-config.json' with { type: 'json' };
+import { GCP_FIREBASE_CONFIG } from '../config/gcpFirebaseConfig';
 import { PlanCatalogService } from './planCatalogService';
 import type { AddOnPackId, BillingInterval, PublishingPlanId } from '../types/billing';
 
@@ -34,6 +34,7 @@ const WORKSPACE_ROOT = path.resolve(__dirname, '..', '..');
 const SUBSCRIPTIONS_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'verified_subscriptions.json');
 const PENDING_ORDERS_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'verified_pending_orders.json');
 const USER_STATES_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'user_account_states.json');
+const TRIAL_USED_EMAILS_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'trial_used_emails.json');
 const FAILURES_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'operation_failures.json');
 const ADMIN_AUDIT_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'admin_audit_logs.json');
 const PROMO_COUPONS_FILE = path.resolve(WORKSPACE_ROOT, 'data', 'promo_coupons.json');
@@ -317,15 +318,17 @@ export interface AuthenticatedRequest extends Request {
 
 // Guarded single Firebase Admin initialization strictly with projectId (zero IAM needed for verifyIdToken)
 function getFirebaseAdminAuth() {
+  const rawProjectId =
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    GCP_FIREBASE_CONFIG.projectId;
   const projectId =
-    typeof firebaseAppletConfig?.projectId === 'string' &&
-    firebaseAppletConfig.projectId.trim() &&
-    firebaseAppletConfig.projectId !== 'remixed-project-id'
-      ? firebaseAppletConfig.projectId.trim()
+    typeof rawProjectId === 'string' && rawProjectId.trim() && rawProjectId !== 'remixed-project-id'
+      ? rawProjectId.trim()
       : '';
 
   if (!projectId) {
-    throw new Error('Firebase projectId is not configured in firebase-applet-config.json.');
+    throw new Error('Firebase projectId is not configured in GCP configuration.');
   }
 
   const app = getApps().length ? getApp() : initializeApp({ projectId });
@@ -337,6 +340,7 @@ const subscriptionByUid = new Map<string, VerifiedServerSubscription>();
 const subscriptionByTenant = new Map<string, VerifiedServerSubscription>();
 const pendingOrdersMap = new Map<string, PendingRazorpayOrder>();
 const userStatesByUid = new Map<string, UserAccountStateRecord>();
+const usedTrialEmails = new Set<string>();
 const failuresList: OperationFailureRecord[] = [];
 const adminAuditLogsList: AdminAuditRecord[] = [];
 const promoCouponsByCode = new Map<string, PromoCouponRecord>();
@@ -402,6 +406,20 @@ function loadStoresFromDisk(): void {
     }
   } catch (err) {
     console.warn('[EntitlementGate] Could not load user account states store:', err);
+  }
+
+  try {
+    if (fs.existsSync(TRIAL_USED_EMAILS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(TRIAL_USED_EMAILS_FILE, 'utf8'));
+      const emails: string[] = Array.isArray(parsed?.emails) ? parsed.emails : [];
+      for (const e of emails) {
+        if (typeof e === 'string' && e.trim()) {
+          usedTrialEmails.add(e.trim().toLowerCase());
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('[EntitlementGate] Could not load trial-used emails store:', err);
   }
 
   try {
@@ -518,6 +536,41 @@ function persistUserStates(): void {
   }
 }
 
+const TRIAL_ALREADY_USED_REASON =
+  'You have already used your free trial on this account. Please subscribe to any paid plan or Pay As You Go (₹499 wallet) below to continue.';
+
+function persistUsedTrialEmails(): void {
+  try {
+    const dir = path.dirname(TRIAL_USED_EMAILS_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      TRIAL_USED_EMAILS_FILE,
+      JSON.stringify({ emails: Array.from(usedTrialEmails.values()), updatedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    );
+  } catch (err) {
+    console.warn('[EntitlementGate] Could not persist trial-used emails:', err);
+  }
+}
+
+function reactivateDeletedUserStateIfNeeded(uid?: string, email?: string, tenantId?: string, actor = 'payment_system'): void {
+  if (!uid) return;
+  const existingState = userStatesByUid.get(uid);
+  if (existingState && existingState.status === 'deleted') {
+    userStatesByUid.set(uid, {
+      ...existingState,
+      email: email || existingState.email,
+      tenantId: tenantId || existingState.tenantId,
+      status: 'active',
+      reason: 'Subscribed to a paid plan',
+      updatedBy: actor,
+      updatedAt: new Date().toISOString(),
+      deletedAt: undefined,
+    });
+    persistUserStates();
+  }
+}
+
 function persistFailures(): void {
   try {
     const dir = path.dirname(FAILURES_FILE);
@@ -626,8 +679,18 @@ async function fetchAdminGrantedSubscriptionFromFirestore(
     return cached.record;
   }
 
-  const projectId = firebaseAppletConfig?.projectId?.trim();
-  const databaseId = firebaseAppletConfig?.firestoreDatabaseId?.trim() || '(default)';
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.VITE_FIREBASE_PROJECT_ID ||
+    GCP_FIREBASE_CONFIG.projectId
+  ).trim();
+  const rawDbId = (
+    process.env.FIRESTORE_DATABASE_ID ||
+    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
+    GCP_FIREBASE_CONFIG.firestoreDatabaseId ||
+    '(default)'
+  ).trim();
+  const databaseId = !rawDbId || /^ai-studio-/i.test(rawDbId) ? '(default)' : rawDbId;
   if (!projectId || projectId === 'remixed-project-id') {
     return null;
   }
@@ -1051,6 +1114,8 @@ export const serverEntitlementGate = {
     if (record.tenantId) subscriptionByTenant.set(record.tenantId, record);
     persistSubscriptions();
     firestoreSubCache.clear();
+    reactivateDeletedUserStateIfNeeded(record.uid, record.email, record.tenantId, 'RAZORPAY_PAYMENT');
+    this.markEmailFreeTrialUsed(record.email);
     return record;
   },
 
@@ -1092,17 +1157,14 @@ export const serverEntitlementGate = {
     return null;
   },
 
-  isAccountBlocked(uid: string, email?: string): { blocked: boolean; status?: 'suspended' | 'deleted'; reason?: string } {
+  isAccountBlocked(uid: string, email?: string): { blocked: boolean; status?: 'suspended'; reason?: string } {
     if (isStrictAdminEmail(email, true)) return { blocked: false };
     const state = this.getUserAccountState(uid, email);
-    if (state && (state.status === 'suspended' || state.status === 'deleted')) {
+    if (state && state.status === 'suspended') {
       return {
         blocked: true,
-        status: state.status,
-        reason:
-          state.status === 'deleted'
-            ? 'This account has been deactivated and removed by an administrator.'
-            : state.reason || 'Your account has been suspended by a platform administrator.',
+        status: 'suspended',
+        reason: state.reason || 'Your account has been suspended by a platform administrator.',
       };
     }
     const sub = subscriptionByUid.get(uid);
@@ -1114,6 +1176,21 @@ export const serverEntitlementGate = {
       };
     }
     return { blocked: false };
+  },
+
+  markEmailFreeTrialUsed(email?: string): void {
+    const clean = email ? email.trim().toLowerCase() : '';
+    if (!clean) return;
+    if (!usedTrialEmails.has(clean)) {
+      usedTrialEmails.add(clean);
+      persistUsedTrialEmails();
+    }
+  },
+
+  hasEmailUsedFreeTrial(email?: string): boolean {
+    const clean = email ? email.trim().toLowerCase() : '';
+    if (!clean) return false;
+    return usedTrialEmails.has(clean);
   },
 
   /**
@@ -2322,6 +2399,8 @@ export const serverEntitlementGate = {
     subscriptionByTenant.set(record.tenantId, record);
     persistSubscriptions();
     firestoreSubCache.clear();
+    reactivateDeletedUserStateIfNeeded(record.uid, record.email, record.tenantId, 'COUPON_REDEMPTION');
+    this.markEmailFreeTrialUsed(record.email);
     return { quote, subscription: record, redemption };
   },
 
@@ -2446,6 +2525,35 @@ export const serverEntitlementGate = {
     let sub: VerifiedServerSubscription | null =
       subscriptionByUid.get(caller.uid) || subscriptionByTenant.get(tenantId) || null;
 
+    // If an account was previously deleted and the user signs back in, show normal trial-used state (no fresh trial, no harsh lockout)
+    const userState = this.getUserAccountState(caller.uid, caller.email);
+    if (userState?.status === 'deleted') {
+      return {
+        hasPaidAccess: false,
+        isPlatformAdmin: false,
+        status: 'EXPIRED',
+        planId: 'BASIC',
+        planName: 'Free Trial',
+        billingInterval: 'MONTHLY',
+        source: 'FREE_TRIAL',
+        tenantId: sub?.tenantId || tenantId,
+        uid: caller.uid,
+        email: caller.email,
+        currentPeriodStart: sub?.currentPeriodStart,
+        currentPeriodEnd: sub?.currentPeriodEnd,
+        walletBalanceInr: 0,
+        usage: {
+          editionsUsed: sub?.editionsUsed || 0,
+          editionsLimit: 2,
+          videosUsed: sub?.videosUsed || 0,
+          videosLimit: 2,
+          deskOpsUsed: sub?.deskOpsUsed || 0,
+          deskOpsLimit: 20,
+        },
+        reason: TRIAL_ALREADY_USED_REASON,
+      };
+    }
+
     // 2. Check Firestore publisherSubscriptions if no paid local sub exists (catches admin grants & cross-instance records)
     const isLocallyActivePaid =
       sub &&
@@ -2473,34 +2581,65 @@ export const serverEntitlementGate = {
     // 3. Auto-activate one-time 14-day Free Trial (2 Print Editions + 2 YouTube Videos) upon first registration/session
     if (!sub) {
       const now = new Date();
-      const trialDays = PlanCatalogService.getPlan('BASIC')?.trialDays || 14;
-      const trialEnd = new Date(now.getTime() + trialDays * 86400 * 1000);
-      const trialRecord: VerifiedServerSubscription = {
-        uid: caller.uid,
-        tenantId,
-        email: caller.email,
-        planId: 'BASIC',
-        billingInterval: 'MONTHLY',
-        status: 'TRIALING',
-        source: 'FREE_TRIAL',
-        amountPaidInr: 0,
-        walletBalanceInr: 0,
-        currentPeriodStart: now.toISOString(),
-        currentPeriodEnd: trialEnd.toISOString(),
-        editionsUsed: 0,
-        videosUsed: 0,
-        deskOpsUsed: 0,
-        bonusEditions: 0,
-        bonusVideos: 0,
-        bonusDeskOps: 0,
-        hasUsedFreeTrial: true,
-        reason: 'Auto-activated 14-day Free Trial (2 Print Editions & 2 Broadcast Videos)',
-        updatedAt: now.toISOString(),
-      };
-      subscriptionByUid.set(caller.uid, trialRecord);
-      subscriptionByTenant.set(tenantId, trialRecord);
-      persistSubscriptions();
-      sub = trialRecord;
+      const nowIso = now.toISOString();
+      if (this.hasEmailUsedFreeTrial(caller.email)) {
+        const expiredTrialRecord: VerifiedServerSubscription = {
+          uid: caller.uid,
+          tenantId,
+          email: caller.email,
+          planId: 'BASIC',
+          billingInterval: 'MONTHLY',
+          status: 'EXPIRED',
+          source: 'FREE_TRIAL',
+          amountPaidInr: 0,
+          walletBalanceInr: 0,
+          currentPeriodStart: nowIso,
+          currentPeriodEnd: nowIso,
+          editionsUsed: 0,
+          videosUsed: 0,
+          deskOpsUsed: 0,
+          bonusEditions: 0,
+          bonusVideos: 0,
+          bonusDeskOps: 0,
+          hasUsedFreeTrial: true,
+          reason: TRIAL_ALREADY_USED_REASON,
+          updatedAt: nowIso,
+        };
+        subscriptionByUid.set(caller.uid, expiredTrialRecord);
+        subscriptionByTenant.set(tenantId, expiredTrialRecord);
+        persistSubscriptions();
+        sub = expiredTrialRecord;
+      } else {
+        const trialDays = PlanCatalogService.getPlan('BASIC')?.trialDays || 14;
+        const trialEnd = new Date(now.getTime() + trialDays * 86400 * 1000);
+        const trialRecord: VerifiedServerSubscription = {
+          uid: caller.uid,
+          tenantId,
+          email: caller.email,
+          planId: 'BASIC',
+          billingInterval: 'MONTHLY',
+          status: 'TRIALING',
+          source: 'FREE_TRIAL',
+          amountPaidInr: 0,
+          walletBalanceInr: 0,
+          currentPeriodStart: nowIso,
+          currentPeriodEnd: trialEnd.toISOString(),
+          editionsUsed: 0,
+          videosUsed: 0,
+          deskOpsUsed: 0,
+          bonusEditions: 0,
+          bonusVideos: 0,
+          bonusDeskOps: 0,
+          hasUsedFreeTrial: true,
+          reason: 'Auto-activated 14-day Free Trial (2 Print Editions & 2 Broadcast Videos)',
+          updatedAt: nowIso,
+        };
+        subscriptionByUid.set(caller.uid, trialRecord);
+        subscriptionByTenant.set(tenantId, trialRecord);
+        persistSubscriptions();
+        this.markEmailFreeTrialUsed(caller.email);
+        sub = trialRecord;
+      }
     }
 
     const nowMs = Date.now();
@@ -2539,7 +2678,9 @@ export const serverEntitlementGate = {
             deskOpsLimit: baseDeskOps,
           },
           reason:
-            effectiveStatus === 'EXPIRED'
+            sub.reason === TRIAL_ALREADY_USED_REASON
+              ? TRIAL_ALREADY_USED_REASON
+              : effectiveStatus === 'EXPIRED'
               ? 'Your 14-day Free Trial has expired. Choose Pay As You Go (₹499 wallet) or a monthly publishing plan to continue.'
               : `Your Free Trial status is ${effectiveStatus}. Activate a paid publishing plan to continue.`,
         };
@@ -2784,7 +2925,7 @@ export const serverEntitlementGate = {
         if (block.blocked) {
           return res.status(403).json({
             error: block.reason || 'Your account has been suspended by an administrator.',
-            code: block.status === 'deleted' ? 'ACCOUNT_DELETED' : 'ACCOUNT_SUSPENDED',
+            code: 'ACCOUNT_SUSPENDED',
           });
         }
       }
@@ -2833,7 +2974,7 @@ export const serverEntitlementGate = {
         if (block.blocked) {
           return res.status(403).json({
             error: block.reason || 'Your account has been suspended by an administrator.',
-            code: block.status === 'deleted' ? 'ACCOUNT_DELETED' : 'ACCOUNT_SUSPENDED',
+            code: 'ACCOUNT_SUSPENDED',
           });
         }
       }

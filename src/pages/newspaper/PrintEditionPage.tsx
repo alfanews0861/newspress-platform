@@ -35,6 +35,10 @@ import { brandManagementService } from '../../services/brandManagementService';
 import { navigateTo } from '../../utils/navigation';
 import { authFetch } from '../../utils/authFetch';
 import { GridCalculationService } from '../../services/gridCalculationService';
+import {
+  extractHeadlineTopicTokens,
+  areStoriesSameTopicCluster,
+} from '../../services/pagePlanningEngine';
 import { composeEditionLiveSequentialDtp } from '../../services/liveSequentialDtpEngine';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
 import { EditionAdvertisementService } from '../../services/editionAdvertisementService';
@@ -314,10 +318,10 @@ export const PrintEditionPage: React.FC = () => {
         EditionAdvertisementService.syncFromFirestore(tenantId),
       ]);
 
-      // Pull live scraped/wire listings directly from Firestore (server-first, 8s safety timeout)
+      // Pull live scraped/wire listings using shared TTL cache (cap 300 to protect Firestore free-tier daily quota)
       try {
         const liveListings = await Promise.race<MarketplaceListing[]>([
-          wireFeedService.fetchLiveWireListingsOnce(600),
+          wireFeedService.fetchLiveWireListingsOnce(300),
           new Promise<MarketplaceListing[]>((resolve) =>
             window.setTimeout(() => resolve([]), 8000)
           ),
@@ -518,7 +522,7 @@ export const PrintEditionPage: React.FC = () => {
 
       const freq = brand.frequency || 'daily';
       const refDate = EditionContentEligibilityService.resolveEditionReferenceDate(targetEdition);
-      const minTargetCount = Math.max(24, (brand.pageCount || 4) * 9);
+      const minTargetCount = Math.max(48, (brand.pageCount || 4) * 18);
 
       const tier3Raw = pool.filter((s) => s.publicationTier === 3);
       const langTier3 = filterByLang(tier3Raw);
@@ -580,7 +584,7 @@ export const PrintEditionPage: React.FC = () => {
           seen.add(s.articleId);
           combined.push(s);
         }
-        if (combined.length >= 90) break;
+        if (combined.length >= 160) break;
       }
 
       // Hydrate any Tier 3 wire stories whose full article body isn't cached yet
@@ -591,7 +595,7 @@ export const PrintEditionPage: React.FC = () => {
             s.articleId.startsWith('free_wire_') &&
             (s.bodyContent || '').trim().length < 220
         )
-        .slice(0, 60);
+        .slice(0, 110);
 
       if (toHydrate.length > 0) {
         await Promise.allSettled(
@@ -763,9 +767,12 @@ export const PrintEditionPage: React.FC = () => {
         const widthMm = targetTemplate.pageWidthMm || 350;
         const heightMm = targetTemplate.pageHeightMm || 540;
         const publisherLabel = brand.imprint?.publisherName || (brand as any).publisherName || 'YouPress Media Network';
-        const rniLabel = brand.imprint?.rniNumber || (brand as any).rniNumber || '';
-        const imprintText = rniLabel
-          ? `${brand.name} • Printed & Published by ${publisherLabel} • RNI No: ${rniLabel}`
+        const rawRniLabel = String(brand.imprint?.rniNumber || (brand as any).rniNumber || '').trim();
+        const isPlaceholderRni = (val: string) =>
+          !val || /^(rni\s*[-:#]?\s*)?0+$/i.test(val) || /^(tbd|n\/a|none|placeholder|-+|0{3,})$/i.test(val);
+        const cleanRniLabel = isPlaceholderRni(rawRniLabel) ? '' : rawRniLabel;
+        const imprintText = cleanRniLabel
+          ? `${brand.name} • Printed & Published by ${publisherLabel} • RNI No: ${cleanRniLabel}`
           : `${brand.name} • Printed & Published by ${publisherLabel}`;
 
         // Step 3: Live Sequential DTP Typesetting (one story at a time into live 8-column skyline)
@@ -831,6 +838,119 @@ export const PrintEditionPage: React.FC = () => {
           throw new Error('Unable to compose print edition pages: no eligible stories available.');
         }
 
+        // Build lightweight reserve pool (real short/unused stories) & concise micro-filler catalog (max 2cm x 1 col)
+        const storyScriptSample = preparedPages
+          .flatMap((pg) => pg.blocks || [])
+          .slice(0, 12)
+          .map((b) => `${b.articleTitle || ''} ${b.leadParagraph || ''} ${b.bodyContent || ''}`)
+          .join(' ');
+        const hasTeluguStories = /[\u0C00-\u0C7F]/.test(storyScriptSample);
+        const isIndicBrand =
+          hasTeluguStories || (brand.language || 'en').toLowerCase().slice(0, 2) !== 'en';
+        const reserveBodyFont = isIndicBrand ? 11.2 : 9.6;
+        const reserveBodyLh = isIndicBrand ? 1.36 : 1.33;
+        const placedNewsIdSet = new Set(
+          preparedPages.flatMap((pg) => (pg.blocks || []).map((b) => b.newsId)).filter(Boolean)
+        );
+        const editionTopicTokenSets: string[][] = preparedPages
+          .flatMap((pg) => pg.blocks || [])
+          .map((b) =>
+            extractHeadlineTopicTokens({
+              headline: b.articleTitle || '',
+            } as NewsArticle)
+          )
+          .filter((t) => t.length >= 2);
+        const rawReservePool = (planned.unplacedStories || [])
+          .map((u) => u?.story)
+          .filter((s): s is NewsArticle => Boolean(s?.articleId && !placedNewsIdSet.has(s.articleId)));
+        // Balanced length mix: interleave micro briefs (80-450), short (450-850), medium (850-1500), and longer (1500-2800)
+        // so Pass 2 can fit tight 1-col pockets AND tall multi-col bottom bands cleanly.
+        const microBucket: NewsArticle[] = [];
+        const shortBucket: NewsArticle[] = [];
+        const medBucket: NewsArticle[] = [];
+        const longBucket: NewsArticle[] = [];
+        const otherBucket: NewsArticle[] = [];
+        for (const s of rawReservePool) {
+          const len = ((s.leadParagraph || '') + ' ' + (s.bodyContent || '')).trim().length;
+          if (len >= 80 && len <= 450) microBucket.push(s);
+          else if (len > 450 && len <= 850) shortBucket.push(s);
+          else if (len > 850 && len <= 1500) medBucket.push(s);
+          else if (len > 1500 && len <= 2800) longBucket.push(s);
+          else if (len >= 60) otherBucket.push(s);
+        }
+        const byLenAsc = (a: NewsArticle, b: NewsArticle) =>
+          ((a.leadParagraph || '') + ' ' + (a.bodyContent || '')).trim().length -
+          ((b.leadParagraph || '') + ' ' + (b.bodyContent || '')).trim().length;
+        microBucket.sort(byLenAsc);
+        shortBucket.sort(byLenAsc);
+        medBucket.sort(byLenAsc);
+        longBucket.sort(byLenAsc);
+        const reserveCandidates: NewsArticle[] = [];
+        const maxBucket = Math.max(microBucket.length, shortBucket.length, medBucket.length, longBucket.length);
+        for (let i = 0; i < maxBucket; i++) {
+          if (microBucket[i]) reserveCandidates.push(microBucket[i]);
+          if (shortBucket[i]) reserveCandidates.push(shortBucket[i]);
+          if (medBucket[i]) reserveCandidates.push(medBucket[i]);
+          if (longBucket[i]) reserveCandidates.push(longBucket[i]);
+        }
+        reserveCandidates.push(...otherBucket);
+        const uniqueReserveStories: NewsArticle[] = [];
+        for (const s of reserveCandidates) {
+          const toks = extractHeadlineTopicTokens(s);
+          if (
+            toks.length >= 2 &&
+            editionTopicTokenSets.some((existing) => areStoriesSameTopicCluster(existing, toks))
+          ) {
+            continue;
+          }
+          if (toks.length >= 2) editionTopicTokenSets.push(toks);
+          uniqueReserveStories.push(s);
+          if (uniqueReserveStories.length >= 80) break;
+        }
+        const reserveStories = uniqueReserveStories.map((s) => {
+            const safeImg = resolveRemoteImageUrl(
+              s.heroImageUrl || (s as any).imageUrl || (s as any).coverImageUrl
+            );
+            const rawTextLen = ((s.leadParagraph || '') + ' ' + (s.bodyContent || '')).trim().length;
+            const defaultSpan =
+              safeImg && rawTextLen >= 950 ? 3 : safeImg && rawTextLen >= 420 ? 2 : rawTextLen >= 720 ? 2 : 1;
+            return {
+              newsId: s.articleId,
+              articleTitle: s.headline || '',
+              subheadline: s.subheadline || '',
+              leadParagraph: s.leadParagraph || '',
+              bodyContent: s.bodyContent || '',
+              category: s.category || 'General',
+              byline: s.byline || '',
+              imageUrl: safeImg,
+              imageCaption: (s as any).imageCaption || '',
+              columnSpan: defaultSpan,
+              layoutRole: defaultSpan >= 2 ? 'STANDARD' : 'BRIEF',
+              headlineSize: defaultSpan >= 3 ? 25 : defaultSpan >= 2 ? 22 : 18,
+              bodyFontSize: reserveBodyFont,
+              bodyLineHeight: reserveBodyLh,
+              imagePlacement: safeImg && defaultSpan >= 2 ? 'top' : 'none',
+              effectivePhotoPlacement: safeImg && defaultSpan >= 2 ? 'top' : 'none',
+            };
+          });
+
+        const fillerLang: 'te' | 'en' =
+          hasTeluguStories || (brand.language || 'en').toLowerCase().startsWith('te') ? 'te' : 'en';
+        const resolvedBrandNameForFillers = (brand.name || 'Samhitha Publications').trim();
+        const fillerCatalog = EditorialFillerService.getPool(fillerLang)
+          .filter((f) => f.kind !== 'promo')
+          .map((f) => ({
+            id: f.id,
+            kind: f.kind,
+            title: f.title,
+            body: (f.shortBody || f.body).replace(/\{\{BRAND\}\}/g, resolvedBrandNameForFillers),
+            attribution: f.attribution || '',
+            maxCols: 1,
+            maxHeightPx: 76,
+            accentHex: f.kind === 'quote' ? '#0f172a' : f.kind === 'neeti' ? '#1e3a8a' : '#334155',
+            bgHex: f.kind === 'neeti' ? '#f8fafc' : '#ffffff',
+          }));
+
         // Step 4: Retrieve press-ready edition PDF (/api/renderEditionPdf)
         setProgress({
           active: true,
@@ -856,13 +976,15 @@ export const PrintEditionPage: React.FC = () => {
 
         const resolvedBrandTitle = (brand.name || 'Daily Press Dispatch').trim();
         const rawMastheadTitle = String((brand.masthead as any)?.title || '').trim();
+        const isPartialMastheadTitle =
+          !rawMastheadTitle ||
+          rawMastheadTitle.length < 3 ||
+          (resolvedBrandTitle.length > rawMastheadTitle.length &&
+            resolvedBrandTitle.toLowerCase().startsWith(rawMastheadTitle.toLowerCase()));
         const safeMasthead = brand.masthead
           ? {
               ...brand.masthead,
-              title:
-                rawMastheadTitle.length >= 3 || resolvedBrandTitle.length < 3
-                  ? rawMastheadTitle || resolvedBrandTitle
-                  : resolvedBrandTitle,
+              title: isPartialMastheadTitle ? resolvedBrandTitle : rawMastheadTitle,
               logoUrl: sanitizePdfPayloadImageUrl((brand.masthead as any).logoUrl, 120000),
               leftEarAd: brand.masthead.leftEarAd
                 ? {
@@ -885,14 +1007,14 @@ export const PrintEditionPage: React.FC = () => {
           platformRole: user?.platformRole || 'none',
           planId: activePlanId,
           dateKey: getTodayDateKey(),
-          forceFresh: true,
+          forceFresh: false,
           editionId: targetEdition.editionId,
           brandName: brand.name || 'Daily Press Dispatch',
           brandLanguage: brand.language || 'en',
           brandMasthead: safeMasthead,
           brandColors: brand.colors || undefined,
           editionsList: brand.editionsList || undefined,
-          rniNumber: brand.imprint?.rniNumber || undefined,
+          rniNumber: cleanRniLabel || undefined,
           paperFormat: targetTemplate.format || brand.paperSize || 'broadsheet',
           editionDate: dateIso,
           widthMm,
@@ -907,17 +1029,47 @@ export const PrintEditionPage: React.FC = () => {
           dtpMode: 'live_sequential',
           targetPageCount: brand.pageCount || 4,
           pages: preparedPages,
+          reserveStories,
+          fillerCatalog,
           smartCropFocusMap: {},
           imprintText,
         };
+
+        const sliceAtSentenceBoundary = (raw: unknown, maxLen: number) => {
+          if (typeof raw !== 'string') return raw;
+          if (raw.length <= maxLen) return raw;
+          const head = raw.slice(0, maxLen);
+          const lastEnd = Math.max(
+            head.lastIndexOf('.'),
+            head.lastIndexOf('!'),
+            head.lastIndexOf('?'),
+            head.lastIndexOf('।')
+          );
+          if (lastEnd >= Math.round(maxLen * 0.45)) {
+            return head.slice(0, lastEnd + 1).trim();
+          }
+          const lastSpace = head.lastIndexOf(' ');
+          return (lastSpace > 40 ? head.slice(0, lastSpace) : head).trim();
+        };
+
+        const buildCompactReserveForRetry = (items: typeof reserveStories) =>
+          items.slice(0, 20).map((r) => ({
+            ...r,
+            bodyContent: sliceAtSentenceBoundary(r.bodyContent, 1400),
+            leadParagraph: sliceAtSentenceBoundary(r.leadParagraph, 400),
+            imageUrl:
+              typeof r.imageUrl === 'string' && !r.imageUrl.startsWith('data:')
+                ? r.imageUrl
+                : undefined,
+          }));
 
         const buildCompactPagesForRetry = (pagesToCompact: typeof preparedPages) =>
           pagesToCompact.map((pg) => ({
             ...pg,
             blocks: (pg.blocks || []).map((b) => ({
               ...b,
-              bodyContent: typeof b.bodyContent === 'string' ? b.bodyContent.slice(0, 1800) : b.bodyContent,
-              leadParagraph: typeof b.leadParagraph === 'string' ? b.leadParagraph.slice(0, 500) : b.leadParagraph,
+              bodyContent: sliceAtSentenceBoundary(b.bodyContent, 2400),
+              leadParagraph: sliceAtSentenceBoundary(b.leadParagraph, 550),
               imageUrl:
                 typeof b.imageUrl === 'string' && !b.imageUrl.startsWith('data:')
                   ? b.imageUrl
@@ -982,6 +1134,7 @@ export const PrintEditionPage: React.FC = () => {
               ...basePayload,
               fastRender: true,
               pages: buildCompactPagesForRetry(preparedPages),
+              reserveStories: buildCompactReserveForRetry(reserveStories),
             });
             if (compactResult.isJson || compactResult.response.ok) {
               result = compactResult;
@@ -1031,10 +1184,21 @@ export const PrintEditionPage: React.FC = () => {
           stage: 'Opening the finished newspaper pages to read...',
         });
 
-        let blob: Blob;
+        let blob: Blob | null = null;
         let byteLength = Number(data.sizeBytes) || 0;
 
-        if (typeof data.pdfBase64 === 'string' && data.pdfBase64.length > 0) {
+        if (typeof data.pdfUrl === 'string' && /^https:\/\//i.test(data.pdfUrl)) {
+          try {
+            const pdfResp = await fetch(data.pdfUrl);
+            if (pdfResp.ok) {
+              blob = await pdfResp.blob();
+              byteLength = byteLength || blob.size;
+            }
+          } catch {
+            blob = null;
+          }
+        }
+        if (!blob && typeof data.pdfBase64 === 'string' && data.pdfBase64.length > 0) {
           const bin = atob(data.pdfBase64);
           const bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) {
@@ -1042,15 +1206,9 @@ export const PrintEditionPage: React.FC = () => {
           }
           blob = new Blob([bytes], { type: 'application/pdf' });
           byteLength = byteLength || bytes.length;
-        } else if (typeof data.pdfUrl === 'string' && /^https:\/\//i.test(data.pdfUrl)) {
-          const pdfResp = await fetch(data.pdfUrl);
-          if (!pdfResp.ok) {
-            throw new Error(`Unable to download compiled PDF (HTTP ${pdfResp.status}).`);
-          }
-          blob = await pdfResp.blob();
-          byteLength = byteLength || blob.size;
-        } else {
-          throw new Error('Server returned an empty PDF document.');
+        }
+        if (!blob) {
+          throw new Error('Unable to download compiled PDF from server.');
         }
 
         const blobUrl = URL.createObjectURL(blob);

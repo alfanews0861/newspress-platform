@@ -16,7 +16,6 @@ import {
   deleteDoc,
   getDoc,
   getDocs,
-  getDocsFromServer,
   onSnapshot,
   query,
   orderBy,
@@ -78,13 +77,50 @@ function makeSafeSourceId(name: string, language: string): string {
   return `wire_${language}_${slug || 'feed'}_${rand}`;
 }
 
+const LIVE_LISTINGS_CACHE_KEY = 'newspress_live_wire_listings_cache_v2';
+const LIVE_LISTINGS_TTL_MS = 15 * 60 * 1000;
+const LIVE_LISTINGS_FULL_REFRESH_MS = 6 * 60 * 60 * 1000;
+const LIVE_LISTINGS_POLL_INTERVAL_MS = 10 * 60 * 1000;
+const LIVE_LISTINGS_DELTA_LIMIT = 60;
+const LIVE_LISTINGS_QUOTA_BACKOFF_MS = 15 * 60 * 1000;
+const ARTICLE_CACHE_TTL_MS = 15 * 60 * 1000;
+const DEFAULT_WIRE_LISTINGS_LIMIT = 250;
+
+interface CachedLiveListingsPayload {
+  at: number;
+  fullAt?: number;
+  newestPublishedAt?: string;
+  items: MarketplaceListing[];
+}
+
 class WireFeedService {
   private localSources: WireFeedSource[] = [];
   private localRuns: WireScraperRun[] = [];
   private sourceListeners: Set<(sources: WireFeedSource[]) => void> = new Set();
+  private cachedLiveListings: MarketplaceListing[] | null = null;
+  private cachedLiveListingsAt = 0;
+  private cachedLiveFullAt = 0;
+  private cachedNewestPublishedAt = '';
+  private liveListingsBackoffUntil = 0;
+  private liveListingsInFlight: Promise<MarketplaceListing[]> | null = null;
+  private sharedListingListeners: Set<(listings: MarketplaceListing[]) => void> = new Set();
+  private sharedListingPollTimer: number | null = null;
+  private articleCache: Map<string, { at: number; data: NewsArticle | null }> = new Map();
+  private articleInFlight: Map<string, Promise<NewsArticle | null>> = new Map();
+  private listingCache: Map<string, { at: number; data: MarketplaceListing | null }> = new Map();
+  private listingInFlight: Map<string, Promise<MarketplaceListing | null>> = new Map();
 
   constructor() {
     this.hydrateLocal();
+  }
+
+  private computeNewestPublishedAt(items: MarketplaceListing[]): string {
+    let newest = '';
+    for (const item of items) {
+      const stamp = typeof item.publishedAt === 'string' ? item.publishedAt : '';
+      if (stamp && stamp > newest) newest = stamp;
+    }
+    return newest;
   }
 
   private hydrateLocal() {
@@ -96,6 +132,52 @@ class WireFeedService {
     const savedRuns = readLocalJson<WireScraperRun[] | null>(RUNS_STORAGE_KEY, null);
     if (Array.isArray(savedRuns)) {
       this.localRuns = savedRuns;
+    }
+    const cachedListings = readLocalJson<CachedLiveListingsPayload | null>(
+      LIVE_LISTINGS_CACHE_KEY,
+      null
+    );
+    if (
+      cachedListings &&
+      typeof cachedListings.at === 'number' &&
+      Array.isArray(cachedListings.items) &&
+      cachedListings.items.length > 0
+    ) {
+      this.cachedLiveListings = cachedListings.items;
+      this.cachedLiveListingsAt = cachedListings.at;
+      this.cachedLiveFullAt =
+        typeof cachedListings.fullAt === 'number' ? cachedListings.fullAt : cachedListings.at;
+      this.cachedNewestPublishedAt =
+        typeof cachedListings.newestPublishedAt === 'string' && cachedListings.newestPublishedAt
+          ? cachedListings.newestPublishedAt
+          : this.computeNewestPublishedAt(cachedListings.items);
+    }
+  }
+
+  private cacheLiveListings(items: MarketplaceListing[], isFullRefresh: boolean) {
+    const now = Date.now();
+    this.cachedLiveListingsAt = now;
+    if (isFullRefresh) this.cachedLiveFullAt = now;
+    if (items.length === 0) return;
+
+    const sorted = [...items]
+      .sort((a, b) => String(b.publishedAt || '').localeCompare(String(a.publishedAt || '')))
+      .slice(0, DEFAULT_WIRE_LISTINGS_LIMIT);
+    this.cachedLiveListings = sorted;
+    this.cachedNewestPublishedAt = this.computeNewestPublishedAt(sorted);
+
+    if (hasLocalStorage()) {
+      // Progressively compact on QuotaExceededError so cache always survives page reloads
+      const sizes = [DEFAULT_WIRE_LISTINGS_LIMIT, 150, 100, 60];
+      for (const size of sizes) {
+        const saved = writeLocalJson<CachedLiveListingsPayload>(LIVE_LISTINGS_CACHE_KEY, {
+          at: this.cachedLiveListingsAt,
+          fullAt: this.cachedLiveFullAt,
+          newestPublishedAt: this.cachedNewestPublishedAt,
+          items: sorted.slice(0, size),
+        });
+        if (saved) break;
+      }
     }
   }
 
@@ -140,7 +222,7 @@ class WireFeedService {
       };
     }
 
-    const q = query(collection(db, COLLECTIONS.sources), orderBy('updatedAt', 'desc'));
+    const q = query(collection(db, COLLECTIONS.sources), orderBy('updatedAt', 'desc'), limit(100));
     return onSnapshot(
       q,
       (snap) => {
@@ -399,126 +481,226 @@ class WireFeedService {
   }
 
   /**
-   * Fetch active Marketplace / Wire listings directly from Firestore (server-first with cache fallback).
+   * Fetch active Marketplace / Wire listings from Firestore using persistent localStorage caching
+   * plus incremental `publishedAt > cursor` delta sync (avoids ~5,500-read-unit Listen spikes on
+   * every page reload / tab switch).
    */
-  public async fetchLiveWireListingsOnce(maxCount = 600): Promise<MarketplaceListing[]> {
+  public async fetchLiveWireListingsOnce(
+    maxCount = DEFAULT_WIRE_LISTINGS_LIMIT,
+    forceRefresh = false
+  ): Promise<MarketplaceListing[]> {
+    const safeLimit = Math.min(DEFAULT_WIRE_LISTINGS_LIMIT, Math.max(20, maxCount || DEFAULT_WIRE_LISTINGS_LIMIT));
+    const now = Date.now();
+    const hasCache = Boolean(this.cachedLiveListings && this.cachedLiveListings.length > 0);
+    const cacheFresh = hasCache && now - this.cachedLiveListingsAt < LIVE_LISTINGS_TTL_MS;
+
+    if (!forceRefresh && (cacheFresh || now < this.liveListingsBackoffUntil)) {
+      return (this.cachedLiveListings || []).slice(0, safeLimit);
+    }
+
     if (!canUseLiveFirestore()) {
-      return [];
+      return hasCache ? this.cachedLiveListings!.slice(0, safeLimit) : [];
     }
 
-    const q = query(
-      collection(db, COLLECTIONS.listings),
-      orderBy('publishedAt', 'desc'),
-      limit(maxCount)
-    );
-
-    try {
-      let snap;
-      try {
-        snap = await getDocsFromServer(q);
-      } catch {
-        snap = await getDocs(q);
-      }
-      return snap.docs
-        .map((d) => this.normalizeListingDoc(d.data() as MarketplaceListing, d.id))
-        .filter((item) => item.status === 'ACTIVE');
-    } catch (error) {
-      try {
-        handleFirestoreError(error, OperationType.LIST, COLLECTIONS.listings);
-      } catch {
-        return [];
-      }
-      return [];
+    if (this.liveListingsInFlight) {
+      const pending = await this.liveListingsInFlight;
+      return pending.slice(0, safeLimit);
     }
+
+    const canDeltaSync =
+      !forceRefresh &&
+      hasCache &&
+      Boolean(this.cachedNewestPublishedAt) &&
+      now - this.cachedLiveFullAt < LIVE_LISTINGS_FULL_REFRESH_MS;
+
+    const q = canDeltaSync
+      ? query(
+          collection(db, COLLECTIONS.listings),
+          where('publishedAt', '>', this.cachedNewestPublishedAt),
+          orderBy('publishedAt', 'desc'),
+          limit(LIVE_LISTINGS_DELTA_LIMIT)
+        )
+      : query(
+          collection(db, COLLECTIONS.listings),
+          orderBy('publishedAt', 'desc'),
+          limit(safeLimit)
+        );
+
+    this.liveListingsInFlight = (async () => {
+      try {
+        const snap = await getDocs(q);
+        const fetched = snap.docs
+          .map((d) => this.normalizeListingDoc(d.data() as MarketplaceListing, d.id))
+          .filter((item) => item.status === 'ACTIVE');
+
+        if (canDeltaSync) {
+          const mergedMap = new Map<string, MarketplaceListing>();
+          for (const item of fetched) mergedMap.set(item.listingId, item);
+          for (const item of this.cachedLiveListings || []) {
+            if (!mergedMap.has(item.listingId)) mergedMap.set(item.listingId, item);
+          }
+          const merged = Array.from(mergedMap.values());
+          this.cacheLiveListings(merged, false);
+          return this.cachedLiveListings || merged;
+        }
+
+        if (fetched.length > 0) {
+          this.cacheLiveListings(fetched, true);
+        } else {
+          // Stamp attempt time so empty results don't trigger repeated full scans
+          this.cachedLiveListingsAt = Date.now();
+          this.cachedLiveFullAt = this.cachedLiveListingsAt;
+        }
+        return fetched.length > 0 ? this.cachedLiveListings || fetched : this.cachedLiveListings || [];
+      } catch (error) {
+        const msg = String((error as any)?.message || error || '');
+        if (/quota|resource_exhausted|429/i.test(msg)) {
+          this.liveListingsBackoffUntil = Date.now() + LIVE_LISTINGS_QUOTA_BACKOFF_MS;
+        }
+        try {
+          handleFirestoreError(error, OperationType.LIST, COLLECTIONS.listings);
+        } catch {
+          return this.cachedLiveListings || [];
+        }
+        return this.cachedLiveListings || [];
+      } finally {
+        this.liveListingsInFlight = null;
+      }
+    })();
+
+    const result = await this.liveListingsInFlight;
+    this.sharedListingListeners.forEach((cb) => cb(result));
+    return result.slice(0, safeLimit);
   }
 
   /**
-   * Subscribe to active Marketplace listings published to Firestore by the GCE e2-micro worker.
+   * Shared cached subscription to active Marketplace listings without keeping an expensive
+   * persistent `Listen` streaming socket open on 250+ full-body documents.
+   * Immediately hydrates from cache, runs one incremental delta sync if TTL elapsed, and
+   * polls lightly every 10 minutes only while the browser tab is visible.
    */
   public subscribeLiveWireListings(
     onListings: (listings: MarketplaceListing[]) => void
   ): Unsubscribe {
+    if (this.cachedLiveListings && this.cachedLiveListings.length > 0) {
+      onListings(this.cachedLiveListings);
+    }
+
     if (!canUseLiveFirestore()) {
       return () => {};
     }
 
-    const q = query(
-      collection(db, COLLECTIONS.listings),
-      orderBy('publishedAt', 'desc'),
-      limit(1000)
-    );
+    this.sharedListingListeners.add(onListings);
 
-    return onSnapshot(
-      q,
-      (snap) => {
-        const synced: MarketplaceListing[] = snap.docs
-          .map((d) => this.normalizeListingDoc(d.data() as MarketplaceListing, d.id))
-          .filter((item) => item.status === 'ACTIVE');
-        onListings(synced);
-      },
-      (error) => {
-        try {
-          handleFirestoreError(error, OperationType.LIST, COLLECTIONS.listings);
-        } catch {
-          // Silently preserve existing local marketplace state if permissions are pending
-        }
+    const cacheFresh =
+      this.cachedLiveListings &&
+      this.cachedLiveListings.length > 0 &&
+      Date.now() - this.cachedLiveListingsAt < LIVE_LISTINGS_TTL_MS;
+
+    if (!cacheFresh && Date.now() >= this.liveListingsBackoffUntil) {
+      void this.fetchLiveWireListingsOnce(DEFAULT_WIRE_LISTINGS_LIMIT, false);
+    }
+
+    if (!this.sharedListingPollTimer && typeof window !== 'undefined') {
+      this.sharedListingPollTimer = window.setInterval(() => {
+        if (this.sharedListingListeners.size === 0) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        void this.fetchLiveWireListingsOnce(DEFAULT_WIRE_LISTINGS_LIMIT, false);
+      }, LIVE_LISTINGS_POLL_INTERVAL_MS);
+    }
+
+    return () => {
+      this.sharedListingListeners.delete(onListings);
+      if (this.sharedListingListeners.size === 0 && this.sharedListingPollTimer) {
+        clearInterval(this.sharedListingPollTimer);
+        this.sharedListingPollTimer = null;
       }
-    );
+    };
   }
 
   /**
-   * Fetch a single marketplace listing document directly from Firestore.
+   * Fetch a single marketplace listing document directly from Firestore (with TTL cache).
    */
   public async fetchListingFromFirestore(listingId: string): Promise<MarketplaceListing | null> {
     if (!canUseLiveFirestore() || !listingId) return null;
+    const hit = this.listingCache.get(listingId);
+    if (hit && Date.now() - hit.at < ARTICLE_CACHE_TTL_MS) return hit.data;
+    const inflight = this.listingInFlight.get(listingId);
+    if (inflight) return inflight;
+
     const path = `${COLLECTIONS.listings}/${listingId}`;
-    try {
-      const snap = await getDoc(doc(db, COLLECTIONS.listings, listingId));
-      if (!snap.exists()) return null;
-      return this.normalizeListingDoc(snap.data() as MarketplaceListing, snap.id);
-    } catch (error) {
+    const task = (async () => {
       try {
-        handleFirestoreError(error, OperationType.GET, path);
-      } catch {
+        const snap = await getDoc(doc(db, COLLECTIONS.listings, listingId));
+        const val = snap.exists()
+          ? this.normalizeListingDoc(snap.data() as MarketplaceListing, snap.id)
+          : null;
+        this.listingCache.set(listingId, { at: Date.now(), data: val });
+        return val;
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch {
+          return null;
+        }
         return null;
+      } finally {
+        this.listingInFlight.delete(listingId);
       }
-      return null;
-    }
+    })();
+    this.listingInFlight.set(listingId, task);
+    return task;
   }
 
   /**
-   * Fetch full rewritten article body from Firestore /news/{newsId} for worker-published stories.
+   * Fetch full rewritten article body from Firestore /news/{newsId} (with TTL cache & dedup).
    */
   public async fetchArticleFromFirestore(newsId: string): Promise<NewsArticle | null> {
     if (!canUseLiveFirestore() || !newsId) return null;
+    const hit = this.articleCache.get(newsId);
+    if (hit && Date.now() - hit.at < ARTICLE_CACHE_TTL_MS) return hit.data;
+    const inflight = this.articleInFlight.get(newsId);
+    if (inflight) return inflight;
+
     const path = `${COLLECTIONS.news}/${newsId}`;
-    try {
-      const snap = await getDoc(doc(db, COLLECTIONS.news, newsId));
-      if (!snap.exists()) return null;
-      const data = snap.data() as NewsArticle;
-      const safeCover = sanitizeImageUrl(data.coverImageUrl || data.heroImageUrl || data.imageUrl);
-      const resolvedId = data.articleId || snap.id;
-      const isWire =
-        (data as any).sourceType === 'WIRE_FEED' ||
-        resolvedId.startsWith('news_wire_') ||
-        data.tenantId === 'newspress_syndication_wire';
-      const normalizedByline = normalizeWireByline(data.byline, isWire);
-      return {
-        ...data,
-        articleId: resolvedId,
-        byline: normalizedByline,
-        coverImageUrl: safeCover,
-        heroImageUrl: safeCover,
-        imageUrl: safeCover,
-      };
-    } catch (error) {
+    const task = (async () => {
       try {
-        handleFirestoreError(error, OperationType.GET, path);
-      } catch {
+        const snap = await getDoc(doc(db, COLLECTIONS.news, newsId));
+        if (!snap.exists()) {
+          this.articleCache.set(newsId, { at: Date.now(), data: null });
+          return null;
+        }
+        const data = snap.data() as NewsArticle;
+        const safeCover = sanitizeImageUrl(data.coverImageUrl || data.heroImageUrl || data.imageUrl);
+        const resolvedId = data.articleId || snap.id;
+        const isWire =
+          (data as any).sourceType === 'WIRE_FEED' ||
+          resolvedId.startsWith('news_wire_') ||
+          data.tenantId === 'newspress_syndication_wire';
+        const normalizedByline = normalizeWireByline(data.byline, isWire);
+        const val: NewsArticle = {
+          ...data,
+          articleId: resolvedId,
+          byline: normalizedByline,
+          coverImageUrl: safeCover,
+          heroImageUrl: safeCover,
+          imageUrl: safeCover,
+        };
+        this.articleCache.set(newsId, { at: Date.now(), data: val });
+        return val;
+      } catch (error) {
+        try {
+          handleFirestoreError(error, OperationType.GET, path);
+        } catch {
+          return null;
+        }
         return null;
+      } finally {
+        this.articleInFlight.delete(newsId);
       }
-      return null;
-    }
+    })();
+    this.articleInFlight.set(newsId, task);
+    return task;
   }
 }
 

@@ -29,7 +29,13 @@ import {
 import { NewsArticle } from '../types/news';
 import { GridCalculationService } from './gridCalculationService';
 import { PageBalanceService } from './pageBalanceService';
-import { PagePlanningEngine, PagePlanningInput, PagePlanningOutput } from './pagePlanningEngine';
+import {
+  PagePlanningEngine,
+  PagePlanningInput,
+  PagePlanningOutput,
+  extractHeadlineTopicTokens,
+  areStoriesSameTopicCluster,
+} from './pagePlanningEngine';
 import { enforceEditionBottomFlush } from './bottomFlushSolver';
 import { EditorialFillerService } from './editorialFillerService';
 import { autoExpandTrailingStoriesViaServer } from './storyFitClient';
@@ -380,7 +386,7 @@ class LiveDomArticleTypesetter {
     const bodyTypo = getLockedBodyTypography(script);
     const bodyFontFam = getBodyFontForScript(script);
     const bodyFontPx = bodyTypo.fontSizePx;
-    const bodyLh = isIndic ? 1.30 : bodyTypo.lineHeight;
+    const bodyLh = bodyTypo.lineHeight;
     const hlFontFam = getHeadlineFontForScript(script, pageNum + colSpan);
 
     const merged = item.continuedFromPage
@@ -560,13 +566,23 @@ export async function composeEditionLiveSequentialDtp(
     return PagePlanningEngine.planEditionLayout(input);
   }
 
-  // Wait briefly for loaded Telugu/Indic fonts (Mallanna, Ramabhadra, Anek Telugu)
+  // Wait for loaded Telugu/Indic fonts (Mallanna, Ramabhadra, Anek Telugu) before HarfBuzz measurements
   try {
-    if (document.fonts && document.fonts.ready) {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise((resolve) => window.setTimeout(resolve, 1100)),
-      ]);
+    if (document.fonts) {
+      if (typeof document.fonts.load === 'function') {
+        await Promise.race([
+          Promise.all([
+            document.fonts.load('400 11.2px "Mallanna"').catch(() => []),
+            document.fonts.ready,
+          ]),
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      } else if (document.fonts.ready) {
+        await Promise.race([
+          document.fonts.ready,
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      }
     }
   } catch {
     // Proceed with currently available fonts
@@ -604,8 +620,9 @@ export async function composeEditionLiveSequentialDtp(
   }
   const imageMetaMap = await probeImagesInBrowser(allImgUrls, 700);
 
-  // Build per-page routed editorial queues (de-duplicating splits from basePlan so DTP decides fresh splits only if needed)
+  // Build per-page routed editorial queues (strictly deduplicating story IDs & topic clusters across the edition!)
   const placedStoryIds = new Set<string>();
+  const placedTopicTokens: string[][] = [];
   const pageQueues: LiveStoryItem[][] = [];
 
   for (let pIdx = 0; pIdx < totalPages; pIdx++) {
@@ -623,7 +640,6 @@ export async function composeEditionLiveSequentialDtp(
 
     for (const blk of nonLockedBlocks) {
       if (placedStoryIds.has(blk.newsId)) continue;
-      placedStoryIds.add(blk.newsId);
       const origStory = sourceStoryMap.get(blk.newsId) || ({
         articleId: blk.newsId,
         headline: blk.articleTitle,
@@ -634,6 +650,15 @@ export async function composeEditionLiveSequentialDtp(
         imageCaption: blk.imageCaption,
         category: (blk as any).category || 'General',
       } as NewsArticle);
+      const blkTokens = extractHeadlineTopicTokens(origStory);
+      if (
+        blkTokens.length >= 2 &&
+        placedTopicTokens.some((existing) => areStoriesSameTopicCluster(existing, blkTokens))
+      ) {
+        continue;
+      }
+      placedStoryIds.add(blk.newsId);
+      if (blkTokens.length >= 2) placedTopicTokens.push(blkTokens);
 
       const resolvedImg = resolveStoryImageUrl(origStory, blk.imageUrl);
       queue.push({
@@ -659,10 +684,11 @@ export async function composeEditionLiveSequentialDtp(
         (it.story?.headline || '').length * 2 +
         (it.story?.leadParagraph || '').length +
         (it.story?.bodyContent || '').length;
-      return Math.max(260, txtLen + (it.imageUrl ? 520 : 0));
+      const isIndicLoad = /[\u0900-\u0D7F]/.test(`${it.story?.headline || ''} ${it.story?.bodyContent || ''}`);
+      return Math.max(240, Math.round(txtLen * (isIndicLoad ? 1.12 : 1.0)) + (it.imageUrl ? 440 : 0));
     };
-    const pageTargetCap = (idx: number) => (idx === 0 ? 0.80 : idx === totalPages - 1 ? 0.94 : 1.0);
-    for (let balIter = 0; balIter < 24; balIter++) {
+    const pageTargetCap = (idx: number) => (idx === 0 ? 0.84 : idx === totalPages - 1 ? 0.96 : 1.0);
+    for (let balIter = 0; balIter < 28; balIter++) {
       const ratios = pageQueues.map((q, idx) => {
         const sumLoad = q.reduce((acc, it) => acc + estItemLoad(it), 0);
         return sumLoad / pageTargetCap(idx);
@@ -673,7 +699,7 @@ export async function composeEditionLiveSequentialDtp(
         if (ratios[i] > ratios[maxIdx]) maxIdx = i;
         if (ratios[i] < ratios[minIdx]) minIdx = i;
       }
-      if (ratios[maxIdx] - ratios[minIdx] < 580 || pageQueues[maxIdx].length <= 5) break;
+      if (ratios[maxIdx] - ratios[minIdx] < 420 || pageQueues[maxIdx].length <= 5) break;
       const donorQ = pageQueues[maxIdx];
       let pickIdx = -1;
       for (let k = donorQ.length - 1; k >= 0; k--) {
@@ -688,11 +714,19 @@ export async function composeEditionLiveSequentialDtp(
     }
   }
 
-  // Reserve pool from unplaced stories so sparse pages pull REAL news instead of leaving gaps!
+  // Reserve pool from unplaced unique stories so sparse pages pull REAL diverse news instead of duplicates or gaps!
   const globalReserve: LiveStoryItem[] = [];
   for (const u of basePlan.unplacedStories || []) {
     if (!u?.story?.articleId || placedStoryIds.has(u.story.articleId)) continue;
+    const resTokens = extractHeadlineTopicTokens(u.story);
+    if (
+      resTokens.length >= 2 &&
+      placedTopicTokens.some((existing) => areStoriesSameTopicCluster(existing, resTokens))
+    ) {
+      continue;
+    }
     placedStoryIds.add(u.story.articleId);
+    if (resTokens.length >= 2) placedTopicTokens.push(resTokens);
     const resolvedImg = resolveStoryImageUrl(u.story);
     globalReserve.push({
       articleId: u.story.articleId,
@@ -1185,13 +1219,11 @@ export async function composeEditionLiveSequentialDtp(
       }
 
       // =========================================================================
-      // END-OF-PAGE BOTTOM-FLUSH DTP POLISH (ONLY REAL CONTENT DEEPENING / SAFE PHOTO GROWTH)
+      // END-OF-PAGE BOTTOM-FLUSH DTP POLISH (HEADLINE GROWTH -> PHOTO -> FLUSH)
       // =========================================================================
       for (const blk of pageBlocks) {
         if (blk.locked) continue;
         const curBottom = blk.y + blk.height;
-        const cStart0 = Math.max(0, (blk.columnStart || 1) - 1);
-        const span = Math.max(1, blk.columnSpan || 1);
         let limitY = endY;
         for (const other of pageBlocks) {
           if (other === blk) continue;
@@ -1204,38 +1236,141 @@ export async function composeEditionLiveSequentialDtp(
             limitY = Math.min(limitY, obs.y - 4);
           }
         }
-        const gapBelow = Math.round(limitY - curBottom);
-        if (gapBelow < 10 || gapBelow > 210) continue;
+        let gapBelow = Math.round(limitY - curBottom);
+        if (gapBelow < 10 || gapBelow > 240) continue;
 
-        // Preserve STRICT uniform broadsheet column width (NEVER collapse 2->1 or 3->2 columns!)
-        // Priority 1: Face-safe full-fill photo expansion (allows gentle cover growth without slicing faces!)
-        const remAfterCols = gapBelow;
-        if (blk.imageUrl && blk.imagePlacement !== 'none' && remAfterCols >= 10 && remAfterCols <= 150) {
+        // Priority 1: Safe headline growth to expand news naturally downward before touching photos/fillers
+        const roleCap =
+          blk.layoutRole === 'LEAD'
+            ? pNum === 1
+              ? 58
+              : 48
+            : blk.layoutRole === 'SECONDARY_LEAD'
+            ? 42
+            : blk.layoutRole === 'FEATURE'
+            ? 34
+            : blk.layoutRole === 'STANDARD'
+            ? (blk.columnSpan || 1) >= 3
+              ? 30
+              : (blk.columnSpan || 1) === 2
+              ? 27
+              : 22
+            : (blk.columnSpan || 1) >= 2
+            ? 23
+            : 19;
+        const curHl = blk.headlineSize || 18;
+        if (gapBelow >= 20 && curHl < roleCap) {
+          const boost = Math.min(roleCap - curHl, gapBelow >= 56 ? 8 : 4);
+          const estExtraH = Math.min(gapBelow, Math.round(boost * 2.2));
+          blk.headlineSize = Math.round((curHl + boost) * 10) / 10;
+          blk.height += estExtraH;
+          gapBelow = Math.round(limitY - (blk.y + blk.height));
+        }
+
+        // Priority 2: Face-safe full-fill photo expansion (allows gentle cover growth without slicing faces)
+        if (blk.imageUrl && blk.imagePlacement !== 'none' && gapBelow >= 10 && gapBelow <= 180) {
           const meta = imageMetaMap.get(blk.imageUrl);
           const natR = meta?.ratio || 1.5;
           const curImgH = blk.imageHeight || 140;
-          const maxFaceSafeH = Math.min(350, Math.round((blk.width / Math.max(0.55, natR)) * 1.28));
-          const addH = Math.min(remAfterCols, Math.max(0, maxFaceSafeH - curImgH));
+          const maxFaceSafeH = Math.min(
+            (blk.columnSpan || 1) >= 3 ? 420 : 360,
+            Math.round((blk.width / Math.max(0.55, natR)) * 1.28)
+          );
+          const addH = Math.min(gapBelow, Math.max(0, maxFaceSafeH - curImgH));
           if (addH >= 8) {
             blk.imageHeight = curImgH + addH;
             blk.height += addH;
           }
         }
 
-        // Priority 3: Tiny <= 32px flush snap so bottom rules align cleanly with neighboring columns
+        // Priority 3: Bottom-flush snap up to 165px so uniform-width columns align cleanly with the footer/ad
         const finalRem = Math.round(limitY - (blk.y + blk.height));
-        if (finalRem > 0 && finalRem <= 32) {
+        if (finalRem > 0 && finalRem <= 165) {
           blk.height += finalRem;
         }
       }
 
+      // Micro-fillers strictly capped to max 2 cm x 1 column (<= 76px x 1 col) — ZERO large/medium fillers!
+      const MAX_MICRO_FILLER_H = 76;
+      const pageFillers: NonNullable<NewspaperPage['fillerPlacements']> = [];
+      const storyLangSample = [
+        ...pageBlocks.slice(0, 8).map((b) => `${b.articleTitle || ''} ${b.bodyContent || ''}`),
+        ...input.stories.slice(0, 6).map((s) => `${s.headline || ''} ${s.bodyContent || ''}`),
+      ].join(' ');
+      const fillerLang: 'te' | 'en' =
+        /[\u0C00-\u0C7F]/.test(storyLangSample) || brandLanguage.toLowerCase().startsWith('te')
+          ? 'te'
+          : 'en';
+      const usedFillerIds = new Set<string>();
+      const allOccupied = [
+        ...pageBlocks.map((b) => ({ x: b.x, y: b.y, width: b.width, height: b.height })),
+        ...pageAds.map((a) => ({ x: a.x, y: a.y, width: a.width, height: a.height })),
+      ];
+      const safePaperTitle = (input.brandName || input.edition.brandName || 'Samhitha Publications').trim();
+      for (let c = 0; c < colCount; c++) {
+        if (pageFillers.length >= 2) break;
+        const cb = colBoundsCache[c];
+        const occY: [number, number][] = [];
+        for (const r of allOccupied) {
+          if (r.x < cb.x + cb.width - 3 && r.x + r.width > cb.x + 3) {
+            occY.push([Math.max(startY, r.y), Math.min(endY, r.y + r.height)]);
+          }
+        }
+        occY.sort((a, b) => a[0] - b[0]);
+        let cursor = startY;
+        const microGaps: { top: number; bot: number }[] = [];
+        for (const [oTop, oBot] of occY) {
+          const gH = Math.round(oTop - cursor);
+          if (gH >= 48 && gH <= 84) microGaps.push({ top: Math.round(cursor), bot: Math.round(oTop) });
+          if (oBot > cursor) cursor = oBot;
+        }
+        const tailH = Math.round(endY - cursor);
+        if (tailH >= 48 && tailH <= 84) microGaps.push({ top: Math.round(cursor), bot: Math.round(endY) });
+
+        for (const mg of microGaps) {
+          if (pageFillers.length >= 2) break;
+          const fh = Math.min(MAX_MICRO_FILLER_H, mg.bot - mg.top);
+          const fb = spanRect(c, 1);
+          const picked = EditorialFillerService.pickFillerForSlot({
+            widthCols: 1,
+            availHeightPx: fh,
+            language: fillerLang,
+            brandName: safePaperTitle,
+            usedIds: usedFillerIds,
+            seed: pIdx * 3 + pageFillers.length,
+            allowedKinds: ['quote', 'neeti', 'almanac'],
+          });
+          if (!picked) continue;
+          const accentHex = picked.kind === 'quote' ? '#0f172a' : picked.kind === 'neeti' ? '#1e3a8a' : '#334155';
+          const bgHex = picked.kind === 'neeti' ? '#f8fafc' : '#ffffff';
+          pageFillers.push({
+            fillerId: `filler-${input.edition.editionId}-p${pNum}-${pageFillers.length + 1}`,
+            pageId: basePage.pageId,
+            editionId: input.edition.editionId,
+            kind: picked.kind,
+            title: picked.title,
+            body: picked.shortBody || picked.body,
+            attribution: fh >= 70 ? picked.attribution : undefined,
+            columnStart: c + 1,
+            columnSpan: 1,
+            x: fb.x,
+            y: mg.top,
+            width: fb.width,
+            height: fh,
+            accentHex,
+            bgHex,
+            paperName: safePaperTitle,
+          });
+        }
+      }
+
       // Evaluate page balance diagnostics
-      const diagnostics = PageBalanceService.evaluatePage(grid, pageBlocks, pageAds, []);
+      const diagnostics = PageBalanceService.evaluatePage(grid, pageBlocks, pageAds, pageFillers);
       finalPages.push({
         ...basePage,
         blocks: pageBlocks,
         adPlacements: pageAds,
-        fillerPlacements: [],
+        fillerPlacements: pageFillers,
         occupiedArea: diagnostics.occupiedAreaPercent,
         diagnostics,
       });

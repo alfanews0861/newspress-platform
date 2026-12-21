@@ -386,7 +386,7 @@ export interface ArticlePlacement {
   headlineLineHeights?: string[];
   headlineLineScaleX?: number[];
   headlineCoreLineIndex?: number;
-  headlineVariant?: 'classic_editorial' | 'two_tone_ink' | 'top_double_rule' | 'left_accent_rule' | 'diamond_divider' | 'underline_focus' | 'framed_banner';
+  headlineVariant?: 'classic_editorial' | 'two_tone_ink' | 'top_double_rule' | 'left_accent_rule' | 'diamond_divider' | 'underline_focus' | 'framed_banner' | 'strap_punchline';
   subheadlineVariant?: 'crimson_ink_deck' | 'navy_pointer_deck' | 'hairline_framed_deck' | 'left_rule_deck' | 'soft_tinted_deck';
   headlineFontFamily?: string;
   bodyFontFamily?: string;

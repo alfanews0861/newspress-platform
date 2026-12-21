@@ -12,13 +12,13 @@
   "categories": ["news", "business", "productivity"],
   "icons": [
     {
-      "src": "/assets/aistudio/Colorful_Youpress_Gradient_Logo_46bc1a76.png",
+      "src": "/assets/brand/youpress-logo.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/assets/aistudio/Colorful_Youpress_Gradient_Logo_46bc1a76.png",
+      "src": "/assets/brand/youpress-logo.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"

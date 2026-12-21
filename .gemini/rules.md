@@ -36,3 +36,7 @@
 - **Deduplication Caching**: Cache uploaded cloud storage URLs for active files so retries do not re-upload the same footage file and incur duplicate network egress.
 - **Auto-Purge Temporary Storage**: Temporary raw footage objects in Cloud Storage (`news_footage/`) must be immediately deleted upon download and processing by Cloud Run to eliminate storage bloat and lingering egress targets.
 - **Strict Domain & Size Verification**: Only allow downloads from trusted project Storage buckets, with a hard 120MB ceiling and timeout aborts.
+
+## Rule 4: Assistant Chat Replies — Strictly in Telugu
+- **Always Reply in Telugu**: Every chat response/explanation given directly to the user MUST be written strictly in Telugu (తెలుగు). Technical identifiers, file paths, code snippets, and command names may stay in English as needed.
+- **UI/UX Separation Preserved**: This rule applies ONLY to assistant chat replies to the user. All application UI/UX components MUST remain 100% English per Rule 0A.

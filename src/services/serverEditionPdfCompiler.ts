@@ -1527,13 +1527,13 @@ export async function compileEditionPagesToPdfBuffer(
         const jumpReserveH = hasJumpBadge ? 15 * sy : 3 * sy;
         const availH = Math.max(0, by + bh - cursorY - jumpReserveH);
 
-        // Typography metrics locked for paper-wide consistency (NotoSansTelugu / Mallanna / Nunito calibration)
+        // Typography metrics locked for paper-wide consistency (Mallanna 11.2px/1.36 / Nunito 9.6px/1.33 calibration)
         const blockScript = detectedScript;
         const bodyFontPt = scaleFont(
-          Math.max(8.6, Math.min(11.8, b.bodyFontSize || (blockScript === 'en' ? 9.6 : 10.4)))
+          Math.max(8.6, Math.min(12.0, b.bodyFontSize || (blockScript === 'en' ? 9.6 : 11.2)))
         );
-        // Generous Telugu line-height (1.34) prevents stacked vattulu & vowel signs from colliding or clipping
-        const targetBodyLH = b.bodyLineHeight || (blockScript === 'en' ? 1.32 : 1.34);
+        // Generous Telugu line-height (1.36) prevents stacked vattulu & vowel signs from colliding or clipping
+        const targetBodyLH = b.bodyLineHeight || (blockScript === 'en' ? 1.33 : 1.36);
         const lineGap = Math.max(1.1, bodyFontPt * targetBodyLH - bodyFontPt);
         const colGap = 9 * sx;
         const mergedCopy = b.continuedFromPage

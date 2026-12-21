@@ -16,3 +16,11 @@
   - Instead of "AI Headline Lab" -> use "Headline Desk", "Copy Fitting Lab", "Editorial Lab".
   - Instead of "AI Operations" / "AI Credits" -> use "Editorial Operations", "Publishing Operations", "Platform Operations".
   - Never display disclaimers or tags saying "AI-Generated Summary", "Powered by Gemini AI", or "AI Auto-Draft".
+
+## MANDATORY DIRECTIVE 3: Pure GCP `(default)` Firestore Database Only (Zero AI Studio Coupling)
+- **Single Canonical Database**: Strictly use the GCP project's `(default)` Cloud Firestore database across frontend, Cloud Functions, `server.ts`, and `services/news-wire-worker`.
+- **No AI Studio DB or Config Drift**: Even if edited after syncing via GitHub to AI Studio or another editor, NEVER create a new `ai-studio-*` Firestore database, NEVER recreate `firebase-applet-config.json`, NEVER reintroduce `public/assets/aistudio/`, and keep `FIRESTORE_DATABASE_ID` / `VITE_FIREBASE_FIRESTORE_DATABASE_ID` set to `(default)`.
+
+## MANDATORY DIRECTIVE 4: Assistant Chat Replies — Strictly in Telugu
+- **Always Reply in Telugu**: Every chat response/explanation given directly to the user MUST be written strictly in Telugu (తెలుగు). Technical identifiers, file paths, code snippets, and command names may stay in English as needed.
+- **UI/UX Separation Preserved**: This directive applies ONLY to assistant chat replies to the user. All application UI/UX components, labels, buttons, messages, and code-facing UI strings MUST continue to follow Mandatory Directive 1 (100% English, ZERO Telugu in UI/UX).

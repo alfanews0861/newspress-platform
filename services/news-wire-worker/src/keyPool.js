@@ -262,7 +262,7 @@ export class FreeTierKeyPool {
         apiKey: entry.apiKey,
         httpOptions: {
           headers: {
-            'User-Agent': 'aistudio-build',
+            'User-Agent': 'youpress-platform',
           },
         },
       }),

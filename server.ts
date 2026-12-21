@@ -98,7 +98,7 @@ function getGeminiClients(): Array<{ client: GoogleGenAI; label: string }> {
       client: new GoogleGenAI({
         apiKey: trimmed,
         httpOptions: {
-          headers: { 'User-Agent': 'aistudio-build' },
+          headers: { 'User-Agent': 'youpress-platform' },
         },
       }),
       label: item.label,
@@ -1913,16 +1913,21 @@ ${verificationSection}
 PRODUCTION RULES:
 1. Target Language: Strictly write headlineTitle, scriptText, youtubeDescription, thumbnailHeadline, thumbnailBadge, thumbnailCuriosityLine, and bulletPoints in ${langName}.
 2. Anchor Script Length: Strictly 60 to 70 words, written for energetic prime-time television anchor delivery.
-3. Factual Reporting Only: Never invent generic filler lines like "officials are reviewing the situation" unless explicitly stated.
-4. No Subscribe Pleas in Spoken Audio: NEVER put "like, share, subscribe" or "follow our channel" inside scriptText. Subscription calls belong only in youtubeDescription.
-5. Dramatic Broadcast Structure:
-   - Hook / Lead: High-impact opening sentence grounded in the story.
-   - Body: Core facts (who, what, where, when) with sharp broadcast rhythm.
+3. MANDATORY JOURNALISTIC ATTRIBUTION & THIRD-PERSON REPORTED SPEECH (CRITICAL for scriptText):
+   - Always narrate from a neutral newsroom/anchor perspective in third-person reported speech.
+   - Whenever the headline, notes, or footage audio contains a statement, quote, goal, promise, claim, demand, or allegation by a person, leader, official, party, or organization (especially headline formats like "<Statement>: <Speaker>" or "<Speaker>: <Statement>"), ALWAYS attribute it explicitly to that speaker in ${langName} (using natural equivalents of "stated that", "said", "announced", "emphasized", "alleged", or "according to <Speaker>").
+   - NEVER drop the speaker's name after a colon (":"), and NEVER deliver a speaker's statement, promise, or opinion as if the anchor or news channel is saying it directly as our own claim or fact.
+   - Convert any first-person remarks ("I", "we", "my", "our") from speeches, quotes, or video audio into third-person indirect speech (attributed to the speaker).
+4. Factual Reporting Only: Never invent generic filler lines like "officials are reviewing the situation" unless explicitly stated.
+5. No Subscribe Pleas in Spoken Audio: NEVER put "like, share, subscribe" or "follow our channel" inside scriptText. Subscription calls belong only in youtubeDescription.
+6. Dramatic Broadcast Structure:
+   - Hook / Lead: High-impact opening sentence grounded in the story (explicitly naming the speaker if it is a statement/quote).
+   - Body: Core facts (who, what, where, when) with sharp broadcast rhythm and proper attribution.
    - Closing: Authoritative closing line.
-6. YouTube Title: High-CTR, journalistic, under 75 characters.
-7. YouTube Description: Detailed 150-250 word editorial summary with key highlights and 12-18 relevant hashtags for ${langName}.
-8. SEO Tags: 8-12 relevant discovery tags (plain strings without '#').
-9. Thumbnail Copy (strictly in ${langName}, avoid generic "Breaking News"):
+7. YouTube Title: High-CTR, journalistic, under 75 characters.
+8. YouTube Description: Detailed 150-250 word editorial summary with key highlights and 12-18 relevant hashtags for ${langName}.
+9. SEO Tags: 8-12 relevant discovery tags (plain strings without '#').
+10. Thumbnail Copy (strictly in ${langName}, avoid generic "Breaking News"):
    - thumbnailBadge: 2-3 high-impact words
    - thumbnailHeadline: 3-5 bold primary words
    - thumbnailCuriosityLine: 4-7 engaging follow-up words
@@ -2500,6 +2505,7 @@ ${newsText.slice(0, 10000)}`;
             ? req.body.tenantId.trim().slice(0, 128)
             : `tenant_${caller.uid}`;
 
+        serverEntitlementGate.markEmailFreeTrialUsed(caller.email);
         serverEntitlementGate.purgeUserAccountCompletely(caller.uid, requestedTenantId, caller.email);
 
         const safeUid = sanitizeQuotaUser(caller.uid);

@@ -119,11 +119,11 @@ export const PAPER_FORMAT_STANDARDS: Record<StandardPaperFormat, PaperFormatRule
 export const BODY_TYPOGRAPHY_STANDARD = {
   indic: {
     // Calibrated for Mallanna (Telugu) and Baloo 2 rounded Indic body fonts:
-    // compact circular x-height reads crisply at 10.4px / 1.30 line-height across 8-col broadsheets
-    fontSizePx: 10.4,
-    lineHeight: 1.30,
-    paragraphMarginBottomPx: 3.5,
-    avgCharsPerLineAt1ColWidth: 27, // ~142px 1-column broadsheet measure
+    // 11.2px / 1.36 line-height (15.23px leading) ensures crisp broadsheet readability & balanced column fill
+    fontSizePx: 11.2,
+    lineHeight: 1.36,
+    paragraphMarginBottomPx: 4,
+    avgCharsPerLineAt1ColWidth: 25, // ~142px 1-column broadsheet measure
   },
   latin: {
     // Calibrated for Nunito rounded body font

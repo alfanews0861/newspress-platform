@@ -408,18 +408,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   };
 
   const hasPaidAccess = Boolean(isAdminSession || entitlement?.hasPaidAccess);
-  const isDeletedUser = !isAdminSession && session?.user?.status === 'deleted';
   const isSuspendedUser =
     !isAdminSession && (session?.user?.status === 'suspended' || entitlement?.status === 'SUSPENDED');
-  const isAccountBlocked = Boolean(isDeletedUser || isSuspendedUser);
-  const accountBlockedStatus: 'suspended' | 'deleted' | undefined = isDeletedUser
-    ? 'deleted'
-    : isSuspendedUser
+  const isAccountBlocked = Boolean(isSuspendedUser);
+  const accountBlockedStatus: 'suspended' | 'deleted' | undefined = isSuspendedUser
     ? 'suspended'
     : undefined;
-  const accountBlockedReason = isDeletedUser
-    ? session?.user?.deletedReason || 'This account has been deactivated by a platform administrator.'
-    : isSuspendedUser
+  const accountBlockedReason = isSuspendedUser
     ? session?.user?.suspendedReason ||
       entitlement?.reason ||
       'Your account access has been temporarily suspended by a platform administrator.'

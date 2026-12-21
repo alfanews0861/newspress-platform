@@ -555,14 +555,13 @@ export function measureStoryNaturalHeightPx(params: {
   const innerColW = Math.max(82, (widthPx - 16 - Math.max(0, internalCols - 1) * 13) / internalCols);
   const datelineChars = /^[^:]{3,38}:/.test(fullBody) ? 0 : 18;
   const effectiveBodyLen = Math.max(45, fullBody.length + datelineChars);
-  // Real HarfBuzz/Chromium calibrated density for Mallanna 10.4px / 1.30 (Telugu) & Nunito 9.6px / 1.33 (Latin):
-  // Mallanna is a condensed Telugu broadsheet face (~5.42px/akshara cluster, ~3.42px/UTF-16 code unit, 13.52px line height).
-  // Previously over-estimated by +40-50%, inflating boxes far taller than their actual rendered Telugu copy!
-  const charsPerLine = Math.max(12, Math.floor(innerColW / (isIndic ? 3.42 : 4.86)));
+  // Real HarfBuzz/Chromium calibrated density for Mallanna 11.2px / 1.36 (Telugu) & Nunito 9.6px / 1.33 (Latin):
+  // Scaled cleanly from 10.4px/1.30 (~5.84px/akshara cluster, ~3.68px/UTF-16 code unit, 15.23px line height).
+  const charsPerLine = Math.max(11, Math.floor(innerColW / (isIndic ? 3.68 : 4.86)));
   const indicClusters = isIndic ? countIndicVisualClusters(fullBody) + datelineChars * 0.72 : 0;
-  const clustersPerLine = Math.max(10.0, innerColW / 5.42);
+  const clustersPerLine = Math.max(9.2, innerColW / 5.84);
   const wrapSlack = isIndic ? 1.04 : 1.03;
-  const linePx = isIndic ? 13.52 : 12.78;
+  const linePx = isIndic ? 15.23 : 12.78;
   const rawLineCount = isIndic
     ? (indicClusters / clustersPerLine) * 0.72 + (effectiveBodyLen / charsPerLine) * 0.28
     : effectiveBodyLen / charsPerLine;
@@ -740,7 +739,32 @@ function stripIndicCombiningMarks(token: string): string {
   return token.replace(/\p{M}+/gu, '');
 }
 
-function extractHeadlineTopicTokens(story: NewsArticle): string[] {
+const CROSS_SCRIPT_ACRONYM_MAP: Record<string, string> = {
+  'బీసీసీఐ': 'bcci',
+  'ఐపీఎల్': 'ipl',
+  'ఏపీఎస్ఆర్టీసీ': 'apsrtc',
+  'ఆర్టీసీ': 'apsrtc',
+  'ఏపీపీఎస్సీ': 'appsc',
+  'డీఎస్సీ': 'dsc',
+  'టీడీపీ': 'tdp',
+  'వైఎస్సార్సీపీ': 'ysrcp',
+  'వైఎస్ఆర్సీపీ': 'ysrcp',
+  'బీఆర్ఎస్': 'brs',
+  'బీజేపీ': 'bjp',
+  'ఆర్బీఐ': 'rbi',
+  'సెబీ': 'sebi',
+  'ఇస్రో': 'isro',
+  'జీఎస్టీ': 'gst',
+  'యూపీఐ': 'upi',
+  'ఎన్టీఆర్': 'ntr',
+  'సీబీఐ': 'cbi',
+  'ఎన్ఐఏ': 'nia',
+  'ఓటీటీ': 'ott',
+  'ఎన్సీపీసీఆర్': 'ncpcr',
+  'ఐవీఎఫ్': 'ivf',
+};
+
+export function extractHeadlineTopicTokens(story: NewsArticle): string[] {
   // Use HEADLINE ONLY so common body reporting vocabulary never causes false-positive story deletion.
   // Include \p{M} (Unicode Combining Marks) so Telugu/Indic matras stay attached to base consonants.
   const normalized = `${story.headline || ''}`
@@ -750,7 +774,10 @@ function extractHeadlineTopicTokens(story: NewsArticle): string[] {
     .replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ');
   const raw = normalized
     .split(/\s+/)
-    .map((t) => t.trim())
+    .map((t) => {
+      const trimmed = t.trim();
+      return CROSS_SCRIPT_ACRONYM_MAP[trimmed] || trimmed;
+    })
     .filter((t) => {
       if (!t || TOPIC_STOPWORDS.has(t)) return false;
       const baseLen = stripIndicCombiningMarks(t).length;
@@ -760,10 +787,23 @@ function extractHeadlineTopicTokens(story: NewsArticle): string[] {
 }
 
 function normalizeIndicConsonantSkeleton(token: string): string {
-  // Strip vowel matras, anusvara/visarga, and virama+ya conjunct glides (e.g. ప్యూమా vs పుమా -> పమ)
+  // Strip vowel matras, anusvara/visarga, virama+ya conjunct glides, and fold Telugu phonetic equivalents
   return token
     .replace(/\p{M}+/gu, '')
     .replace(/[\u0C00-\u0C04\u0C3E-\u0C56\u0C62\u0C63\u0900-\u0903\u093A-\u094F]/g, '')
+    .replace(/ష/g, 'శ')
+    .replace(/ణ/g, 'న')
+    .replace(/ళ/g, 'ల')
+    .replace(/ఖ/g, 'క')
+    .replace(/ఘ/g, 'గ')
+    .replace(/ఛ/g, 'చ')
+    .replace(/ఝ/g, 'జ')
+    .replace(/ఠ/g, 'ట')
+    .replace(/ఢ/g, 'డ')
+    .replace(/థ/g, 'త')
+    .replace(/ధ/g, 'ద')
+    .replace(/ఫ/g, 'ప')
+    .replace(/భ/g, 'బ')
     .replace(/య(?=[మనరలవ])/g, '');
 }
 
@@ -787,7 +827,15 @@ function topicTokensFuzzyMatch(a: string, b: string): boolean {
     const skelB = normalizeIndicConsonantSkeleton(b);
     const minSkel = Math.min(skelA.length, skelB.length);
     const maxSkel = Math.max(skelA.length, skelB.length);
-    if (minSkel >= 2 && maxSkel - minSkel <= 2 && (skelA === skelB || (minSkel >= 3 && (skelA.startsWith(skelB) || skelB.startsWith(skelA))))) {
+    if (
+      minSkel >= 2 &&
+      maxSkel - minSkel <= 2 &&
+      (skelA === skelB || (minSkel >= 3 && (skelA.startsWith(skelB) || skelB.startsWith(skelA))))
+    ) {
+      return true;
+    }
+    // Telugu derivational stem match (e.g. స్పష్టత vs స్పష్టీకరణ -> సపశట)
+    if (minSkel >= 4 && skelA.slice(0, 4) === skelB.slice(0, 4)) {
       return true;
     }
     return false;
@@ -798,7 +846,7 @@ function topicTokensFuzzyMatch(a: string, b: string): boolean {
   return a.slice(0, prefixLen) === b.slice(0, prefixLen);
 }
 
-function hasSharedHeadlineAnchor(tokensA: string[], tokensB: string[]): boolean {
+export function hasSharedHeadlineAnchor(tokensA: string[], tokensB: string[]): boolean {
   if (tokensA.length === 0 || tokensB.length === 0) return false;
   return tokensA.some((ta) => {
     const baseLen = stripIndicCombiningMarks(ta).length;
@@ -807,31 +855,58 @@ function hasSharedHeadlineAnchor(tokensA: string[], tokensB: string[]): boolean 
   });
 }
 
-function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boolean {
+function buildCompoundBigrams(tokens: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < tokens.length - 1; i++) {
+    out.push(tokens[i] + tokens[i + 1]);
+  }
+  return out;
+}
+
+const CANONICAL_ACRONYM_TOKENS = new Set(Object.values(CROSS_SCRIPT_ACRONYM_MAP));
+
+export function areStoriesSameTopicCluster(tokensA: string[], tokensB: string[]): boolean {
   if (tokensA.length < 2 || tokensB.length < 2) return false;
+  const expA = [...tokensA, ...buildCompoundBigrams(tokensA)];
+  const expB = [...tokensB, ...buildCompoundBigrams(tokensB)];
   let shared = 0;
   let longShared = 0;
   let numericShared = 0;
+  let acronymShared = 0;
   for (const ta of tokensA) {
-    if (tokensB.some((tb) => topicTokensFuzzyMatch(ta, tb))) {
+    if (expB.some((tb) => topicTokensFuzzyMatch(ta, tb))) {
       shared++;
       if (/^\d{2,}$/.test(ta)) numericShared++;
+      const isAcronym = CANONICAL_ACRONYM_TOKENS.has(ta);
+      if (isAcronym) acronymShared++;
       const baseLen = stripIndicCombiningMarks(ta).length;
-      if (ta.length >= 5 || (/[\u0900-\u0D7F]/.test(ta) && baseLen >= 3)) {
+      if (ta.length >= 5 || isAcronym || (/[\u0900-\u0D7F]/.test(ta) && baseLen >= 3)) {
         longShared++;
       }
     }
   }
+  // Catch compound-vs-spaced duplicates not counted in tokensA (e.g. కోడి + పందేలు vs కోడిపందాలు)
+  if (shared < 2) {
+    for (const bg of buildCompoundBigrams(tokensA)) {
+      if (tokensB.some((tb) => topicTokensFuzzyMatch(bg, tb))) {
+        shared += 2;
+        longShared += 1;
+        break;
+      }
+    }
+  }
+  void expA;
   if (shared < 2) return false;
   const minLen = Math.min(tokensA.length, tokensB.length);
   const overlapRatio = shared / Math.max(1, minLen);
   const approxUnion = Math.max(1, tokensA.length + tokensB.length - shared);
   const jaccard = shared / approxUnion;
   return (
-    jaccard >= 0.34 ||
-    (shared >= 3 && overlapRatio >= 0.45) ||
-    (shared >= 2 && longShared >= 2 && overlapRatio >= 0.45) ||
-    (shared >= 2 && numericShared >= 1 && longShared >= 1)
+    (jaccard >= 0.25 && shared >= 2 && longShared >= 2) ||
+    shared >= 3 ||
+    (shared >= 2 && longShared >= 2 && overlapRatio >= 0.36) ||
+    (shared >= 2 && numericShared >= 1 && longShared >= 1) ||
+    (acronymShared >= 1 && shared >= 2)
   );
 }
 
@@ -1769,7 +1844,7 @@ export class PagePlanningEngine {
     const assignedIds = new Set<string>();
     const nativeAssignedPageMap = new Map<string, number>();
 
-    const footerBottomMargin = Math.max(16, grid.margins.bottom - 10);
+    const footerBottomMargin = Math.max(26, grid.margins.bottom - 10);
     const footerHeight = 20;
     const footerTop = grid.pageHeight - footerBottomMargin - footerHeight;
     const pageUsableAreaBudget = pages.map((p) => {
@@ -4905,9 +4980,12 @@ export class PagePlanningEngine {
       }
     }
 
-    // Track remaining stories beyond totalPages modular capacity
+    // Track remaining unique (non-duplicate) stories beyond totalPages modular capacity
     for (const entry of availablePool) {
-      if (!globalUsedStoryIds.has(entry.story.articleId)) {
+      if (
+        !globalUsedStoryIds.has(entry.story.articleId) &&
+        !suppressedDuplicateIds.has(entry.story.articleId)
+      ) {
         unplacedStories.push({
           story: entry.story,
           reason: `Additional story reserved in edition pool after filling all ${totalPages} pages cleanly.`,

@@ -1,6 +1,6 @@
 import React from 'react';
 
-export const BRAND_LOGO_URL = '/assets/aistudio/Colorful_Youpress_Gradient_Logo_46bc1a76.png';
+export const BRAND_LOGO_URL = '/assets/brand/youpress-logo.png';
 export const BRAND_NAME = 'YouPress';
 
 export interface BrandLogoProps {

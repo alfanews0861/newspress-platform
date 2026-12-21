@@ -71,6 +71,8 @@ export interface VideoCompositeParams {
   videoClips?: (Blob | File)[]; // 1 to 3 sequential field footage clips
   voiceOverAudioBlob?: Blob;
   voiceScriptText?: string;
+  rawNewsText?: string;
+  serverSideEditorial?: boolean;
   language?: string;
   introVideoUrl?: string;
   introVideoBlob?: Blob;
@@ -79,6 +81,8 @@ export interface VideoCompositeParams {
   watermarkSettings?: WatermarkSettings;
   newsLocation?: string;
   tickerText?: string;
+  lowerThirdBannerUrl?: string;
+  lowerThirdBannerBlob?: Blob;
   broadcastBannerSettings?: BroadcastBannerSettings;
   clipDurationMode?: 'bulletin' | '60s' | '120s' | '300s' | 'full';
   targetOrientation?: 'horizontal' | 'vertical';
@@ -216,7 +220,17 @@ export class VideoCompositorService {
     if (!storage) {
       throw new Error(`Cloud Storage connection required for media asset (${(blob.size / (1024 * 1024)).toFixed(1)} MB).`);
     }
-    const fileExt = blob.type?.includes('quicktime') ? 'mov' : 'mp4';
+    const mime = (blob.type || '').toLowerCase();
+    const origName = ((blob as File).name || '').toLowerCase();
+    let fileExt = 'mp4';
+    if (mime.includes('quicktime') || origName.endsWith('.mov')) fileExt = 'mov';
+    else if (mime.includes('webm') || origName.endsWith('.webm')) fileExt = 'webm';
+    else if (mime.includes('png') || origName.endsWith('.png')) fileExt = 'png';
+    else if (mime.includes('jpeg') || mime.includes('jpg') || origName.endsWith('.jpg') || origName.endsWith('.jpeg')) fileExt = 'jpg';
+    else if (mime.includes('gif') || origName.endsWith('.gif')) fileExt = 'gif';
+    else if (mime.includes('webp') || origName.endsWith('.webp')) fileExt = 'webp';
+    else if (mime.includes('wav') || origName.endsWith('.wav')) fileExt = 'wav';
+    else if (mime.includes('mpeg') || mime.includes('mp3') || origName.endsWith('.mp3')) fileExt = 'mp3';
     const storagePath = `news_footage/${Date.now()}_${storagePrefix}_${Math.random().toString(36).substring(7)}.${fileExt}`;
     const storageRef = ref(storage, storagePath);
     const uploadTask = uploadBytesResumable(storageRef, blob);
@@ -411,6 +425,9 @@ export class VideoCompositorService {
         if (clipDurationMode) {
           formData.append('clipDurationMode', clipDurationMode);
         }
+        if (params.targetOrientation) {
+          formData.append('targetOrientation', params.targetOrientation);
+        }
         if (sourceDuration) {
           formData.append('sourceDuration', Math.round(sourceDuration).toString());
         }
@@ -422,7 +439,13 @@ export class VideoCompositorService {
           channelTitle: (params as any).channelTitle,
           broadcastBannerSettings: params.broadcastBannerSettings,
           youtubeTitle: (params as any).youtubeTitle,
+          canvasWidth: params.targetOrientation === 'vertical' ? 1080 : 1920,
         });
+        if (params.lowerThirdBannerUrl && !params.lowerThirdBannerUrl.startsWith('blob:')) {
+          formData.append('lowerThirdBannerUrl', params.lowerThirdBannerUrl);
+        } else if (params.lowerThirdBannerBlob) {
+          formData.append('lowerThirdBanner', params.lowerThirdBannerBlob, 'lower_third_banner.png');
+        }
 
         if (params.broadcastBannerSettings) {
           formData.append('broadcastBannerSettings', JSON.stringify({
@@ -771,6 +794,11 @@ export class VideoCompositorService {
       youtubeTitle,
       canvasWidth: params.targetOrientation === 'vertical' ? 1080 : 1920,
     });
+    if (params.lowerThirdBannerUrl && !params.lowerThirdBannerUrl.startsWith('blob:')) {
+      formData.append('lowerThirdBannerUrl', params.lowerThirdBannerUrl);
+    } else if (params.lowerThirdBannerBlob) {
+      formData.append('lowerThirdBanner', params.lowerThirdBannerBlob, 'lower_third_banner.png');
+    }
 
     // Direct YouTube Broadcast Parameters (Always Direct Public)
     formData.append('directPublish', 'true');
@@ -847,7 +875,16 @@ export class VideoCompositorService {
    */
   static async enqueueBroadcastToServerQueue(
     params: DirectYouTubePublishParams & { userId?: string }
-  ): Promise<{ jobId: string; status: 'queued'; title: string; createdAt: string }> {
+  ): Promise<{
+    jobId: string;
+    status: 'queued';
+    title: string;
+    createdAt: string;
+    queuePosition?: number;
+    estimatedSeconds?: number;
+    estimatedMinutes?: number;
+    maxConcurrent?: number;
+  }> {
     const {
       tenantId,
       userId,
@@ -919,6 +956,11 @@ export class VideoCompositorService {
       youtubeTitle,
       canvasWidth: params.targetOrientation === 'vertical' ? 1080 : 1920,
     });
+    if (params.lowerThirdBannerUrl && !params.lowerThirdBannerUrl.startsWith('blob:')) {
+      formData.append('lowerThirdBannerUrl', params.lowerThirdBannerUrl);
+    } else if (params.lowerThirdBannerBlob) {
+      formData.append('lowerThirdBanner', params.lowerThirdBannerBlob, 'lower_third_banner.png');
+    }
 
     const assetUrls: Record<string, string> = {};
     const jobSpecificUploadedPaths: string[] = [];
@@ -989,9 +1031,11 @@ export class VideoCompositorService {
         assetUrls.youtubeThumbnail = up.url;
         jobSpecificUploadedPaths.push(up.storagePath);
       }
-      if ((params as any).lowerThirdBannerBlob) {
+      if (params.lowerThirdBannerUrl && !params.lowerThirdBannerUrl.startsWith('blob:')) {
+        assetUrls.lowerThirdBanner = params.lowerThirdBannerUrl;
+      } else if (params.lowerThirdBannerBlob) {
         const up = await this.uploadAssetToStorage(
-          (params as any).lowerThirdBannerBlob,
+          params.lowerThirdBannerBlob,
           `${jobId}_lowerThirdBanner`,
           ''
         );
@@ -999,8 +1043,16 @@ export class VideoCompositorService {
         jobSpecificUploadedPaths.push(up.storagePath);
       }
 
+      if (watermarkSettings?.logoVideoUrl && !watermarkSettings.logoVideoUrl.startsWith('blob:')) {
+        assetUrls.watermarkLogoVideo = watermarkSettings.logoVideoUrl;
+      }
+      if (watermarkSettings?.logoUrl && !watermarkSettings.logoUrl.startsWith('blob:')) {
+        assetUrls.watermarkLogo = watermarkSettings.logoUrl;
+      }
+
       const overlayKeys = [
         'watermarkLogo',
+        'watermarkLogoVideo',
         'locationBadge',
         'headlineStrapBg',
         'headlineCardsSprite',
@@ -1012,6 +1064,7 @@ export class VideoCompositorService {
         'tickerOverlay',
       ];
       for (const key of overlayKeys) {
+        if (assetUrls[key]) continue;
         const val = formData.get(key);
         if (val && typeof val !== 'string') {
           const up = await this.uploadAssetToStorage(val as Blob, `${jobId}_${key}`, '');
@@ -1027,6 +1080,8 @@ export class VideoCompositorService {
         }
       });
       if (voiceScriptText) fields.voiceScriptText = voiceScriptText;
+      if (params.rawNewsText) fields.rawNewsText = params.rawNewsText;
+      if (params.serverSideEditorial) fields.serverSideEditorial = 'true';
       if (language) fields.language = language;
       if (clipDurationMode) fields.clipDurationMode = clipDurationMode;
       if (params.targetOrientation) fields.targetOrientation = params.targetOrientation;
@@ -1074,6 +1129,10 @@ export class VideoCompositorService {
         status: 'queued',
         title: data.title || youtubeTitle,
         createdAt: data.createdAt || new Date().toISOString(),
+        queuePosition: typeof data.queuePosition === 'number' ? data.queuePosition : 1,
+        estimatedSeconds: typeof data.estimatedSeconds === 'number' ? data.estimatedSeconds : 120,
+        estimatedMinutes: typeof data.estimatedMinutes === 'number' ? data.estimatedMinutes : 2,
+        maxConcurrent: typeof data.maxConcurrent === 'number' ? data.maxConcurrent : 5,
       };
     } catch (err) {
       // Clean up per-job temporary assets immediately so failed jobs never leave orphaned Storage files.
@@ -1086,6 +1145,7 @@ export class VideoCompositorService {
 
   /**
    * Fetches live server-side queue jobs for the Video Log.
+   * Returns `null` on transient network/auth/server errors so the UI never wipes existing rows.
    */
   static async fetchServerQueueJobs(tenantId?: string): Promise<Array<{
     jobId: string;
@@ -1093,25 +1153,103 @@ export class VideoCompositorService {
     userId?: string;
     title: string;
     channelTitle?: string;
-    status: 'QUEUED' | 'PROCESSING' | 'PUBLISHED' | 'FAILED';
+    status:
+      | 'QUEUED'
+      | 'CHECKING_CONTENT'
+      | 'NEEDS_REVIEW'
+      | 'PROCEED_APPROVED'
+      | 'PREPARING_STORY'
+      | 'PROCESSING'
+      | 'PUBLISHED'
+      | 'CANCELLED'
+      | 'FAILED';
     progress: number;
     stageMessage: string;
     videoId?: string | null;
     youtubeUrl?: string | null;
+    sdReady?: boolean;
+    complianceMessage?: string | null;
+    complianceScore?: number | null;
+    needsReview?: boolean;
     error?: string | null;
+    retryExpiresAt?: string | null;
+    retryCount?: number;
     createdAt: string;
     completedAt?: string | null;
-  }>> {
+  }> | null> {
     try {
       const cloudServiceUrl = getComposeVideoBaseUrl();
       const qs = tenantId ? `&tenantId=${encodeURIComponent(tenantId)}` : '';
       const resp = await authFetch(`${cloudServiceUrl}?action=queue_status${qs}`);
       if (resp.ok) {
         const data = await resp.json();
-        return Array.isArray(data.jobs) ? data.jobs : [];
+        return Array.isArray(data.jobs) ? data.jobs : null;
       }
     } catch {}
-    return [];
+    return null;
+  }
+
+  /**
+   * Approves a broadcast paused at NEEDS_REVIEW so the server resumes story preparation and publishing.
+   */
+  static async proceedServerQueueJob(jobId: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const cloudServiceUrl = getComposeVideoBaseUrl();
+      const resp = await authFetch(`${cloudServiceUrl}?action=proceed_broadcast_job`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        return { ok: false, error: data.error || 'Could not resume broadcast.' };
+      }
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Network error while resuming broadcast.' };
+    }
+  }
+
+  /**
+   * Retries a FAILED broadcast job within its 24-hour retention window.
+   */
+  static async retryServerQueueJob(jobId: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const cloudServiceUrl = getComposeVideoBaseUrl();
+      const resp = await authFetch(`${cloudServiceUrl}?action=retry_broadcast_job`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        return { ok: false, error: data.error || 'Could not retry broadcast.' };
+      }
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Network error while retrying broadcast.' };
+    }
+  }
+
+  /**
+   * Cancels a broadcast paused at NEEDS_REVIEW.
+   */
+  static async cancelServerQueueJob(jobId: string): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const cloudServiceUrl = getComposeVideoBaseUrl();
+      const resp = await authFetch(`${cloudServiceUrl}?action=cancel_broadcast_job`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ jobId }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        return { ok: false, error: data.error || 'Could not cancel broadcast.' };
+      }
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, error: err?.message || 'Network error while cancelling broadcast.' };
+    }
   }
 
   private static drawContainOrCover(
@@ -1303,6 +1441,43 @@ export class VideoCompositorService {
       return `600 ${fontSize - 2}px "Noto Serif Oriya", "Noto Sans Oriya", serif`;
     }
     return `700 ${fontSize - 2}px "Cinzel", "Playfair Display", "Roboto", serif`;
+  }
+
+  /**
+   * Ensures Google webfonts (especially Ramaraja & Ramabhadra for Telugu) are fully loaded
+   * before drawing onto HTML5 Canvas. Without this, Canvas 2D silently falls back to system fonts.
+   */
+  private static async ensureBroadcastFontsLoaded(language?: string, sampleText?: string): Promise<void> {
+    if (typeof document === 'undefined' || !('fonts' in document) || !document.fonts?.load) {
+      return;
+    }
+    const isTelugu = !language || language === 'te' || (sampleText ? /[\u0C00-\u0C7F]/.test(sampleText) : false);
+    const fontSpecs = isTelugu
+      ? [
+          'normal 64px "Ramaraja"',
+          'normal 32px "Ramaraja"',
+          'normal 28px "Ramabhadra"',
+          'normal 24px "Ramabhadra"',
+          '600 40px "Noto Serif Telugu"',
+          '600 28px "Noto Sans Telugu"',
+        ]
+      : [
+          '700 46px "Cinzel"',
+          '600 46px "Playfair Display"',
+          '600 28px "Khand"',
+        ];
+
+    try {
+      await Promise.race([
+        Promise.allSettled([
+          ...fontSpecs.map((spec) => document.fonts.load(spec, sampleText || (isTelugu ? 'ముఖ్యాంశాలు తాజా వార్తలు' : 'HEADLINES'))),
+          document.fonts.ready,
+        ]),
+        new Promise<void>((resolve) => setTimeout(resolve, 3500)),
+      ]);
+    } catch {
+      // Never block video export if font loading API throws
+    }
   }
 
   /**
@@ -1746,12 +1921,16 @@ export class VideoCompositorService {
     language?: string;
     badgeText?: string;
     broadcastBannerSettings?: BroadcastBannerSettings;
+    canvasWidth?: number;
   }): Promise<Blob | null> {
     const cleanText = params.tickerText?.trim();
     if (!cleanText) return null;
 
+    await this.ensureBroadcastFontsLoaded(params.language, cleanText);
+
     const canvas = document.createElement('canvas');
-    const canvasW = 1920;
+    const canvasW = params.canvasWidth || 1920;
+    const isVertical = canvasW === 1080;
     const tickerH = 80;
     const bannerH = 160; // Exactly double the size of news ticker!
     const canvasH = tickerH + bannerH; // 240px
@@ -1775,7 +1954,7 @@ export class VideoCompositorService {
     ctx.fillRect(0, 0, canvasW, 3.5);
 
     // Left "BREAKING NEWS" / "తాజా వార్తలు" Badge
-    const badgeWidth = 270;
+    const badgeWidth = isVertical ? 220 : 270;
     const badgeGrad = ctx.createLinearGradient(0, 0, badgeWidth, tickerH);
     badgeGrad.addColorStop(0, '#450a0a');
     badgeGrad.addColorStop(1, '#7f1d1d');
@@ -1947,6 +2126,8 @@ export class VideoCompositorService {
       return { strapBgBlob: null, badgeBlob: null, textStripBlob: null, textWidth: 0 };
     }
 
+    await this.ensureBroadcastFontsLoaded(params.language, cleanText);
+
     const isTelugu = !params.language || params.language === 'te' || /[\u0C00-\u0C7F]/.test(cleanText);
     const canvasW = params.canvasWidth || 1920;
     const isVertical = canvasW === 1080;
@@ -2005,11 +2186,20 @@ export class VideoCompositorService {
 
     bCtx.fillStyle = '#ffffff';
     bCtx.textBaseline = 'middle';
-    bCtx.font = isTelugu
-      ? 'normal 24px "Ramabhadra", "Noto Sans Telugu", sans-serif'
-      : '700 20px "Khand", "Cinzel", "Roboto", sans-serif';
     const badgeLabel = params.badgeText || (isTelugu ? 'తాజా వార్తలు' : 'BREAKING NEWS');
-    bCtx.fillText(badgeLabel, 46, height / 2 + 1);
+    let badgeFontSize = isTelugu ? (isVertical ? 21 : 24) : (isVertical ? 17 : 20);
+    const maxBadgeTextW = badgeW - 64;
+    const setBadgeFont = (sz: number) => {
+      bCtx.font = isTelugu
+        ? `normal ${sz}px "Ramabhadra", "Noto Sans Telugu", sans-serif`
+        : `700 ${sz}px "Khand", "Cinzel", "Roboto", sans-serif`;
+    };
+    setBadgeFont(badgeFontSize);
+    while (bCtx.measureText(badgeLabel).width > maxBadgeTextW && badgeFontSize > 12) {
+      badgeFontSize -= 1;
+      setBadgeFont(badgeFontSize);
+    }
+    bCtx.fillText(badgeLabel, 44, height / 2 + 1);
 
     // 3. Horizontal Text Strip (Ramabhadra for Telugu)
     const measureCanvas = document.createElement('canvas');
@@ -2076,6 +2266,7 @@ export class VideoCompositorService {
     }
 
     const sampleText = cleanHeadlines[0];
+    await this.ensureBroadcastFontsLoaded(params.language, sampleText);
     const isTelugu = !params.language || params.language === 'te' || /[\u0C00-\u0C7F]/.test(sampleText);
     const canvasW = params.canvasWidth || 1920;
     const isVertical = canvasW === 1080;
@@ -2135,10 +2326,16 @@ export class VideoCompositorService {
     bCtx.fillStyle = '#ffffff';
     bCtx.textBaseline = 'middle';
     const badgeLabel = params.badgeText || (isTelugu ? 'ముఖ్యాంశాలు' : 'HEADLINES');
-    bCtx.font = this.getHeadlineFont(badgeLabel, params.language, 32);
-    bCtx.fillText(badgeLabel, 50, height / 2 + 2);
+    let badgeFontSize = isVertical ? 26 : 32;
+    const maxHBadgeTextW = badgeW - 72;
+    bCtx.font = this.getHeadlineFont(badgeLabel, params.language, badgeFontSize);
+    while (bCtx.measureText(badgeLabel).width > maxHBadgeTextW && badgeFontSize > 16) {
+      badgeFontSize -= 1;
+      bCtx.font = this.getHeadlineFont(badgeLabel, params.language, badgeFontSize);
+    }
+    bCtx.fillText(badgeLabel, isVertical ? 44 : 50, height / 2 + 2);
 
-    // 3. Vertical Sprite of Headline Cards (1630 x 108*N) for FFmpeg crop + zoom-in/out
+    // 3. Vertical Sprite of Headline Cards (850 x 148*N vertical or 1630 x 148*N horizontal) for FFmpeg crop + zoom-in/out
     const spriteCanvas = document.createElement('canvas');
     spriteCanvas.width = cardW;
     spriteCanvas.height = height * cleanHeadlines.length;
@@ -2147,26 +2344,77 @@ export class VideoCompositorService {
     cleanHeadlines.forEach((headline, idx) => {
       const slotTop = idx * height;
       const centerY = slotTop + height / 2 + 2;
+      const maxLineW = cardW - (isVertical ? 48 : 70);
 
-      // Auto-fit font size between 64px and 42px so headlines look large, bold, and crystal-clear
-      let fontSize = 64;
+      // Auto-fit single line down to 36px (vertical) or 42px (horizontal), and wrap cleanly to 2 lines on vertical if still wider
+      let fontSize = isVertical ? 48 : 64;
+      const minSingleLine = isVertical ? 36 : 42;
       spCtx.font = this.getHeadlineFont(headline, params.language, fontSize);
-      while (spCtx.measureText(headline).width > cardW - 70 && fontSize > 42) {
+      while (spCtx.measureText(headline).width > maxLineW && fontSize > minSingleLine) {
         fontSize -= 2;
         spCtx.font = this.getHeadlineFont(headline, params.language, fontSize);
       }
 
+      let lines: string[] = [headline];
+      if (spCtx.measureText(headline).width > maxLineW) {
+        const words = headline.split(/\s+/).filter(Boolean);
+        if (words.length >= 2) {
+          let wrapFontSize = isVertical ? 38 : 42;
+          spCtx.font = this.getHeadlineFont(headline, params.language, wrapFontSize);
+          const buildTwoLines = (sz: number) => {
+            spCtx.font = this.getHeadlineFont(headline, params.language, sz);
+            const totalW = spCtx.measureText(headline).width;
+            let bestIdx = Math.ceil(words.length / 2);
+            let bestDiff = Infinity;
+            for (let i = 1; i < words.length; i++) {
+              const l1 = words.slice(0, i).join(' ');
+              const l2 = words.slice(i).join(' ');
+              const w1 = spCtx.measureText(l1).width;
+              const w2 = spCtx.measureText(l2).width;
+              const diff = Math.abs(w1 - w2) + (Math.max(w1, w2) > maxLineW ? totalW : 0);
+              if (diff < bestDiff) {
+                bestDiff = diff;
+                bestIdx = i;
+              }
+            }
+            const line1 = words.slice(0, bestIdx).join(' ');
+            const line2 = words.slice(bestIdx).join(' ');
+            return { line1, line2, fits: Math.max(spCtx.measureText(line1).width, spCtx.measureText(line2).width) <= maxLineW };
+          };
+
+          let wrapped = buildTwoLines(wrapFontSize);
+          while (!wrapped.fits && wrapFontSize > 24) {
+            wrapFontSize -= 2;
+            wrapped = buildTwoLines(wrapFontSize);
+          }
+          fontSize = wrapFontSize;
+          lines = [wrapped.line1, wrapped.line2];
+        } else {
+          while (spCtx.measureText(headline).width > maxLineW && fontSize > 24) {
+            fontSize -= 2;
+            spCtx.font = this.getHeadlineFont(headline, params.language, fontSize);
+          }
+        }
+      }
+
       spCtx.save();
       spCtx.beginPath();
-      spCtx.rect(20, slotTop, cardW - 40, height);
+      spCtx.rect(16, slotTop, cardW - 32, height);
       spCtx.clip();
 
+      spCtx.font = this.getHeadlineFont(headline, params.language, fontSize);
       spCtx.fillStyle = '#ffffff';
       spCtx.textAlign = 'center';
       spCtx.textBaseline = 'middle';
       spCtx.shadowColor = 'rgba(0, 0, 0, 0.9)';
       spCtx.shadowBlur = 7;
-      spCtx.fillText(headline, cardW / 2, centerY);
+      if (lines.length === 2) {
+        const lineGap = Math.round(fontSize * 1.18);
+        spCtx.fillText(lines[0], cardW / 2, centerY - lineGap / 2);
+        spCtx.fillText(lines[1], cardW / 2, centerY + lineGap / 2);
+      } else {
+        spCtx.fillText(lines[0], cardW / 2, centerY);
+      }
       spCtx.restore();
     });
 
@@ -2383,24 +2631,31 @@ export class VideoCompositorService {
       if (watermarkSettings?.logoAnimationType) {
         formData.append('logoAnimationType', watermarkSettings.logoAnimationType);
       }
-      if (watermarkSettings?.logoVideoBlob) {
+      if (watermarkSettings?.logoVideoUrl && !watermarkSettings.logoVideoUrl.startsWith('blob:')) {
+        formData.append('watermarkLogoVideoUrl', watermarkSettings.logoVideoUrl);
+      } else if (watermarkSettings?.logoVideoBlob) {
         formData.append('watermarkLogoVideo', watermarkSettings.logoVideoBlob, watermarkSettings.logoFileName || 'logo_animated.mp4');
       }
     }
 
     // 2. Watermark Logo Image: User logo OR Default Channel Crest PNG (Guaranteed never missing)
+    const hasPersistentCloudLogo = Boolean(
+      (watermarkSettings?.logoUrl && !watermarkSettings.logoUrl.startsWith('blob:')) ||
+      (watermarkSettings?.logoVideoUrl && !watermarkSettings.logoVideoUrl.startsWith('blob:')) ||
+      watermarkSettings?.logoVideoBlob
+    );
     let logoBlob: Blob | null = null;
-    if (watermarkSettings?.logoDataUrl) {
+    if (watermarkSettings?.logoUrl && !watermarkSettings.logoUrl.startsWith('blob:')) {
+      formData.append('watermarkLogoUrl', watermarkSettings.logoUrl);
+    } else if (watermarkSettings?.logoDataUrl) {
       try {
         logoBlob = await fetch(watermarkSettings.logoDataUrl).then((r) => r.blob());
       } catch (e) {
         console.warn('Failed to parse watermarkSettings.logoDataUrl:', e);
       }
-    } else if (watermarkSettings?.logoUrl) {
-      formData.append('watermarkLogoUrl', watermarkSettings.logoUrl);
     }
 
-    if (!logoBlob) {
+    if (!logoBlob && !hasPersistentCloudLogo) {
       try {
         logoBlob = await this.composeDefaultChannelWatermark(
           watermarkSettings?.text || channelTitle || 'NEWSPRESS 24/7'
@@ -2462,14 +2717,26 @@ export class VideoCompositorService {
 
       // B. Mukhyamsaalu One-by-One Zoom-In / Hold / Zoom-Out Headlines Strip (108px taller strap, Top 10 24h Marketplace headlines, Ramaraja in Telugu)
       try {
-        const top10Headlines = marketplaceService.getTop24hImportantHeadlines(10);
-        const resolvedHeadlines =
-          (broadcastBannerSettings?.headlineBanner?.headlines?.length
-            ? broadcastBannerSettings.headlineBanner.headlines
-            : top10Headlines.length > 0
-            ? top10Headlines
-            : newsSubmissionService.getStateLevelHeadlines(undefined, 10)
-          ).slice(0, 10);
+        const tickerHeadlineSet = new Set(
+          cleanTicker
+            .split('✦')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        );
+        const top10Headlines = marketplaceService.getTop24hImportantHeadlines(20);
+        const stateFallback = newsSubmissionService.getStateLevelHeadlines(undefined, 20);
+        const rawCandidates = broadcastBannerSettings?.headlineBanner?.headlines?.length
+          ? [...broadcastBannerSettings.headlineBanner.headlines, ...top10Headlines, ...stateFallback]
+          : [...top10Headlines, ...stateFallback];
+
+        const dedupedCandidates = [...new Set(rawCandidates.map((h) => h.trim()).filter(Boolean))];
+        // Prefer headlines NOT already crawling in the Taajaa Vaarthalu ticker bar
+        const distinctFromTicker = dedupedCandidates.filter(
+          (h) => !tickerHeadlineSet.has(h.toLowerCase())
+        );
+        const resolvedHeadlines = (
+          distinctFromTicker.length > 0 ? distinctFromTicker : dedupedCandidates
+        ).slice(0, 10);
 
         const finalHeadlinesList =
           resolvedHeadlines.length > 0
@@ -2494,6 +2761,7 @@ export class VideoCompositorService {
         const headlineBlob = await this.composeHeadlineBannerOverlay({
           headline,
           language,
+          canvasWidth,
         });
         if (headlineBlob) {
           formData.append('headlineBannerOverlay', headlineBlob, 'headline_banner.png');
@@ -2508,6 +2776,7 @@ export class VideoCompositorService {
           tickerText: cleanTicker,
           language,
           broadcastBannerSettings,
+          canvasWidth,
         });
         if (overlayBlob) {
           formData.append('tickerOverlay', overlayBlob, 'ticker_overlay.png');
@@ -2519,39 +2788,44 @@ export class VideoCompositorService {
   }
 
   /**
-   * Generates Mukhyamsaalu TV News Headline Banner Overlay (1920x108) with sapphire/royal gradient and Ramaraja typography
+   * Generates Mukhyamsaalu TV News Headline Banner Overlay (1920x108 horizontal or 1080x108 vertical) with sapphire/royal gradient and Ramaraja typography
    */
   static async composeHeadlineBannerOverlay(params: {
     headline: string;
     language?: string;
+    canvasWidth?: number;
   }): Promise<Blob | null> {
     const cleanHeadline = params.headline?.trim();
     if (!cleanHeadline) return null;
 
+    await this.ensureBroadcastFontsLoaded(params.language, cleanHeadline);
+
+    const canvasW = params.canvasWidth || 1920;
+    const isVertical = canvasW === 1080;
     const canvas = document.createElement('canvas');
-    canvas.width = 1920;
+    canvas.width = canvasW;
     canvas.height = 108;
     const ctx = canvas.getContext('2d')!;
 
     // Deep sapphire / royal navy gradient background
-    const bgGrad = ctx.createLinearGradient(0, 0, 1920, 108);
+    const bgGrad = ctx.createLinearGradient(0, 0, canvasW, 108);
     bgGrad.addColorStop(0, '#061738');
     bgGrad.addColorStop(0.2, '#1e40af');
     bgGrad.addColorStop(0.7, '#1d4ed8');
     bgGrad.addColorStop(1, '#071530');
     ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, 1920, 108);
+    ctx.fillRect(0, 0, canvasW, 108);
 
     // Golden accent lines top & cyan accent bottom
     ctx.fillStyle = '#facc15';
-    ctx.fillRect(0, 0, 1920, 3);
+    ctx.fillRect(0, 0, canvasW, 3);
     ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(0, 105, 1920, 3);
+    ctx.fillRect(0, 105, canvasW, 3);
 
     const isTelugu = !params.language || params.language === 'te' || /[\u0C00-\u0C7F]/.test(cleanHeadline);
 
     // Left Wedge Badge: "ముఖ్యాంశాలు" / "HEADLINES"
-    const badgeW = 290;
+    const badgeW = isVertical ? 230 : 290;
     const badgeGrad = ctx.createLinearGradient(0, 0, badgeW, 108);
     badgeGrad.addColorStop(0, '#0f172a');
     badgeGrad.addColorStop(1, '#1e3a8a');
@@ -2578,17 +2852,29 @@ export class VideoCompositorService {
     ctx.fill();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = this.getHeadlineFont(isTelugu ? 'ముఖ్యాంశాలు' : 'HEADLINES', params.language, 32);
+    const hBadgeText = isTelugu ? 'ముఖ్యాంశాలు' : 'HEADLINES';
+    let hBadgeSz = isVertical ? 26 : 32;
+    ctx.font = this.getHeadlineFont(hBadgeText, params.language, hBadgeSz);
+    while (ctx.measureText(hBadgeText).width > badgeW - 72 && hBadgeSz > 16) {
+      hBadgeSz -= 1;
+      ctx.font = this.getHeadlineFont(hBadgeText, params.language, hBadgeSz);
+    }
     ctx.textBaseline = 'middle';
-    ctx.fillText(isTelugu ? 'ముఖ్యాంశాలు' : 'HEADLINES', 50, 56);
+    ctx.fillText(hBadgeText, isVertical ? 44 : 50, 56);
 
     // Center Headline text (Ramaraja in Telugu, matching serif display font in other languages)
     ctx.save();
+    const textAreaW = canvasW - badgeW - 44;
     ctx.beginPath();
-    ctx.rect(badgeW + 10, 0, 1920 - badgeW - 20, 108);
+    ctx.rect(badgeW + 10, 0, canvasW - badgeW - 20, 108);
     ctx.clip();
 
-    ctx.font = this.getHeadlineFont(cleanHeadline, params.language, 46);
+    let hFontSz = isVertical ? 38 : 46;
+    ctx.font = this.getHeadlineFont(cleanHeadline, params.language, hFontSz);
+    while (ctx.measureText(cleanHeadline).width > textAreaW && hFontSz > 24) {
+      hFontSz -= 2;
+      ctx.font = this.getHeadlineFont(cleanHeadline, params.language, hFontSz);
+    }
     ctx.fillStyle = '#ffffff';
     ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
     ctx.shadowBlur = 7;

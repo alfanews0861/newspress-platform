@@ -25,12 +25,14 @@ export function readLocalJson<T>(key: string, fallback: T): T {
   }
 }
 
-export function writeLocalJson<T>(key: string, value: T): void {
-  if (!hasLocalStorage()) return;
+export function writeLocalJson<T>(key: string, value: T): boolean {
+  if (!hasLocalStorage()) return false;
   try {
     window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
   } catch (err) {
     console.warn(`[localStore] Failed to persist "${key}":`, err);
+    return false;
   }
 }
 

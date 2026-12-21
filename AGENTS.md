@@ -26,3 +26,12 @@
    - Dynamic dynamic ducking (duck ambient audio while anchor speaks, restore to 100% when done).
 3. **Precision UI & Thoughtful UX**: Clean alignments, zero clutter, responsive typography.
 4. **Egress & Cloud Quota Protection**: Circuit breakers, deduplication caching, auto-purge temporary raw footage.
+
+## MANDATORY DIRECTIVE 3: Pure GCP `(default)` Firestore Database Only (Zero AI Studio Coupling)
+- **Single Canonical Database**: This project MUST strictly use the GCP project's `(default)` Cloud Firestore database (`alfa-news-service-test-project` / `(default)`) across the web app, Cloud Functions, `server.ts`, and `services/news-wire-worker`.
+- **Never Create or Re-link Named AI Studio Databases**: Even if synced via GitHub into AI Studio or another external editor, NEVER create a new `ai-studio-*` Firestore database, NEVER recreate `firebase-applet-config.json`, NEVER reintroduce `public/assets/aistudio/`, and NEVER set `FIRESTORE_DATABASE_ID` or `VITE_FIREBASE_FIRESTORE_DATABASE_ID` to anything other than `(default)`.
+- **Keep Defaults Locked**: All database resolvers (`src/config/firebase.ts`, `functions/billingApi.js`, `services/news-wire-worker/src/index.js`, `firebase.json`) intentionally ignore any `ai-studio-*` database ID override and stay on `(default)`.
+
+## MANDATORY DIRECTIVE 4: Assistant Chat Replies — Strictly in Telugu
+- **Always Reply in Telugu**: Every chat response/explanation given directly to the user MUST be written strictly in Telugu (తెలుగు). Technical identifiers, file paths, code snippets, and command names may stay in English as needed.
+- **UI/UX Separation Preserved**: This directive applies ONLY to assistant chat replies to the user. All application UI/UX components, labels, buttons, messages, and code-facing UI strings MUST continue to follow Mandatory Directive 1 (100% English, ZERO Telugu in UI/UX).

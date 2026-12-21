@@ -20,13 +20,29 @@ import { getKeyPool } from './keyPool.js';
 import { resolveHotlinkSafeImageUrl, fetchSafeImageBase64 } from './urlGuard.js';
 
 const PROJECT_ID = process.env.FIREBASE_PROJECT_ID || 'alfa-news-service-test-project';
-const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || 'ai-studio-9028c422-4dc9-4d54-bb36-aecf77ecd094';
+const RAW_DATABASE_ID = (process.env.FIRESTORE_DATABASE_ID || '').trim();
+const DATABASE_ID = !RAW_DATABASE_ID || /^ai-studio-/i.test(RAW_DATABASE_ID) ? '(default)' : RAW_DATABASE_ID;
 const WORKER_ID = process.env.WORKER_ID || 'gce-e2-micro-primary';
 const WORKER_REGION = process.env.WORKER_REGION || 'us-central1';
 const LOOP_INTERVAL_SECONDS = Math.max(30, Number(process.env.LOOP_INTERVAL_SECONDS || 120));
+const SOURCES_CACHE_TTL_MS = Math.max(60_000, Number(process.env.SOURCES_CACHE_TTL_MS || 10 * 60 * 1000));
+const MAX_SEEN_URL_HASHES = 5000;
 const MAX_CONCURRENT_SOURCES = Math.max(1, Math.min(4, Number(process.env.MAX_CONCURRENT_SOURCES || 2)));
 const RUN_ONCE = process.argv.includes('--once');
 const FORCE_ALL = process.argv.includes('--force');
+
+const seenUrlHashes = new Set();
+let cachedActiveSources = [];
+let cachedActiveSourcesAt = 0;
+
+function rememberSeenHash(urlHash) {
+  if (seenUrlHashes.has(urlHash)) return;
+  if (seenUrlHashes.size >= MAX_SEEN_URL_HASHES) {
+    const oldest = seenUrlHashes.values().next().value;
+    if (oldest) seenUrlHashes.delete(oldest);
+  }
+  seenUrlHashes.add(urlHash);
+}
 
 const STARTED_AT_MS = Date.now();
 let shuttingDown = false;
@@ -201,9 +217,14 @@ async function processSource(source) {
     for (const extracted of extractedItems) {
       if (shuttingDown) break;
       const urlHash = sha256Hex(extracted.canonicalUrl);
+      if (seenUrlHashes.has(urlHash)) {
+        skippedDuplicates += 1;
+        continue;
+      }
       const dedupeRef = db.collection('wireDedupeIndex').doc(urlHash);
       const existing = await dedupeRef.get();
       if (existing.exists) {
+        rememberSeenHash(urlHash);
         skippedDuplicates += 1;
         continue;
       }
@@ -228,6 +249,7 @@ async function processSource(source) {
       });
 
       await publishWireStory({ source, extracted, rewritten, urlHash, preResolvedImageUrl });
+      rememberSeenHash(urlHash);
       publishedCount += 1;
       const via = rewritten._meta ? `${rewritten._meta.keyLabel}/${rewritten._meta.model}` : 'wire-desk';
       console.log(
@@ -257,6 +279,7 @@ async function processSource(source) {
   }
 
   await db.collection('wireFeedSources').doc(source.sourceId).set(sourceUpdate, { merge: true });
+  source.lastPolledAt = completedAt;
 
   const runLog = {
     runId,
@@ -308,9 +331,18 @@ async function updateWorkerHeartbeat(status, activeSourcesCount, storiesPublishe
 
 async function runCycle() {
   const nowMs = Date.now();
-  const snap = await db.collection('wireFeedSources').where('enabled', '==', true).get();
+  if (
+    RUN_ONCE ||
+    FORCE_ALL ||
+    cachedActiveSources.length === 0 ||
+    nowMs - cachedActiveSourcesAt >= SOURCES_CACHE_TTL_MS
+  ) {
+    const snap = await db.collection('wireFeedSources').where('enabled', '==', true).get();
+    cachedActiveSources = snap.docs.map((d) => ({ ...d.data(), sourceId: d.id }));
+    cachedActiveSourcesAt = nowMs;
+  }
 
-  const activeSources = snap.docs.map((d) => ({ ...d.data(), sourceId: d.id }));
+  const activeSources = cachedActiveSources;
   const dueSources = FORCE_ALL
     ? activeSources
     : activeSources.filter((src) => isSourceDue(src, nowMs));

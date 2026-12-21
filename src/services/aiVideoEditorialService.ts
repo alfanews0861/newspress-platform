@@ -13,7 +13,11 @@ import {
   VOICE_ACTORS,
   EmotionalNewsStyle,
 } from '../types/youtube';
-import { getComposeVideoBaseUrl } from '../config/videoServiceConfig';
+import {
+  getComposeVideoBaseUrl,
+  getDirectCloudComposeBaseUrl,
+  isPreviewOrLocalOrigin,
+} from '../config/videoServiceConfig';
 import { authFetch } from '../utils/authFetch';
 
 export interface PolicyComplianceResult {
@@ -448,76 +452,93 @@ export class AIVideoEditorialService {
     }
 
     if (typeof window !== 'undefined' && typeof fetch !== 'undefined') {
-      const endpoints = [
-        '/api/studio/broadcast-package',
-        `${getComposeVideoBaseUrl()}?action=broadcast_package`,
-      ];
-      for (const endpoint of endpoints) {
-        try {
-          const resp = await authFetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              newsText,
-              language,
-              channelName,
-              mediaPart,
-            }),
-          });
+      const isLocalDev = isPreviewOrLocalOrigin(window.location?.origin || '');
+      const endpoints = isLocalDev
+        ? [
+            '/api/studio/broadcast-package',
+            `${getComposeVideoBaseUrl()}?action=broadcast_package`,
+            `${getDirectCloudComposeBaseUrl()}?action=broadcast_package`,
+          ]
+        : [
+            // Bypass Hosting's SPA fallback (/api/studio/*) and 60s proxy rewrite limit for audio payloads
+            `${getDirectCloudComposeBaseUrl()}?action=broadcast_package`,
+            `${getComposeVideoBaseUrl()}?action=broadcast_package`,
+          ];
 
-          if (resp.status === 401 || resp.status === 402) {
-            const errData = await resp.json().catch(() => ({}));
-            throw new Error(errData?.error || 'Active paid subscription required for broadcast script packaging.');
-          }
+      // Try multimodal first (if mediaPart extracted); if all endpoints fail and we have text, retry text-only
+      const payloadAttempts: Array<{ mediaPart: { mimeType: string; data: string } | null }> =
+        mediaPart && newsText.trim().length > 0
+          ? [{ mediaPart }, { mediaPart: null }]
+          : [{ mediaPart }];
 
-          if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
-            const data = await resp.json();
-            const parsed = data?.package;
-            if (parsed && typeof parsed.scriptText === 'string' && parsed.scriptText.trim().length > 0) {
-              const finalScript = parsed.scriptText.trim();
-              const words = finalScript.split(/\s+/).filter(Boolean);
-
-              const title = (parsed.headlineTitle || '').trim() || this.getFallbackTitle(newsText, language);
-              const rawTags =
-                Array.isArray(parsed.tags) && parsed.tags.length > 0
-                  ? parsed.tags
-                  : ['BreakingNews', 'LatestNews', channelName.replace(/\s+/g, '')];
-
-              const richDescription =
-                typeof parsed.youtubeDescription === 'string' && parsed.youtubeDescription.trim().length >= 80
-                  ? `${parsed.youtubeDescription.trim()}\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${(LOCALIZED_DESCRIPTIONS[language] || LOCALIZED_DESCRIPTIONS.en).subscribeCallout(channelName)}\n\n${(LOCALIZED_DESCRIPTIONS[language] || LOCALIZED_DESCRIPTIONS.en).disclaimerNotice}`
-                  : this.buildComprehensiveYouTubeDescription({
-                      title,
-                      scriptText: finalScript,
-                      sourceNewsText: newsText,
-                      language,
-                      channelName,
-                      tags: rawTags,
-                      bulletPoints: Array.isArray(parsed.bulletPoints) ? parsed.bulletPoints : [],
-                    });
-
-              const fallbackHooks = this.getLocalizedDefaultHooks(language);
-
-              return {
-                headlineTitle: title,
-                scriptText: finalScript,
-                wordCount: words.length,
-                youtubeDescription: richDescription,
-                tags: rawTags,
-                thumbnailHeadline: parsed.thumbnailHeadline || fallbackHooks.headline,
-                thumbnailBadge: parsed.thumbnailBadge || fallbackHooks.badge,
-                thumbnailCuriosityLine: parsed.thumbnailCuriosityLine || fallbackHooks.curiosity,
-                thumbnailColorTheme: parsed.thumbnailColorTheme || 'fire_red',
+      for (const attempt of payloadAttempts) {
+        for (const endpoint of endpoints) {
+          try {
+            const resp = await authFetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                newsText,
                 language,
-                bulletPoints: Array.isArray(parsed.bulletPoints) ? parsed.bulletPoints : [],
-              };
+                channelName,
+                mediaPart: attempt.mediaPart,
+              }),
+            });
+
+            if (resp.status === 401 || resp.status === 402) {
+              const errData = await resp.json().catch(() => ({}));
+              throw new Error(errData?.error || 'Active paid subscription required for broadcast script packaging.');
             }
+
+            if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
+              const data = await resp.json();
+              const parsed = data?.package;
+              if (parsed && typeof parsed.scriptText === 'string' && parsed.scriptText.trim().length > 0) {
+                const finalScript = parsed.scriptText.trim();
+                const words = finalScript.split(/\s+/).filter(Boolean);
+
+                const title = (parsed.headlineTitle || '').trim() || this.getFallbackTitle(newsText, language);
+                const rawTags =
+                  Array.isArray(parsed.tags) && parsed.tags.length > 0
+                    ? parsed.tags
+                    : ['BreakingNews', 'LatestNews', channelName.replace(/\s+/g, '')];
+
+                const richDescription =
+                  typeof parsed.youtubeDescription === 'string' && parsed.youtubeDescription.trim().length >= 80
+                    ? `${parsed.youtubeDescription.trim()}\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n${(LOCALIZED_DESCRIPTIONS[language] || LOCALIZED_DESCRIPTIONS.en).subscribeCallout(channelName)}\n\n${(LOCALIZED_DESCRIPTIONS[language] || LOCALIZED_DESCRIPTIONS.en).disclaimerNotice}`
+                    : this.buildComprehensiveYouTubeDescription({
+                        title,
+                        scriptText: finalScript,
+                        sourceNewsText: newsText,
+                        language,
+                        channelName,
+                        tags: rawTags,
+                        bulletPoints: Array.isArray(parsed.bulletPoints) ? parsed.bulletPoints : [],
+                      });
+
+                const fallbackHooks = this.getLocalizedDefaultHooks(language);
+
+                return {
+                  headlineTitle: title,
+                  scriptText: finalScript,
+                  wordCount: words.length,
+                  youtubeDescription: richDescription,
+                  tags: rawTags,
+                  thumbnailHeadline: parsed.thumbnailHeadline || fallbackHooks.headline,
+                  thumbnailBadge: parsed.thumbnailBadge || fallbackHooks.badge,
+                  thumbnailCuriosityLine: parsed.thumbnailCuriosityLine || fallbackHooks.curiosity,
+                  thumbnailColorTheme: parsed.thumbnailColorTheme || 'fire_red',
+                  language,
+                  bulletPoints: Array.isArray(parsed.bulletPoints) ? parsed.bulletPoints : [],
+                };
+              }
+            }
+          } catch (err: any) {
+            if (err?.message && /subscription|payment|sign in/i.test(err.message)) {
+              throw err;
+            }
+            console.warn('[EditorialStudio] Broadcast package endpoint fallback:', endpoint, err);
           }
-        } catch (err: any) {
-          if (err?.message && /subscription|payment|sign in/i.test(err.message)) {
-            throw err;
-          }
-          console.warn('[EditorialStudio] Broadcast package endpoint fallback:', err);
         }
       }
     }

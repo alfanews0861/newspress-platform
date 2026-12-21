@@ -52,7 +52,11 @@ import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { YouTubeQueueDrawer } from '../../components/editorial/YouTubeQueueDrawer';
 import { BroadcastHistoryPanel } from '../../components/editorial/BroadcastHistoryPanel';
-import { YouTubeService, YOUTUBE_ACCOUNT_UPDATED_EVENT } from '../../services/youtubeService';
+import {
+  YouTubeService,
+  YOUTUBE_ACCOUNT_UPDATED_EVENT,
+  YOUTUBE_SETTINGS_UPDATED_EVENT,
+} from '../../services/youtubeService';
 import {
   AIVideoEditorialService,
   PolicyComplianceResult,
@@ -296,6 +300,10 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   );
   const [hydratedAnimatedLogoUrl, setHydratedAnimatedLogoUrl] = useState<string | null>(null);
   const animatedLogoUrlRef = useRef<string | null>(null);
+  const [hydratedLowerThirdBannerUrl, setHydratedLowerThirdBannerUrl] = useState<string | null>(null);
+  const lowerThirdBannerUrlRef = useRef<string | null>(null);
+  const [hydratedLogoDataUrl, setHydratedLogoDataUrl] = useState<string | null>(null);
+  const [lowerThirdCycleSec, setLowerThirdCycleSec] = useState<number>(0);
 
   // Quick Studio Overrides (initialized from Channel Settings)
   const [selectedLanguage, setSelectedLanguage] = useState<SupportedIndianLanguage>(
@@ -372,16 +380,57 @@ export const YouTubeNewsStudioPage: React.FC = () => {
   const [headlinePreviewIdx, setHeadlinePreviewIdx] = useState<number>(0);
   const [wireFeedTick, setWireFeedTick] = useState<number>(0);
   const [queuedJobNotice, setQueuedJobNotice] = useState<{ jobId: string; title: string } | null>(null);
-  const [serverQueueJobs, setServerQueueJobs] = useState<Array<{
+  const [etaModal, setEtaModal] = useState<{
     jobId: string;
     title: string;
+    queuePosition: number;
+    estimatedMinutes: number;
+    targetTimeMs: number;
+  } | null>(null);
+  const [etaRemainingSec, setEtaRemainingSec] = useState<number>(0);
+
+  useEffect(() => {
+    if (!etaModal) {
+      setEtaRemainingSec(0);
+      return;
+    }
+    const updateRemaining = () => {
+      const secs = Math.max(0, Math.ceil((etaModal.targetTimeMs - Date.now()) / 1000));
+      setEtaRemainingSec(secs);
+    };
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [etaModal]);
+  const [jobActionBusyId, setJobActionBusyId] = useState<string | null>(null);
+  const [copiedJobId, setCopiedJobId] = useState<string | null>(null);
+  const [serverQueueJobs, setServerQueueJobs] = useState<Array<{
+    jobId: string;
+    tenantId?: string;
+    userId?: string;
+    title: string;
     channelTitle?: string;
-    status: 'QUEUED' | 'PROCESSING' | 'PUBLISHED' | 'FAILED';
+    status:
+      | 'QUEUED'
+      | 'CHECKING_CONTENT'
+      | 'NEEDS_REVIEW'
+      | 'PROCEED_APPROVED'
+      | 'PREPARING_STORY'
+      | 'PROCESSING'
+      | 'PUBLISHED'
+      | 'CANCELLED'
+      | 'FAILED';
     progress: number;
     stageMessage: string;
     videoId?: string | null;
     youtubeUrl?: string | null;
+    sdReady?: boolean;
+    complianceMessage?: string | null;
+    complianceScore?: number | null;
+    needsReview?: boolean;
     error?: string | null;
+    retryExpiresAt?: string | null;
+    retryCount?: number;
     createdAt: string;
     completedAt?: string | null;
   }>>([]);
@@ -389,7 +438,21 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
   const refreshServerQueue = useCallback(async () => {
     const jobs = await VideoCompositorService.fetchServerQueueJobs(resolvedTenantId || undefined);
-    setServerQueueJobs(jobs);
+    // Keep existing visible queue rows on transient network/auth errors so items never disappear
+    if (jobs === null) {
+      return null;
+    }
+
+    setServerQueueJobs((prev) => {
+      const serverIds = new Set(jobs.map((j) => j.jobId));
+      const now = Date.now();
+      const recentOptimistic = prev.filter((p) => {
+        if (serverIds.has(p.jobId)) return false;
+        const ts = new Date(p.createdAt || 0).getTime();
+        return Number.isFinite(ts) && now - ts < 60_000;
+      });
+      return [...recentOptimistic, ...jobs];
+    });
 
     // Sync any newly published server queue jobs owned by the active user into local Broadcast History
     let addedNew = false;
@@ -426,6 +489,131 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     return jobs;
   }, [resolvedTenantId, user?.uid, isPlatformAdmin, account.channelTitle]);
 
+  const handleProceedJob = async (jobId: string) => {
+    setJobActionBusyId(jobId);
+    try {
+      const res = await VideoCompositorService.proceedServerQueueJob(jobId);
+      if (!res.ok) {
+        setErrorMessage(res.error || 'Could not continue this broadcast.');
+        return;
+      }
+      setServerQueueJobs((prev) =>
+        prev.map((j) =>
+          j.jobId === jobId
+            ? {
+                ...j,
+                status: 'PROCEED_APPROVED',
+                progress: 30,
+                needsReview: false,
+                stageMessage: 'Confirmed by publisher. Preparing full news report and studio voiceover...',
+              }
+            : j
+        )
+      );
+      setTimeout(() => void refreshServerQueue(), 1500);
+    } finally {
+      setJobActionBusyId(null);
+    }
+  };
+
+  const handleRetryJob = async (jobId: string) => {
+    setJobActionBusyId(jobId);
+    setErrorMessage(null);
+    try {
+      const res = await VideoCompositorService.retryServerQueueJob(jobId);
+      if (!res.ok) {
+        setErrorMessage(res.error || 'Could not retry this broadcast.');
+        return;
+      }
+      setServerQueueJobs((prev) =>
+        prev.map((j) =>
+          j.jobId === jobId
+            ? {
+                ...j,
+                status: 'PROCEED_APPROVED',
+                progress: 20,
+                error: null,
+                completedAt: null,
+                stageMessage: 'Retrying broadcast job...',
+              }
+            : j
+        )
+      );
+      setTimeout(() => void refreshServerQueue(), 1500);
+    } finally {
+      setJobActionBusyId(null);
+    }
+  };
+
+  const handleCancelJob = async (jobId: string) => {
+    setJobActionBusyId(jobId);
+    try {
+      const res = await VideoCompositorService.cancelServerQueueJob(jobId);
+      if (!res.ok) {
+        setErrorMessage(res.error || 'Could not cancel this broadcast.');
+        return;
+      }
+      setServerQueueJobs((prev) =>
+        prev.map((j) =>
+          j.jobId === jobId
+            ? {
+                ...j,
+                status: 'CANCELLED',
+                progress: 0,
+                needsReview: false,
+                stageMessage: 'Cancelled by publisher.',
+              }
+            : j
+        )
+      );
+      setTimeout(() => void refreshServerQueue(), 1500);
+    } finally {
+      setJobActionBusyId(null);
+    }
+  };
+
+  const handleShareJob = async (job: { jobId: string; title: string; youtubeUrl?: string | null }) => {
+    if (!job.youtubeUrl) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: job.title, text: job.title, url: job.youtubeUrl });
+        return;
+      } catch {
+        // Fallback to copy
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(job.youtubeUrl);
+      setCopiedJobId(job.jobId);
+      setTimeout(() => setCopiedJobId(null), 2000);
+    } catch {}
+  };
+
+  const getFriendlyJobStatusLabel = (job: { status: string; youtubeUrl?: string | null; sdReady?: boolean }): string => {
+    switch (job.status) {
+      case 'QUEUED':
+        return 'Uploaded to Server';
+      case 'CHECKING_CONTENT':
+        return 'Checking Content';
+      case 'NEEDS_REVIEW':
+        return 'Review Needed';
+      case 'PROCEED_APPROVED':
+        return 'Approved';
+      case 'PREPARING_STORY':
+        return 'Preparing Story & Voice';
+      case 'PROCESSING':
+        return job.youtubeUrl ? 'Uploaded · SD Finishing' : 'Publishing to YouTube';
+      case 'PUBLISHED':
+        return job.sdReady ? 'Live on YouTube (SD Ready)' : 'Live on YouTube';
+      case 'CANCELLED':
+        return 'Cancelled';
+      case 'FAILED':
+        return 'Needs Attention';
+      default:
+        return 'In Progress';
+    }
+  };
+
   useEffect(() => {
     refreshServerQueue();
   }, [refreshServerQueue]);
@@ -441,25 +629,38 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     return () => unsubscribe();
   }, []);
 
-  // Poll queue status only while there is an active QUEUED or PROCESSING job (auto-stops when idle)
+  // Poll queue status while any job is actively running on the server (auto-stops when idle)
   useEffect(() => {
-    const hasActive = serverQueueJobs.some((j) => j.status === 'QUEUED' || j.status === 'PROCESSING');
+    const hasActive = serverQueueJobs.some(
+      (j) =>
+        j.status === 'QUEUED' ||
+        j.status === 'CHECKING_CONTENT' ||
+        j.status === 'PROCEED_APPROVED' ||
+        j.status === 'PREPARING_STORY' ||
+        j.status === 'PROCESSING'
+    );
     if (!hasActive) return;
     const timer = setInterval(async () => {
       await refreshServerQueue();
-    }, 6000);
+    }, 5000);
     return () => clearInterval(timer);
   }, [serverQueueJobs, refreshServerQueue]);
 
-  // Sync Channel Settings & Connected Account on mount, account updates, and window focus
+  // Sync Channel Settings & Connected Account on mount, auth resolution, settings updates, and window focus
   const syncChannelSettings = useCallback(async () => {
-    const latestSettings = YouTubeService.getSettings();
+    const latestSettings = await YouTubeService.loadSettingsFromCloud();
+    await YouTubeService.syncConnectedChannelsFromServer().catch(() => {});
     const latestAccount = await YouTubeService.ensureFreshTokenSilently();
     setSettings(latestSettings);
     setAccount(latestAccount);
 
     try {
-      const animatedBlob = await loadMediaBlob('youtube_animated_logo_blob');
+      const [animatedBlob, logoImageBlob, lowerThirdBannerBlob] = await Promise.all([
+        loadMediaBlob('youtube_animated_logo_blob'),
+        loadMediaBlob('youtube_logo_image_blob'),
+        loadMediaBlob('youtube_lower_third_banner_blob'),
+      ]);
+
       if (animatedLogoUrlRef.current) {
         URL.revokeObjectURL(animatedLogoUrlRef.current);
         animatedLogoUrlRef.current = null;
@@ -470,6 +671,28 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         setHydratedAnimatedLogoUrl(url);
       } else {
         setHydratedAnimatedLogoUrl(null);
+      }
+
+      if (lowerThirdBannerUrlRef.current) {
+        URL.revokeObjectURL(lowerThirdBannerUrlRef.current);
+        lowerThirdBannerUrlRef.current = null;
+      }
+      if (lowerThirdBannerBlob) {
+        const bannerUrl = URL.createObjectURL(lowerThirdBannerBlob);
+        lowerThirdBannerUrlRef.current = bannerUrl;
+        setHydratedLowerThirdBannerUrl(bannerUrl);
+      } else {
+        setHydratedLowerThirdBannerUrl(null);
+      }
+
+      if (!latestSettings.watermark?.logoDataUrl && logoImageBlob && !animatedBlob) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          setHydratedLogoDataUrl((reader.result as string) || null);
+        };
+        reader.readAsDataURL(logoImageBlob);
+      } else {
+        setHydratedLogoDataUrl(latestSettings.watermark?.logoDataUrl || null);
       }
     } catch {
       // Ignore IndexedDB unavailability
@@ -484,8 +707,12 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     const handleAccountUpdated = () => {
       setAccount(YouTubeService.getConnectedAccount());
     };
+    const handleSettingsUpdated = () => {
+      syncChannelSettings();
+    };
     window.addEventListener('focus', handleFocus);
     window.addEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, handleAccountUpdated);
+    window.addEventListener(YOUTUBE_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
     const keepWarmTimer = setInterval(() => {
       YouTubeService.ensureFreshTokenSilently()
         .then((acc) => setAccount(acc))
@@ -495,9 +722,10 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     return () => {
       window.removeEventListener('focus', handleFocus);
       window.removeEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, handleAccountUpdated);
+      window.removeEventListener(YOUTUBE_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
       clearInterval(keepWarmTimer);
     };
-  }, [syncChannelSettings]);
+  }, [syncChannelSettings, user?.uid]);
 
   const handleQuickReconnectChannel = async () => {
     setIsReconnectingChannel(true);
@@ -590,6 +818,9 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       if (animatedLogoUrlRef.current) {
         URL.revokeObjectURL(animatedLogoUrlRef.current);
       }
+      if (lowerThirdBannerUrlRef.current) {
+        URL.revokeObjectURL(lowerThirdBannerUrlRef.current);
+      }
       VideoCompositorService.cleanupUnconsumedUploads().catch(() => {});
     };
   }, []);
@@ -608,7 +839,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
   // Re-evaluated whenever wireFeedTick updates from live Firestore Marketplace feed
   const marketplaceLatest15 = wireFeedTick >= 0 ? marketplaceService.getLatestHeadlines(15) : [];
-  const marketplaceTop10 = wireFeedTick >= 0 ? marketplaceService.getTop24hImportantHeadlines(10) : [];
+  const marketplaceTop10 = wireFeedTick >= 0 ? marketplaceService.getTop24hImportantHeadlines(20) : [];
 
   const displayTickerText =
     tickerText.trim() ||
@@ -617,10 +848,23 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       : newsSubmissionService.getStateLevelHeadlines(undefined, 15).join(' ✦ ')) ||
     'BREAKING NEWS BULLETIN // LIVE GROUND REPORT';
 
-  const resolvedTop10Headlines =
-    marketplaceTop10.length > 0
-      ? marketplaceTop10
-      : newsSubmissionService.getStateLevelHeadlines(undefined, 10);
+  const displayTickerHeadlineSet = new Set(
+    displayTickerText
+      .split('✦')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const rawTopCandidates = [
+    ...marketplaceTop10,
+    ...newsSubmissionService.getStateLevelHeadlines(undefined, 20),
+  ];
+  const dedupedTopCandidates = [...new Set(rawTopCandidates.map((h) => h.trim()).filter(Boolean))];
+  const distinctTopHeadlines = dedupedTopCandidates.filter(
+    (h) => !displayTickerHeadlineSet.has(h.toLowerCase())
+  );
+  const resolvedTop10Headlines = (
+    distinctTopHeadlines.length > 0 ? distinctTopHeadlines : dedupedTopCandidates
+  ).slice(0, 10);
 
   const displayHeadlinesList =
     resolvedTop10Headlines.length > 0 ? resolvedTop10Headlines : [displayTickerText];
@@ -636,6 +880,24 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     }, 5000);
     return () => clearInterval(timer);
   }, [displayHeadlinesList.length]);
+
+  const activeLowerThirdBannerUrl =
+    hydratedLowerThirdBannerUrl ||
+    (settings.lowerThirdBannerUrl && !settings.lowerThirdBannerUrl.startsWith('blob:')
+      ? settings.lowerThirdBannerUrl
+      : undefined);
+
+  // Live 30s repeating Lower-Third cycle preview: 10s Banner Ad -> 20s Headlines
+  useEffect(() => {
+    if (!activeLowerThirdBannerUrl) {
+      setLowerThirdCycleSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setLowerThirdCycleSec((prev) => (prev + 1) % 30);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [activeLowerThirdBannerUrl]);
 
   const tickerFont = getBroadcastTickerFont(displayTickerText, selectedLanguage);
 
@@ -1326,112 +1588,47 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       const latestAccount = YouTubeService.getConnectedAccount();
       setAccount(latestAccount);
 
-      let storyText = newsText.trim();
-      let effectiveLocation = newsLocation.trim();
-      let effectiveTicker = tickerText.trim();
+      const rawStoryText = newsText.trim();
+      const effectiveLocation = newsLocation.trim();
+      const draftTitle =
+        (rawStoryText.split(/[\n.।!?]+/)[0] || '').trim().slice(0, 72) ||
+        activeClips[0].name.replace(/\.[^.]+$/, '') ||
+        'News Broadcast';
 
-      // If no story text was entered, transcribe/draft from uploaded footage behind the scenes
-      if (storyText.length < 15) {
-        setPublishProgress(14);
-        updatePublishStage('Preparing news story from uploaded footage...');
-        try {
-          const drafted = await AIVideoEditorialService.draftStoryFromVideo(
-            activeClips[0].file,
-            selectedLanguage
-          );
-          if (drafted.story && drafted.story.trim().length >= 15) {
-            storyText = drafted.story.trim();
-          }
-          if (!effectiveLocation && drafted.location) {
-            effectiveLocation = drafted.location;
-          }
-          if (!effectiveTicker && drafted.headline) {
-            effectiveTicker = drafted.headline;
-          }
-        } catch {
-          // Handled below if storyText is still insufficient
-        }
-      }
-
-      if (storyText.length < 15) {
-        throw new Error('Please enter a brief news story (at least 15 characters) before publishing.');
-      }
-
-      setPublishProgress(22);
-      updatePublishStage('Verifying broadcast editorial standards...');
-      const compliance = await AIVideoEditorialService.verifyEditorialCompliance(storyText);
-      if (!compliance.isCompliant && compliance.scorePercent <= 50) {
-        throw new Error(`Editorial Advisory: ${compliance.statusMessage}`);
-      }
-
-      setPublishProgress(32);
-      updatePublishStage('Preparing anchor script and YouTube broadcast package...');
-      const broadcastPkg = await AIVideoEditorialService.generateBroadcastPackage({
-        newsText: storyText,
-        language: selectedLanguage,
-        channelName: account.channelTitle || settings.watermark.text || 'NewsPress 24x7',
-        videoClips: activeClips.map((c) => c.file),
-      });
-
-      // Synthesize 24kHz anchor narration (fall back to server-side TTS if client route unavailable)
-      setPublishProgress(45);
-      updatePublishStage(`Recording studio narration (${activeVoiceActor.englishName || activeVoiceActor.name})...`);
-      let voiceBlob: Blob | undefined;
-      try {
-        const voiceOver = await AIVideoEditorialService.synthesizeVoiceOver({
-          scriptText: broadcastPkg.scriptText,
-          language: selectedLanguage,
-          rate: speechRate,
-          gender: activeVoiceActor.gender,
-          voiceActorId: activeVoiceActor.id,
-          emotionalStyle,
-        });
-        voiceBlob = voiceOver.audioBlob;
-        URL.revokeObjectURL(voiceOver.audioUrl);
-      } catch (ttsErr) {
-        console.warn('[YouTubeStudio] Client TTS fallback; Cloud Run will synthesize voiceover:', ttsErr);
-      }
-
-      // Prepare 1280x720 Broadcast Cover (custom upload takes priority; otherwise auto-render)
-      setPublishProgress(56);
-      updatePublishStage('Preparing 1280×720 broadcast cover...');
-      let finalThumbBlob = isCustomThumbnailUploaded ? thumbnailBlob : null;
-      let finalThumbUrl = isCustomThumbnailUploaded ? thumbnailPreviewUrl : '';
-
-      if (!finalThumbBlob || !finalThumbUrl) {
-        const rendered = await renderBroadcastCover({
-          clipFile: activeClips[0].file,
-          headlineOverride: broadcastPkg.thumbnailHeadline,
-          badgeOverride: broadcastPkg.thumbnailBadge,
-          curiosityOverride: broadcastPkg.thumbnailCuriosityLine,
-          themeOverride: broadcastPkg.thumbnailColorTheme || thumbnailThemeColor,
-          languageOverride: selectedLanguage,
-        });
-        if (rendered) {
-          finalThumbBlob = rendered.blob;
-          finalThumbUrl = rendered.dataUrl;
-        }
-      }
-
-      setPublishProgress(64);
-      updatePublishStage('Loading channel intro, outro, and branding assets...');
-      const { introVideoBlob, outroVideoBlob, animatedLogoBlob, lowerThirdBannerBlob } =
+      // Upload raw footage immediately to our server — content verification,
+      // audio+text story drafting, and studio voiceover ALL run in the background
+      // on the server so the user can submit another video right away!
+      setPublishProgress(28);
+      updatePublishStage('Uploading your video and channel branding to the broadcast server...');
+      const { introVideoBlob, outroVideoBlob, animatedLogoBlob, logoImageBlob, lowerThirdBannerBlob } =
         await YouTubeService.getHydratedIntroOutroBlobs();
+
+      let resolvedLogoDataUrl = settings.watermark.logoDataUrl || hydratedLogoDataUrl || undefined;
+      if (!resolvedLogoDataUrl && logoImageBlob && !animatedLogoBlob) {
+        resolvedLogoDataUrl = await new Promise<string | undefined>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve((reader.result as string) || undefined);
+          reader.onerror = () => resolve(undefined);
+          reader.readAsDataURL(logoImageBlob);
+        });
+      }
 
       const hydratedWatermark = {
         ...settings.watermark,
+        ...(resolvedLogoDataUrl ? { logoDataUrl: resolvedLogoDataUrl } : {}),
         ...(animatedLogoBlob ? { logoVideoBlob: animatedLogoBlob } : {}),
       };
 
       const clientId = getDefaultPlatformYouTubeClientId();
       const resolvedTicker = tickerText.trim() || displayTickerText;
       const top10Headlines =
-        marketplaceTop10.length > 0
-          ? marketplaceTop10
+        resolvedTop10Headlines.length > 0
+          ? resolvedTop10Headlines
           : newsSubmissionService.getStateLevelHeadlines(undefined, 10);
 
       const primaryClip = activeClips[0];
       const targetOrientation = primaryClip?.isVertical ? 'vertical' : 'horizontal';
+      const customThumbBlob = isCustomThumbnailUploaded ? thumbnailBlob : null;
 
       const queuedJob = await VideoCompositorService.enqueueBroadcastToServerQueue({
         tenantId: resolvedTenantId,
@@ -1439,11 +1636,24 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         videoClips: activeClips.map((c) => c.file),
         mainVideoBlob: activeClips[0].file,
         targetOrientation,
+        introVideoUrl:
+          settings.introVideoUrl && !settings.introVideoUrl.startsWith('blob:')
+            ? settings.introVideoUrl
+            : undefined,
+        outroVideoUrl:
+          settings.outroVideoUrl && !settings.outroVideoUrl.startsWith('blob:')
+            ? settings.outroVideoUrl
+            : undefined,
+        lowerThirdBannerUrl:
+          settings.lowerThirdBannerUrl && !settings.lowerThirdBannerUrl.startsWith('blob:')
+            ? settings.lowerThirdBannerUrl
+            : undefined,
         introVideoBlob,
         outroVideoBlob,
         lowerThirdBannerBlob,
-        voiceOverAudioBlob: voiceBlob,
-        voiceScriptText: broadcastPkg.scriptText,
+        rawNewsText: rawStoryText,
+        serverSideEditorial: true,
+        voiceScriptText: rawStoryText,
         language: selectedLanguage,
         watermarkSettings: hydratedWatermark,
         newsLocation: effectiveLocation,
@@ -1452,7 +1662,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
           enabled: true,
           headlineBanner: {
             enabled: true,
-            headlines: top10Headlines.length > 0 ? top10Headlines : [broadcastPkg.headlineTitle],
+            headlines: top10Headlines.length > 0 ? top10Headlines : [draftTitle],
           },
         },
         clipDurationMode,
@@ -1461,18 +1671,18 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         voiceActorId: activeVoiceActor.id,
         voiceActorGoogleVoice: activeVoiceActor.googleOriginalVoice,
         emotionalStyle,
-        thumbnailBlob: finalThumbBlob || undefined,
-        youtubeTitle: broadcastPkg.headlineTitle,
-        youtubeDescription: broadcastPkg.youtubeDescription,
-        youtubeTags: broadcastPkg.tags || [],
+        thumbnailBlob: customThumbBlob || undefined,
+        youtubeTitle: draftTitle,
+        youtubeDescription: rawStoryText || draftTitle,
+        youtubeTags: [],
         youtubePrivacyStatus: 'public',
         youtubeAccessToken: activeAccessToken,
         youtubeRefreshToken: latestAccount.refreshToken,
         youtubeClientId: latestAccount.clientId || clientId,
         youtubeChannelId: latestAccount.channelId,
-        channelTitle: latestAccount.channelTitle || settings.watermark.text || 'NewsPress 24x7',
+        channelTitle: latestAccount.channelTitle || settings.watermark.text || 'News Channel',
         onProgress: (pct, msg) => {
-          setPublishProgress((prev) => Math.max(prev, Math.min(98, Math.max(66, pct))));
+          setPublishProgress((prev) => Math.max(prev, Math.min(96, Math.max(30, pct))));
           if (msg) updatePublishStage(msg);
         },
       });
@@ -1515,10 +1725,36 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       setThumbnailHeadline('');
       setPreparedPackage(null);
 
+      // Optimistically show the uploaded video in Live Broadcast Queue & Video Log right away
+      setServerQueueJobs((prev) => [
+        {
+          jobId: queuedJob.jobId,
+          tenantId: resolvedTenantId,
+          userId: user?.uid || '',
+          title: queuedJob.title,
+          channelTitle: latestAccount.channelTitle || settings.watermark.text || 'News Channel',
+          status: 'QUEUED',
+          progress: 12,
+          stageMessage: 'Video uploaded to server. Ready for content verification.',
+          createdAt: queuedJob.createdAt || new Date().toISOString(),
+        },
+        ...prev.filter((j) => j.jobId !== queuedJob.jobId),
+      ]);
+
       setPublishProgress(100);
+      const estSeconds = Math.max(60, queuedJob.estimatedSeconds || 120);
+      const estMinutes = Math.max(1, queuedJob.estimatedMinutes || Math.ceil(estSeconds / 60));
+      const qPos = Math.max(1, queuedJob.queuePosition || 1);
       setQueuedJobNotice({
         jobId: queuedJob.jobId,
         title: queuedJob.title,
+      });
+      setEtaModal({
+        jobId: queuedJob.jobId,
+        title: queuedJob.title,
+        queuePosition: qPos,
+        estimatedMinutes: estMinutes,
+        targetTimeMs: Date.now() + estSeconds * 1000,
       });
       await refreshServerQueue();
     } catch (err: any) {
@@ -1586,8 +1822,14 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     Math.round((scriptWordCount / Math.max(0.8, speechRate)) * 0.48)
   );
 
-  const activeLogoVideoUrl = hydratedAnimatedLogoUrl || settings.watermark.logoVideoUrl;
-  const hasLogoVisual = Boolean(activeLogoVideoUrl || settings.watermark.logoDataUrl);
+  const activeLogoVideoUrl =
+    (settings.watermark.logoVideoUrl && !settings.watermark.logoVideoUrl.startsWith('blob:')
+      ? settings.watermark.logoVideoUrl
+      : undefined) ||
+    hydratedAnimatedLogoUrl ||
+    settings.watermark.logoVideoUrl;
+  const activeLogoDataUrl = hydratedLogoDataUrl || settings.watermark.logoDataUrl || settings.watermark.logoUrl;
+  const hasLogoVisual = Boolean(activeLogoVideoUrl || activeLogoDataUrl);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
@@ -1938,9 +2180,29 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                 </div>
 
                   {/* Accurate WYSIWYG Broadcast Frame (Adapts to Horizontal 16:9 or Vertical 9:16 based on Slot 1 clip) */}
+                  {(() => {
+                    const isVerticalPreview = Boolean(activeClips[0]?.isVertical);
+                    const adaptYPercentForVertical = (yPct: number) => {
+                      const clamped = Math.max(0, Math.min(100, yPct));
+                      const ratio = 1080 / 1920;
+                      if (clamped <= 35) return Math.max(3.5, Math.min(100, clamped * ratio));
+                      if (clamped >= 65) return Math.max(0, Math.min(96.5, 100 - (100 - clamped) * ratio));
+                      const topEdge = 35 * ratio;
+                      const bottomEdge = 100 - 35 * ratio;
+                      return topEdge + ((clamped - 35) / 30) * (bottomEdge - topEdge);
+                    };
+                    const rawWmY = settings.watermark.yPercent ?? 50;
+                    const effWmY = isVerticalPreview ? adaptYPercentForVertical(rawWmY) : rawWmY;
+                    const rawLogoY = settings.watermark.logoYPercent ?? 8;
+                    const effLogoY = isVerticalPreview ? adaptYPercentForVertical(rawLogoY) : rawLogoY;
+                    const rawLogoScale = settings.watermark.logoScalePercent || 18;
+                    const effLogoWidthPct = isVerticalPreview
+                      ? Math.min(34, Math.max(10, rawLogoScale * 1.35))
+                      : rawLogoScale * 1.3;
+                    return (
                   <div
                     className={`relative rounded-xl overflow-hidden bg-neutral-950 border border-neutral-800 select-none ${
-                      activeClips[0]?.isVertical
+                      isVerticalPreview
                         ? 'aspect-[9/16] max-w-[340px] mx-auto'
                         : 'aspect-video'
                     }`}
@@ -1972,13 +2234,13 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                       </label>
                     )}
 
-                    {/* WYSIWYG Watermark Text Overlay (Matches exact Channel Settings X/Y/Scale/Opacity) */}
+                    {/* WYSIWYG Watermark Text Overlay (Matches exact Channel Settings X/Y/Scale/Opacity, adapted for 9:16) */}
                     {settings.watermark.text && (
                       <div
                         className="absolute pointer-events-none text-center"
                         style={{
                           left: `${settings.watermark.xPercent ?? 50}%`,
-                          top: `${settings.watermark.yPercent ?? 50}%`,
+                          top: `${effWmY}%`,
                           transform: 'translate(-50%, -50%)',
                           opacity: (settings.watermark.opacityPercent ?? 85) / 100,
                           maxWidth: '80%',
@@ -1987,7 +2249,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                         <div
                           className="font-black tracking-wider text-white uppercase"
                           style={{
-                            fontSize: `calc(9px + ${(settings.watermark.scalePercent || 18) * 0.55}px)`,
+                            fontSize: `calc(9px + ${(settings.watermark.scalePercent || 18) * (isVerticalPreview ? 0.48 : 0.55)}px)`,
                             textShadow: '0 2px 6px rgba(0,0,0,0.9), 0 0 10px rgba(0,0,0,0.6)',
                           }}
                         >
@@ -1996,17 +2258,17 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                       </div>
                     )}
 
-                    {/* WYSIWYG Channel Logo Overlay (Matches exact Channel Settings logoXPercent/logoYPercent) */}
+                    {/* WYSIWYG Channel Logo Overlay (Matches Channel Settings, adapted for 9:16 vertical aspect) */}
                     {hasLogoVisual && (
                       <div
                         className="absolute pointer-events-none"
                         style={{
                           left: `${settings.watermark.logoXPercent ?? 88}%`,
-                          top: `${settings.watermark.logoYPercent ?? 8}%`,
+                          top: `${effLogoY}%`,
                           transform: 'translate(-50%, -50%)',
                           opacity: (settings.watermark.logoOpacityPercent ?? 90) / 100,
-                          width: `${(settings.watermark.logoScalePercent || 18) * 1.3}%`,
-                          maxWidth: '96px',
+                          width: `${effLogoWidthPct}%`,
+                          maxWidth: isVerticalPreview ? '116px' : '96px',
                         }}
                       >
                         {settings.watermark.logoFormat === 'video' && activeLogoVideoUrl ? (
@@ -2020,7 +2282,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                           />
                         ) : (
                           <img
-                            src={settings.watermark.logoDataUrl}
+                            src={activeLogoDataUrl}
                             alt="Channel Logo"
                             className="w-full h-auto object-contain drop-shadow-lg"
                           />
@@ -2038,7 +2300,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
 
                     {/* Bottom 2-Tier News Ticker Preview: Taajaa Vaarthalu (slim, top) + Mukhyamsaalu (taller, bottom one-by-one) */}
                     <div className="absolute bottom-0 inset-x-0 pointer-events-none">
-                      <div className="bg-red-700/95 text-white px-3 py-1 flex items-center gap-2 border-t border-yellow-400/70">
+                      <div className="bg-red-700/95 text-white px-2.5 py-1 flex items-center gap-2 border-t border-yellow-400/70">
                         <span className="px-1.5 py-0.5 rounded bg-white text-red-700 text-[9px] font-black tracking-wider shrink-0">
                           LATEST NEWS
                         </span>
@@ -2052,26 +2314,46 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                           {displayTickerText}
                         </span>
                       </div>
-                      <div className="bg-blue-900/95 text-white px-3 py-2.5 flex items-center gap-2.5 border-t border-yellow-400/80 overflow-hidden">
-                        <span className="px-1.5 py-0.5 rounded bg-yellow-400 text-blue-950 text-[9px] font-black tracking-wider shrink-0">
-                          HEADLINES
-                        </span>
-                        <span
-                          key={headlinePreviewIdx}
-                          className="text-sm sm:text-base leading-tight truncate flex-1 text-center animate-[pulse_0.45s_ease-out_1]"
-                          style={{
-                            fontFamily:
-                              selectedLanguage === 'te' || /[\u0C00-\u0C7F]/.test(activeHeadlinePreview)
-                                ? '"Ramaraja", "Noto Serif Telugu", serif'
-                                : '"Cinzel", "Playfair Display", serif',
-                            fontWeight: selectedLanguage === 'te' ? 400 : 700,
-                          }}
-                        >
-                          {activeHeadlinePreview}
-                        </span>
-                      </div>
+                      {activeLowerThirdBannerUrl && lowerThirdCycleSec < 10 ? (
+                        <div className={`relative w-full bg-black border-t border-yellow-400/80 overflow-hidden ${isVerticalPreview ? 'h-12' : 'h-11 sm:h-12'}`}>
+                          <img
+                            src={activeLowerThirdBannerUrl}
+                            alt="Lower-Third Sponsor Banner"
+                            className="w-full h-full object-fill"
+                          />
+                          <span className="absolute right-2 top-1 px-1.5 py-0.5 rounded bg-black/75 text-amber-300 text-[9px] font-bold tabular-nums">
+                            Banner {10 - lowerThirdCycleSec}s
+                          </span>
+                        </div>
+                      ) : (
+                        <div className={`bg-blue-900/95 text-white px-2.5 flex items-center gap-2 border-t border-yellow-400/80 overflow-hidden ${isVerticalPreview ? 'py-2 min-h-[48px]' : 'py-2.5'}`}>
+                          <span className="px-1.5 py-0.5 rounded bg-yellow-400 text-blue-950 text-[9px] font-black tracking-wider shrink-0">
+                            HEADLINES
+                          </span>
+                          <span
+                            key={headlinePreviewIdx}
+                            className={`${isVerticalPreview ? 'text-xs leading-snug line-clamp-2' : 'text-sm sm:text-base leading-tight truncate'} flex-1 text-center animate-[pulse_0.45s_ease-out_1]`}
+                            style={{
+                              fontFamily:
+                                selectedLanguage === 'te' || /[\u0C00-\u0C7F]/.test(activeHeadlinePreview)
+                                  ? '"Ramaraja", "Noto Serif Telugu", serif'
+                                  : '"Cinzel", "Playfair Display", serif',
+                              fontWeight: selectedLanguage === 'te' ? 400 : 700,
+                            }}
+                          >
+                            {activeHeadlinePreview}
+                          </span>
+                          {activeLowerThirdBannerUrl && (
+                            <span className="text-[9px] text-sky-200 font-semibold tabular-nums shrink-0">
+                              News {30 - lowerThirdCycleSec}s
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </div>
+                    );
+                  })()}
 
                   {footageValidationError && (
                     <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-800 text-xs text-red-900 dark:text-red-200 flex items-start justify-between gap-2">
@@ -2321,7 +2603,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
                         type="text"
                         value={tickerText}
                         onChange={(e) => setTickerText(e.target.value)}
-                        placeholder="Auto-generated from your headline if left empty"
+                        placeholder="Prepared from your headline if left empty"
                         className="w-full px-3 py-2 text-xs bg-neutral-50 dark:bg-neutral-950 border border-neutral-200 dark:border-neutral-800 rounded-lg"
                       />
                     </div>
@@ -2418,60 +2700,226 @@ export const YouTubeNewsStudioPage: React.FC = () => {
               </div>
 
               <div className="divide-y divide-neutral-200 dark:divide-neutral-800">
-                {serverQueueJobs.slice(0, 8).map((job) => (
-                  <div key={job.jobId} className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                    <div className="space-y-0.5 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span
-                          className={`px-2 py-0.5 rounded font-bold text-[10px] uppercase ${
-                            job.status === 'PUBLISHED'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : job.status === 'FAILED'
-                              ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
-                              : 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
-                          }`}
-                        >
-                          {job.status}
-                        </span>
-                        <span className="font-bold text-neutral-900 dark:text-white truncate">
-                          {job.title}
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-neutral-500 truncate">
-                        {job.stageMessage || 'Processing in background...'}
-                      </p>
-                    </div>
+                {serverQueueJobs.slice(0, 8).map((job) => {
+                  const isActiveStep =
+                    job.status === 'QUEUED' ||
+                    job.status === 'CHECKING_CONTENT' ||
+                    job.status === 'PROCEED_APPROVED' ||
+                    job.status === 'PREPARING_STORY' ||
+                    job.status === 'PROCESSING';
+                  const hasShareLink = Boolean(job.youtubeUrl);
 
-                    {job.status === 'PUBLISHED' && job.youtubeUrl && (
-                      <div className="flex items-center gap-2 shrink-0">
-                        <a
-                          href={job.youtubeUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
-                        >
-                          <span>Watch on YouTube</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
-                        <a
-                          href={`https://wa.me/?text=${encodeURIComponent(`${job.title}\n${job.youtubeUrl}`)}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
-                          title="Share on WhatsApp"
-                        >
-                          <Share2 className="w-3 h-3" />
-                          <span>WhatsApp</span>
-                        </a>
+                  return (
+                    <div key={job.jobId} className="py-3 space-y-2 text-xs">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded font-bold text-[10px] uppercase tracking-wide ${
+                                job.status === 'PUBLISHED'
+                                  ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                  : job.status === 'NEEDS_REVIEW'
+                                  ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                  : job.status === 'FAILED' || job.status === 'CANCELLED'
+                                  ? 'bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-300'
+                                  : 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                              }`}
+                            >
+                              {getFriendlyJobStatusLabel(job)}
+                            </span>
+                            <span className="font-bold text-neutral-900 dark:text-white truncate">
+                              {job.title}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {job.stageMessage || 'Working on your broadcast in the background...'}
+                          </p>
+                          {isActiveStep && (
+                            <div className="w-full max-w-md h-1.5 rounded-full bg-neutral-200 dark:bg-neutral-800 overflow-hidden">
+                              <div
+                                className="h-full bg-blue-600 transition-all duration-500"
+                                style={{ width: `${Math.max(8, Math.min(100, job.progress || 10))}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        {job.status === 'NEEDS_REVIEW' && (
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={jobActionBusyId === job.jobId}
+                              onClick={() => handleProceedJob(job.jobId)}
+                              className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                            >
+                              Proceed Anyway
+                            </button>
+                            <button
+                              type="button"
+                              disabled={jobActionBusyId === job.jobId}
+                              onClick={() => handleCancelJob(job.jobId)}
+                              className="px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        )}
+
+                        {job.status === 'FAILED' && (() => {
+                          const expiryMs = job.retryExpiresAt ? new Date(job.retryExpiresAt).getTime() : NaN;
+                          const isExpired = Number.isFinite(expiryMs) && Date.now() > expiryMs;
+                          const canRetry = Boolean(job.retryExpiresAt) && !isExpired;
+                          return (
+                            <div className="flex items-center gap-2 shrink-0">
+                              {canRetry ? (
+                                <button
+                                  type="button"
+                                  disabled={jobActionBusyId === job.jobId}
+                                  onClick={() => handleRetryJob(job.jobId)}
+                                  className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                >
+                                  <RotateCw className="w-3 h-3" />
+                                  <span>Retry</span>
+                                </button>
+                              ) : (
+                                <span className="px-2.5 py-1 rounded-lg bg-neutral-100 dark:bg-neutral-800 text-neutral-500 dark:text-neutral-400 text-[10px] font-semibold">
+                                  Expired · Re-upload
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+
+                        {hasShareLink && job.youtubeUrl && (
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <a
+                              href={job.youtubeUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                            >
+                              <span>Watch on YouTube</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleShareJob(job)}
+                              className="px-2.5 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 text-[11px] font-bold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Share2 className="w-3 h-3" />
+                              <span>{copiedJobId === job.jobId ? 'Copied!' : 'Share'}</span>
+                            </button>
+                            <a
+                              href={`https://wa.me/?text=${encodeURIComponent(`${job.title}\n${job.youtubeUrl}`)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold inline-flex items-center gap-1 shrink-0"
+                              title="Share on WhatsApp"
+                            >
+                              <Share2 className="w-3 h-3" />
+                              <span>WhatsApp</span>
+                            </a>
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                ))}
+
+                      {job.status === 'NEEDS_REVIEW' && job.complianceMessage && (
+                        <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-[11px] text-amber-900 dark:text-amber-200">
+                          <strong>Content Advisory:</strong> {job.complianceMessage}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </Card>
           )}
         </div>
       )}
+
+      {/* Broadcast Scheduled ETA Countdown Modal */}
+      {etaModal && (() => {
+        const mins = Math.floor(etaRemainingSec / 60);
+        const secs = etaRemainingSec % 60;
+        const formattedCountdown = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+        const liveJob = serverQueueJobs.find((j) => j.jobId === etaModal.jobId);
+        const isLiveNow = liveJob?.status === 'PUBLISHED' && Boolean(liveJob.youtubeUrl);
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="broadcast-eta-modal-title"
+          >
+            <div className="w-full max-w-md rounded-2xl border border-neutral-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 shadow-2xl p-6 text-center space-y-5">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+
+              <div className="space-y-1.5">
+                <h2
+                  id="broadcast-eta-modal-title"
+                  className="text-lg font-bold text-neutral-900 dark:text-white"
+                >
+                  {isLiveNow ? 'Video Is Live on YouTube!' : 'Broadcast Scheduled'}
+                </h2>
+                <p className="text-sm text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                  {isLiveNow ? (
+                    <>Your video is ready to watch and share right now.</>
+                  ) : (
+                    <>
+                      Your video will be live on YouTube in approximately{' '}
+                      <strong className="text-neutral-900 dark:text-white">
+                        {etaModal.estimatedMinutes}{' '}
+                        {etaModal.estimatedMinutes === 1 ? 'minute' : 'minutes'}
+                      </strong>
+                      .
+                    </>
+                  )}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50 dark:bg-neutral-950/60 px-4 py-4 space-y-2">
+                <div className="flex items-center justify-center gap-2 text-xs font-semibold uppercase tracking-wide text-neutral-500 dark:text-neutral-400">
+                  <Clock className="h-3.5 w-3.5 text-red-600 dark:text-red-400" />
+                  <span>{isLiveNow ? 'Completed' : 'Estimated Time Remaining'}</span>
+                </div>
+                <div className="text-4xl font-extrabold font-mono tabular-nums tracking-tight text-neutral-900 dark:text-white">
+                  {isLiveNow ? '00:00' : formattedCountdown}
+                </div>
+                {!isLiveNow && (
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    <span className="inline-flex items-center rounded-full bg-red-100 dark:bg-red-950/60 px-2.5 py-0.5 text-[11px] font-bold text-red-700 dark:text-red-300">
+                      {etaModal.queuePosition === 1
+                        ? 'Processing Next'
+                        : `Queue Position #${etaModal.queuePosition}`}
+                    </span>
+                  </div>
+                )}
+                {!isLiveNow && etaRemainingSec === 0 && (
+                  <p className="text-xs text-amber-700 dark:text-amber-300 pt-1">
+                    Finishing final processing — check the Broadcast Queue below for live status.
+                  </p>
+                )}
+              </div>
+
+              <p className="text-xs text-neutral-500 dark:text-neutral-400 leading-relaxed">
+                Click <strong>OK</strong> to close this window and upload another video right away.
+                This video will continue processing in the background even if you close your browser.
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setEtaModal(null)}
+                className="w-full rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm py-3 px-4 transition-colors cursor-pointer"
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

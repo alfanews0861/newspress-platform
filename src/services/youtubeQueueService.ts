@@ -348,8 +348,13 @@ export class YouTubeQueueService {
     if (!isAdmin) {
       const safeTenantId = tenantId && tenantId !== 'tenant_default' ? tenantId : '';
       list = list.filter((j) => {
-        if (currentUid && j.userId === currentUid) return true;
-        if (!j.userId && safeTenantId && j.tenantId === safeTenantId) return true;
+        if (currentUid) {
+          if (j.userId === currentUid) return true;
+          if (!j.userId && safeTenantId && j.tenantId === safeTenantId) return true;
+          return false;
+        }
+        // Unauthenticated / offline local test mode: strictly isolate by requested tenantId
+        if (safeTenantId && j.tenantId === safeTenantId) return true;
         return false;
       });
     }
@@ -623,9 +628,20 @@ export class YouTubeQueueService {
       // Step 5: Studio Composition & Mastering
       await updateJob('video_mastering', 65, 'Mastering 1080p broadcast video with watermark, audio ducking, and ticker...');
 
-      const { introVideoBlob, outroVideoBlob, animatedLogoBlob } = await YouTubeService.getHydratedIntroOutroBlobs();
+      const { introVideoBlob, outroVideoBlob, animatedLogoBlob, logoImageBlob, lowerThirdBannerBlob } =
+        await YouTubeService.getHydratedIntroOutroBlobs();
+      let hydratedLogoDataUrl = settings.watermark.logoDataUrl;
+      if (!hydratedLogoDataUrl && logoImageBlob && !animatedLogoBlob && typeof FileReader !== 'undefined') {
+        hydratedLogoDataUrl = await new Promise<string | undefined>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve((reader.result as string) || undefined);
+          reader.onerror = () => resolve(undefined);
+          reader.readAsDataURL(logoImageBlob);
+        });
+      }
       const hydratedWatermark = {
         ...settings.watermark,
+        ...(hydratedLogoDataUrl ? { logoDataUrl: hydratedLogoDataUrl } : {}),
         logoVideoBlob: settings.watermark.logoVideoBlob || animatedLogoBlob,
       };
 
@@ -638,6 +654,8 @@ export class YouTubeQueueService {
         language: payload.language,
         introVideoBlob,
         outroVideoBlob,
+        lowerThirdBannerBlob,
+        lowerThirdBannerUrl: settings.lowerThirdBannerUrl,
         introVideoUrl: settings.introVideoUrl,
         outroVideoUrl: settings.outroVideoUrl,
         watermarkSettings: hydratedWatermark,

@@ -207,13 +207,23 @@ export async function measureStoriesInBrowserDom(
     return {};
   }
 
-  // Wait briefly for Telugu/Indic web fonts (Mallanna, Ramabhadra, Anek Telugu) to finish loading
+  // Wait for Telugu/Indic web fonts (Mallanna, Ramabhadra, Anek Telugu) to finish loading
   try {
-    if (document.fonts && document.fonts.ready) {
-      await Promise.race([
-        document.fonts.ready,
-        new Promise((resolve) => window.setTimeout(resolve, 1100)),
-      ]);
+    if (document.fonts) {
+      if (typeof document.fonts.load === 'function') {
+        await Promise.race([
+          Promise.all([
+            document.fonts.load('400 11.2px "Mallanna"').catch(() => []),
+            document.fonts.ready,
+          ]),
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      } else if (document.fonts.ready) {
+        await Promise.race([
+          document.fonts.ready,
+          new Promise((resolve) => window.setTimeout(resolve, 2500)),
+        ]);
+      }
     }
   } catch {
     // Continue with current fonts if FontFaceSet check fails
@@ -307,7 +317,7 @@ export async function measureStoriesInBrowserDom(
       const lockedTypo = getLockedBodyTypography(script);
       const bodyFontFam = getBodyFontForScript(script);
       const bodyFontPx = lockedTypo.fontSizePx;
-      const bodyLh = isIndic ? 1.30 : lockedTypo.lineHeight;
+      const bodyLh = lockedTypo.lineHeight;
       const hlFontFam = isIndic
         ? "'Ramabhadra', 'Anek Telugu', 'Noto Serif Telugu', sans-serif"
         : "'Playfair Display', Georgia, serif";
@@ -354,7 +364,7 @@ export async function measureStoriesInBrowserDom(
             `width:${innerW}px`,
             `font-family:${bodyFontFam}`,
             `font-size:${subPx}px`,
-            `line-height:${isIndic ? 1.30 : 1.24}`,
+            `line-height:${isIndic ? 1.34 : 1.24}`,
             'font-weight:400',
             'margin:0 0 4px 0',
           ].join(';');

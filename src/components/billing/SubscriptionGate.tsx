@@ -110,7 +110,7 @@ export const SubscriptionGate: React.FC<SubscriptionGateProps> = ({
                   <div>
                     <div className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
                       {isTrial
-                        ? status === 'EXPIRED'
+                        ? status === 'EXPIRED' || status === 'UNPAID' || status === 'CANCELLED'
                           ? 'Trial Completed'
                           : 'Included on Sign-Up'
                         : plan.audienceLabel || 'Commercial Plan'}

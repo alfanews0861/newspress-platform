@@ -10,7 +10,7 @@
 export const SEO_CANONICAL_ORIGIN = 'https://youpress.in';
 export const SEO_SITE_NAME = 'YouPress';
 export const SEO_LEGAL_ENTITY = 'Alfa New Gen Platforms';
-export const SEO_DEFAULT_OG_IMAGE = `${SEO_CANONICAL_ORIGIN}/assets/aistudio/Colorful_Youpress_Gradient_Logo_46bc1a76.png`;
+export const SEO_DEFAULT_OG_IMAGE = `${SEO_CANONICAL_ORIGIN}/assets/brand/youpress-logo.png`;
 export const SEO_SUPPORT_EMAIL = 'alfanewsservice@gmail.com';
 export const SEO_OPERATIONS_EMAIL = 'alfanews0861@gmail.com';
 

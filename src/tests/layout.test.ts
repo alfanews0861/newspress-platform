@@ -34,6 +34,7 @@ import { PageBalanceService } from '../services/pageBalanceService';
 import { PagePlanningEngine, measureStoryNaturalHeightPx } from '../services/pagePlanningEngine';
 import { EditionContentEligibilityService } from '../services/editionContentEligibilityService';
 import { EditionPersistenceService } from '../services/editionPersistenceService';
+import { FontRegistryService } from '../services/fontRegistryService';
 import {
   getRealStorySentences,
   getUniqueCompleteStorySentences,
@@ -1137,8 +1138,37 @@ async function runLayoutEngineTests() {
   }
   console.log('✓ Test 39 Passed: Text-only continuation blocks stay compact with zero cavernous vertical stretch');
 
+  // Test 40: Locked Mallanna Telugu body typography standard (11.2px / 1.36)
+  const lockedIndic = getLockedBodyTypography('te');
+  assert(
+    lockedIndic.fontSizePx === 11.2 && lockedIndic.lineHeight === 1.36,
+    `Expected Telugu locked body typography 11.2px / 1.36, got ${lockedIndic.fontSizePx}px / ${lockedIndic.lineHeight}`
+  );
+  const teHeights = measureStoryNaturalHeightPx({
+    story: unevenPool[0],
+    columnSpan: 2,
+    widthPx: 300,
+    role: 'STANDARD',
+    imgPlacement: 'none',
+    showBullets: false,
+    pageNumber: 2,
+  });
+  assert(
+    teHeights.naturalHeight >= 140 && teHeights.minRequiredHeight <= teHeights.naturalHeight,
+    `Expected calibrated Mallanna 11.2px naturalHeight >= 140px, got ${teHeights.naturalHeight}px`
+  );
+  console.log('✓ Test 40 Passed: Locked Mallanna Telugu body typography (11.2px / 1.36) verified');
+
+  // Test 41: Mallanna font registration in production font registry
+  const mallannaCheck = FontRegistryService.validateFontForText('Mallanna', 'తెలుగు వార్తా పత్రిక ప్రధాన సంచిక');
+  assert(
+    mallannaCheck.isValid === true && mallannaCheck.font?.fontFamily === 'Mallanna',
+    `Expected Mallanna to be registered and valid for Telugu text, got: ${mallannaCheck.reason || 'invalid'}`
+  );
+  console.log('✓ Test 41 Passed: Mallanna production font registration verified');
+
   console.log('====================================================');
-  console.log('PHASE 4 TEST SUMMARY: 39 / 39 PASSED');
+  console.log('PHASE 4 TEST SUMMARY: 41 / 41 PASSED');
   console.log('====================================================');
 }
 

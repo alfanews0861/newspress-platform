@@ -3295,7 +3295,7 @@ export const PageDesignerPage: React.FC = () => {
           gridColumnWidth: grid.columnWidth,
           gridGutterWidth: grid.gutterWidth,
           dtpMode: 'live_sequential',
-          forceFresh: true,
+          forceFresh: false,
           editionDate: editionIsoDateValue,
           widthMm,
           heightMm,
@@ -3316,7 +3316,7 @@ export const PageDesignerPage: React.FC = () => {
         throw new Error(`Server PDF HTTP ${resp.status}`);
       }
       const data = await resp.json();
-      if (!data?.pdfBase64) {
+      if (!data?.pdfBase64 && !data?.pdfUrl) {
         throw new Error('Empty PDF payload');
       }
 
@@ -3326,10 +3326,29 @@ export const PageDesignerPage: React.FC = () => {
         stage: 'Preparing direct PDF viewer...',
       });
 
-      const bin = atob(data.pdfBase64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const blob = new Blob([bytes], { type: 'application/pdf' });
+      let blob: Blob | null = null;
+      let byteLength = Number(data.sizeBytes) || 0;
+      if (typeof data.pdfUrl === 'string' && /^https:\/\//i.test(data.pdfUrl)) {
+        try {
+          const pdfResp = await fetch(data.pdfUrl);
+          if (pdfResp.ok) {
+            blob = await pdfResp.blob();
+            byteLength = byteLength || blob.size;
+          }
+        } catch {
+          blob = null;
+        }
+      }
+      if (!blob && typeof data.pdfBase64 === 'string' && data.pdfBase64.length > 0) {
+        const bin = atob(data.pdfBase64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        blob = new Blob([bytes], { type: 'application/pdf' });
+        byteLength = byteLength || bytes.length;
+      }
+      if (!blob) {
+        throw new Error('Unable to download compiled PDF');
+      }
       const blobUrl = URL.createObjectURL(blob);
 
       if (serverPdfState.url) {
@@ -3339,7 +3358,7 @@ export const PageDesignerPage: React.FC = () => {
       setServerPdfState({
         viewPdf: true,
         url: blobUrl,
-        sizeKb: Math.round((data.sizeBytes || bytes.length) / 1024),
+        sizeKb: Math.round(byteLength / 1024),
         cached: Boolean(data.cached),
       });
       setLayoutPrepState({ active: false, progress: 100, stage: '' });

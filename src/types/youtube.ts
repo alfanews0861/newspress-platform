@@ -43,6 +43,7 @@ export type WatermarkPlacement = 'top-right' | 'top-left' | 'bottom-right' | 'bo
 export interface WatermarkSettings {
   // Channel Logo Settings (Static & Animated Broadcast Logo Bug)
   logoUrl?: string;
+  logoStoragePath?: string;
   logoDataUrl?: string; // base64 / blob
   isAnimatedLogo?: boolean;
   logoFormat?: 'video' | 'gif' | 'image';
@@ -171,10 +172,13 @@ export const VOICE_ACTORS: VoiceActorProfile[] = [
 export interface YouTubeChannelBrandingSettings {
   introVideoUrl?: string;
   introVideoFileName?: string;
+  introVideoStoragePath?: string;
   outroVideoUrl?: string;
   outroVideoFileName?: string;
+  outroVideoStoragePath?: string;
   lowerThirdBannerUrl?: string;
   lowerThirdBannerFileName?: string;
+  lowerThirdBannerStoragePath?: string;
   watermark: WatermarkSettings;
   defaultLanguage: SupportedIndianLanguage;
   voiceGender: 'male' | 'female';

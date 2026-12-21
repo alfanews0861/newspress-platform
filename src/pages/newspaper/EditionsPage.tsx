@@ -66,20 +66,7 @@ export const EditionsPage: React.FC = () => {
       })
       .catch(() => {});
 
-    void wireFeedService
-      .fetchLiveWireListingsOnce(600)
-      .then((liveListings) => {
-        if (cancelled) return;
-        if (liveListings.length > 0) {
-          marketplaceService.upsertLiveWireListings(liveListings);
-          setRefreshTick((t) => t + 1);
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setIsSyncingFeed(false);
-      });
-
+    // Single shared cached subscription (avoids redundant 600-doc getDocs + 1000-doc onSnapshot double read!)
     const unsubscribe = wireFeedService.subscribeLiveWireListings((liveListings) => {
       if (cancelled) return;
       if (liveListings.length > 0) {

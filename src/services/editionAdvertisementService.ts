@@ -14,6 +14,9 @@ import { NotificationService } from './notificationService';
 
 export class EditionAdvertisementService {
   private static adReservations: Map<string, EditionAdvertisementReservation> = new Map();
+  private static lastSyncedByTenant: Map<string, number> = new Map();
+  private static syncInFlightByTenant: Map<string, Promise<EditionAdvertisementReservation[]>> = new Map();
+  private static readonly SYNC_TTL_MS = 10 * 60 * 1000;
 
   private static persistReservationToFirestore(reservation: EditionAdvertisementReservation): void {
     if (!db) return;
@@ -22,22 +25,40 @@ export class EditionAdvertisementService {
     );
   }
 
-  public static async syncFromFirestore(tenantId?: string): Promise<EditionAdvertisementReservation[]> {
+  public static async syncFromFirestore(
+    tenantId?: string,
+    force = false
+  ): Promise<EditionAdvertisementReservation[]> {
     if (!db) return Array.from(this.adReservations.values());
-    try {
-      const colRef = collection(db, 'edition_ad_reservations');
-      const q = tenantId ? query(colRef, where('tenantId', '==', tenantId)) : colRef;
-      const snap = await getDocs(q);
-      snap.forEach((d) => {
-        const item = d.data() as EditionAdvertisementReservation;
-        if (item?.reservationId) {
-          this.adReservations.set(item.reservationId, item);
-        }
-      });
-    } catch (err) {
-      console.warn('[EditionAdvertisementService] Firestore sync skipped:', err);
+    const key = tenantId || '__all__';
+    const lastAt = this.lastSyncedByTenant.get(key) || 0;
+    if (!force && lastAt > 0 && Date.now() - lastAt < this.SYNC_TTL_MS) {
+      return Array.from(this.adReservations.values());
     }
-    return Array.from(this.adReservations.values());
+    const existing = this.syncInFlightByTenant.get(key);
+    if (existing) return existing;
+
+    const task = (async () => {
+      try {
+        const colRef = collection(db, 'edition_ad_reservations');
+        const q = tenantId ? query(colRef, where('tenantId', '==', tenantId)) : colRef;
+        const snap = await getDocs(q);
+        snap.forEach((d) => {
+          const item = d.data() as EditionAdvertisementReservation;
+          if (item?.reservationId) {
+            this.adReservations.set(item.reservationId, item);
+          }
+        });
+        this.lastSyncedByTenant.set(key, Date.now());
+      } catch (err) {
+        console.warn('[EditionAdvertisementService] Firestore sync skipped:', err);
+      } finally {
+        this.syncInFlightByTenant.delete(key);
+      }
+      return Array.from(this.adReservations.values());
+    })();
+    this.syncInFlightByTenant.set(key, task);
+    return task;
   }
 
   public static resetStore(): void {

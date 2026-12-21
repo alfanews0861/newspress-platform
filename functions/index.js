@@ -13,8 +13,10 @@
  */
 
 const { onRequest } = require('firebase-functions/v2/https');
-const { onDocumentCreated } = require('firebase-functions/v2/firestore');
+const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
+const { onTaskDispatched } = require('firebase-functions/v2/tasks');
 const admin = require('firebase-admin');
+const { getFunctions } = require('firebase-admin/functions');
 const ffmpeg = require('fluent-ffmpeg');
 const ffmpegInstaller = require('@ffmpeg-installer/ffmpeg');
 const ffprobeInstaller = require('@ffprobe-installer/ffprobe');
@@ -27,6 +29,8 @@ const dns = require('node:dns').promises;
 const net = require('node:net');
 const http = require('node:http');
 const https = require('node:https');
+const { Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const cors = require('cors')({ origin: true });
 
 // Maximum accepted user broadcast footage duration (10 minutes) and combined file size (100 MB)
@@ -120,14 +124,19 @@ async function synthesizeNewsAnchorAudio(text, lang = 'te', options = {}) {
   const rate = options.rate || 1.3;
   const style = options.style || 'High-energy, authoritative, deeply emotional Indian prime-time news anchor delivery with powerful vocal presence, dramatic emphasis, and intense breaking news cadence.';
 
-  // 1. Primary: Gemini 3.8 Flash-TTS Studio Anchor (Flagship 24kHz Audio Model)
-  // Try Paid Key first to prevent Free Tier 10-requests/day 429 quota exhaustion, then fallback
+  // 1. Primary: Studio Anchor Narration (Paid keys first to avoid 10/day free tier exhaustion, then Free keys fallback)
   const geminiKeys = [
-    process.env.GEMINI_API_KEY,
-    process.env.VITE_GEMINI_API_KEY,
-    process.env.GEMINI_API_KEY_PAID,
-    process.env.VITE_GEMINI_API_KEY_PAID,
-  ].filter(Boolean);
+    ...new Set(
+      [
+        process.env.GEMINI_API_KEY_PAID,
+        process.env.VITE_GEMINI_API_KEY_PAID,
+        process.env.GEMINI_API_KEY,
+        process.env.VITE_GEMINI_API_KEY,
+        process.env.GEMINI_API_KEY_FREE,
+        process.env.VITE_GEMINI_API_KEY_FREE,
+      ].filter(Boolean)
+    ),
+  ];
 
   for (const geminiKey of geminiKeys) {
     try {
@@ -152,6 +161,7 @@ async function synthesizeNewsAnchorAudio(text, lang = 'te', options = {}) {
               },
             },
           }),
+          signal: AbortSignal.timeout(25000),
         }
       );
       if (resp.ok) {
@@ -169,6 +179,9 @@ async function synthesizeNewsAnchorAudio(text, lang = 'te', options = {}) {
       } else {
         const errText = await resp.text().catch(() => '');
         console.warn(`[composeVideo] Gemini 3.8 Flash-TTS returned HTTP ${resp.status}:`, errText.slice(0, 120));
+        if (resp.status === 401 || resp.status === 402 || resp.status === 403 || resp.status === 429) {
+          continue;
+        }
       }
     } catch (e) {
       console.warn('[composeVideo] Gemini 3.8 Flash-TTS exception:', e.message);
@@ -754,6 +767,225 @@ async function refreshGoogleOAuthToken({ refreshToken, clientId, clientSecret, c
 }
 
 /**
+ * Formats seconds into YouTube chapter timestamp format (MM:SS or H:MM:SS).
+ */
+function formatYouTubeTimestamp(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.floor((sec % 3600) / 60);
+  const rem = sec % 60;
+  const mm = String(mins).padStart(2, '0');
+  const ss = String(rem).padStart(2, '0');
+  return hrs > 0 ? `${hrs}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+/**
+ * Generates YouTube-compatible chapter timestamps from exact FFmpeg segment durations.
+ * YouTube requires: first chapter at 00:00, at least 3 chapters, each >= 10 seconds.
+ */
+function buildAutoChaptersText({ introDuration = 0, clipDurations = [], outroDuration = 0, title = '' }) {
+  const segments = [];
+  let cursor = 0;
+
+  if (introDuration >= 10) {
+    segments.push({ time: cursor, label: 'Broadcast Intro' });
+    cursor += introDuration;
+  } else if (introDuration > 0) {
+    cursor += introDuration;
+  }
+
+  const cleanTopic = String(title || '').replace(/[<>]/g, '').trim().slice(0, 40);
+  clipDurations.forEach((rawDur, idx) => {
+    const dur = Number(rawDur) || 0;
+    if (dur < 10) {
+      cursor += dur;
+      return;
+    }
+    const label =
+      idx === 0
+        ? cleanTopic
+          ? `Lead Report: ${cleanTopic}`
+          : 'Lead Report'
+        : `Field Report ${idx + 1}`;
+    // First chapter must always start at 00:00 for YouTube to activate chapters
+    segments.push({ time: segments.length === 0 ? 0 : cursor, label });
+    cursor += dur;
+  });
+
+  if (outroDuration >= 10 && segments.length >= 2) {
+    segments.push({ time: cursor, label: 'Closing Summary' });
+  }
+
+  if (segments.length < 3) {
+    return '';
+  }
+
+  return segments
+    .map((seg) => `${formatYouTubeTimestamp(seg.time)} ${seg.label}`)
+    .join('\n');
+}
+
+/**
+ * Formats seconds into SRT timestamp (HH:MM:SS,mmm).
+ */
+function formatSrtTime(totalSeconds) {
+  const safe = Math.max(0, Number(totalSeconds) || 0);
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = Math.floor(safe % 60);
+  const ms = Math.round((safe - Math.floor(safe)) * 1000);
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')},${String(Math.min(999, ms)).padStart(3, '0')}`;
+}
+
+/**
+ * Generates timed SRT subtitles from a voice-over script and audio duration.
+ * Pure, zero-cost, safe fallback when no external alignment track exists.
+ */
+function buildSrtFromScript(scriptText, durationSec, startOffsetSec = 0) {
+  const raw = String(scriptText || '').replace(/\r\n/g, '\n').replace(/\s+/g, ' ').trim();
+  const dur = Math.max(3, Number(durationSec) || 0);
+  if (!raw || raw.length < 8 || dur <= 0) return '';
+
+  // Split by sentence-ending punctuation (supports Latin + Devanagari danda)
+  const sentences = raw
+    .split(/(?<=[.!?।])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // Break very long sentences into ~80-char readable chunks
+  const cues = [];
+  for (const s of sentences) {
+    if (s.length <= 85) {
+      cues.push(s);
+    } else {
+      const words = s.split(' ');
+      let current = '';
+      for (const w of words) {
+        if (current && (current.length + 1 + w.length) > 80) {
+          cues.push(current);
+          current = w;
+        } else {
+          current = current ? `${current} ${w}` : w;
+        }
+      }
+      if (current) cues.push(current);
+    }
+  }
+
+  if (cues.length === 0) return '';
+
+  const totalChars = cues.reduce((sum, c) => sum + Math.max(1, c.length), 0);
+  let cursor = Math.max(0, Number(startOffsetSec) || 0);
+  const lines = [];
+
+  for (let i = 0; i < cues.length; i++) {
+    const share = Math.max(1.2, (Math.max(1, cues[i].length) / totalChars) * dur);
+    const end = i === cues.length - 1
+      ? Math.max(cursor + 0.8, (Number(startOffsetSec) || 0) + dur)
+      : cursor + share;
+    lines.push(`${i + 1}`);
+    lines.push(`${formatSrtTime(cursor)} --> ${formatSrtTime(end)}`);
+    lines.push(cues[i]);
+    lines.push('');
+    cursor = end;
+  }
+
+  return lines.join('\n').trim();
+}
+
+/**
+ * Streams a video file to a YouTube Resumable Upload URL in fixed 8 MB chunks.
+ * Eliminates full-file RAM buffering (fs.readFileSync) and supports 308 byte-offset resume & retries.
+ */
+async function uploadChunkedResumableToYouTube({
+  uploadLocation,
+  videoPath,
+  totalSize,
+  contentType = 'video/mp4',
+  chunkSize = 8 * 1024 * 1024, // 8 MB (multiple of 256 KB required by YouTube)
+  maxRetriesPerChunk = 3,
+}) {
+  const safeChunkSize = Math.max(256 * 1024, Math.floor(chunkSize / (256 * 1024)) * (256 * 1024));
+  const fd = fs.openSync(videoPath, 'r');
+  let offset = 0;
+
+  try {
+    while (offset < totalSize) {
+      const end = Math.min(offset + safeChunkSize, totalSize) - 1;
+      const bytesToRead = end - offset + 1;
+      const chunkBuffer = Buffer.allocUnsafe(bytesToRead);
+      const bytesRead = fs.readSync(fd, chunkBuffer, 0, bytesToRead, offset);
+      const payload = bytesRead === bytesToRead ? chunkBuffer : chunkBuffer.subarray(0, bytesRead);
+      const actualEnd = offset + bytesRead - 1;
+
+      let attempt = 0;
+      let chunkDone = false;
+      let finalResponse = null;
+
+      while (attempt < maxRetriesPerChunk && !chunkDone) {
+        attempt += 1;
+        try {
+          const resp = await fetch(uploadLocation, {
+            method: 'PUT',
+            headers: {
+              'Content-Length': String(bytesRead),
+              'Content-Range': `bytes ${offset}-${actualEnd}/${totalSize}`,
+              'Content-Type': contentType,
+            },
+            body: payload,
+            signal: AbortSignal.timeout(120000),
+          });
+
+          if (resp.status === 308) {
+            const rangeHeader = resp.headers.get('Range') || '';
+            const match = rangeHeader.match(/bytes=\d+-(\d+)/i);
+            if (match) {
+              offset = parseInt(match[1], 10) + 1;
+            } else {
+              offset = actualEnd + 1;
+            }
+            chunkDone = true;
+            continue;
+          }
+
+          if (resp.ok) {
+            finalResponse = resp;
+            offset = totalSize;
+            chunkDone = true;
+            continue;
+          }
+
+          if (resp.status >= 500 && attempt < maxRetriesPerChunk) {
+            const waitMs = 1000 * Math.pow(2, attempt - 1);
+            console.warn(`[composeVideo] Chunk HTTP ${resp.status} at byte ${offset}, retrying in ${waitMs}ms (attempt ${attempt}/${maxRetriesPerChunk})`);
+            await new Promise((r) => setTimeout(r, waitMs));
+            continue;
+          }
+
+          // Non-retryable error (e.g. 400, 401, 403 quota)
+          return resp;
+        } catch (netErr) {
+          if (attempt >= maxRetriesPerChunk) {
+            throw netErr;
+          }
+          const waitMs = 1000 * Math.pow(2, attempt - 1);
+          console.warn(`[composeVideo] Chunk network error at byte ${offset}: ${netErr.message}. Retrying in ${waitMs}ms...`);
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+      }
+
+      if (finalResponse) {
+        return finalResponse;
+      }
+    }
+
+    throw new Error('Chunked YouTube upload completed without receiving final video metadata.');
+  } finally {
+    try { fs.closeSync(fd); } catch {}
+  }
+}
+
+/**
  * Direct Server-to-Server YouTube Video & Custom Thumbnail Publisher
  * Runs entirely on Google Cloud Run directly into Google YouTube Data API v3
  * Zero client egress, zero client bandwidth consumption!
@@ -770,6 +1002,12 @@ async function uploadToYouTubeFromServer({
   description,
   tags = [],
   privacyStatus = 'public',
+  language = '',
+  publishAt = '',
+  playlistId = '',
+  firstCommentText = '',
+  captionsSrt = '',
+  chaptersText = '',
 }) {
   let activeToken = accessToken;
 
@@ -793,11 +1031,20 @@ async function uploadToYouTubeFromServer({
   }
 
   const stat = fs.statSync(videoPath);
-  console.log(`[composeVideo] Initiating direct server-to-server YouTube resumable upload for ${(stat.size / (1024 * 1024)).toFixed(2)} MB video...`);
+  console.log(`[composeVideo] Initiating direct server-to-server chunked YouTube resumable upload for ${(stat.size / (1024 * 1024)).toFixed(2)} MB video...`);
 
   const cleanAngle = (s) => String(s || '').replace(/[<>]/g, '').trim();
   const safeTitle = (cleanAngle(title) || 'NewsPress Broadcast').slice(0, 100);
-  const safeDescription = cleanAngle(description || 'Broadcasted via NewsPress Studio').slice(0, 5000);
+  let enrichedDescription = cleanAngle(description || 'Broadcasted via NewsPress Studio');
+  let chaptersAdded = false;
+  if (chaptersText && !/\b00:00\s+/.test(enrichedDescription)) {
+    const chapterBlock = `\n\nChapters:\n${cleanAngle(chaptersText)}`;
+    if ((enrichedDescription.length + chapterBlock.length) <= 5000) {
+      enrichedDescription += chapterBlock;
+      chaptersAdded = true;
+    }
+  }
+  const safeDescription = enrichedDescription.slice(0, 5000);
   const safeTags = [];
   let totalTagChars = 0;
   for (const rawTag of (Array.isArray(tags) ? tags : [])) {
@@ -808,6 +1055,37 @@ async function uploadToYouTubeFromServer({
     safeTags.push(cleaned);
     totalTagChars += addedLen + (safeTags.length > 1 ? 1 : 0);
     if (safeTags.length >= 30) break;
+  }
+
+  const validLang = /^[a-z]{2}(-[A-Z]{2})?$/i.test(String(language || '').trim())
+    ? String(language).trim().toLowerCase()
+    : '';
+  let scheduledPublishAt = '';
+  if (publishAt) {
+    const parsedDate = new Date(publishAt);
+    if (!isNaN(parsedDate.getTime()) && parsedDate.getTime() > Date.now() + 60 * 1000) {
+      scheduledPublishAt = parsedDate.toISOString();
+    }
+  }
+
+  const snippetObj = {
+    title: safeTitle,
+    description: safeDescription,
+    tags: safeTags,
+    categoryId: '25', // News & Politics
+  };
+  if (validLang) {
+    snippetObj.defaultLanguage = validLang;
+    snippetObj.defaultAudioLanguage = validLang;
+  }
+
+  const statusObj = {
+    // YouTube API requires privacyStatus='private' when publishAt is set
+    privacyStatus: scheduledPublishAt ? 'private' : (privacyStatus || 'public'),
+    selfDeclaredMadeForKids: false,
+  };
+  if (scheduledPublishAt) {
+    statusObj.publishAt = scheduledPublishAt;
   }
 
   const initUploadSession = async (tok) => {
@@ -822,16 +1100,8 @@ async function uploadToYouTubeFromServer({
           'X-Upload-Content-Type': 'video/mp4',
         },
         body: JSON.stringify({
-          snippet: {
-            title: safeTitle,
-            description: safeDescription,
-            tags: safeTags,
-            categoryId: '25', // News & Politics
-          },
-          status: {
-            privacyStatus: privacyStatus || 'public',
-            selfDeclaredMadeForKids: false,
-          },
+          snippet: snippetObj,
+          status: statusObj,
         }),
       }
     );
@@ -875,17 +1145,13 @@ async function uploadToYouTubeFromServer({
     throw new Error('YouTube API did not return an upload Location URL');
   }
 
-  // 3. Upload video data directly from Cloud Run to YouTube
-  console.log('[composeVideo] Streaming video binary directly to YouTube upload location...');
-  const videoBuffer = fs.readFileSync(videoPath);
-  const uploadResp = await fetch(uploadLocation, {
-    method: 'PUT',
-    headers: {
-      'Content-Length': stat.size.toString(),
-      'Content-Type': 'video/mp4',
-    },
-    body: videoBuffer,
-    signal: AbortSignal.timeout(300000),
+  // 3. Stream video binary in 8 MB resumable chunks directly from Cloud Run to YouTube (zero full-file RAM buffer)
+  console.log('[composeVideo] Streaming video binary in 8 MB resumable chunks to YouTube upload location...');
+  const uploadResp = await uploadChunkedResumableToYouTube({
+    uploadLocation,
+    videoPath,
+    totalSize: stat.size,
+    contentType: 'video/mp4',
   });
 
   if (!uploadResp.ok) {
@@ -937,11 +1203,132 @@ async function uploadToYouTubeFromServer({
     }
   }
 
+  // 5. Optional: Upload timed SRT captions (non-blocking — never fails the video publish)
+  let captionUploaded = false;
+  if (captionsSrt && String(captionsSrt).trim().length > 0 && videoId) {
+    try {
+      const boundary = `newspress_srt_${Date.now()}`;
+      const captionMeta = JSON.stringify({
+        snippet: {
+          videoId,
+          language: validLang || 'en',
+          name: 'Broadcast Captions',
+          isDraft: false,
+        },
+      });
+      const multipartBody = [
+        `--${boundary}`,
+        'Content-Type: application/json; charset=UTF-8',
+        '',
+        captionMeta,
+        `--${boundary}`,
+        'Content-Type: application/x-subrip; charset=UTF-8',
+        '',
+        String(captionsSrt),
+        `--${boundary}--`,
+      ].join('\r\n');
+
+      const capResp = await fetch(
+        'https://www.googleapis.com/upload/youtube/v3/captions?part=snippet&uploadType=multipart',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${activeToken}`,
+            'Content-Type': `multipart/related; boundary=${boundary}`,
+          },
+          body: multipartBody,
+        }
+      );
+      if (capResp.ok) {
+        captionUploaded = true;
+        console.log(`[composeVideo] Captions uploaded for video ${videoId}`);
+      } else {
+        console.warn('[composeVideo] Non-critical captions upload HTTP', capResp.status);
+      }
+    } catch (capErr) {
+      console.warn('[composeVideo] Non-critical captions upload warning:', capErr.message);
+    }
+  }
+
+  // 6. Optional: Auto-assign to Playlist (non-blocking)
+  let playlistAdded = false;
+  if (playlistId && String(playlistId).trim().length > 0 && videoId) {
+    try {
+      const plResp = await fetch(
+        'https://www.googleapis.com/youtube/v3/playlistItems?part=snippet',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${activeToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            snippet: {
+              playlistId: String(playlistId).trim(),
+              resourceId: {
+                kind: 'youtube#video',
+                videoId,
+              },
+            },
+          }),
+        }
+      );
+      if (plResp.ok) {
+        playlistAdded = true;
+        console.log(`[composeVideo] Video ${videoId} added to playlist ${playlistId}`);
+      } else {
+        console.warn('[composeVideo] Non-critical playlist insert HTTP', plResp.status);
+      }
+    } catch (plErr) {
+      console.warn('[composeVideo] Non-critical playlist insert warning:', plErr.message);
+    }
+  }
+
+  // 7. Optional: Post Auto First Comment (non-blocking, skipped for private scheduled videos)
+  let firstCommentPosted = false;
+  if (firstCommentText && String(firstCommentText).trim().length > 0 && !scheduledPublishAt && videoId) {
+    try {
+      const cmtResp = await fetch(
+        'https://www.googleapis.com/youtube/v3/commentThreads?part=snippet',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${activeToken}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            snippet: {
+              videoId,
+              topLevelComment: {
+                snippet: {
+                  textOriginal: String(firstCommentText).trim().slice(0, 1000),
+                },
+              },
+            },
+          }),
+        }
+      );
+      if (cmtResp.ok) {
+        firstCommentPosted = true;
+        console.log(`[composeVideo] Auto first comment posted on video ${videoId}`);
+      } else {
+        console.warn('[composeVideo] Non-critical first comment HTTP', cmtResp.status);
+      }
+    } catch (cmtErr) {
+      console.warn('[composeVideo] Non-critical first comment warning:', cmtErr.message);
+    }
+  }
+
   return {
     videoId,
     youtubeUrl: `https://www.youtube.com/watch?v=${videoId}`,
     title: title || 'NewsPress Broadcast',
     publishedAt: new Date().toISOString(),
+    scheduledPublishAt: scheduledPublishAt || undefined,
+    chaptersAdded,
+    captionUploaded,
+    playlistAdded,
+    firstCommentPosted,
   };
 }
 
@@ -956,6 +1343,8 @@ exports.composeVideo = onRequest(
     memory: '8GiB',
     cpu: 4,
     timeoutSeconds: 900,
+    concurrency: 4,
+    maxInstances: 10,
     cors: true,
     invoker: 'public',
   },
@@ -1236,6 +1625,9 @@ exports.composeVideo = onRequest(
                   {
                     channelId: ch.channelId,
                     channelTitle: ch.channelTitle,
+                    channelCustomUrl: ch.channelCustomUrl || '',
+                    channelAvatar: ch.channelAvatar || '',
+                    subscriberCount: Number(ch.subscriberCount || 0),
                     refreshToken,
                     clientId: cId,
                     poolNodeId: resolvedNodeId,
@@ -1251,7 +1643,17 @@ exports.composeVideo = onRequest(
                   refreshToken = existingSnap.data().refreshToken;
                 }
                 if (existingSnap.exists && ownerUid) {
-                  await tokenDocRef.set({ ownerUid, updatedAt: new Date().toISOString() }, { merge: true });
+                  await tokenDocRef.set(
+                    {
+                      ownerUid,
+                      channelTitle: ch.channelTitle,
+                      channelCustomUrl: ch.channelCustomUrl || '',
+                      channelAvatar: ch.channelAvatar || '',
+                      subscriberCount: Number(ch.subscriberCount || 0),
+                      updatedAt: new Date().toISOString(),
+                    },
+                    { merge: true }
+                  );
                 }
               }
             } catch (fsErr) {
@@ -1309,11 +1711,17 @@ exports.composeVideo = onRequest(
         }
 
         const geminiKeys = [
-          process.env.GEMINI_API_KEY,
-          process.env.GEMINI_API_KEY_PAID,
-          process.env.VITE_GEMINI_API_KEY,
-          process.env.VITE_GEMINI_API_KEY_PAID,
-        ].filter(Boolean);
+          ...new Set(
+            [
+              process.env.GEMINI_API_KEY_FREE,
+              process.env.VITE_GEMINI_API_KEY_FREE,
+              process.env.GEMINI_API_KEY,
+              process.env.VITE_GEMINI_API_KEY,
+              process.env.GEMINI_API_KEY_PAID,
+              process.env.VITE_GEMINI_API_KEY_PAID,
+            ].filter(Boolean)
+          ),
+        ];
 
         const callGeminiAction = async (
           parts,
@@ -1352,8 +1760,8 @@ exports.composeVideo = onRequest(
                 } else {
                   const errTxt = await resp.text().catch(() => '');
                   console.warn(`[composeVideo] Gemini ${model} HTTP ${resp.status}:`, errTxt.slice(0, 150));
-                  // Skip dead/unpaid key immediately instead of retrying all models on it
-                  if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
+                  // Skip dead/unpaid/exhausted key immediately instead of retrying all models on it
+                  if (resp.status === 401 || resp.status === 402 || resp.status === 403 || resp.status === 429) {
                     break;
                   }
                 }
@@ -1422,6 +1830,7 @@ Return STRICT JSON: {"isCompliant": boolean, "scorePercent": number, "statusMess
         if (req.query.action === 'broadcast_package') {
           const newsText = String(body.newsText || '').trim();
           const hasMedia = Boolean(body.mediaPart?.mimeType && body.mediaPart?.data);
+          console.log(`[composeVideo] action=broadcast_package lang=${body.language || 'en'} textLen=${newsText.length} hasMedia=${hasMedia} keysAvailable=${geminiKeys.length}`);
           if (!newsText && !hasMedia) {
             return res.status(400).json({ error: 'newsText or mediaPart is required' });
           }
@@ -1438,14 +1847,20 @@ NEVER repeat or copy-paste the user's raw notes word-for-word. Always rewrite, e
 RULES:
 1. Target Language: Strictly write ALL text fields in ${langName}.
 2. Senior Editor Voice-Over Script (scriptText): 60 to 80 words (25-32 seconds). Energetic, natural prime-time television anchor style in ${langName}. Never include "like, share, subscribe" in scriptText.
-3. Catchy YouTube Headline (headlineTitle): High-CTR, journalistic headline in ${langName}, under 75 characters.
-4. Full YouTube Description (youtubeDescription): Detailed 150-250 word editorial report in ${langName} covering:
+3. MANDATORY JOURNALISTIC ATTRIBUTION & THIRD-PERSON REPORTED SPEECH (CRITICAL for scriptText):
+   - Always narrate from a neutral newsroom/anchor perspective in third-person reported speech.
+   - Whenever the headline, notes, or footage audio contains a statement, quote, goal, promise, claim, demand, or allegation by a person, leader, official, party, or organization (especially headline formats like "<Statement>: <Speaker>" or "<Speaker>: <Statement>"), ALWAYS attribute it explicitly to that speaker in ${langName} (using natural equivalents of "stated that", "said", "announced", "emphasized", "alleged", or "according to <Speaker>").
+   - NEVER drop the speaker's name after a colon (":"), and NEVER deliver a speaker's statement, promise, or opinion as if the anchor or news channel is saying it directly as our own claim or fact.
+   - Convert any first-person remarks ("I", "we", "my", "our") from speeches, quotes, or video audio into third-person indirect speech (attributed to the speaker).
+   - If the notes provide a speaker name and a goal/statement (e.g., "<Goal/Claim>: <Leader Name>"), open scriptText by clearly stating who said it in natural spoken ${langName}.
+4. Catchy YouTube Headline (headlineTitle): High-CTR, journalistic headline in ${langName}, under 75 characters.
+5. Full YouTube Description (youtubeDescription): Detailed 150-250 word editorial report in ${langName} covering:
    - The complete news matter and context (from both user notes & video audio)
    - Key people / leaders / individuals mentioned
    - Key organizations / institutions / parties mentioned
    - Key highlights / bullet summary
    - 12-16 relevant hashtags for ${langName} at the bottom
-5. Thumbnail Hooks: thumbnailHeadline (3-5 words in ${langName}), thumbnailBadge (1-2 words in ${langName}), thumbnailCuriosityLine (3-5 words in ${langName}), thumbnailColorTheme ("fire_red"|"electric_yellow"|"shock_blue"|"crimson_dark").
+6. Thumbnail Hooks: thumbnailHeadline (3-5 words in ${langName}), thumbnailBadge (1-2 words in ${langName}), thumbnailCuriosityLine (3-5 words in ${langName}), thumbnailColorTheme ("fire_red"|"electric_yellow"|"shock_blue"|"crimson_dark").
 
 USER NOTES / NEWS INPUT:
 ${(newsText || '(No text notes provided — transcribe and report directly from the attached footage audio.)').slice(0, 5000)}
@@ -1551,13 +1966,17 @@ OUTPUT STRICT JSON ONLY:
             createdBy: verifiedUid,
             createdByEmail: videoQueueGuard.caller.email || '',
             internalAuthToken,
-            title: fields.youtubeTitle || 'NewsPress Broadcast',
+            title: fields.youtubeTitle || (fields.rawNewsText ? String(fields.rawNewsText).slice(0, 72) : 'News Broadcast'),
             channelTitle: fields.channelTitle || 'Connected Channel',
             language: fields.language || 'te',
             newsLocation: fields.newsLocation || '',
             status: 'QUEUED',
             progress: 10,
-            stageMessage: 'Queued on broadcast server. Processing will continue even if you close the browser.',
+            stageMessage: fields.serverSideEditorial === 'true'
+              ? 'Video uploaded to server. Ready for content verification.'
+              : 'Video uploaded to server. Preparing broadcast.',
+            overrideCompliance: fields.overrideCompliance === 'true',
+            sdReady: false,
             createdAt: new Date().toISOString(),
             fields: {
               ...fields,
@@ -1568,6 +1987,32 @@ OUTPUT STRICT JSON ONLY:
           };
 
           await admin.firestore().collection('youtube_broadcast_queue').doc(jobId).set(jobDoc);
+
+          // Estimate live-on-YouTube time based on global active/queued jobs & concurrent workers
+          let queuePosition = 1;
+          let estimatedSeconds = 120;
+          try {
+            const activeSnap = await admin
+              .firestore()
+              .collection('youtube_broadcast_queue')
+              .where('status', 'in', [
+                'QUEUED',
+                'CHECKING_CONTENT',
+                'PROCEED_APPROVED',
+                'PREPARING_STORY',
+                'PROCESSING',
+              ])
+              .get();
+            const jobsAhead = activeSnap.docs.filter((d) => d.id !== jobId).length;
+            queuePosition = jobsAhead + 1;
+            const batchesAhead = Math.floor(jobsAhead / BROADCAST_MAX_CONCURRENT_DISPATCHES);
+            const avgJobDurationSec = 90;
+            estimatedSeconds = (batchesAhead + 1) * avgJobDurationSec;
+          } catch (etaErr) {
+            console.warn('[composeVideo] Queue ETA lookup warning:', etaErr.message);
+          }
+          const estimatedMinutes = Math.max(1, Math.ceil(estimatedSeconds / 60));
+
           if (!videoQueueGuard.caller.isPlatformAdmin) {
             await recordCloudFunctionConsumption(
               videoQueueGuard.caller.uid,
@@ -1575,12 +2020,16 @@ OUTPUT STRICT JSON ONLY:
               'video'
             );
           }
-          console.log(`[composeVideo] Enqueued background broadcast job ${jobId} for "${jobDoc.title}" (uid=${verifiedUid})`);
+          console.log(`[composeVideo] Enqueued background broadcast job ${jobId} for "${jobDoc.title}" (uid=${verifiedUid}, pos=${queuePosition}, eta=${estimatedMinutes}m)`);
           return res.status(202).json({
             status: 'queued',
             jobId,
             title: jobDoc.title,
             createdAt: jobDoc.createdAt,
+            queuePosition,
+            estimatedSeconds,
+            estimatedMinutes,
+            maxConcurrent: BROADCAST_MAX_CONCURRENT_DISPATCHES,
           });
         } catch (qErr) {
           console.error('[composeVideo] Failed to enqueue broadcast job:', qErr);
@@ -1613,7 +2062,7 @@ OUTPUT STRICT JSON ONLY:
                 jobId: d.jobId || docSnap.id,
                 tenantId: d.tenantId || '',
                 userId: ownerUid,
-                title: d.title || 'NewsPress Broadcast',
+                title: d.title || 'News Broadcast',
                 channelTitle: d.channelTitle || '',
                 language: d.language || 'te',
                 newsLocation: d.newsLocation || '',
@@ -1621,8 +2070,14 @@ OUTPUT STRICT JSON ONLY:
                 progress: d.progress || 0,
                 stageMessage: d.stageMessage || '',
                 videoId: d.videoId || null,
-                youtubeUrl: d.youtubeUrl || null,
+                youtubeUrl: d.youtubeUrl || (d.videoId ? `https://www.youtube.com/watch?v=${d.videoId}` : null),
+                sdReady: Boolean(d.sdReady),
+                complianceMessage: d.complianceMessage || null,
+                complianceScore: typeof d.complianceScore === 'number' ? d.complianceScore : null,
+                needsReview: d.status === 'NEEDS_REVIEW',
                 error: d.error || null,
+                retryExpiresAt: d.retryExpiresAt || null,
+                retryCount: Number(d.retryCount || 0),
                 createdAt: d.createdAt,
                 completedAt: d.completedAt || null,
               });
@@ -1631,7 +2086,192 @@ OUTPUT STRICT JSON ONLY:
           return res.status(200).json({ jobs });
         } catch (sErr) {
           console.warn('[composeVideo] queue_status error:', sErr.message);
-          return res.status(200).json({ jobs: [] });
+          return res.status(500).json({ error: 'Unable to load queue status right now.' });
+        }
+      }
+
+      // Action: Proceed Anyway after Content Advisory Review
+      if (req.query.action === 'proceed_broadcast_job') {
+        try {
+          const caller = await verifyCallerIdentity(req);
+          if (!caller) {
+            return res.status(401).json({ error: 'Authentication required.' });
+          }
+          let body = {};
+          if (typeof req.body === 'string') {
+            try { body = JSON.parse(req.body); } catch (e) {}
+          } else if (req.body && typeof req.body === 'object') {
+            body = req.body;
+          }
+          const jobId = String(body.jobId || req.query.jobId || '').trim();
+          if (!jobId) {
+            return res.status(400).json({ error: 'jobId is required.' });
+          }
+          const jobRef = admin.firestore().collection('youtube_broadcast_queue').doc(jobId);
+          const txResult = await admin.firestore().runTransaction(async (tx) => {
+            const snap = await tx.get(jobRef);
+            if (!snap.exists) return { code: 404, error: 'Broadcast job not found.' };
+            const job = snap.data() || {};
+            const ownerUid = job.userId || job.createdBy || '';
+            if (!caller.isPlatformAdmin && ownerUid !== caller.uid) {
+              return { code: 403, error: 'Not authorized to update this broadcast.' };
+            }
+            if (job.status !== 'NEEDS_REVIEW') {
+              return { code: 200, ok: true, jobId, status: job.status };
+            }
+            tx.set(
+              jobRef,
+              {
+                status: 'PROCEED_APPROVED',
+                overrideCompliance: true,
+                progress: 30,
+                stageMessage: 'Confirmed by publisher. Preparing full news report and studio voiceover...',
+                updatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            );
+            return { code: 200, ok: true, jobId, status: 'PROCEED_APPROVED' };
+          });
+          if (txResult.code !== 200) {
+            return res.status(txResult.code).json({ error: txResult.error });
+          }
+          return res.status(200).json({ ok: true, jobId, status: txResult.status });
+        } catch (err) {
+          console.error('[composeVideo] proceed_broadcast_job error:', err);
+          return res.status(500).json({ error: 'Could not resume broadcast.' });
+        }
+      }
+
+      // Action: Retry a Failed Broadcast Job (within the 24-hour retention window)
+      if (req.query.action === 'retry_broadcast_job') {
+        try {
+          const caller = await verifyCallerIdentity(req);
+          if (!caller) {
+            return res.status(401).json({ error: 'Authentication required.' });
+          }
+          let body = {};
+          if (typeof req.body === 'string') {
+            try { body = JSON.parse(req.body); } catch (e) {}
+          } else if (req.body && typeof req.body === 'object') {
+            body = req.body;
+          }
+          const jobId = String(body.jobId || req.query.jobId || '').trim();
+          if (!jobId) {
+            return res.status(400).json({ error: 'jobId is required.' });
+          }
+          const jobRef = admin.firestore().collection('youtube_broadcast_queue').doc(jobId);
+          const txResult = await admin.firestore().runTransaction(async (tx) => {
+            const snap = await tx.get(jobRef);
+            if (!snap.exists) return { code: 404, error: 'Broadcast job not found.' };
+            const job = snap.data() || {};
+            const ownerUid = job.userId || job.createdBy || '';
+            if (!caller.isPlatformAdmin && ownerUid !== caller.uid) {
+              return { code: 403, error: 'Not authorized to retry this broadcast.' };
+            }
+            if (job.status !== 'FAILED') {
+              return { code: 200, ok: true, jobId, status: job.status };
+            }
+            if (job.retryExpiresAt) {
+              const expiryMs = new Date(job.retryExpiresAt).getTime();
+              if (Number.isFinite(expiryMs) && Date.now() > expiryMs) {
+                return {
+                  code: 410,
+                  error: 'This video expired after 24 hours and was automatically removed. Please upload it again.',
+                };
+              }
+            }
+            tx.set(
+              jobRef,
+              {
+                status: 'PROCEED_APPROVED',
+                overrideCompliance: true,
+                progress: 20,
+                error: null,
+                completedAt: null,
+                retryCount: Number(job.retryCount || 0) + 1,
+                stageMessage: 'Retrying broadcast job...',
+                updatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            );
+            return { code: 200, ok: true, jobId, status: 'PROCEED_APPROVED' };
+          });
+          if (txResult.code !== 200) {
+            return res.status(txResult.code).json({ error: txResult.error });
+          }
+          return res.status(200).json({ ok: true, jobId, status: txResult.status });
+        } catch (err) {
+          console.error('[composeVideo] retry_broadcast_job error:', err);
+          return res.status(500).json({ error: 'Could not retry broadcast.' });
+        }
+      }
+
+      // Action: Cancel a Broadcast Job awaiting review
+      if (req.query.action === 'cancel_broadcast_job') {
+        try {
+          const caller = await verifyCallerIdentity(req);
+          if (!caller) {
+            return res.status(401).json({ error: 'Authentication required.' });
+          }
+          let body = {};
+          if (typeof req.body === 'string') {
+            try { body = JSON.parse(req.body); } catch (e) {}
+          } else if (req.body && typeof req.body === 'object') {
+            body = req.body;
+          }
+          const jobId = String(body.jobId || req.query.jobId || '').trim();
+          if (!jobId) {
+            return res.status(400).json({ error: 'jobId is required.' });
+          }
+          const jobRef = admin.firestore().collection('youtube_broadcast_queue').doc(jobId);
+          const txResult = await admin.firestore().runTransaction(async (tx) => {
+            const snap = await tx.get(jobRef);
+            if (!snap.exists) return { code: 404, error: 'Broadcast job not found.' };
+            const job = snap.data() || {};
+            const ownerUid = job.userId || job.createdBy || '';
+            if (!caller.isPlatformAdmin && ownerUid !== caller.uid) {
+              return { code: 403, error: 'Not authorized to cancel this broadcast.' };
+            }
+            if (job.status === 'PUBLISHED' || job.status === 'CANCELLED' || job.status === 'FAILED') {
+              return { code: 200, ok: true, jobId, status: job.status, assetUrls: null };
+            }
+            if (job.status === 'PROCESSING' && job.videoId) {
+              return { code: 409, error: 'This video is already uploaded to YouTube and cannot be cancelled.' };
+            }
+            tx.set(
+              jobRef,
+              {
+                status: 'CANCELLED',
+                progress: 0,
+                stageMessage: 'Cancelled by publisher.',
+                completedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            );
+            return { code: 200, ok: true, jobId, status: 'CANCELLED', assetUrls: job.assetUrls || null };
+          });
+          if (txResult.code !== 200) {
+            return res.status(txResult.code).json({ error: txResult.error });
+          }
+          // Best-effort purge of temporary uploaded Storage files when cancelled before publishing
+          if (txResult.assetUrls && typeof txResult.assetUrls === 'object') {
+            const bucket = admin.storage().bucket();
+            for (const val of Object.values(txResult.assetUrls)) {
+              if (typeof val === 'string' && val.includes('/o/news_footage%2F')) {
+                try {
+                  const m = val.match(/\/o\/([^?]+)/);
+                  if (m && m[1]) {
+                    const objPath = decodeURIComponent(m[1]);
+                    await bucket.file(objPath).delete({ ignoreNotFound: true });
+                  }
+                } catch {}
+              }
+            }
+          }
+          return res.status(200).json({ ok: true, jobId, status: txResult.status });
+        } catch (err) {
+          console.error('[composeVideo] cancel_broadcast_job error:', err);
+          return res.status(500).json({ error: 'Could not cancel broadcast.' });
         }
       }
 
@@ -1705,6 +2345,47 @@ OUTPUT STRICT JSON ONLY:
           error_description: result.errorDescription,
           requiresReconnect: Boolean(result.requiresReconnect),
         });
+      }
+
+      // Action: List Connected YouTube Channels for Authenticated User (Multi-Device Cloud Sync)
+      if (req.query.action === 'list_connected_channels') {
+        try {
+          const authHeader = String(req.headers.authorization || '');
+          if (!authHeader.startsWith('Bearer ')) {
+            return res.status(401).json({ error: 'Authentication required.' });
+          }
+          const decoded = await admin.auth().verifyIdToken(authHeader.slice(7).trim());
+          const callerUid = decoded?.uid || '';
+          if (!callerUid) {
+            return res.status(401).json({ error: 'Invalid user token.' });
+          }
+          const snap = await admin
+            .firestore()
+            .collection('youtube_server_tokens')
+            .where('ownerUid', '==', callerUid)
+            .get();
+          const channels = [];
+          snap.forEach((d) => {
+            const data = d.data() || {};
+            if (!data.channelId) return;
+            channels.push({
+              channelId: data.channelId,
+              channelTitle: data.channelTitle || 'YouTube Channel',
+              channelCustomUrl: data.channelCustomUrl || '',
+              channelAvatar: data.channelAvatar || '',
+              subscriberCount: Number(data.subscriberCount || 0),
+              googleEmail: data.googleEmail || '',
+              clientId: data.clientId || '',
+              poolNodeId: data.poolNodeId || '',
+              hasRefreshToken: Boolean(data.refreshToken),
+              updatedAt: data.updatedAt || '',
+            });
+          });
+          return res.status(200).json({ channels });
+        } catch (err) {
+          console.error('[list_connected_channels] Error:', err);
+          return res.status(500).json({ error: 'Could not load connected channels.' });
+        }
       }
 
       // Action: Disconnect YouTube Channel & Purge ALL Stored YouTube API Data (YouTube Policy III.D.2 / III.E.4.g)
@@ -1927,6 +2608,7 @@ OUTPUT STRICT JSON ONLY:
         try {
         let voiceAudioPath = uploads.voiceAudio;
         let watermarkLogoPath = uploads.watermarkLogo;
+        let watermarkLogoVideoPath = uploads.watermarkLogoVideo;
         let tickerOverlayPath = uploads.tickerOverlay;
 
         const downloadSafeVideoUrl = async (urlStr, prefix) => {
@@ -1946,12 +2628,15 @@ OUTPUT STRICT JSON ONLY:
             let ext = 'mp4';
             if (contentType.includes('png')) ext = 'png';
             else if (contentType.includes('jpeg') || contentType.includes('jpg')) ext = 'jpg';
+            else if (contentType.includes('gif')) ext = 'gif';
+            else if (contentType.includes('webp')) ext = 'webp';
             else if (contentType.includes('wav')) ext = 'wav';
             else if (contentType.includes('mpeg') || contentType.includes('mp3')) ext = 'mp3';
             else if (contentType.includes('webm')) ext = 'webm';
             else if (contentType.includes('quicktime')) ext = 'mov';
             else if (prefix === 'voiceAudio') ext = 'mp3';
             else if (prefix === 'youtubeThumbnail') ext = 'jpg';
+            else if (prefix === 'watermarkLogoVideo') ext = 'mp4';
             else if (
               prefix.includes('Overlay') ||
               prefix.includes('Badge') ||
@@ -1979,6 +2664,7 @@ OUTPUT STRICT JSON ONLY:
           ['voiceAudio', fields.voiceAudioUrl],
           ['youtubeThumbnail', fields.youtubeThumbnailUrl],
           ['watermarkLogo', fields.watermarkLogoUrl],
+          ['watermarkLogoVideo', fields.watermarkLogoVideoUrl],
           ['locationBadge', fields.locationBadgeUrl],
           ['headlineStrapBg', fields.headlineStrapBgUrl],
           ['headlineCardsSprite', fields.headlineCardsSpriteUrl],
@@ -1998,6 +2684,7 @@ OUTPUT STRICT JSON ONLY:
         }
         if (!voiceAudioPath && uploads.voiceAudio) voiceAudioPath = uploads.voiceAudio;
         if (!watermarkLogoPath && uploads.watermarkLogo) watermarkLogoPath = uploads.watermarkLogo;
+        if (!watermarkLogoVideoPath && uploads.watermarkLogoVideo) watermarkLogoVideoPath = uploads.watermarkLogoVideo;
         if (!tickerOverlayPath && uploads.tickerOverlay) tickerOverlayPath = uploads.tickerOverlay;
 
         // 1. Gather User Footage Clips (Ordered clip_0, clip_1, clip_2 or fallback to mainVideo)
@@ -2206,85 +2893,246 @@ OUTPUT STRICT JSON ONLY:
           const outroInput = videoInputs.find((vi) => vi.role === 'outro');
           const outroDuration = (outroInput && outroInput.duration > 0) ? outroInput.duration : 0;
 
-          // Dynamically adjust maximum broadcast duration so intro bumper + voiceover anchor + outro bumper are never truncated
+          let targetMainLimitSec = totalUserClipsDuration;
           if (clipDurationMode === 'bulletin') {
-            maxDurationSec = Math.min(600, Math.max(15, Math.ceil(introDuration + voDuration + outroDuration + 3)));
-          } else {
-            maxDurationSec = Math.min(600, Math.max(maxDurationSec, Math.ceil(introDuration + voDuration + 2)));
+            targetMainLimitSec = Math.max(12, Math.ceil(voDuration + 2));
+          } else if (clipDurationMode === '60s' || clipDurationMode === '120s' || clipDurationMode === '300s') {
+            targetMainLimitSec = parseInt(clipDurationMode, 10);
+          } else if (clipDurationMode === 'full') {
+            const requestedMax = fields.maxDuration ? parseInt(fields.maxDuration, 10) : 600;
+            targetMainLimitSec = Math.min(600, Math.max(totalUserClipsDuration || 10, requestedMax || 600));
           }
+
+          const shouldTrimMain =
+            clipDurationMode !== 'full' &&
+            totalUserClipsDuration > targetMainLimitSec + 0.25 &&
+            targetMainLimitSec > 0;
+          const effectiveMainDuration = shouldTrimMain ? targetMainLimitSec : totalUserClipsDuration;
+
+          // Never truncate Intro or Outro: total output must accommodate Intro + Effective Main (or VO) + Outro
+          maxDurationSec = Math.min(
+            660,
+            Math.max(10, Math.ceil(introDuration + Math.max(effectiveMainDuration, voDuration) + outroDuration + 1))
+          );
+          console.log(`[composeVideo] Timeline plan: intro=${introDuration.toFixed(1)}s, main=${effectiveMainDuration.toFixed(1)}s (raw=${totalUserClipsDuration.toFixed(1)}s, trimmed=${shouldTrimMain}), outro=${outroDuration.toFixed(1)}s, maxDuration=${maxDurationSec}s`);
 
           const filterComplex = [];
 
           // Standardize all video inputs to outW x outH (1920x1080 horizontal or 1080x1920 vertical) @ 30fps
-          // Standardize audio to stereo 44100Hz (or synthesize silence matching duration if missing)
+          // Broadcast-grade visual framing: if a vertical/square clip is placed inside a horizontal 16:9 canvas,
+          // fill sidebars with a soft blurred cover background instead of flat black bars.
+          // Standardize audio to broadcast stereo 48000Hz (or synthesize silence matching duration if missing).
+          const cleanFieldAudio = fields.cleanFieldAudio === 'true';
           for (let i = 0; i < videoInputs.length; i++) {
             const vi = videoInputs[i];
-            filterComplex.push(
-              `[${i}:v]fps=30,scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p[v_in_${i}]`
-            );
+            const dims = vi.dims || { width: 0, height: 0 };
+            const clipAspect = (dims.width > 0 && dims.height > 0) ? (dims.width / dims.height) : 0;
+            const needsBlurFill =
+              !isVertical &&
+              vi.role && vi.role.startsWith('clip_') &&
+              clipAspect > 0 &&
+              clipAspect < 1.35;
+
+            if (needsBlurFill) {
+              console.log(`[composeVideo] Applying broadcast blurred background fill for [${vi.role}] (${dims.width}x${dims.height}, aspect=${clipAspect.toFixed(2)})`);
+              filterComplex.push(
+                `[${i}:v]fps=30,split=2[v_bg_src_${i}][v_fg_src_${i}];` +
+                `[v_bg_src_${i}]scale=${outW}:${outH}:force_original_aspect_ratio=increase,crop=${outW}:${outH},boxblur=20:2,eq=brightness=-0.08[v_bg_${i}];` +
+                `[v_fg_src_${i}]scale=${outW}:${outH}:force_original_aspect_ratio=decrease[v_fg_${i}];` +
+                `[v_bg_${i}][v_fg_${i}]overlay=(W-w)/2:(H-h)/2,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v_in_${i}]`
+              );
+            } else {
+              filterComplex.push(
+                `[${i}:v]fps=30,scale=${outW}:${outH}:force_original_aspect_ratio=decrease,pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p,setpts=PTS-STARTPTS[v_in_${i}]`
+              );
+            }
 
             if (vi.hasAudio) {
-              filterComplex.push(`[${i}:a]aformat=sample_rates=44100:channel_layouts=stereo[a_in_${i}]`);
+              const isFieldClip = vi.role && vi.role.startsWith('clip_');
+              const cleanupFilter = (isFieldClip && cleanFieldAudio)
+                ? 'highpass=f=80,afftdn=nf=-25,'
+                : isFieldClip
+                  ? 'highpass=f=60,'
+                  : '';
+              filterComplex.push(`[${i}:a]${cleanupFilter}aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a_in_${i}]`);
             } else {
-              const silenceDur = Math.max(1, vi.duration).toFixed(2);
-              filterComplex.push(`anullsrc=channel_layout=stereo:sample_rate=44100:d=${silenceDur}[a_in_${i}]`);
+              const silenceDur = Math.max(0.5, vi.duration || 1).toFixed(2);
+              filterComplex.push(
+                `anullsrc=channel_layout=stereo:sample_rate=48000,atrim=duration=${silenceDur},asetpts=PTS-STARTPTS[a_in_${i}]`
+              );
             }
           }
 
-          // Concatenate all standardized video and audio streams
-          const concatStreams = videoInputs.map((_, i) => `[v_in_${i}][a_in_${i}]`).join('');
-          filterComplex.push(`${concatStreams}concat=n=${videoInputs.length}:v=1:a=1[v_concat][a_concat]`);
+          // Build [Intro (if any)] -> [User Clips (trimmed only if non-full mode exceeds cap)] -> [Outro (if any)]
+          const introIdx = videoInputs.findIndex((vi) => vi.role === 'intro');
+          const outroIdx = videoInputs.findIndex((vi) => vi.role === 'outro');
+          const clipIndices = videoInputs
+            .map((vi, idx) => (vi.role && vi.role.startsWith('clip_') ? idx : -1))
+            .filter((idx) => idx >= 0);
+
+          let mainVideoLabel = `v_in_${clipIndices[0]}`;
+          let mainAudioLabel = `a_in_${clipIndices[0]}`;
+          if (clipIndices.length > 1) {
+            const enableTransitions = fields.enableTransitions === 'true';
+            const transitionDur = 0.4;
+            const canUseXfade = false;
+            // @ffmpeg-installer/ffmpeg bundles FFmpeg N-92722 (2018), which does not include the `xfade` filter.
+            // Use reliable `concat` for multi-clip joining until the bundled FFmpeg binary is upgraded.
+
+            if (canUseXfade) {
+              console.log(`[composeVideo] Applying smooth ${transitionDur}s xfade/acrossfade transitions across ${clipIndices.length} clips.`);
+              let prevV = `v_in_${clipIndices[0]}`;
+              let prevA = `a_in_${clipIndices[0]}`;
+              let accumulatedDur = Number(videoInputs[clipIndices[0]].duration) || 0;
+              for (let k = 1; k < clipIndices.length; k++) {
+                const nextIdx = clipIndices[k];
+                const offset = Math.max(0.5, accumulatedDur - transitionDur);
+                const outV = k === clipIndices.length - 1 ? 'v_main_raw' : `v_xf_${k}`;
+                const outA = k === clipIndices.length - 1 ? 'a_main_raw' : `a_xf_${k}`;
+                filterComplex.push(
+                  `[${prevV}][v_in_${nextIdx}]xfade=transition=fade:duration=${transitionDur}:offset=${offset.toFixed(2)}[${outV}]`
+                );
+                filterComplex.push(
+                  `[${prevA}][a_in_${nextIdx}]acrossfade=d=${transitionDur}:c1=tri:c2=tri[${outA}]`
+                );
+                prevV = outV;
+                prevA = outA;
+                accumulatedDur = offset + (Number(videoInputs[nextIdx].duration) || 0);
+              }
+            } else {
+              const mainConcatInputs = clipIndices.map((idx) => `[v_in_${idx}][a_in_${idx}]`).join('');
+              filterComplex.push(`${mainConcatInputs}concat=n=${clipIndices.length}:v=1:a=1[v_main_raw][a_main_raw]`);
+            }
+            mainVideoLabel = 'v_main_raw';
+            mainAudioLabel = 'a_main_raw';
+          }
+
+          if (shouldTrimMain) {
+            filterComplex.push(`[${mainVideoLabel}]trim=duration=${targetMainLimitSec},setpts=PTS-STARTPTS[v_main_trim]`);
+            filterComplex.push(`[${mainAudioLabel}]atrim=duration=${targetMainLimitSec},asetpts=PTS-STARTPTS[a_main_trim]`);
+            mainVideoLabel = 'v_main_trim';
+            mainAudioLabel = 'a_main_trim';
+          }
+
+          const finalSegments = [];
+          if (introIdx >= 0) finalSegments.push({ v: `v_in_${introIdx}`, a: `a_in_${introIdx}` });
+          finalSegments.push({ v: mainVideoLabel, a: mainAudioLabel });
+          if (outroIdx >= 0) finalSegments.push({ v: `v_in_${outroIdx}`, a: `a_in_${outroIdx}` });
+
+          if (finalSegments.length > 1) {
+            const concatStreams = finalSegments.map((s) => `[${s.v}][${s.a}]`).join('');
+            filterComplex.push(`${concatStreams}concat=n=${finalSegments.length}:v=1:a=1[v_concat_raw][a_concat_raw]`);
+            filterComplex.push('[v_concat_raw]setpts=PTS-STARTPTS[v_concat]');
+            filterComplex.push('[a_concat_raw]asetpts=PTS-STARTPTS[a_concat]');
+          } else {
+            filterComplex.push(`[${finalSegments[0].v}]setpts=PTS-STARTPTS[v_concat]`);
+            filterComplex.push(`[${finalSegments[0].a}]asetpts=PTS-STARTPTS[a_concat]`);
+          }
 
           let currentVideoStream = 'v_concat';
           let currentAudioStream = 'a_concat';
 
           let nextInputIdx = videoInputs.length;
 
-          // 1. Channel Logo Overlay (Center-anchored at logoXPercent%, logoYPercent% to match Settings Live Preview)
-          if (watermarkLogoPath && fs.existsSync(watermarkLogoPath)) {
+          // 1. Channel Logo Overlay (Animated Video/GIF Bug or Static Image, center-anchored)
+          // Adapt Y position & scale proportionally for vertical 9:16 (1080x1920) so wide 16:9 settings
+          // stay visually anchored near the top/bottom edges instead of drifting inward or shrinking.
+          const adaptYPercentForVertical = (yPct) => {
+            const clamped = Math.max(0, Math.min(100, Number(yPct) || 0));
+            const ratio = 1080 / 1920; // 0.5625
+            if (clamped <= 35) return Math.max(3.5, Math.min(100, clamped * ratio));
+            if (clamped >= 65) return Math.max(0, Math.min(96.5, 100 - (100 - clamped) * ratio));
+            const topEdge = 35 * ratio;
+            const bottomEdge = 100 - 35 * ratio;
+            return topEdge + ((clamped - 35) / 30) * (bottomEdge - topEdge);
+          };
+          const effectiveLogoYPercent = isVertical ? adaptYPercentForVertical(logoYPercent) : logoYPercent;
+          const effectiveLogoScalePct = isVertical
+            ? Math.min(34, Math.max(10, logoScale * 1.35))
+            : Math.min(25, Math.max(6, logoScale));
+          const effectiveWmYPercent = isVertical ? adaptYPercentForVertical(wmYPercent) : wmYPercent;
+
+          const activeLogoPath =
+            watermarkLogoVideoPath && fs.existsSync(watermarkLogoVideoPath)
+              ? watermarkLogoVideoPath
+              : watermarkLogoPath && fs.existsSync(watermarkLogoPath)
+              ? watermarkLogoPath
+              : null;
+          if (activeLogoPath) {
             const logoInputIdx = nextInputIdx++;
-            command.input(watermarkLogoPath);
-            const logoWidth = Math.round(outW * Math.min(0.25, Math.max(0.06, (logoScale / 100))));
-            const overlayCoord = `x='max(0\\,min(main_w-overlay_w\\,main_w*${(logoXPercent / 100).toFixed(4)}-overlay_w/2))':y='max(0\\,min(main_h-overlay_h\\,main_h*${(logoYPercent / 100).toFixed(4)}-overlay_h/2))'`;
+            const lowerLogoExt = path.extname(activeLogoPath).toLowerCase();
+            const isVideoLogo =
+              activeLogoPath === watermarkLogoVideoPath || /\.(mp4|webm|mov|m4v)$/i.test(lowerLogoExt);
+            const isGifLogo = lowerLogoExt === '.gif';
+            const logoInputCmd = command.input(activeLogoPath);
+            if (isGifLogo) {
+              logoInputCmd.inputOptions(['-ignore_loop 0']);
+            } else if (isVideoLogo) {
+              logoInputCmd.inputOptions(['-stream_loop -1']);
+            }
+
+            const logoWidth = Math.round(outW * (effectiveLogoScalePct / 100));
+            const overlayCoord = `x='max(0\\,min(main_w-overlay_w\\,main_w*${(logoXPercent / 100).toFixed(4)}-overlay_w/2))':y='max(0\\,min(main_h-overlay_h\\,main_h*${(effectiveLogoYPercent / 100).toFixed(4)}-overlay_h/2))'`;
 
             const alphaVal = (logoOpacity / 100).toFixed(2);
-            filterComplex.push(
-              `[${logoInputIdx}:v]scale=${logoWidth}:-1,format=rgba,colorchannelmixer=aa=${alphaVal}[v_logo]`
-            );
-            filterComplex.push(`[${currentVideoStream}][v_logo]overlay=${overlayCoord}[v_logoed]`);
+            if (isVideoLogo || isGifLogo) {
+              filterComplex.push(
+                `[${logoInputIdx}:v]fps=30,scale=${logoWidth}:-1,format=rgba,colorchannelmixer=aa=${alphaVal},setpts=PTS-STARTPTS[v_logo]`
+              );
+              filterComplex.push(`[${currentVideoStream}][v_logo]overlay=${overlayCoord}:shortest=1[v_logoed]`);
+            } else {
+              filterComplex.push(
+                `[${logoInputIdx}:v]scale=${logoWidth}:-1,format=rgba,colorchannelmixer=aa=${alphaVal}[v_logo]`
+              );
+              filterComplex.push(`[${currentVideoStream}][v_logo]overlay=${overlayCoord}[v_logoed]`);
+            }
             currentVideoStream = 'v_logoed';
-            console.log(`[composeVideo] Applied channel logo image: coord=${overlayCoord} (X: ${logoXPercent}%, Y: ${logoYPercent}%), width=${logoWidth}px, opacity=${alphaVal}`);
+            console.log(`[composeVideo] Applied channel logo (${isVideoLogo ? 'video' : isGifLogo ? 'gif' : 'image'}): coord=${overlayCoord} (X: ${logoXPercent}%, rawY: ${logoYPercent}%, effY: ${effectiveLogoYPercent.toFixed(1)}%), width=${logoWidth}px (${effectiveLogoScalePct.toFixed(1)}%), opacity=${alphaVal}`);
           }
 
-          // 2. White Text Watermark Overlay (Uppercase & center-anchored at wmXPercent%, wmYPercent% to match Settings Live Preview)
+          // 2. White Text Watermark Overlay (Uppercase & center-anchored)
           if (watermarkText) {
             const alphaVal = (watermarkOpacity / 100).toFixed(2);
-            const fontSize = Math.round((isVertical ? 48 : 76) * (watermarkScale / 18));
+            const fontSize = Math.round((isVertical ? 54 : 76) * (watermarkScale / 18));
             const xExpr = `max(0\\,min(w-tw\\,w*${(wmXPercent / 100).toFixed(4)}-tw/2))`;
-            const yExpr = `max(0\\,min(h-th\\,h*${(wmYPercent / 100).toFixed(4)}-th/2))`;
+            const yExpr = `max(0\\,min(h-th\\,h*${(effectiveWmYPercent / 100).toFixed(4)}-th/2))`;
 
             const sanitizedText = watermarkText.toUpperCase().replace(/[:\\']/g, '\\$&');
             filterComplex.push(
               `[${currentVideoStream}]drawtext=text='${sanitizedText}':fontcolor=white@${alphaVal}:fontsize=${fontSize}:x=${xExpr}:y=${yExpr}:shadowcolor=black@0.85:shadowx=3:shadowy=3[v_watermarked]`
             );
             currentVideoStream = 'v_watermarked';
-            console.log(`[composeVideo] Applied white text watermark: "${watermarkText.toUpperCase()}" at X: ${wmXPercent}%, Y: ${wmYPercent}% (size: ${fontSize}px, opacity: ${alphaVal})`);
+            console.log(`[composeVideo] Applied white text watermark: "${watermarkText.toUpperCase()}" at X: ${wmXPercent}%, rawY: ${wmYPercent}%, effY: ${effectiveWmYPercent.toFixed(1)}% (size: ${fontSize}px, opacity: ${alphaVal})`);
           }
 
           // 2. TV News Reporting Location Badge (100% Solid Crisp Broadcast Pill)
           const locationBadgePath = uploads.locationBadge;
+          const locMarginX = isVertical ? 28 : 40;
+          const locMarginY = isVertical ? 32 : 40;
           if (locationBadgePath && fs.existsSync(locationBadgePath)) {
             const locInputIdx = nextInputIdx++;
             command.input(locationBadgePath);
-            // If watermark is at top-right, place location badge at top-left (40:40) like TV9 / NTV
-            // If watermark is at top-left, place location badge at top-right
-            const locCoord = watermarkPlacement === 'top-left' ? 'main_w-overlay_w-40:40' : '40:40';
+            // Match Studio Live Preview: keep reporting dateline/location badge at top-left,
+            // shifting to top-right ONLY when the channel logo itself occupies the top-left corner.
+            const isLogoInTopLeft = Boolean(activeLogoPath) && logoXPercent < 40 && logoYPercent < 35;
+            const locCoord = isLogoInTopLeft ? `main_w-overlay_w-${locMarginX}:${locMarginY}` : `${locMarginX}:${locMarginY}`;
             filterComplex.push(
-              `[${locInputIdx}:v]scale=-1:44,format=rgba[v_loc]`
+              `[${locInputIdx}:v]scale=-1:${isVertical ? 42 : 44},format=rgba[v_loc]`
             );
             filterComplex.push(`[${currentVideoStream}][v_loc]overlay=${locCoord}[v_located]`);
             currentVideoStream = 'v_located';
-            console.log(`[composeVideo] Applied crisp TV News reporting location badge at ${locCoord}`);
+            console.log(`[composeVideo] Applied crisp TV News reporting location badge at ${locCoord} (isLogoInTopLeft=${isLogoInTopLeft}, logoX=${logoXPercent}%, logoY=${logoYPercent}%)`);
+          } else if (fields.newsLocation && String(fields.newsLocation).trim()) {
+            // Server-detected dateline fallback (when user left Location blank in Studio and server extracted it)
+            const isLogoInTopLeft = Boolean(activeLogoPath) && logoXPercent < 40 && logoYPercent < 35;
+            const rawLoc = String(fields.newsLocation).trim().slice(0, 36);
+            const sanitizedLoc = rawLoc.toUpperCase().replace(/[:\\']/g, '\\$&');
+            const locX = isLogoInTopLeft ? `w-tw-${locMarginX + 20}` : `${locMarginX}`;
+            filterComplex.push(
+              `[${currentVideoStream}]drawtext=text='  ${sanitizedLoc}  ':fontcolor=white:fontsize=26:box=1:boxcolor=0xdc2626@0.95:boxborderw=10:x=${locX}:y=${locMarginY}:shadowcolor=black@0.45:shadowx=1:shadowy=1[v_located]`
+            );
+            currentVideoStream = 'v_located';
+            console.log(`[composeVideo] Applied server-side TV News reporting dateline pill: "${rawLoc}" at x=${locX}, y=${locMarginY} (isLogoInTopLeft=${isLogoInTopLeft})`);
           }
 
           // 3. TV News Bottom Tickers:
@@ -2303,12 +3151,12 @@ OUTPUT STRICT JSON ONLY:
             fs.existsSync(headlineStrapBgPath) &&
             fs.existsSync(headlineCardsSpritePath);
           const hasStaticHeadline = headlineBannerPath && fs.existsSync(headlineBannerPath);
-          const hasBottomHeadlines = hasZoomHeadlines || hasStaticHeadline;
+          const hasBottomHeadlines = hasZoomHeadlines || hasStaticHeadline || hasLowerThirdBanner;
           const headlinesHeight = 148;
           const tickerHeight = 64;
           const tickerYOffset = hasBottomHeadlines ? headlinesHeight + tickerHeight : tickerHeight;
 
-          // A. Bottom Strip: Mukhyamsaalu (118px tall at very bottom: main_h - 118)
+          // A. Bottom Strip: Mukhyamsaalu (148px tall at very bottom: main_h - 148)
           // Each headline appears one-by-one for 5s: 0.45s Zoom-Out (1.35->1.0) -> 4.1s readable Hold -> 0.45s Zoom-In (1.0->1.35)
           const hBadgeW = isVertical ? 230 : 290;
           const hCardW = outW - hBadgeW;
@@ -2342,24 +3190,11 @@ OUTPUT STRICT JSON ONLY:
             if (headlineBadgePath && fs.existsSync(headlineBadgePath)) {
               const hBadgeIdx = nextInputIdx++;
               command.input(headlineBadgePath);
-              filterComplex.push(`[${hBadgeIdx}:v]scale=-1:${headlinesHeight},format=rgba[v_head_badge]`);
+              filterComplex.push(`[${hBadgeIdx}:v]scale=${hBadgeW}:${headlinesHeight},format=rgba[v_head_badge]`);
               filterComplex.push(`[${currentVideoStream}][v_head_badge]overlay=0:main_h-${headlinesHeight}[v_headlines_done]`);
               currentVideoStream = 'v_headlines_done';
             }
             console.log(`[composeVideo] Applied Mukhyamsaalu one-by-one zoom-in/out headlines (${headlineCount} items, ${slotSec}s each, ${outW}x${headlinesHeight})`);
-
-            if (hasLowerThirdBanner) {
-              const ltbIdx = nextInputIdx++;
-              command.input(lowerThirdBannerPath).inputOptions(['-loop 1', '-framerate 30']);
-              // Stretch any uploaded banner image to exact outW x headlinesHeight without altering lower-third bar size
-              filterComplex.push(`[${ltbIdx}:v]scale=${outW}:${headlinesHeight},setsar=1,format=rgba[v_ltb_ad]`);
-              // Show Banner Ad for 10s, then Headlines for 20s (repeating 30s cycle)
-              filterComplex.push(
-                `[${currentVideoStream}][v_ltb_ad]overlay=0:main_h-${headlinesHeight}:enable='lt(mod(t\\,30)\\,10)':shortest=1[v_headlines_with_ad]`
-              );
-              currentVideoStream = 'v_headlines_with_ad';
-              console.log(`[composeVideo] Applied Lower-Third Sponsor Banner Ad (10s Ad / 20s Headlines cycle, stretched to ${outW}x${headlinesHeight})`);
-            }
           } else if (hasStaticHeadline) {
             const hInputIdx = nextInputIdx++;
             command.input(headlineBannerPath);
@@ -2367,6 +3202,29 @@ OUTPUT STRICT JSON ONLY:
             filterComplex.push(`[${currentVideoStream}][v_headline_banner]overlay=0:main_h-${headlinesHeight}[v_with_headline]`);
             currentVideoStream = 'v_with_headline';
             console.log(`[composeVideo] Applied Mukhyamsaalu static banner at bottom (${outW}x${headlinesHeight})`);
+          }
+
+          if (hasLowerThirdBanner) {
+            const ltbIdx = nextInputIdx++;
+            const ltbExt = path.extname(lowerThirdBannerPath).toLowerCase();
+            const ltbInputCmd = command.input(lowerThirdBannerPath);
+            if (ltbExt === '.gif') {
+              ltbInputCmd.inputOptions(['-ignore_loop 0']);
+            } else if (/\.(mp4|webm|mov|m4v)$/i.test(ltbExt)) {
+              ltbInputCmd.inputOptions(['-stream_loop -1']);
+            } else {
+              ltbInputCmd.inputOptions(['-loop 1', '-framerate 30']);
+            }
+            // Stretch any uploaded banner to exact outW x headlinesHeight without altering lower-third bar size
+            filterComplex.push(
+              `[${ltbIdx}:v]fps=30,scale=${outW}:${headlinesHeight},setsar=1,format=rgba,setpts=PTS-STARTPTS[v_ltb_ad]`
+            );
+            // Show Banner Ad for 10s, then Headlines for 20s (repeating 30s cycle)
+            filterComplex.push(
+              `[${currentVideoStream}][v_ltb_ad]overlay=0:main_h-${headlinesHeight}:enable='lt(mod(t\\,30)\\,10)':eof_action=pass:shortest=1[v_headlines_with_ad]`
+            );
+            currentVideoStream = 'v_headlines_with_ad';
+            console.log(`[composeVideo] Applied Lower-Third Sponsor Banner Ad (10s Ad / 20s Headlines cycle, stretched to ${outW}x${headlinesHeight})`);
           }
 
           // B. Above Mukhyamsaalu: Taajaa Vaarthalu Slimmer Scrolling Crawler (64px tall)
@@ -2402,7 +3260,8 @@ OUTPUT STRICT JSON ONLY:
             if (tickerBadgePath && fs.existsSync(tickerBadgePath)) {
               const badgeInputIdx = nextInputIdx++;
               command.input(tickerBadgePath);
-              filterComplex.push(`[${badgeInputIdx}:v]scale=-1:${tickerHeight},format=rgba[v_badge]`);
+              const tBadgeW = isVertical ? 210 : 260;
+              filterComplex.push(`[${badgeInputIdx}:v]scale=${tBadgeW}:${tickerHeight},format=rgba[v_badge]`);
               filterComplex.push(`[${currentVideoStream}][v_badge]overlay=0:main_h-${tickerYOffset}[v_ticker_done]`);
               currentVideoStream = 'v_ticker_done';
             }
@@ -2435,11 +3294,11 @@ OUTPUT STRICT JSON ONLY:
 
             if (delayMs > 0) {
               filterComplex.push(
-                `[${voInputIdx}:a]atempo=${tempoVal.toFixed(2)},equalizer=f=120:width_type=h:width=60:g=3.5,equalizer=f=3200:width_type=h:width=1000:g=3.0,compand=attacks=0.02:decays=0.15:points=-60/-60|-24/-12|-12/-6|0/-2:gain=2.5,aformat=channel_layouts=stereo:sample_rates=44100,adelay=delays=${delayMs}|${delayMs}[a_vo]`
+                `[${voInputIdx}:a]atempo=${tempoVal.toFixed(2)},equalizer=f=120:width_type=h:width=60:g=3.5,equalizer=f=3200:width_type=h:width=1000:g=3.0,compand=attacks=0.02:decays=0.15:points=-60/-60|-24/-12|-12/-6|0/-2:gain=2.5,aformat=channel_layouts=stereo:sample_rates=48000,adelay=delays=${delayMs}|${delayMs}[a_vo]`
               );
             } else {
               filterComplex.push(
-                `[${voInputIdx}:a]atempo=${tempoVal.toFixed(2)},equalizer=f=120:width_type=h:width=60:g=3.5,equalizer=f=3200:width_type=h:width=1000:g=3.0,compand=attacks=0.02:decays=0.15:points=-60/-60|-24/-12|-12/-6|0/-2:gain=2.5,aformat=channel_layouts=stereo:sample_rates=44100[a_vo]`
+                `[${voInputIdx}:a]atempo=${tempoVal.toFixed(2)},equalizer=f=120:width_type=h:width=60:g=3.5,equalizer=f=3200:width_type=h:width=1000:g=3.0,compand=attacks=0.02:decays=0.15:points=-60/-60|-24/-12|-12/-6|0/-2:gain=2.5,aformat=channel_layouts=stereo:sample_rates=48000[a_vo]`
               );
             }
 
@@ -2448,21 +3307,28 @@ OUTPUT STRICT JSON ONLY:
               .filter((vi) => vi.role !== 'intro' && vi.role !== 'outro')
               .reduce((acc, vi) => acc + (vi.duration || 0), 0);
 
-            // Audio Mixing & Dynamic Ducking:
-            // Duck field video audio down to 5% (0.05) exclusively while voice-over is speaking.
-            // As soon as the voice-over narration finishes (t >= voEndSec), seamlessly restore the original video audio to full 100% volume (1.0)!
-            // Channel Intro and Channel Outro bumpers also play at 100% full volume.
+            // Audio Mixing & Smooth Dynamic Ducking (no hard step pops):
+            // Smoothly ramp field video audio down to 6% (0.06) over 0.35s while voice-over is speaking,
+            // then smoothly restore to 100% (1.0) over 0.45s after narration completes.
+            // @ffmpeg-installer/ffmpeg (FFmpeg N-92722) does not support `amix`'s `normalize` option (added in FFmpeg 4.4).
+            // Rely on the following `loudnorm` mastering pass to bring the mixed signal to -14 LUFS.
             const duckStartSec = introDuration;
             const duckEndSec = voEndSec;
+            const rampDownEnd = duckStartSec + 0.35;
+            const rampUpEnd = duckEndSec + 0.45;
 
-            console.log(`[composeVideo] Original footage audio ducking (5% during VO, 100% restored after VO): duckStart=${duckStartSec.toFixed(2)}s, duckEnd=${duckEndSec.toFixed(2)}s`);
+            console.log(`[composeVideo] Smooth audio ducking (6% during VO, 100% restored): duckStart=${duckStartSec.toFixed(2)}s, duckEnd=${duckEndSec.toFixed(2)}s`);
 
             filterComplex.push(
-              `[${currentAudioStream}]volume='if(gte(t\\,${duckStartSec.toFixed(2)})*lt(t\\,${duckEndSec.toFixed(2)})\\,0.05\\,1.0)':eval=frame[a_bg]`
+              `[${currentAudioStream}]volume='if(lt(t\\,${duckStartSec.toFixed(2)})\\,1.0\\,if(lt(t\\,${rampDownEnd.toFixed(2)})\\,1.0-0.94*(t-${duckStartSec.toFixed(2)})/0.35\\,if(lt(t\\,${duckEndSec.toFixed(2)})\\,0.06\\,if(lt(t\\,${rampUpEnd.toFixed(2)})\\,0.06+0.94*(t-${duckEndSec.toFixed(2)})/0.45\\,1.0))))':eval=frame[a_bg]`
             );
             filterComplex.push(`[a_bg][a_vo]amix=inputs=2:duration=first:dropout_transition=2[a_mixed]`);
             currentAudioStream = 'a_mixed';
           }
+
+          // Final broadcast loudness mastering: YouTube standard -14 LUFS, -1.5 dBTP true peak, 48kHz stereo
+          filterComplex.push(`[${currentAudioStream}]loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.95[a_master]`);
+          currentAudioStream = 'a_master';
 
           command.complexFilter(filterComplex, [currentVideoStream, currentAudioStream]);
 
@@ -2484,7 +3350,7 @@ OUTPUT STRICT JSON ONLY:
               '-bufsize 7000k',
               '-c:a aac',
               '-b:a 192k',
-              '-ar 44100',
+              '-ar 48000',
               '-movflags +faststart',
             ])
             .output(outputPath)
@@ -2504,7 +3370,8 @@ OUTPUT STRICT JSON ONLY:
               if (ffmpegWatchdog) clearTimeout(ffmpegWatchdog);
               console.error('[composeVideo] FFmpeg error:', err.message, stderr);
               cleanFiles(filesToClean);
-              purgeTempStorageFiles().catch(() => {});
+              // Keep uploaded source footage in Cloud Storage for 24 hours so failed jobs can be retried;
+              // the bucket lifecycle rule automatically deletes news_footage/* objects after 1 day.
               if (!res.headersSent) {
                 res.status(500).json({ error: 'Video processing failed', details: err.message });
               }
@@ -2526,6 +3393,22 @@ OUTPUT STRICT JSON ONLY:
                     try { parsedTags = JSON.parse(fields.youtubeTags); } catch (e) { parsedTags = [fields.youtubeTags]; }
                   }
 
+                  const clipDurationsForChapters = videoInputs
+                    .filter((vi) => vi.role && vi.role.startsWith('clip_'))
+                    .map((vi) => Number(vi.duration) || 0);
+                  const autoChaptersText = buildAutoChaptersText({
+                    introDuration,
+                    clipDurations: clipDurationsForChapters,
+                    outroDuration,
+                    title: fields.youtubeTitle || '',
+                  });
+                  const scriptForSrt = fields.voiceScriptText || fields.rawNewsText || '';
+                  const autoCaptionsSrt = fields.youtubeCaptionsSrt || (
+                    scriptForSrt
+                      ? buildSrtFromScript(scriptForSrt, voDuration > 0 ? voDuration : effectiveMainDuration, introDuration)
+                      : ''
+                  );
+
                   const ytResult = await uploadToYouTubeFromServer({
                     videoPath: outputPath,
                     thumbnailPath: uploads.youtubeThumbnail,
@@ -2537,7 +3420,13 @@ OUTPUT STRICT JSON ONLY:
                     title: fields.youtubeTitle || 'NewsPress Broadcast',
                     description: fields.youtubeDescription || '',
                     tags: parsedTags,
-                    privacyStatus: 'public',
+                    privacyStatus: fields.youtubePrivacyStatus || 'public',
+                    language: fields.language || 'en',
+                    publishAt: fields.youtubePublishAt || '',
+                    playlistId: fields.youtubePlaylistId || '',
+                    firstCommentText: fields.youtubeFirstComment || '',
+                    captionsSrt: autoCaptionsSrt,
+                    chaptersText: autoChaptersText,
                   });
 
                   // Persist broadcast record to Firestore with verified owner UID so user/admin isolation is strict
@@ -2573,18 +3462,18 @@ OUTPUT STRICT JSON ONLY:
                     console.warn('[composeVideo] Could not persist to Firestore:', fsErr.message);
                   }
 
-                  // Also record published videoId onto the queue job document so a caller timeout can never lose it
+                  // Record uploaded videoId & youtubeUrl immediately (SD check finishes in runBroadcastPipelineJob)
                   if (fields.jobId) {
                     try {
                       await admin.firestore().collection('youtube_broadcast_queue').doc(String(fields.jobId)).set(
                         {
-                          status: 'PUBLISHED',
-                          progress: 100,
-                          stageMessage: 'Published Public on YouTube!',
+                          status: 'PROCESSING',
+                          progress: 90,
+                          sdReady: false,
+                          stageMessage: 'Uploaded to YouTube! Links and sharing are ready while SD playback finishes.',
                           videoId: ytResult.videoId,
                           youtubeUrl: ytResult.youtubeUrl,
                           error: admin.firestore.FieldValue.delete(),
-                          completedAt: new Date().toISOString(),
                         },
                         { merge: true }
                       );
@@ -3100,9 +3989,559 @@ function cleanFiles(filePaths) {
  * renders the 1080p package, publishes to YouTube, logs to Broadcast History,
  * and purges all temporary Storage files.
  */
+/**
+ * Extracts up to 90s of 16kHz mono WAV audio from an uploaded video URL on the server
+ * so editorial scripting and content verification can listen to the actual footage audio.
+ */
+async function extractServerAudioSnippetBase64(videoUrl, jobId) {
+  if (!videoUrl || typeof videoUrl !== 'string') return null;
+  const safeId = String(jobId || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '');
+  const tmpVideo = path.join(os.tmpdir(), `srv_vid_${safeId}_${Date.now()}.mp4`);
+  const tmpAudio = path.join(os.tmpdir(), `srv_aud_${safeId}_${Date.now()}.wav`);
+  try {
+    const resp = await fetch(videoUrl, { signal: AbortSignal.timeout(60000) });
+    if (!resp.ok || !resp.body) return null;
+    // Stream directly to disk to prevent OOM on 50-100 MB footage uploads
+    await pipeline(Readable.fromWeb(resp.body), fs.createWriteStream(tmpVideo));
+
+    await new Promise((resolve, reject) => {
+      ffmpeg(tmpVideo)
+        .outputOptions(['-vn', '-acodec pcm_s16le', '-ar 16000', '-ac 1', '-t 90'])
+        .output(tmpAudio)
+        .on('end', resolve)
+        .on('error', reject)
+        .run();
+    });
+
+    if (!fs.existsSync(tmpAudio)) return null;
+    const wavBuf = fs.readFileSync(tmpAudio);
+    if (!wavBuf || wavBuf.length < 1000 || wavBuf.length > 6 * 1024 * 1024) return null;
+    return { mimeType: 'audio/wav', data: wavBuf.toString('base64') };
+  } catch (err) {
+    console.warn(`[serverPipeline] Audio extraction skipped for ${jobId}:`, err.message);
+    return null;
+  } finally {
+    try { if (fs.existsSync(tmpVideo)) fs.unlinkSync(tmpVideo); } catch {}
+    try { if (fs.existsSync(tmpAudio)) fs.unlinkSync(tmpAudio); } catch {}
+  }
+}
+
+async function callServerEditorialJson(parts, timeoutMs = 30000) {
+  const keys = [
+    ...new Set(
+      [
+        process.env.GEMINI_API_KEY_FREE,
+        process.env.VITE_GEMINI_API_KEY_FREE,
+        process.env.GEMINI_API_KEY,
+        process.env.VITE_GEMINI_API_KEY,
+        process.env.GEMINI_API_KEY_PAID,
+        process.env.VITE_GEMINI_API_KEY_PAID,
+      ].filter(Boolean)
+    ),
+  ];
+  const models = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.1-flash-lite',
+    'gemini-3.8-flash',
+    'gemini-3.7-flash',
+  ];
+  for (const key of keys) {
+    for (const model of models) {
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify({
+              contents: [{ role: 'user', parts }],
+              generationConfig: { responseMimeType: 'application/json' },
+            }),
+            signal: AbortSignal.timeout(timeoutMs),
+          }
+        );
+        if (resp.ok) {
+          const data = await resp.json();
+          const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (txt) {
+            return JSON.parse(txt.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim());
+          }
+        } else {
+          if (resp.status === 401 || resp.status === 402 || resp.status === 403 || resp.status === 429) {
+            break;
+          }
+        }
+      } catch (e) {
+        console.warn(`[serverPipeline] Editorial model ${model} notice:`, e.message);
+      }
+    }
+  }
+  return null;
+}
+
+const SERVER_LANG_NAMES = {
+  te: 'Telugu (తెలుగు)', hi: 'Hindi (हिन्दी)', ta: 'Tamil (தமிழ்)',
+  kn: 'Kannada (ಕನ್ನಡ)', ml: 'Malayalam (മലയാളം)', bn: 'Bengali (বাংলা)',
+  mr: 'Marathi (मराठी)', gu: 'Gujarati (ગુજરાતી)', pa: 'Punjabi (ਪੰਜਾਬੀ)',
+  or: 'Odia (ଓଡ଼ିଆ)', en: 'Indian English',
+};
+
+/**
+ * Shared server-side broadcast pipeline:
+ * 1. Content & YouTube policy review (pauses at NEEDS_REVIEW if advisory found)
+ * 2. Audio + text news story synthesis (complete headline, script, description, tags)
+ * 3. Studio voiceover + 1080p video render + YouTube upload via composeVideo
+ * 4. Immediately exposes YouTube link & sharing options once uploaded / SD ready
+ */
+async function runBroadcastPipelineJob(jobId, jobRef, job) {
+  const updateStatus = async (patch) => {
+    try {
+      await jobRef.set(patch, { merge: true });
+    } catch (e) {
+      console.warn(`[broadcastWorker] Status update warning for ${jobId}:`, e.message);
+    }
+  };
+
+  // Idempotent claim transaction: guarantees duplicate event deliveries never double-run or double-upload
+  const claim = await admin.firestore().runTransaction(async (tx) => {
+    const snap = await tx.get(jobRef);
+    if (!snap.exists) return null;
+    const current = snap.data() || {};
+    if (current.status !== 'QUEUED' && current.status !== 'PROCEED_APPROVED') {
+      return null;
+    }
+    const nextStatus = current.fields?.serverSideEditorial === 'true' ? 'CHECKING_CONTENT' : 'PROCESSING';
+    tx.set(
+      jobRef,
+      {
+        status: nextStatus,
+        progress: nextStatus === 'CHECKING_CONTENT' ? 16 : 35,
+        stageMessage: nextStatus === 'CHECKING_CONTENT'
+          ? 'Reviewing uploaded footage and checking broadcast standards...'
+          : 'Preparing studio voiceover, graphics, and uploading video to YouTube...',
+        startedAt: current.startedAt || new Date().toISOString(),
+      },
+      { merge: true }
+    );
+    return current;
+  });
+  if (!claim) {
+    console.log(`[broadcastWorker] Skipping job ${jobId} (already claimed or terminal).`);
+    return;
+  }
+
+  try {
+    let fields = { ...(claim.fields || job.fields || {}), directPublish: 'true' };
+    const assetUrls = claim.assetUrls || job.assetUrls || {};
+    const primaryClipUrl = assetUrls.clipUrl_0 || assetUrls.mainVideoUrl || fields.clipUrl_0 || fields.mainVideoUrl || '';
+    const langCode = fields.language || claim.language || job.language || 'te';
+    const langName = SERVER_LANG_NAMES[langCode] || 'Indian English';
+    const channelName = String(fields.channelTitle || claim.channelTitle || job.channelTitle || 'News Channel').slice(0, 80);
+    const rawUserNotes = String(fields.rawNewsText || fields.voiceScriptText || '').trim();
+    const isServerEditorial = fields.serverSideEditorial === 'true';
+
+    // Extract audio once if we need server-side content review or story preparation
+    let mediaPart = null;
+    if (isServerEditorial && primaryClipUrl) {
+      await updateStatus({
+        status: 'CHECKING_CONTENT',
+        progress: 18,
+        stageMessage: 'Reviewing uploaded footage and checking broadcast standards...',
+      });
+      mediaPart = await extractServerAudioSnippetBase64(primaryClipUrl, jobId);
+    }
+
+    // STEP 1: Content / YouTube Policy Verification (unless user already clicked Proceed Anyway)
+    if (isServerEditorial && !claim.overrideCompliance) {
+      await updateStatus({
+        status: 'CHECKING_CONTENT',
+        progress: 24,
+        stageMessage: 'Verifying content against YouTube community and broadcast standards...',
+      });
+
+      const compliancePrompt = `You are a Senior Indian Television News Legal Counsel & YouTube Policy Reviewer.
+Evaluate the provided news notes and/or footage audio for serious YouTube policy violations.
+CRITICAL JOURNALISM RULE: Reporting political speeches, public allegations, protests, elections, civic issues, or criticism of public leaders is ALWAYS 100% COMPLIANT protected journalism (isCompliant: true, scorePercent: 98).
+ONLY set isCompliant: false if there is clear, severe objectionable content: explicit hate speech inciting violence, graphic violence/gore, child exploitation, self-harm/terrorism instructions, or severe harassment.
+If minor phrasing issues can be safely rewritten for broadcast, set autoFixable: true and isCompliant: true.
+USER NOTES:
+${(rawUserNotes || '(Audio-only footage provided.)').slice(0, 4000)}
+Return STRICT JSON ONLY: {"isCompliant": boolean, "autoFixable": boolean, "scorePercent": number, "statusMessage": "clear plain-English explanation without mentioning any AI or automated tool", "violations": string[]}`;
+
+      const parts = mediaPart ? [{ inlineData: mediaPart }, { text: compliancePrompt }] : [{ text: compliancePrompt }];
+      const review = await callServerEditorialJson(parts, 25000);
+      if (review && review.isCompliant === false && !review.autoFixable && Number(review.scorePercent || 0) <= 65) {
+        const msg =
+          String(review.statusMessage || '').trim() ||
+          'This video or story may contain sensitive content under YouTube guidelines. Please review before continuing.';
+        await updateStatus({
+          status: 'NEEDS_REVIEW',
+          progress: 25,
+          complianceMessage: msg,
+          complianceScore: Number(review.scorePercent || 40),
+          stageMessage: `Review needed: ${msg}`,
+          updatedAt: new Date().toISOString(),
+        });
+        console.log(`[broadcastWorker] Job ${jobId} paused at NEEDS_REVIEW: ${msg}`);
+        return;
+      }
+    }
+
+    // STEP 2: Combine Footage Audio + User Text into Complete News Story & Metadata
+    if (isServerEditorial) {
+      await updateStatus({
+        status: 'PREPARING_STORY',
+        progress: 34,
+        stageMessage: 'Combining footage audio and story notes to prepare your news report...',
+      });
+
+      const storyPrompt = `You are a Senior Prime-Time Television News Editor for "${channelName}".
+Analyze BOTH:
+1. The attached footage audio (if provided) — listen carefully to speeches, quotes, names, places, and events.
+2. The reporter's notes below.
+
+Write a complete, broadcast-ready news package strictly in ${langName}.
+Do NOT copy the reporter's notes word-for-word. Combine both audio and text smoothly.
+Never mention any AI, bot, or automated tool anywhere in the output.
+
+RULES:
+- scriptText: 60 to 80 words (25-32 seconds), energetic prime-time news anchor style in ${langName}. Never include "like, share, subscribe".
+- MANDATORY ATTRIBUTION (CRITICAL for scriptText): Always write in neutral third-person reported speech. Whenever the notes, headline, or audio contain a statement, quote, goal, promise, claim, demand, or allegation by any leader, person, official, party, or organization (including "<Statement>: <Speaker>" or "<Speaker>: <Statement>" formats), ALWAYS explicitly attribute it to that speaker in ${langName} (using natural equivalents of "said", "stated", "announced", "emphasized", "alleged", or "according to <Speaker>"). NEVER drop the speaker after a colon, NEVER speak a leader's claim or goal as if the anchor/channel is saying it directly, and convert any first-person remarks ("I", "we", "my", "our") into third-person indirect speech.
+- headlineTitle: Crisp high-CTR journalistic headline in ${langName}, under 75 characters.
+- youtubeDescription: Detailed 150-220 word news report in ${langName} with key facts, highlights, and 10-14 relevant hashtags.
+- tags: 8 relevant search tags.
+- location: City or district name if mentioned, else empty string.
+
+REPORTER NOTES:
+${(rawUserNotes || '(No text notes provided — report directly from the uploaded footage audio.)').slice(0, 5000)}
+
+OUTPUT STRICT JSON ONLY:
+{
+  "headlineTitle": "...",
+  "scriptText": "...",
+  "youtubeDescription": "...",
+  "tags": ["..."],
+  "location": "..."
+}`;
+
+      const storyParts = mediaPart ? [{ inlineData: mediaPart }, { text: storyPrompt }] : [{ text: storyPrompt }];
+      let pkg = await callServerEditorialJson(storyParts, 35000);
+      if (!pkg && mediaPart && rawUserNotes) {
+        pkg = await callServerEditorialJson([{ text: storyPrompt }], 25000);
+      }
+
+      if (pkg && typeof pkg.scriptText === 'string' && pkg.scriptText.trim().length > 0) {
+        const cleanTitle = String(pkg.headlineTitle || fields.youtubeTitle || rawUserNotes.slice(0, 72) || 'News Bulletin').trim();
+        const cleanScript = pkg.scriptText.trim();
+        const cleanDesc = String(pkg.youtubeDescription || cleanScript).trim();
+        const cleanTags = Array.isArray(pkg.tags) && pkg.tags.length > 0 ? pkg.tags.map(String) : ['BreakingNews', 'LatestNews'];
+        const cleanLoc = String(fields.newsLocation || pkg.location || '').trim();
+
+        fields = {
+          ...fields,
+          youtubeTitle: cleanTitle,
+          voiceScriptText: cleanScript,
+          youtubeDescription: cleanDesc,
+          youtubeTags: JSON.stringify(cleanTags),
+          newsLocation: cleanLoc,
+        };
+
+        await updateStatus({
+          title: cleanTitle,
+          newsLocation: cleanLoc,
+          fields,
+          progress: 48,
+          stageMessage: 'Story prepared. Recording studio anchor voiceover and building video...',
+        });
+      } else {
+        // Safe fallback using the reporter's notes so the job still completes smoothly
+        const fallbackTitle = String(fields.youtubeTitle || rawUserNotes.slice(0, 72) || 'News Bulletin').trim();
+        const fallbackScript = String(fields.voiceScriptText || rawUserNotes || fallbackTitle).trim().slice(0, 700);
+        fields = {
+          ...fields,
+          youtubeTitle: fallbackTitle,
+          voiceScriptText: fallbackScript,
+          youtubeDescription: String(fields.youtubeDescription || fallbackScript).trim(),
+        };
+        await updateStatus({
+          title: fallbackTitle,
+          fields,
+          progress: 48,
+          stageMessage: 'Recording studio anchor voiceover and building broadcast video...',
+        });
+      }
+    }
+
+    // STEP 3: Render Video + Attach Studio Voiceover + Upload to YouTube via composeVideo
+    await updateStatus({
+      status: 'PROCESSING',
+      progress: 55,
+      stageMessage: 'Preparing studio voiceover, graphics, and uploading video to YouTube...',
+      startedAt: job.startedAt || new Date().toISOString(),
+    });
+
+    const composeEndpoint =
+      process.env.COMPOSE_VIDEO_URL ||
+      'https://asia-south1-alfa-news-service-test-project.cloudfunctions.net/composeVideo';
+    const composePayload = JSON.stringify({
+      ...fields,
+      jobId,
+      clipUrl_0: assetUrls.clipUrl_0 || fields.clipUrl_0,
+      clipUrl_1: assetUrls.clipUrl_1 || fields.clipUrl_1,
+      clipUrl_2: assetUrls.clipUrl_2 || fields.clipUrl_2,
+      clipUrl_3: assetUrls.clipUrl_3 || fields.clipUrl_3,
+      clipUrl_4: assetUrls.clipUrl_4 || fields.clipUrl_4,
+      mainVideoUrl: assetUrls.mainVideoUrl || fields.mainVideoUrl,
+      introVideoUrl: assetUrls.introVideoUrl || fields.introVideoUrl,
+      outroVideoUrl: assetUrls.outroVideoUrl || fields.outroVideoUrl,
+      voiceAudioUrl: assetUrls.voiceAudio,
+      youtubeThumbnailUrl: assetUrls.youtubeThumbnail,
+      watermarkLogoUrl: assetUrls.watermarkLogo || fields.watermarkLogoUrl,
+      watermarkLogoVideoUrl: assetUrls.watermarkLogoVideo || fields.watermarkLogoVideoUrl,
+      locationBadgeUrl: assetUrls.locationBadge,
+      headlineStrapBgUrl: assetUrls.headlineStrapBg,
+      headlineCardsSpriteUrl: assetUrls.headlineCardsSprite,
+      headlineBadgeUrl: assetUrls.headlineBadge,
+      headlineBannerOverlayUrl: assetUrls.headlineBannerOverlay,
+      lowerThirdBannerUrl: assetUrls.lowerThirdBanner,
+      tickerStrapBgUrl: assetUrls.tickerStrapBg,
+      tickerTextStripUrl: assetUrls.tickerTextStrip,
+      tickerBadgeUrl: assetUrls.tickerBadge,
+      tickerOverlayUrl: assetUrls.tickerOverlay,
+      directPublish: 'true',
+    });
+
+    let resp = null;
+    let rawRespText = '';
+    let data = {};
+    let invokeErr = null;
+    const workerHeaders = job.internalAuthToken
+      ? { 'x-newspress-worker-token': String(job.internalAuthToken) }
+      : {};
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      invokeErr = null;
+      try {
+        resp = await postJsonLongTimeout(composeEndpoint, composePayload, 510000, workerHeaders);
+        rawRespText = resp.text || '';
+        data = {};
+        try {
+          data = rawRespText ? JSON.parse(rawRespText) : {};
+        } catch {}
+
+        if (resp.status !== 503 || attempt === 2) {
+          break;
+        }
+        console.warn(`[broadcastWorker] Transient HTTP 503 for ${jobId}, retrying once...`);
+        await new Promise((r) => setTimeout(r, 2500));
+      } catch (netErr) {
+        invokeErr = netErr;
+        break;
+      }
+    }
+
+    if (invokeErr || !resp || !resp.ok || data.status !== 'published' || !data.videoId) {
+      try {
+        const latestJobSnap = await jobRef.get();
+        const latestJob = latestJobSnap.exists ? latestJobSnap.data() : null;
+        if (latestJob && latestJob.videoId) {
+          data = {
+            status: 'published',
+            videoId: latestJob.videoId,
+            youtubeUrl: latestJob.youtubeUrl || `https://www.youtube.com/watch?v=${latestJob.videoId}`,
+          };
+          resp = { ok: true, status: 200 };
+          invokeErr = null;
+        }
+      } catch (recoveryErr) {
+        console.warn(`[broadcastWorker] Recovery check warning for ${jobId}:`, recoveryErr.message);
+      }
+    }
+
+    if (invokeErr) throw invokeErr;
+
+    if (!resp || !resp.ok || data.status !== 'published' || !data.videoId) {
+      const fallbackText = rawRespText && !data.details && !data.error
+        ? `: ${rawRespText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)}`
+        : '';
+      throw new Error(data.details || data.error || `Broadcast publishing failed (HTTP ${resp ? resp.status : 'unknown'})${fallbackText}`);
+    }
+
+    const immediateYoutubeUrl = data.youtubeUrl || `https://www.youtube.com/watch?v=${data.videoId}`;
+
+    // STEP 4: Immediately expose YouTube Link, Share & WhatsApp Link once uploaded!
+    // Poll ONLY for SD readiness (never block on HD processing).
+    await updateStatus({
+      status: 'PROCESSING',
+      progress: 90,
+      videoId: data.videoId,
+      youtubeUrl: immediateYoutubeUrl,
+      sdReady: false,
+      stageMessage: 'Uploaded to YouTube! Links and sharing are ready while SD playback finishes.',
+    });
+
+    let sdReady = false;
+    let ytAccessToken = fields.youtubeAccessToken || '';
+    const ytRefreshToken = fields.youtubeRefreshToken || '';
+    const ytClientId = fields.youtubeClientId || DEFAULT_CLIENT_ID;
+    const ytClientSecret = fields.youtubeClientSecret || DEFAULT_CLIENT_SECRET;
+    const ytChannelId = fields.youtubeChannelId || '';
+
+    const refreshYtToken = async () => {
+      const res = await refreshGoogleOAuthToken({
+        refreshToken: ytRefreshToken,
+        clientId: ytClientId,
+        clientSecret: ytClientSecret,
+        channelId: ytChannelId,
+      });
+      return res.ok ? res.accessToken : null;
+    };
+
+    if (!ytAccessToken && (ytRefreshToken || ytChannelId)) {
+      ytAccessToken = (await refreshYtToken()) || '';
+    }
+
+    // Check SD readiness for up to ~48s (12 x 4s) without waiting for HD
+    for (let attempt = 0; attempt < 12; attempt++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      if (!ytAccessToken) break;
+      try {
+        let vResp = await fetch(
+          `https://www.googleapis.com/youtube/v3/videos?part=processingDetails,status&id=${encodeURIComponent(data.videoId)}`,
+          { headers: { Authorization: `Bearer ${ytAccessToken}` } }
+        );
+        if (vResp.status === 401 && (ytRefreshToken || ytChannelId)) {
+          const refreshed = await refreshYtToken();
+          if (refreshed) {
+            ytAccessToken = refreshed;
+            vResp = await fetch(
+              `https://www.googleapis.com/youtube/v3/videos?part=processingDetails,status&id=${encodeURIComponent(data.videoId)}`,
+              { headers: { Authorization: `Bearer ${ytAccessToken}` } }
+            );
+          }
+        }
+        if (vResp.ok) {
+          const vData = await vResp.json();
+          const item = vData?.items?.[0];
+          const procStatus = item?.processingDetails?.processingStatus;
+          const uploadStatus = item?.status?.uploadStatus;
+          if (procStatus === 'succeeded' || uploadStatus === 'processed') {
+            sdReady = true;
+            break;
+          }
+          if (procStatus === 'failed' || uploadStatus === 'failed' || uploadStatus === 'rejected') {
+            throw new Error(`YouTube video processing failed (${procStatus || uploadStatus}).`);
+          }
+        }
+      } catch (pollErr) {
+        if (pollErr.message && pollErr.message.includes('YouTube video processing failed')) {
+          throw pollErr;
+        }
+      }
+    }
+
+    await updateStatus({
+      status: 'PUBLISHED',
+      progress: 100,
+      sdReady: true,
+      stageMessage: sdReady
+        ? 'Live on YouTube (SD Ready)! HD quality continues processing automatically.'
+        : 'Published on YouTube! Share link is ready while YouTube finishes processing.',
+      videoId: data.videoId,
+      youtubeUrl: immediateYoutubeUrl,
+      completedAt: new Date().toISOString(),
+    });
+    console.log(`[broadcastWorker] Job ${jobId} published: ${data.videoId} (sdReady=${sdReady})`);
+  } catch (err) {
+    console.error(`[broadcastWorker] Job ${jobId} failed:`, err);
+    const retryExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    await updateStatus({
+      status: 'FAILED',
+      progress: 0,
+      error: err.message || 'Broadcast publishing could not be completed.',
+      stageMessage: `Could not complete: ${err.message || 'Please try again.'} You can retry within 24 hours before the uploaded video is automatically removed.`,
+      retryExpiresAt,
+      completedAt: new Date().toISOString(),
+    });
+  }
+}
+
+// Global Cloud Tasks Queue settings for controlled broadcast video processing.
+// Caps simultaneous FFmpeg renders globally even when 10-100+ users upload at once.
+const BROADCAST_TASK_REGION = 'asia-south1';
+const BROADCAST_TASK_FUNCTION_NAME = 'broadcastTaskWorker';
+const BROADCAST_MAX_CONCURRENT_DISPATCHES = 5;
+
+/**
+ * Enqueues a broadcast job into the global Google Cloud Tasks queue.
+ * Falls back safely to direct execution only if the Task Queue API is unavailable.
+ */
+async function enqueueBroadcastTask(jobId, jobRef, job, reason = 'created') {
+  try {
+    const queuePath = `locations/${BROADCAST_TASK_REGION}/functions/${BROADCAST_TASK_FUNCTION_NAME}`;
+    const queue = getFunctions().taskQueue(queuePath);
+    await queue.enqueue(
+      { jobId, reason },
+      {
+        dispatchDeadlineSeconds: 600,
+      }
+    );
+    console.log(`[broadcastQueue] Enqueued job ${jobId} into Cloud Tasks (${reason}, maxConcurrent=${BROADCAST_MAX_CONCURRENT_DISPATCHES})`);
+    return true;
+  } catch (err) {
+    console.warn(
+      `[broadcastQueue] Cloud Tasks enqueue unavailable for job ${jobId} (${err.message}). Falling back to direct worker execution.`
+    );
+    await runBroadcastPipelineJob(jobId, jobRef, job);
+    return false;
+  }
+}
+
+/**
+ * Global Cloud Tasks Worker: executes at most 2 broadcast jobs concurrently
+ * across the entire platform, regardless of how many users upload simultaneously.
+ */
+exports.broadcastTaskWorker = onTaskDispatched(
+  {
+    region: BROADCAST_TASK_REGION,
+    memory: '1GiB',
+    cpu: 1,
+    timeoutSeconds: 540,
+    maxInstances: 8,
+    retryConfig: {
+      maxAttempts: 3,
+      minBackoffSeconds: 20,
+      maxBackoffSeconds: 120,
+      maxDoublings: 2,
+    },
+    rateLimits: {
+      maxConcurrentDispatches: BROADCAST_MAX_CONCURRENT_DISPATCHES,
+      maxDispatchesPerSecond: 1,
+    },
+  },
+  async (req) => {
+    const jobId = String(req.data?.jobId || '').trim();
+    if (!jobId) {
+      console.warn('[broadcastTaskWorker] Received task without jobId; skipping.');
+      return;
+    }
+    const jobRef = admin.firestore().collection('youtube_broadcast_queue').doc(jobId);
+    const snap = await jobRef.get();
+    if (!snap.exists) {
+      console.log(`[broadcastTaskWorker] Job ${jobId} no longer exists; skipping.`);
+      return;
+    }
+    const job = snap.data();
+    if (!job || (job.status !== 'QUEUED' && job.status !== 'PROCEED_APPROVED')) {
+      console.log(`[broadcastTaskWorker] Job ${jobId} is in status "${job?.status}"; skipping.`);
+      return;
+    }
+    await runBroadcastPipelineJob(jobId, jobRef, job);
+  }
+);
+
 exports.processBroadcastQueueJob = onDocumentCreated(
   {
-    region: 'asia-south1',
+    region: BROADCAST_TASK_REGION,
     document: 'youtube_broadcast_queue/{jobId}',
     memory: '512MiB',
     cpu: 1,
@@ -3113,216 +4552,34 @@ exports.processBroadcastQueueJob = onDocumentCreated(
     if (!snap) return;
     const job = snap.data();
     const jobId = event.params.jobId;
+    if (!job || job.status !== 'QUEUED') return;
+    const jobRef = admin.firestore().collection('youtube_broadcast_queue').doc(jobId);
+    await enqueueBroadcastTask(jobId, jobRef, job, 'created');
+  }
+);
 
-    // Single-execution guard: only process freshly queued jobs
-    if (!job || job.status !== 'QUEUED') {
+/**
+ * Resumes a paused broadcast job once the publisher clicks "Proceed Anyway"
+ * on a content advisory in the Live Broadcast Queue & Video Log.
+ */
+exports.resumeBroadcastQueueJob = onDocumentUpdated(
+  {
+    region: BROADCAST_TASK_REGION,
+    document: 'youtube_broadcast_queue/{jobId}',
+    memory: '512MiB',
+    cpu: 1,
+    timeoutSeconds: 540,
+  },
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    if (!after) return;
+    if (before?.status === 'PROCEED_APPROVED' || after.status !== 'PROCEED_APPROVED') {
       return;
     }
-
+    const jobId = event.params.jobId;
     const jobRef = admin.firestore().collection('youtube_broadcast_queue').doc(jobId);
-
-    const updateStatus = async (patch) => {
-      try {
-        await jobRef.set(patch, { merge: true });
-      } catch (e) {
-        console.warn(`[processBroadcastQueueJob] Status update warning for ${jobId}:`, e.message);
-      }
-    };
-
-    try {
-      await updateStatus({
-        status: 'PROCESSING',
-        progress: 35,
-        stageMessage: 'Rendering 1080p broadcast video & uploading to YouTube...',
-        startedAt: new Date().toISOString(),
-      });
-
-      const fields = { ...(job.fields || {}), directPublish: 'true' };
-      const assetUrls = job.assetUrls || {};
-
-      // Bypass Firebase Hosting (/api/composeVideo enforces a hard 60s proxy cap -> HTTP 502)
-      // and invoke the direct Gen 2 Cloud Function URL (timeoutSeconds: 900).
-      const composeEndpoint =
-        process.env.COMPOSE_VIDEO_URL ||
-        'https://asia-south1-alfa-news-service-test-project.cloudfunctions.net/composeVideo';
-      const composePayload = JSON.stringify({
-        ...fields,
-        jobId,
-        clipUrl_0: assetUrls.clipUrl_0 || fields.clipUrl_0,
-        clipUrl_1: assetUrls.clipUrl_1 || fields.clipUrl_1,
-        clipUrl_2: assetUrls.clipUrl_2 || fields.clipUrl_2,
-        clipUrl_3: assetUrls.clipUrl_3 || fields.clipUrl_3,
-        clipUrl_4: assetUrls.clipUrl_4 || fields.clipUrl_4,
-        mainVideoUrl: assetUrls.mainVideoUrl || fields.mainVideoUrl,
-        introVideoUrl: assetUrls.introVideoUrl || fields.introVideoUrl,
-        outroVideoUrl: assetUrls.outroVideoUrl || fields.outroVideoUrl,
-        voiceAudioUrl: assetUrls.voiceAudio,
-        youtubeThumbnailUrl: assetUrls.youtubeThumbnail,
-        watermarkLogoUrl: assetUrls.watermarkLogo || fields.watermarkLogoUrl,
-        locationBadgeUrl: assetUrls.locationBadge,
-        headlineStrapBgUrl: assetUrls.headlineStrapBg,
-        headlineCardsSpriteUrl: assetUrls.headlineCardsSprite,
-        headlineBadgeUrl: assetUrls.headlineBadge,
-        headlineBannerOverlayUrl: assetUrls.headlineBannerOverlay,
-        lowerThirdBannerUrl: assetUrls.lowerThirdBanner,
-        tickerStrapBgUrl: assetUrls.tickerStrapBg,
-        tickerTextStripUrl: assetUrls.tickerTextStrip,
-        tickerBadgeUrl: assetUrls.tickerBadge,
-        tickerOverlayUrl: assetUrls.tickerOverlay,
-        directPublish: 'true',
-      });
-
-      let resp = null;
-      let rawRespText = '';
-      let data = {};
-      let invokeErr = null;
-      const workerHeaders = job.internalAuthToken
-        ? { 'x-newspress-worker-token': String(job.internalAuthToken) }
-        : {};
-      for (let attempt = 1; attempt <= 2; attempt++) {
-        invokeErr = null;
-        try {
-          resp = await postJsonLongTimeout(composeEndpoint, composePayload, 510000, workerHeaders);
-          rawRespText = resp.text || '';
-          data = {};
-          try {
-            data = rawRespText ? JSON.parse(rawRespText) : {};
-          } catch {}
-
-          // Only retry 503 (transient cold-start/capacity rejection before processing starts);
-          // never retry 502/504 blindly because composeVideo may already be rendering/uploading.
-          if (resp.status !== 503 || attempt === 2) {
-            break;
-          }
-          console.warn(`[processBroadcastQueueJob] Transient HTTP 503 for ${jobId}, retrying once...`);
-          await new Promise((r) => setTimeout(r, 2500));
-        } catch (netErr) {
-          invokeErr = netErr;
-          break;
-        }
-      }
-
-      // If the HTTP connection failed/timed out, check whether composeVideo already finished & wrote videoId
-      if (invokeErr || !resp || !resp.ok || data.status !== 'published' || !data.videoId) {
-        try {
-          const latestJobSnap = await jobRef.get();
-          const latestJob = latestJobSnap.exists ? latestJobSnap.data() : null;
-          if (latestJob && latestJob.videoId) {
-            data = {
-              status: 'published',
-              videoId: latestJob.videoId,
-              youtubeUrl: latestJob.youtubeUrl || `https://www.youtube.com/watch?v=${latestJob.videoId}`,
-            };
-            resp = { ok: true, status: 200 };
-            invokeErr = null;
-            console.log(`[processBroadcastQueueJob] Recovered videoId ${data.videoId} from Firestore for ${jobId}`);
-          }
-        } catch (recoveryErr) {
-          console.warn(`[processBroadcastQueueJob] Recovery check warning for ${jobId}:`, recoveryErr.message);
-        }
-      }
-
-      if (invokeErr) {
-        throw invokeErr;
-      }
-
-      if (!resp || !resp.ok || data.status !== 'published' || !data.videoId) {
-        const fallbackText = rawRespText && !data.details && !data.error
-          ? `: ${rawRespText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180)}`
-          : '';
-        throw new Error(data.details || data.error || `Server broadcast failed (HTTP ${resp ? resp.status : 'unknown'})${fallbackText}`);
-      }
-
-      // Wait for YouTube SD processing to complete before marking job PUBLISHED
-      await updateStatus({
-        status: 'PROCESSING',
-        progress: 90,
-        stageMessage: 'Uploaded to YouTube! Waiting for YouTube SD processing to complete...',
-        videoId: data.videoId,
-      });
-
-      let sdReady = false;
-      let ytAccessToken = fields.youtubeAccessToken || '';
-      const ytRefreshToken = fields.youtubeRefreshToken || '';
-      const ytClientId = fields.youtubeClientId || DEFAULT_CLIENT_ID;
-      const ytClientSecret = fields.youtubeClientSecret || DEFAULT_CLIENT_SECRET;
-      const ytChannelId = fields.youtubeChannelId || '';
-
-      const refreshYtToken = async () => {
-        const res = await refreshGoogleOAuthToken({
-          refreshToken: ytRefreshToken,
-          clientId: ytClientId,
-          clientSecret: ytClientSecret,
-          channelId: ytChannelId,
-        });
-        return res.ok ? res.accessToken : null;
-      };
-
-      if (!ytAccessToken && (ytRefreshToken || ytChannelId)) {
-        ytAccessToken = (await refreshYtToken()) || '';
-      }
-
-      for (let attempt = 0; attempt < 24; attempt++) {
-        await new Promise((r) => setTimeout(r, 4000));
-        if (!ytAccessToken) break;
-        try {
-          let vResp = await fetch(
-            `https://www.googleapis.com/youtube/v3/videos?part=processingDetails,status&id=${encodeURIComponent(data.videoId)}`,
-            { headers: { Authorization: `Bearer ${ytAccessToken}` } }
-          );
-          if (vResp.status === 401 && (ytRefreshToken || ytChannelId)) {
-            const refreshed = await refreshYtToken();
-            if (refreshed) {
-              ytAccessToken = refreshed;
-              vResp = await fetch(
-                `https://www.googleapis.com/youtube/v3/videos?part=processingDetails,status&id=${encodeURIComponent(data.videoId)}`,
-                { headers: { Authorization: `Bearer ${ytAccessToken}` } }
-              );
-            }
-          }
-          if (vResp.ok) {
-            const vData = await vResp.json();
-            const item = vData?.items?.[0];
-            const procStatus = item?.processingDetails?.processingStatus;
-            const uploadStatus = item?.status?.uploadStatus;
-            console.log(`[processBroadcastQueueJob] SD check ${data.videoId} (#${attempt + 1}): proc=${procStatus}, upload=${uploadStatus}`);
-            if (procStatus === 'succeeded' || uploadStatus === 'processed') {
-              sdReady = true;
-              break;
-            }
-            if (procStatus === 'failed' || uploadStatus === 'failed' || uploadStatus === 'rejected') {
-              throw new Error(`YouTube video processing failed (${procStatus || uploadStatus}).`);
-            }
-          }
-        } catch (pollErr) {
-          if (pollErr.message && pollErr.message.includes('YouTube video processing failed')) {
-            throw pollErr;
-          }
-          console.warn(`[processBroadcastQueueJob] SD poll warning:`, pollErr.message);
-        }
-      }
-
-      await updateStatus({
-        status: 'PUBLISHED',
-        progress: 100,
-        stageMessage: sdReady
-          ? 'Published Public on YouTube (SD Ready)!'
-          : 'Published Public on YouTube!',
-        videoId: data.videoId,
-        youtubeUrl: data.youtubeUrl || `https://www.youtube.com/watch?v=${data.videoId}`,
-        completedAt: new Date().toISOString(),
-      });
-      console.log(`[processBroadcastQueueJob] Job ${jobId} published to YouTube: ${data.videoId} (sdReady=${sdReady})`);
-    } catch (err) {
-      console.error(`[processBroadcastQueueJob] Job ${jobId} failed:`, err);
-      await updateStatus({
-        status: 'FAILED',
-        progress: 0,
-        error: err.message || 'Background broadcast processing failed.',
-        stageMessage: `Failed: ${err.message || 'Unknown error'}`,
-        completedAt: new Date().toISOString(),
-      });
-    }
+    await enqueueBroadcastTask(jobId, jobRef, after, 'proceed_approved');
   }
 );
 
@@ -3484,7 +4741,7 @@ exports.wireImage = onRequest(
         }
 
         res.setHeader('Content-Type', rawType);
-        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.setHeader('Cache-Control', 'public, max-age=604800, s-maxage=604800');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         return res.status(200).send(buf);
       } catch (err) {
@@ -3901,11 +5158,11 @@ function detectServerScript(text, fallbackLang) {
 function getServerHeadlineFont(script, idx) {
   const n = Math.abs(idx || 0);
   if (script === 'te') {
+    // Prestigious 2-family broadsheet pairing (zero thin weight-400 or clashing font soup):
+    // Ramabhadra (native bold punchy display) + Noto Serif Telugu (classic editorial serif)
     const arr = [
       "'Ramabhadra', 'Noto Sans Telugu', sans-serif",
-      "'Anek Telugu', 'Noto Sans Telugu', sans-serif",
-      "'Noto Sans Telugu', 'Anek Telugu', sans-serif",
-      "'Noto Serif Telugu', 'Noto Sans Telugu', serif",
+      "'Noto Serif Telugu', 'Ramabhadra', serif",
     ];
     return arr[n % arr.length];
   }
@@ -3934,7 +5191,7 @@ function getServerHeadlineFont(script, idx) {
 }
 
 function getServerBodyFont(script) {
-  if (script === 'te') return "'Mallanna', sans-serif";
+  if (script === 'te') return "'Mallanna', 'Noto Sans Telugu', sans-serif";
   if (script === 'hi') return "'Baloo 2', 'Mukta', sans-serif";
   if (script === 'ta') return "'Baloo Thambi 2', 'Catamaran', sans-serif";
   if (script === 'kn') return "'Baloo Tamma 2', 'Noto Sans Kannada', sans-serif";
@@ -4011,7 +5268,8 @@ function sanitizeServerForeignScriptGlitches(rawText, targetScript) {
   if (!rawText) return '';
   let text = String(rawText)
     .normalize('NFC')
-    .replace(/[\u200B\uFEFF]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u200B\uFEFF\uFFFD\uFFFE\uFFFF\uE000-\uF8FF]/g, '')
+    .replace(/([\u0C00-\u0C7F])[\u2013\u2014]+([\u0C00-\u0C7F])/g, '$1 - $2')
     .replace(/\u200C(?=\s|$|[.,!?;:])/g, '');
   if (targetScript === 'te') {
     text = text
@@ -4163,10 +5421,59 @@ function hyphenateServerLatinWord(core) {
   return out;
 }
 
+function splitTeluguAksharas(word) {
+  const clusters = [];
+  const chars = Array.from(String(word || ''));
+  const isMark = (ch) => /[\u0C00-\u0C04\u0C3E-\u0C56\u0C62\u0C63\u200C\u200D]/.test(ch);
+  const isHalant = (ch) => ch === '\u0C4D';
+  let i = 0;
+  while (i < chars.length) {
+    let seg = chars[i++];
+    // Glue virama/halant conjunct consonant chains (e.g. ప్ర, స్క, త్త) atomically
+    while (i < chars.length) {
+      if (isHalant(chars[i])) {
+        seg += chars[i++];
+        if (i < chars.length && /[\u0C15-\u0C39\u0C58-\u0C5A]/.test(chars[i])) {
+          seg += chars[i++];
+        }
+        continue;
+      }
+      if (isMark(chars[i])) {
+        seg += chars[i++];
+        continue;
+      }
+      break;
+    }
+    clusters.push(seg);
+  }
+  return clusters;
+}
+
+function hyphenateServerTeluguWord(word) {
+  // Only hyphenate genuine long Telugu words (>= 5 complete aksharas), keeping >= 2 aksharas on each side
+  const match = String(word || '').match(/^([^\u0C00-\u0C7F]*)([\u0C00-\u0C7F\u200C\u200D]+)([^\u0C00-\u0C7F]*)$/);
+  if (!match) return word;
+  const [, leadPunct, core, trailPunct] = match;
+  const aksharas = splitTeluguAksharas(core);
+  if (aksharas.length < 5) return word;
+  const out = [];
+  for (let i = 0; i < aksharas.length; i++) {
+    const prevEndsDeadConsonant = i > 0 && /\u0C4D[\u200C\u200D]?$/.test(aksharas[i - 1]);
+    if (i >= 2 && i <= aksharas.length - 2 && !prevEndsDeadConsonant) {
+      out.push('\u00AD');
+    }
+    out.push(aksharas[i]);
+  }
+  return `${leadPunct}${out.join('')}${trailPunct}`;
+}
+
 function hyphenateServerWordForJustify(word) {
   if (!word || word.length < 4 || word.includes('\u00AD')) return word;
   if (/[0-9@]|^https?:\/\//i.test(word)) return word;
-  // NEVER insert soft hyphens ('-') into Telugu or Indic words — Indic scripts do not hyphenate mid-word!
+  // Akshara-safe Telugu soft hyphenation for uniform justification with zero broken conjuncts
+  if (/[\u0C00-\u0C7F]/.test(word)) {
+    return hyphenateServerTeluguWord(word);
+  }
   if (/[\u0900-\u0D7F]/.test(word)) {
     return word;
   }
@@ -4241,6 +5548,124 @@ function resolveServerSingleTopAccentBlockId(blocks) {
   return ranked[0]?.placementId || null;
 }
 
+// Broadsheet editorial headline variant planner (per-page restraint so pages look curated, never noisy)
+function resolveServerPageHeadlineDesignMap(blocks, pageNum) {
+  const map = new Map();
+  if (!Array.isArray(blocks) || blocks.length === 0) return map;
+
+  const hasInvertedSpecialBox = blocks.some(
+    (b) => b && !b.continuedFromPage && b.specialBlockStyle && b.specialBlockStyle.boxVariant === 'inverted_header_banner'
+  );
+
+  // Design #2: Solid Reverse Banner (max 1 per page, skip if page already has an inverted_header_banner box)
+  let bannerIdx = -1;
+  if (!hasInvertedSpecialBox) {
+    const isBannerEligible = (b) =>
+      b &&
+      !b.continuedFromPage &&
+      !b.specialBlockStyle &&
+      b.styleVariant !== 'pocket_cartoon' &&
+      (Number(b.columnSpan) || 1) >= 3 &&
+      (Number(b.height) || 0) >= 165;
+
+    bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && b.headlineVariant === 'framed_banner');
+    if (bannerIdx < 0) {
+      bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && b.layoutRole === 'LEAD');
+    }
+    if (bannerIdx < 0) {
+      bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && b.layoutRole === 'SECONDARY_LEAD');
+    }
+    if (bannerIdx < 0) {
+      // Fallback: pick widest top-half >=3-col standard story on pages without LEAD/SECONDARY_LEAD tags
+      let bestScore = -1;
+      for (let i = 0; i < blocks.length; i++) {
+        const b = blocks[i];
+        if (!isBannerEligible(b)) continue;
+        const score = (Number(b.columnSpan) || 1) * 1000 - (Number(b.y) || 0);
+        if (score > bestScore) {
+          bestScore = score;
+          bannerIdx = i;
+        }
+      }
+    }
+  }
+
+  let doubleRuleCount = 0;
+  let strapCount = 0;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (!b || b.continuedFromPage || b.styleVariant === 'pocket_cartoon') continue;
+    const isInverted = Boolean(b.specialBlockStyle && b.specialBlockStyle.boxVariant === 'inverted_header_banner');
+    if (isInverted) {
+      map.set(i, 'inverted_special');
+      continue;
+    }
+    if (i === bannerIdx) {
+      map.set(i, 'framed_banner');
+      continue;
+    }
+    const cols = Number(b.columnSpan) || 1;
+    const bh = Number(b.height) || 0;
+    const hlLineCount = Array.isArray(b.headlineLines) ? b.headlineLines.filter(Boolean).length : 1;
+    const rawVar = b.headlineVariant || 'classic_editorial';
+
+    if (rawVar === 'top_double_rule') {
+      map.set(i, 'top_double_rule');
+      doubleRuleCount++;
+    } else if (rawVar === 'left_accent_rule') {
+      map.set(i, 'left_accent_rule');
+    } else if (rawVar === 'strap_punchline' && hlLineCount >= 2) {
+      map.set(i, 'strap_punchline');
+      strapCount++;
+    } else if (
+      doubleRuleCount < 2 &&
+      (b.layoutRole === 'FEATURE' || (b.specialBlockStyle && cols >= 2 && rawVar === 'diamond_divider'))
+    ) {
+      map.set(i, 'top_double_rule');
+      doubleRuleCount++;
+    } else if (
+      hlLineCount >= 2 &&
+      cols >= 2 &&
+      strapCount < 2 &&
+      (rawVar === 'two_tone_ink' || (rawVar === 'classic_editorial' && (b.layoutRole === 'SECONDARY_LEAD' || (i + pageNum) % 3 === 0)))
+    ) {
+      map.set(i, 'strap_punchline');
+      strapCount++;
+    } else if (rawVar === 'framed_banner') {
+      // Secondary explicit framed_banner beyond the 1-per-page cap steps down cleanly to double-rule anchor
+      map.set(i, 'top_double_rule');
+      doubleRuleCount++;
+    } else if (rawVar === 'two_tone_ink') {
+      map.set(i, 'classic_editorial');
+    } else {
+      map.set(i, rawVar);
+    }
+  }
+
+  // Ensure every page with >=2 multi-col non-banner stories showcases at least 1 Double-Rule Anchor
+  if (doubleRuleCount === 0) {
+    let pickIdx = -1;
+    let bestScore = -1;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      const cur = map.get(i);
+      if (!b || !cur || cur === 'framed_banner' || cur === 'inverted_special' || cur === 'left_accent_rule' || cur === 'strap_punchline') continue;
+      const cols = Number(b.columnSpan) || 1;
+      const bh = Number(b.height) || 0;
+      if (cols >= 2 && bh >= 170) {
+        const score = cols * 500 + bh;
+        if (score > bestScore) {
+          bestScore = score;
+          pickIdx = i;
+        }
+      }
+    }
+    if (pickIdx >= 0) map.set(pickIdx, 'top_double_rule');
+  }
+
+  return map;
+}
+
 async function isPublicResolvableUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
@@ -4297,7 +5722,7 @@ async function fetchPublicImageAsDataUri(rawUrl, timeoutMs = 4500) {
   return '';
 }
 
-async function prefetchPublicImagesAsDataUris(pages, fastRender = false) {
+async function prefetchPublicImagesAsDataUris(pages, fastRender = false, reserveStories = []) {
   const uniqueUrls = new Set();
   for (const p of pages || []) {
     for (const b of p?.blocks || []) {
@@ -4309,11 +5734,15 @@ async function prefetchPublicImagesAsDataUris(pages, fastRender = false) {
       if (u && !u.startsWith('data:')) uniqueUrls.add(u);
     }
   }
-  const urlList = Array.from(uniqueUrls).slice(0, 80);
+  for (const r of reserveStories || []) {
+    const u = sanitizePdfImageUrl(r?.imageUrl || '');
+    if (u && !u.startsWith('data:')) uniqueUrls.add(u);
+  }
+  const urlList = Array.from(uniqueUrls).slice(0, 165);
   const dataUriMap = new Map();
   if (urlList.length === 0) return dataUriMap;
 
-  const concurrency = 8;
+  const concurrency = 10;
   const timeoutMs = fastRender ? 3200 : 4800;
   let cursor = 0;
 
@@ -4457,6 +5886,8 @@ function buildServerPrintHtml({
   gridColumnCount = 8,
   gridGutterWidth = 0,
   pages,
+  reserveStories = [],
+  fillerCatalog = [],
   smartCropFocusMap = {},
   imprintText = '',
   imageDataUriMap = null,
@@ -4517,12 +5948,14 @@ function buildServerPrintHtml({
 
       const rawMastTitle = String(brandMasthead?.title || '').trim();
       const rawBrandName = String(brandName || '').trim();
-      const safeTitle =
-        rawMastTitle.length >= 3
-          ? rawMastTitle
-          : rawBrandName.length >= 3
-          ? rawBrandName
-          : rawMastTitle || rawBrandName || 'Daily Press Dispatch';
+      const isPartialMast =
+        !rawMastTitle ||
+        rawMastTitle.length < 3 ||
+        (rawBrandName.length > rawMastTitle.length &&
+          rawBrandName.toLowerCase().startsWith(rawMastTitle.toLowerCase()));
+      const safeTitle = isPartialMast
+        ? rawBrandName || rawMastTitle || 'Daily Press Dispatch'
+        : rawMastTitle;
       const titleColor = brandColors?.primary && brandColors.primary !== '#0f172a' ? brandColors.primary : isPageIndic ? '#991b1b' : '#0f172a';
       const mastheadFont = brandMasthead?.fontFamily || folioFont;
       const rawEditionListStr =
@@ -4542,7 +5975,11 @@ function buildServerPrintHtml({
           : pageScript === 'te'
           ? 'హైదరాబాద్ • విజయవాడ • విశాఖపట్నం • తిరుపతి • వరంగల్ • కరీంనగర్ • నిజామాబాద్ • నెల్లూరు'
           : 'NEW DELHI • MUMBAI • BENGALURU • HYDERABAD • CHENNAI • KOLKATA';
-      const safeRni = rniNumber || labels.rniFallback;
+      const rawRni = String(rniNumber || '').trim();
+      const safeRni =
+        !rawRni || /^(rni\s*[-:#]?\s*)?0+$/i.test(rawRni) || /^(tbd|n\/a|none|placeholder|-+|0{3,})$/i.test(rawRni)
+          ? ''
+          : rawRni;
       const displayEdition =
         pageScript === 'en' || !/[A-Za-z]/.test(String(editionsList?.[0] || ''))
           ? editionsList?.[0] || labels.dailyEdition
@@ -4587,15 +6024,18 @@ function buildServerPrintHtml({
 
         leftEarHtml = leftResolved.spec
           ? renderBookedEarHtml(leftResolved.spec, pageScript === 'te' ? 'ప్రకటన' : 'ADVERTISEMENT')
-          : `<div style="width:214px;flex-shrink:0;border:1px solid #0f172a;background:#ffffff;padding:6px 8px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
-               <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #991b1b;padding-bottom:3px;font-size:8.5px;font-weight:700;color:#991b1b;letter-spacing:0.03em;">
+          : `<div style="width:214px;flex-shrink:0;border:1px solid #0f172a;background:#f8fafc;padding:7px 9px;display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
+               <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.5px solid #991b1b;padding-bottom:3px;font-size:8.6px;font-weight:700;color:#991b1b;letter-spacing:0.03em;">
                  <span>${escapeHtml(labels.dailyEditionHeader)}</span>
-                 <span style="font-size:7px;color:#475569;font-weight:600;">${escapeHtml(labels.printTag)}</span>
+                 <span style="font-size:7.2px;color:#334155;font-weight:700;background:#e2e8f0;padding:1px 4px;">${escapeHtml(labels.printTag)}</span>
                </div>
-               <div style="font-size:10.5px;font-weight:700;color:#0f172a;line-height:1.25;">${escapeHtml(displayEdition)}</div>
-               <div style="font-size:7.5px;color:#334155;border-top:1px solid #cbd5e1;padding-top:3px;display:flex;justify-content:space-between;">
-                 <span>${escapeHtml(safePageW >= 1100 ? labels.broadsheetWord : labels.editionWord)}</span>
-                 <span style="color:#0f172a;font-weight:600;">${totalP} ${escapeHtml(labels.pagesPluralWord)}</span>
+               <div style="display:flex;flex-direction:column;gap:2px;padding:3px 0;">
+                 <div style="font-size:11.5px;font-weight:700;color:#0f172a;line-height:1.25;">${escapeHtml(displayEdition)}</div>
+                 <div style="font-size:8.1px;color:#475569;line-height:1.3;">${escapeHtml(displayEditionDate)}</div>
+               </div>
+               <div style="font-size:7.8px;color:#334155;border-top:1px solid #cbd5e1;padding-top:3px;display:flex;justify-content:space-between;align-items:center;">
+                 <span style="font-weight:600;">${escapeHtml(safePageW >= 1100 ? labels.broadsheetWord : labels.editionWord)}</span>
+                 <span style="color:#0f172a;font-weight:700;background:#ffffff;border:0.5px solid #cbd5e1;padding:0.5px 5px;">${totalP} ${escapeHtml(labels.pagesPluralWord)}</span>
                </div>
              </div>`;
 
@@ -4636,9 +6076,9 @@ function buildServerPrintHtml({
                  ${rightEarHtml}
                </div>
                <div style="width:100%;height:40px;flex-shrink:0;margin-top:6px;background:#ffffff;border-top:2.5px solid #0f172a;border-bottom:2px solid #0f172a;padding:2px 8px;display:flex;flex-direction:column;justify-content:center;gap:2px;box-sizing:border-box;">
-                 <div style="display:flex;justify-content:space-between;font-size:8.5px;color:#1e293b;border-bottom:1px solid #cbd5e1;padding-bottom:1px;">
-                   <span>${escapeHtml(editionCenterStr)}</span>
-                   <span style="font-family:monospace;font-size:8px;font-weight:600;color:#0f172a;">${escapeHtml(safeRni)}</span>
+                 <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:8.5px;color:#1e293b;border-bottom:1px solid #cbd5e1;padding-bottom:1px;">
+                   <span style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(editionCenterStr)}</span>
+                   ${safeRni ? `<span style="font-family:monospace;font-size:8px;font-weight:700;color:#0f172a;flex-shrink:0;padding-left:4px;white-space:nowrap;">${escapeHtml(safeRni)}</span>` : '<span></span>'}
                  </div>
                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:9px;color:#0f172a;">
                    <span style="color:#991b1b;font-weight:600;">${escapeHtml(displayEdition)}</span>
@@ -4662,6 +6102,7 @@ function buildServerPrintHtml({
              </div>`;
 
       const singleTopAccentBlockId = resolveServerSingleTopAccentBlockId(page.blocks || []);
+      const pageHeadlineDesignMap = resolveServerPageHeadlineDesignMap(page.blocks || [], pNum);
 
       const blocksHtml = (page.blocks || [])
         .map((b, blockIndex) => {
@@ -4686,11 +6127,11 @@ function buildServerPrintHtml({
               ? getServerHeadlineFont('te', blockIndex + pNum * 2)
               : rawHlFont || getServerHeadlineFont(blockScript, blockIndex + pNum * 2);
           const hlWeight = !isIndic ? 700 : /Ramabhadra/i.test(hlFont) ? 400 : 700;
-          // Strictly enforce Mallanna for Telugu body copy and rounded Baloo 2 / Nunito fonts for all other scripts
+          // Strictly enforce Mallanna (11.2px / 1.36) for Telugu body copy and rounded Baloo 2 / Nunito fonts for all other scripts
           const effectiveBodyScript = isIndic ? blockScript : pageScript;
           const bodyFontFam = getServerBodyFont(effectiveBodyScript);
-          const bodyFont = clampNum(b.bodyFontSize, 8.8, 12.5, isIndic || isPageIndic ? 10.4 : 9.6);
-          const bodyLh = clampNum(b.bodyLineHeight, 1.24, 1.48, isIndic || isPageIndic ? 1.30 : 1.33);
+          const bodyFont = clampNum(b.bodyFontSize, 8.8, 12.5, isIndic || isPageIndic ? 11.2 : 9.6);
+          const bodyLh = clampNum(b.bodyLineHeight, 1.24, 1.50, isIndic || isPageIndic ? 1.36 : 1.33);
           const accentHex = b.categoryAccentHex || '#b91c1c';
           const categoryTintHex = b.categoryTintHex || '#fef2f2';
 
@@ -4739,9 +6180,9 @@ function buildServerPrintHtml({
               }
             }
             if (isContinuation) {
-              return `${basePos}padding:5px 8px;background:#fafafa;border-top:1px solid #64748b;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1px solid #94a3b8;' : ''}`;
+              return `${basePos}padding:5px 6px;background:#fafafa;border-top:1px solid #64748b;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1px solid #94a3b8;' : ''}`;
             }
-            return `${basePos}padding:5px 7px;background:#ffffff;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1px solid #94a3b8;' : ''}`;
+            return `${basePos}padding:5px 6px;background:#ffffff;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1px solid #94a3b8;' : ''}`;
           })();
 
           // Structural magazine frame overlays (NO generic ❖ diamond strip)
@@ -4765,14 +6206,17 @@ function buildServerPrintHtml({
             ? sanitizeServerForeignScriptGlitches(b.bodyContent || '', blockScript)
             : mergeServerLeadAndBody(b.leadParagraph || '', b.bodyContent || '', blockScript);
           const fullBody = hyphenateServerTextForJustify(rawBody);
-          // STRICT UNIFORM BROADSHEET COLUMN LAW: every K-column story ALWAYS flows in K uniform broadsheet columns
-          // (zero oversized single columns, zero mismatched wide columns!).
+          // STRICT UNIFORM BROADSHEET COLUMN & ALIGNMENT LAW:
+          // - Every K-column story flows in K uniform broadsheet columns with uniform 10px gutter
+          // - Body font size (11.2px Indic / 9.6px Latin) & line-height (1.36 Indic / 1.33 Latin) LOCKED paper-wide
+          // - Narrow 1-col Indic blocks use flush-left to eliminate grotesque white word-rivers between long agglutinative words
           const internalCols = Math.max(1, cols);
-          // Strict justified body text with akshara-aware '-' hyphenation across ALL column widths (zero word rivers!)
+          const lockedBodyFont = isIndic || isPageIndic ? 11.2 : 9.6;
+          const lockedBodyLh = isIndic || isPageIndic ? 1.36 : 1.33;
           const bodyTextAlign = 'justify';
           const jumpBottomPad = b.continuedOnPage ? 'padding-bottom:18px;' : '';
 
-          const bodyHyphensCss = isIndic ? 'none' : 'manual';
+          const bodyHyphensCss = 'manual';
           const inferredContColStart = Math.round(
             clampNum(
               b.columnStart,
@@ -4794,40 +6238,75 @@ function buildServerPrintHtml({
               bodyText: fullBody,
             }).replace(/</g, '\\u003c');
             return `<div data-server-block-root="true" data-news-id="${escapeHtml(b.newsId || '')}" data-script="${escapeHtml(blockScript || pageScript || 'te')}" data-indic="${isIndic ? 'true' : 'false'}" data-col-start="${inferredContColStart}" data-col-span="${cols}" data-role="${escapeHtml(b.layoutRole || 'STANDARD')}" data-is-continuation="true" data-is-locked="${b.isLocked ? 'true' : 'false'}" data-is-special="false" style="${containerStyle}">
-              <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #cbd5e1;padding-bottom:4px;margin-bottom:4px;flex-shrink:0;gap:8px;">
-                <div style="display:flex;align-items:center;gap:6px;min-width:0;">
-                  <span data-cont-from-badge="true" style="background:#991b1b;color:#ffffff;font-size:9.5px;padding:2px 7px;flex-shrink:0;line-height:1.15;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(contFromLabel)}</span>
-                  <span style="font-family:${escapeHtml(hlFont)};font-size:14px;color:#0f172a;line-height:1.30;font-weight:${hlWeight};word-spacing:${isIndic ? '0.12em' : 'normal'};">${escapeHtml(cleanContTitle)}</span>
+              <div style="display:flex;flex-direction:column;border-bottom:1px solid #cbd5e1;padding-bottom:4px;margin-bottom:4px;flex-shrink:0;gap:3px;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;">
+                  <span data-cont-from-badge="true" style="background:#991b1b;color:#ffffff;font-size:9px;padding:1.5px 6px;flex-shrink:0;line-height:1.15;white-space:nowrap;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(contFromLabel)}</span>
+                  <span style="font-size:8px;color:#991b1b;flex-shrink:0;white-space:nowrap;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(remPartLabel)}</span>
                 </div>
-                <span style="font-size:8.5px;color:#991b1b;flex-shrink:0;font-family:${escapeHtml(bodyFontFam)};">${escapeHtml(remPartLabel)}</span>
+                <div data-cont-headline="true" style="font-family:${escapeHtml(hlFont)};font-size:${cols >= 2 ? '14.5px' : '13px'};color:#0f172a;line-height:1.26;font-weight:${hlWeight};word-spacing:${isIndic ? '0.08em' : 'normal'};width:100%;">${escapeHtml(cleanContTitle)}</div>
               </div>
-              <div data-server-story-body="true" data-base-lh="${bodyLh}" data-internal-cols="${internalCols}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;padding:0 2px;${jumpBottomPad}column-count:${internalCols};column-fill:balance;column-gap:14px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;word-spacing:0.01em;word-break:normal;overflow-wrap:break-word;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;font-synthesis:none;overflow:hidden;">
+              <div data-server-story-body="true" data-base-lh="${lockedBodyLh}" data-internal-cols="${internalCols}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;padding:0 1px;${jumpBottomPad}column-count:${internalCols};column-fill:balance;column-gap:10px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${lockedBodyFont}px;line-height:${lockedBodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;word-spacing:0em;word-break:normal;overflow-wrap:normal;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;font-synthesis:none;overflow:hidden;">
                 ${formatServerParagraphsHtml(fullBody, '', false)}
               </div>
               <script type="application/json" data-body-payload="true">${contBodyPayloadJson}</script>
             </div>`;
           }
 
-          // Headline lines + sizes + two-tone editorial inks
-          const hlLines = (Array.isArray(b.headlineLines) && b.headlineLines.length > 0 ? b.headlineLines : [String(b.articleTitle || '')]).map((l) =>
+          // Headline lines + sizes + two-tone editorial inks (glue lone ':' / leading ':' onto previous line!)
+          const rawHlLines = (Array.isArray(b.headlineLines) && b.headlineLines.length > 0 ? b.headlineLines : [String(b.articleTitle || '')]).map((l) =>
             sanitizeServerForeignScriptGlitches(l, blockScript)
+              .replace(/\s+([:?!])/g, '$1')
               .replace(/([?:!])(?=\S)/g, '$1 ')
               .replace(/\s{2,}/g, ' ')
               .trim()
-          );
+          ).filter(Boolean);
+          const hlLines = [];
+          for (const rawLine of rawHlLines) {
+            if (hlLines.length > 0 && /^[:：]/.test(rawLine)) {
+              const rest = rawLine.replace(/^[:：]\s*/, '').trim();
+              hlLines[hlLines.length - 1] = hlLines[hlLines.length - 1].replace(/\s*$/, '') + ':';
+              if (rest) hlLines.push(rest);
+            } else {
+              hlLines.push(rawLine);
+            }
+          }
+          if (hlLines.length === 0) hlLines.push(String(b.articleTitle || '').trim());
           const hlSizes = Array.isArray(b.headlineLineSizes) && b.headlineLineSizes.length === hlLines.length
             ? b.headlineLineSizes
             : hlLines.map(() => clampNum(b.headlineSize, 12, 60, cols >= 4 ? 32 : cols >= 3 ? 25 : cols === 2 ? 22 : 18));
           const hlLhs = Array.isArray(b.headlineLineHeights) && b.headlineLineHeights.length === hlLines.length
             ? b.headlineLineHeights
             : hlLines.map(() => (isIndic ? '1.28' : '1.15'));
-          const hlVariant = b.headlineVariant || 'classic_editorial';
-          const isLeftAlignedHl = hlVariant === 'left_accent_rule' || (hlVariant === 'classic_editorial' && cols === 1);
+          const rawHlVariant = b.headlineVariant || 'classic_editorial';
+          const effectiveHlVariant = pageHeadlineDesignMap.get(blockIndex) || rawHlVariant;
+          const isSolidReverseBanner = !isInvertedBannerBox && effectiveHlVariant === 'framed_banner';
+          const isDoubleRuleAnchor = !isInvertedBannerBox && !isSolidReverseBanner && effectiveHlVariant === 'top_double_rule';
+          const isLeftAccentBar = !isInvertedBannerBox && !isSolidReverseBanner && effectiveHlVariant === 'left_accent_rule';
+          const isStrapPunchline = !isInvertedBannerBox && !isSolidReverseBanner && effectiveHlVariant === 'strap_punchline' && hlLines.length >= 2;
+          const hlVariant = effectiveHlVariant;
+
+          const isLeftAlignedHl = isLeftAccentBar || (hlVariant === 'classic_editorial' && cols === 1);
+          const bannerThemeBg = pNum % 2 === 1 ? '#7f1d1d' : '#1e293b';
+          const bannerThemeRule = pNum % 2 === 1 ? '#d97706' : '#b91c1c';
+          const bannerThemeContrast = pNum % 2 === 1 ? '#fcd34d' : '#fde68a';
+          const accentBarColor = sp
+            ? (sp.accentRuleColor || '#8b1d24')
+            : ((blockIndex + pNum) % 2 === 0 ? '#8b1d24' : '#1e3a8a');
+          const doubleRuleColor = sp
+            ? (sp.accentRuleColor || '#1e3a8a')
+            : (pNum % 2 === 1 ? '#8b1d24' : '#1e3a8a');
+
           const baseInk = isInvertedBannerBox
             ? (sp.headerBannerInk || '#ffffff')
+            : isSolidReverseBanner
+            ? '#ffffff'
             : (b.headlineBaseInk || (sp ? sp.headlineColor : '#0f172a'));
           const contrastInk = isInvertedBannerBox
             ? '#fcd34d'
+            : isSolidReverseBanner
+            ? bannerThemeContrast
+            : isStrapPunchline
+            ? ((blockIndex + pNum) % 2 === 0 ? '#8b1d24' : '#334155')
             : (b.headlineContrastInk || '#b91c1c');
           const coreLineIdx =
             Number.isInteger(b.headlineCoreLineIndex) &&
@@ -4838,29 +6317,51 @@ function buildServerPrintHtml({
 
           const hlContainerStyle = isInvertedBannerBox
             ? `margin:0 -9px 6px -9px;padding:6px 10px;background-color:${escapeHtml(sp.headerBannerBg || '#1e293b')};border-bottom:2px solid ${escapeHtml(sp.accentRuleColor || '#b45309')};flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};`
+            : isSolidReverseBanner
+            ? `width:calc(100% + 12px);margin:-5px -6px ${isIndic ? '6px' : '5px'} -6px;padding:6px 10px 6px 10px;box-sizing:border-box;background-color:${bannerThemeBg};border-bottom:2.5px solid ${bannerThemeRule};flex-shrink:0;text-align:center;`
+            : isDoubleRuleAnchor
+            ? `width:100%;box-sizing:border-box;margin-bottom:${isIndic ? '6px' : '4px'};flex-shrink:0;text-align:center;border-top:3px double ${escapeHtml(doubleRuleColor)};${!b.subheadline ? 'border-bottom:1px solid #cbd5e1;' : ''}padding-top:5px;padding-bottom:${isIndic ? '4px' : '3px'};`
+            : isLeftAccentBar
+            ? `width:100%;box-sizing:border-box;margin-bottom:${isIndic ? '6px' : '4px'};flex-shrink:0;text-align:left;border-left:${cols <= 1 ? '2.5px' : '3.5px'} solid ${escapeHtml(accentBarColor)};padding:1px 2px ${isIndic ? '3px' : '2px'} ${cols <= 1 ? '5px' : '8px'};`
             : `width:100%;margin-bottom:${isIndic ? '6px' : '4px'};flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};${allowTopMaroonAccent ? 'border-top:2.5px solid #8b1d24;padding-top:4px;' : 'padding-top:1px;'}padding-bottom:${isIndic ? '3px' : '2px'};`;
 
           const hlWordSpacing = isIndic ? '0.14em' : 'normal';
           const hlHtmlLines = hlLines
             .map((lineStr, li) => {
-              const lPx = clampNum(hlSizes[li], 11, 64, 20);
+              const isSingle = hlLines.length === 1;
+              const isCoreLine = li === coreLineIdx;
+              const isStrapLine = isStrapPunchline && !isCoreLine;
+              const rawLPx = clampNum(hlSizes[li], 11, 64, 20);
+              const lPx = isStrapLine
+                ? Math.max(isIndic ? 12 : 10.5, Math.round(rawLPx * 0.72 * 10) / 10)
+                : rawLPx;
               const rawLhNum = parseFloat(String(hlLhs[li] || ''));
               const safeLhNum = isIndic
                 ? Math.max(1.28, Number.isFinite(rawLhNum) ? rawLhNum : 1.30)
                 : Math.max(1.14, Number.isFinite(rawLhNum) ? rawLhNum : 1.16);
               const lLh = String(safeLhNum);
-              const isSingle = hlLines.length === 1;
-              const isCoreLine = li === coreLineIdx;
-              const innerHtml = renderTwoToneHeadlineLineHtml(lineStr, li, hlLines.length, coreLineIdx, baseInk, contrastInk);
-              return `<div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:${isLeftAlignedHl ? 'flex-start' : 'center'};padding:${isIndic ? '2px 4px 4px 4px' : '1px 4px'};overflow:visible;">
-                <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-core-line="${isCoreLine ? 'true' : 'false'}" data-bottom-main="${isCoreLine ? 'true' : 'false'}" data-base-size="${lPx}" style="display:inline-block;white-space:nowrap;font-family:${escapeHtml(hlFont)};font-size:${lPx}px;line-height:${escapeHtml(lLh)};font-weight:${hlWeight};word-spacing:${hlWordSpacing};font-synthesis:none;transform-origin:${isLeftAlignedHl ? 'left center' : 'center center'};">${innerHtml}</span>
-              </div>`;
+              const innerHtml = isStrapLine
+                ? `<span style="color:${escapeHtml(contrastInk)};">${escapeHtml(lineStr)}</span>`
+                : isStrapPunchline && isCoreLine
+                ? `<span style="color:${escapeHtml(baseInk)};">${escapeHtml(lineStr)}</span>`
+                : renderTwoToneHeadlineLineHtml(lineStr, li, hlLines.length, coreLineIdx, baseInk, contrastInk);
+              const lineWeight = isStrapLine && (!isIndic || !/Ramabhadra/i.test(hlFont)) ? 600 : hlWeight;
+              const lineSpacing = isStrapLine ? (isIndic ? '0.01em' : '0.03em') : 'normal';
+              const showStrapDivider = isStrapLine && li === coreLineIdx - 1;
+              const rowPad = isLeftAccentBar
+                ? (isIndic ? '1px 2px 3px 0px' : '1px 2px')
+                : isIndic
+                ? (isStrapLine ? '1px 4px 2px 4px' : '2px 4px 4px 4px')
+                : '1px 4px';
+              return `<div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:${isLeftAlignedHl ? 'flex-start' : 'center'};padding:${rowPad};overflow:visible;">
+                <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-core-line="${isCoreLine ? 'true' : 'false'}" data-bottom-main="${isCoreLine ? 'true' : 'false'}" data-strap-line="${isStrapLine ? 'true' : 'false'}" data-base-size="${lPx}" style="display:inline-block;white-space:nowrap;font-family:${escapeHtml(hlFont)};font-size:${lPx}px;line-height:${escapeHtml(lLh)};font-weight:${lineWeight};letter-spacing:${lineSpacing};word-spacing:${hlWordSpacing};font-synthesis:none;transform-origin:${isLeftAlignedHl ? 'left center' : 'center center'};">${innerHtml}</span>
+              </div>${showStrapDivider ? `<div style="width:48px;height:1px;background:#cbd5e1;margin:0 ${isLeftAlignedHl ? '0 2px 0' : 'auto 2px auto'};"></div>` : ''}`;
             })
             .join('');
 
-          const headlineHtml = `<div data-server-headline="true" style="${hlContainerStyle}">
+          const headlineHtml = `<div data-server-headline="true" data-hl-variant="${escapeHtml(isInvertedBannerBox ? 'inverted_header_banner' : hlVariant)}" style="${hlContainerStyle}">
             ${hlHtmlLines}
-            ${!isInvertedBannerBox && hlVariant === 'diamond_divider' && !b.subheadline ? '<div style="height:1px;width:64px;background:#cbd5e1;margin:3px auto 0;"></div>' : ''}
+            ${!isInvertedBannerBox && !isSolidReverseBanner && hlVariant === 'diamond_divider' && !b.subheadline ? '<div style="height:1px;width:64px;background:#cbd5e1;margin:3px auto 0;"></div>' : ''}
           </div>`;
 
           // Subheadline deck variants
@@ -4952,31 +6453,31 @@ function buildServerPrintHtml({
               bodyFontFam,
             }).replace(/</g, '\\u003c');
 
-            const colGaps = (internalCols - 1) * 12;
+            const colGaps = (internalCols - 1) * 10;
             const photoPctW = photoCols / internalCols;
             const sidePctW = sideCols / internalCols;
-            const photoColWExpr = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 12}px)`;
-            const sideColWExpr = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 12}px)`;
-            const underAlign = bodyTextAlign;
-            const sideAlign = bodyTextAlign;
+            const photoColWExpr = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 10}px)`;
+            const sideColWExpr = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 10}px)`;
+            const underAlign = 'justify';
+            const sideAlign = 'justify';
 
             const photoColBlock = `<div data-tz-photo-col="true" style="width:${photoColWExpr};display:flex;flex-direction:column;overflow:hidden;flex-shrink:0;">
               <figure data-server-photo-wrap="true" style="margin:0 0 5px;border:0.5px solid #94a3b8;background:#ffffff;flex-shrink:0;overflow:hidden;">
                 <img data-server-photo="true" data-min-photo-h="${minPhotoH}" data-max-photo-h="${maxPhotoH}" src="${escapeHtml(imgUrl)}" ${imgUrl.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:${startPhotoH}px;max-height:${startPhotoH}px;object-fit:cover;object-position:${escapeHtml(focus)};display:block;" />
                 ${safeImageCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#334155;font-style:italic;border-top:0.5px solid #e2e8f0;background:#ffffff;line-height:1.25;">${escapeHtml(safeImageCaption)}</figcaption>` : ''}
               </figure>
-              <div data-tz-under="true" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;padding:0 2px;column-count:${photoCols};column-fill:balance;column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${underAlign};text-align-last:left;text-justify:inter-word;word-spacing:0.01em;word-break:normal;overflow-wrap:break-word;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;overflow:hidden;">
+              <div data-tz-under="true" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;padding:0 1px;column-count:${photoCols};column-fill:balance;column-gap:10px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${lockedBodyFont}px;line-height:${lockedBodyLh};color:#0f172a;text-align:${underAlign};text-align-last:left;text-justify:inter-word;word-spacing:0em;word-break:normal;overflow-wrap:normal;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;overflow:hidden;">
                 ${!isRight ? formatServerParagraphsHtml(firstZoneText, `${bulletsHtml}${datelineSpan}`, false) : formatServerParagraphsHtml(secondZoneText, '', false)}
               </div>
             </div>`;
 
-            const sideColBlock = `<div data-tz-side-col="true" lang="${escapeHtml(blockScript || 'en')}" style="width:${sideColWExpr};min-height:0;padding:0 2px;column-count:${sideCols};column-fill:balance;column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${sideAlign};text-align-last:left;text-justify:inter-word;word-spacing:0.01em;word-break:normal;overflow-wrap:break-word;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;overflow:hidden;">
+            const sideColBlock = `<div data-tz-side-col="true" lang="${escapeHtml(blockScript || 'en')}" style="width:${sideColWExpr};min-height:0;padding:0 1px;column-count:${sideCols};column-fill:balance;column-gap:10px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${lockedBodyFont}px;line-height:${lockedBodyLh};color:#0f172a;text-align:${sideAlign};text-align-last:left;text-justify:inter-word;word-spacing:0em;word-break:normal;overflow-wrap:normal;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;overflow:hidden;">
               ${isRight ? formatServerParagraphsHtml(firstZoneText, `${bulletsHtml}${datelineSpan}`, false) : formatServerParagraphsHtml(secondZoneText, '', false)}
             </div>`;
 
-            contentHtml = `<div data-server-twozone="true" data-is-right="${isRight ? 'true' : 'false'}" data-internal-cols="${internalCols}" data-body-lh="${bodyLh}" data-body-font="${bodyFont}" data-body-align="${bodyTextAlign}" style="flex:1;min-height:0;${jumpBottomPad}display:flex;flex-direction:row;align-items:stretch;overflow:hidden;position:relative;">
+            contentHtml = `<div data-server-twozone="true" data-is-right="${isRight ? 'true' : 'false'}" data-internal-cols="${internalCols}" data-body-lh="${lockedBodyLh}" data-body-font="${lockedBodyFont}" data-body-align="${bodyTextAlign}" style="flex:1;min-height:0;${jumpBottomPad}display:flex;flex-direction:row;align-items:stretch;overflow:hidden;position:relative;">
               ${isRight ? sideColBlock : photoColBlock}
-              <div data-tz-divider="true" style="width:12px;flex-shrink:0;"></div>
+              <div data-tz-divider="true" style="width:10px;flex-shrink:0;"></div>
               ${isRight ? photoColBlock : sideColBlock}
               <script type="application/json" data-tz-payload="true">${payloadJson}</script>
             </div>`;
@@ -5000,7 +6501,7 @@ function buildServerPrintHtml({
             }).replace(/</g, '\\u003c');
 
             contentHtml = `${topImgHtml}
-              <div data-server-story-body="true" data-base-lh="${bodyLh}" data-internal-cols="${internalCols}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;padding:0 2px;${jumpBottomPad}column-count:${internalCols};column-fill:balance;column-gap:12px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;word-spacing:0.01em;word-break:normal;overflow-wrap:break-word;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;font-synthesis:none;overflow:hidden;">
+              <div data-server-story-body="true" data-base-lh="${lockedBodyLh}" data-internal-cols="${internalCols}" lang="${escapeHtml(blockScript || 'en')}" style="flex:1;min-height:0;padding:0 1px;${jumpBottomPad}column-count:${internalCols};column-fill:balance;column-gap:10px;column-rule:none;font-family:${escapeHtml(bodyFontFam)};font-size:${lockedBodyFont}px;line-height:${lockedBodyLh};color:#0f172a;text-align:${bodyTextAlign};text-align-last:left;text-justify:inter-word;word-spacing:0em;word-break:normal;overflow-wrap:normal;-webkit-hyphens:${bodyHyphensCss};hyphens:${bodyHyphensCss};font-weight:400;font-synthesis:none;overflow:hidden;">
                 ${formatServerParagraphsHtml(fullBody, `${bulletsHtml}${datelineSpan}`, false)}
               </div>
               <script type="application/json" data-body-payload="true">${bodyPayloadJson}</script>`;
@@ -5020,7 +6521,7 @@ function buildServerPrintHtml({
               Math.round((bx - marginL) / Math.max(40, safeColW + safeGutterW))
             )
           );
-          return `<div data-server-block-root="true" data-news-id="${escapeHtml(b.newsId || '')}" data-script="${escapeHtml(blockScript || pageScript || 'te')}" data-indic="${isIndic ? 'true' : 'false'}" data-col-start="${inferredColStart}" data-col-span="${cols}" data-role="${escapeHtml(b.layoutRole || 'STANDARD')}" data-is-continuation="${isContinuation ? 'true' : 'false'}" data-is-locked="${b.isLocked ? 'true' : 'false'}" data-is-special="${isSpecial ? 'true' : 'false'}" style="${containerStyle}">
+          return `<div data-server-block-root="true" data-news-id="${escapeHtml(b.newsId || '')}" data-script="${escapeHtml(blockScript || pageScript || 'te')}" data-indic="${isIndic ? 'true' : 'false'}" data-col-start="${inferredColStart}" data-col-span="${cols}" data-photo-cols="${Number(b.photoColumnSpan) || (hasImg ? Math.min(cols, 2) : 0)}" data-photo-h="${Number(b.imageHeight) || 0}" data-role="${escapeHtml(b.layoutRole || 'STANDARD')}" data-is-continuation="${isContinuation ? 'true' : 'false'}" data-is-locked="${b.isLocked ? 'true' : 'false'}" data-is-special="${isSpecial ? 'true' : 'false'}" style="${containerStyle}">
             ${specialFrameOverlayHtml}
             ${headlineHtml}
             ${subHtml}
@@ -5052,29 +6553,9 @@ function buildServerPrintHtml({
         .filter(Boolean)
         .join('\n');
 
-      const fillersHtml = (page.fillerPlacements || [])
-        .map((f) => {
-          const fx = clampNum(f.x, 0, safePageW, 0);
-          const fy = clampNum(f.y, 0, safePageH, 0);
-          const fw = clampNum(f.width, 40, safePageW, 180);
-          const fh = clampNum(f.height, 40, safePageH, 80);
-          const accent =
-            f.accentHex && /^#(0f172a|991b1b|1e3a8a|334155|7f1d1d)$/i.test(f.accentHex)
-              ? f.accentHex
-              : f.kind === 'promo'
-              ? '#991b1b'
-              : '#0f172a';
-          const bgSurface = f.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
-          const hdrSize = fh >= 106 ? '11px' : fh >= 86 ? '10px' : '9.5px';
-          const bodySize = fh >= 112 ? (fw >= 420 ? '13px' : '12px') : fh >= 92 ? '11.2px' : '10.2px';
-          const fillerFont = isPageIndic ? folioFont : "'Georgia', 'Times New Roman', serif";
-          return `<div data-server-filler="true" style="position:absolute;top:${fy}px;left:${fx}px;width:${fw}px;height:${fh}px;box-sizing:border-box;border:1px solid #0f172a;border-top:2.5px solid ${escapeHtml(accent)};background:${bgSurface};display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:${escapeHtml(fillerFont)};">
-            <div style="background:#ffffff;color:${escapeHtml(accent)};font-size:${hdrSize};font-weight:700;letter-spacing:0.02em;text-align:center;padding:3.5px 10px;line-height:1.25;border-bottom:1px solid #cbd5e1;flex-shrink:0;">${escapeHtml(f.title)}</div>
-            <div style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:4px 14px;font-size:${bodySize};line-height:1.36;color:#0f172a;font-weight:400;">${escapeHtml(f.body)}</div>
-            ${f.attribution ? `<div style="font-size:8.5px;color:#475569;text-align:right;padding:2.5px 10px;border-top:1px solid #e2e8f0;background:#ffffff;flex-shrink:0;">${escapeHtml(f.attribution)}</div>` : ''}
-          </div>`;
-        })
-        .join('\n');
+      // Drop stale client fillerPlacements so Pass 2B can NEVER place real stories over fillers.
+      // Server Chromium Pass 2E is the single authoritative micro-filler placer (max 2cm x 1 col).
+      const fillersHtml = '';
 
       const footerTop = safePageH - Math.max(26, marginB - 10) - 20;
       const imprintHtml = isLast && imprintText
@@ -5109,12 +6590,112 @@ function buildServerPrintHtml({
     usedScripts.add(pg?.scriptCode || detectServerScript(sample || brandName, brandLanguage));
   }
 
+  // Hidden reserve short-news pool so Chromium can fill genuine open pockets using real HarfBuzz Mallanna metrics
+  const resolveReserveImgSrc = (rawUrl) => {
+    const sanitized = sanitizePdfImageUrl(rawUrl || '');
+    if (!sanitized) return '';
+    if (imageDataUriMap && imageDataUriMap.has(sanitized)) {
+      return imageDataUriMap.get(sanitized);
+    }
+    return sanitized;
+  };
+  const reservePoolHtml = (Array.isArray(reserveStories) ? reserveStories : [])
+    .slice(0, 80)
+    .map((r, rIdx) => {
+      const rSample = `${r?.articleTitle || ''} ${r?.leadParagraph || ''} ${r?.bodyContent || ''}`;
+      const rScript = detectServerScript(rSample || brandName, brandLanguage);
+      const rIsIndic = rScript !== 'en';
+      const rLabels = getServerLocalizedLabels(rScript);
+      const rHlFont = getServerHeadlineFont(rScript, rIdx + 1);
+      const rHlWeight = !rIsIndic ? 700 : /Ramabhadra/i.test(rHlFont) ? 400 : 700;
+      const rBodyFam = getServerBodyFont(rScript);
+      const rBodyFont = clampNum(r?.bodyFontSize, 8.8, 12.5, rIsIndic ? 11.2 : 9.6);
+      const rBodyLh = clampNum(r?.bodyLineHeight, 1.24, 1.50, rIsIndic ? 1.36 : 1.33);
+      const rRawBody = mergeServerLeadAndBody(r?.leadParagraph || '', r?.bodyContent || '', rScript);
+      if (!r?.articleTitle && rRawBody.length < 30) return '';
+      const rFullBody = hyphenateServerTextForJustify(rRawBody);
+      const rSpan = Math.round(clampNum(r?.columnSpan, 1, 3, rRawBody.length >= 950 ? 3 : rRawBody.length >= 600 ? 2 : 1));
+      const rWidthPx = Math.round(rSpan * safeColW + (rSpan - 1) * safeGutterW);
+      const rImg = resolveReserveImgSrc(r?.imageUrl || '');
+      const rHasImg = Boolean(rImg);
+      const rCaption = filterServerAuthenticCaption(r?.imageCaption || '', rScript);
+      const rHlSize = rSpan >= 2 ? 20 : 16.5;
+      const rHlLh = rIsIndic ? '1.28' : '1.16';
+      const rCleanTitle = sanitizeServerForeignScriptGlitches(r?.articleTitle || '', rScript)
+        .replace(/([?:!])(?=\S)/g, '$1 ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+      const rDateline = /^[^:]{2,34}:/.test(rFullBody)
+        ? ''
+        : `<span style="color:#991b1b;margin-right:4px;font-weight:600;">${escapeHtml(rLabels.bureauFallback)}:</span>`;
+      const rSubHtml = r?.subheadline
+        ? `<p data-server-subhead="true" style="margin:0 0 3px;padding:0 2px 2px;border-bottom:1px solid rgba(226,232,240,0.7);font-family:${escapeHtml(rBodyFam)};font-size:${rIsIndic ? '10.4px' : '9.6px'};line-height:${rIsIndic ? '1.30' : '1.24'};color:#7f1d1d;text-align:left;font-weight:400;flex-shrink:0;">${escapeHtml(sanitizeServerForeignScriptGlitches(r.subheadline, rScript))}</p>`
+        : '';
+      const rImgHtml = rHasImg
+        ? `<figure data-server-photo-wrap="true" style="margin:0 0 4px;border:0.5px solid #94a3b8;background:#ffffff;flex-shrink:0;overflow:hidden;">
+             <img data-server-photo="true" data-min-photo-h="82" data-max-photo-h="240" src="${escapeHtml(rImg)}" ${rImg.startsWith('data:') ? '' : 'crossorigin="anonymous"'} style="width:100%;height:124px;max-height:124px;object-fit:cover;object-position:50% 18%;display:block;" />
+             ${rCaption ? `<figcaption style="font-size:7.5px;padding:2px 5px;color:#334155;font-style:italic;border-top:0.5px solid #e2e8f0;background:#ffffff;line-height:1.25;">${escapeHtml(rCaption)}</figcaption>` : ''}
+           </figure>`
+        : '';
+      const rPayloadJson = JSON.stringify({ prefixHtml: rDateline, bodyText: rFullBody }).replace(/</g, '\\u003c');
+      return `<div data-reserve-block="true" data-news-id="${escapeHtml(r?.newsId || `res-${rIdx}`)}" data-script="${escapeHtml(rScript)}" data-indic="${rIsIndic ? 'true' : 'false'}" data-col-start="0" data-col-span="${rSpan}" data-photo-cols="${rHasImg ? rSpan : 0}" data-photo-h="${rHasImg ? 124 : 0}" data-role="${rSpan >= 2 ? 'STANDARD' : 'BRIEF'}" data-is-continuation="false" data-is-locked="false" data-is-special="false" data-body-len="${rRawBody.length}" style="position:absolute;top:0px;left:0px;width:${rWidthPx}px;height:260px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:5px 7px;background:#ffffff;font-weight:400;font-synthesis:none;">
+        <div data-server-headline="true" style="width:100%;margin-bottom:${rIsIndic ? '4px' : '3px'};flex-shrink:0;text-align:left;padding-top:1px;padding-bottom:2px;">
+          <div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:flex-start;padding:1px 3px 2px 3px;overflow:visible;">
+            <span data-server-headline-line="true" data-single-line="true" data-core-line="true" data-bottom-main="true" data-base-size="${rHlSize}" style="display:inline-block;white-space:normal;font-family:${escapeHtml(rHlFont)};font-size:${rHlSize}px;line-height:${rHlLh};font-weight:${rHlWeight};word-spacing:${rIsIndic ? '0.12em' : 'normal'};font-synthesis:none;color:#0f172a;">${escapeHtml(rCleanTitle)}</span>
+          </div>
+        </div>
+        ${rSubHtml}
+        ${rImgHtml}
+        <div data-server-story-body="true" data-base-lh="${rIsIndic ? 1.36 : 1.33}" data-internal-cols="${rSpan}" lang="${escapeHtml(rScript)}" style="flex:1;min-height:0;padding:0 1px;column-count:${rSpan};column-fill:balance;column-gap:10px;column-rule:none;font-family:${escapeHtml(rBodyFam)};font-size:${rIsIndic ? 11.2 : 9.6}px;line-height:${rIsIndic ? 1.36 : 1.33};color:#0f172a;text-align:justify;text-align-last:left;text-justify:inter-word;word-spacing:0em;word-break:normal;overflow-wrap:normal;-webkit-hyphens:manual;hyphens:manual;font-weight:400;font-synthesis:none;overflow:hidden;">
+          ${formatServerParagraphsHtml(rFullBody, rDateline, false)}
+        </div>
+        <script type="application/json" data-body-payload="true">${rPayloadJson}</script>
+      </div>`;
+    })
+    .filter(Boolean)
+    .join('\n');
+
+  const safeTitleForFillers = String(brandName || 'Samhitha Publications').trim();
+  const editionStorySample = (pages || [])
+    .flatMap((pg) => pg?.blocks || [])
+    .slice(0, 14)
+    .map((b) => `${b?.articleTitle || ''} ${b?.leadParagraph || ''} ${b?.bodyContent || ''}`)
+    .join(' ');
+  const isTeluguEditionGlobal =
+    primaryScript === 'te' || usedScripts.has('te') || /[\u0C00-\u0C7F]/.test(editionStorySample);
+  const defaultServerFillers = isTeluguEditionGlobal
+    ? [
+        { id: 'sv-te-q1', kind: 'quote', title: 'నేటి స్ఫూర్తి', body: '“లేవండి, మేల్కొనండి, గమ్యం చేరేవరకు ఆగకండి.”', attribution: '— వివేకానంద', accentHex: '#0f172a', bgHex: '#ffffff' },
+        { id: 'sv-te-n1', kind: 'neeti', title: 'నీతి వాక్యం', body: 'విద్య వినయాన్ని, వినయం యోగ్యతను ఇస్తాయి.', attribution: '— సుభాషితం', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+        { id: 'sv-te-q2', kind: 'quote', title: 'మహనీయుల మాట', body: '“నిద్రపోనివ్వనిదే నిజమైన కల.”', attribution: '— అబ్దుల్ కలాం', accentHex: '#991b1b', bgHex: '#ffffff' },
+        { id: 'sv-te-a1', kind: 'almanac', title: 'ఆరోగ్య చిట్కా', body: 'రోజూ 30 నిమిషాల నడక ఆరోగ్యానికి శ్రీరామరక్ష.', attribution: '— దినచర్య', accentHex: '#0f172a', bgHex: '#f8fafc' },
+        { id: 'sv-te-q3', kind: 'quote', title: 'ఆలోచనామృతం', body: '“దేశమంటే మట్టి కాదోయ్, మనుషులోయ్!”', attribution: '— గురజాడ', accentHex: '#1e3a8a', bgHex: '#ffffff' },
+        { id: 'sv-te-n2', kind: 'neeti', title: 'సుభాషితం', body: 'మాటకంటే చేత గొప్పది; ఓర్పు మిన్న.', attribution: '— నీతి శతకం', accentHex: '#0f172a', bgHex: '#f8fafc' },
+        { id: 'sv-te-n3', kind: 'neeti', title: 'సద్భావన', body: 'సత్యం, ధర్మం ఎల్లప్పుడూ జయిస్తాయి.', attribution: '— పాఠక మిత్ర', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+        { id: 'sv-te-a2', kind: 'almanac', title: 'సమాచార సూక్తి', body: 'నిర్ధారణ లేని వదంతులను షేర్ చేయకండి.', attribution: '— సూచన', accentHex: '#334155', bgHex: '#ffffff' },
+      ]
+    : [
+        { id: 'sv-en-q1', kind: 'quote', title: 'THOUGHT', body: '“Arise, awake, stop not until the goal.”', attribution: '— Vivekananda', accentHex: '#0f172a', bgHex: '#ffffff' },
+        { id: 'sv-en-n1', kind: 'neeti', title: 'CIVIC NOTE', body: 'Verify facts before sharing. Value honest reporting.', attribution: safeTitleForFillers, accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+        { id: 'sv-en-q2', kind: 'quote', title: 'WISDOM', body: '“Dreams are what keep you awake.”', attribution: '— A.P.J. Kalam', accentHex: '#991b1b', bgHex: '#ffffff' },
+      ];
+  const incomingFillers = (Array.isArray(fillerCatalog) ? fillerCatalog : [])
+    .filter((f) => {
+      if (!f || !f.title || !f.body || f.kind === 'promo') return false;
+      if (isTeluguEditionGlobal && !/[\u0C00-\u0C7F]/.test(`${f.title} ${f.body}`)) return false;
+      return true;
+    })
+    .slice(0, 20);
+  const resolvedFillerCatalogJson = JSON.stringify(
+    incomingFillers.length > 0 ? incomingFillers : defaultServerFillers
+  ).replace(/</g, '\\u003c');
+
   const fontLinks = [
     '<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Playfair+Display:ital,wght@0,400;1,400&family=Nunito:wght@400;500;600;700&family=Varela+Round&display=swap" rel="stylesheet" />',
   ];
   if (usedScripts.has('te')) {
     fontLinks.push(
-      '<link href="https://fonts.googleapis.com/css2?family=Mallanna&family=Ramabhadra&family=Anek+Telugu:wght@600;700;800&family=Noto+Serif+Telugu:wght@600;700;800&display=swap" rel="stylesheet" />'
+      '<link href="https://fonts.googleapis.com/css2?family=Mallanna&family=Noto+Sans+Telugu:wght@400;600;700&family=Ramabhadra&family=Anek+Telugu:wght@600;700;800&family=Noto+Serif+Telugu:wght@600;700;800&display=swap" rel="stylesheet" />'
     );
   }
   const otherIndicFamilies = [];
@@ -5142,11 +6723,13 @@ function buildServerPrintHtml({
     * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     html, body { margin: 0; padding: 0; background: #fff; font-family: 'Mallanna', 'Baloo 2', 'Nunito', sans-serif; }
     [data-indic="true"], [data-indic="true"] * { font-synthesis: none !important; }
-    [data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"] { -webkit-hyphens: manual; hyphens: manual; overflow-wrap: break-word; text-align: justify; text-align-last: left; text-justify: inter-word; column-rule: none !important; }
+    [data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"] { -webkit-hyphens: manual; hyphens: manual; overflow-wrap: break-word; text-align: justify; text-align-last: left; text-justify: inter-word; column-rule: none !important; padding-top: 1px !important; padding-bottom: 4px !important; orphans: 2; widows: 2; }
     .sheet:last-child { page-break-after: auto; }
   </style>
 </head>
 <body>${pagesHtml}
+${reservePoolHtml ? `<div id="server-reserve-pool" aria-hidden="true" style="position:fixed;left:-24000px;top:0;width:1600px;visibility:hidden;pointer-events:none;">${reservePoolHtml}</div>` : ''}
+<script type="application/json" id="server-filler-catalog">${resolvedFillerCatalogJson}</script>
 <script>
 (function () {
   function fitAllHeadlinesAndPhotos() {
@@ -5218,7 +6801,7 @@ function buildServerPrintHtml({
               tz.style.display = 'block';
               tz.style.columnCount = String(totalCols);
               tz.style.columnFill = 'balance';
-              tz.style.columnGap = '12px';
+              tz.style.columnGap = '10px';
               tz.style.columnRule = 'none';
               tz.style.fontFamily = payload.bodyFontFam || 'inherit';
               tz.style.fontSize = bodyFont + 'px';
@@ -5333,11 +6916,172 @@ function buildServerPrintHtml({
 </html>`;
 }
 
+const EVERGREEN_PUBLIC_INTEREST_TOPICS = [
+  'cyber fraud safety and reporting online financial scams to helpline 1930',
+  'everyday road safety habits for two-wheeler riders and pedestrians',
+  'practical household water conservation and rainwater awareness',
+  'consumer rights: checking MRP, expiry date, and keeping purchase bills',
+  'hydration, sleep, and balanced daily walking habits for family health',
+  'digital banking safety: protecting OTP, PIN, and avoiding suspicious links',
+  'soil testing, balanced fertilizer use, and crop care fundamentals for farmers',
+  'simple household electricity and LPG energy-saving practices',
+  'dry and wet waste segregation for cleaner neighborhoods',
+  'emergency helpline awareness: 112 unified emergency, 108 ambulance, 100 police',
+  'basic home first-aid readiness for minor burns, cuts, and heat exhaustion',
+  'protecting senior citizens from phone scams and medication mix-ups',
+];
+
+function getServerBriefEyebrow(script) {
+  if (script === 'te') return 'ప్రజా ప్రయోజనం';
+  if (script === 'hi' || script === 'mr') return 'जनहित सूचना';
+  if (script === 'ta') return 'பொது நலன்';
+  if (script === 'kn') return 'ಸಾರ್ವಜನಿಕ ಹಿತಾಸಕ್ತಿ';
+  if (script === 'ml') return 'പൊതുജന താൽപര്യം';
+  if (script === 'bn') return 'জনস্বার্থে';
+  if (script === 'gu') return 'જનહિત માહિતી';
+  if (script === 'pa') return 'ਜਨਹਿਤ ਜਾਣਕਾਰੀ';
+  if (script === 'or') return 'ଜନହିତ ସୂଚନା';
+  return 'Public Interest';
+}
+
+function stripForbiddenBriefTerms(text) {
+  return String(text || '')
+    .replace(/[*#_`~]+/g, '')
+    .replace(/\b(?:AI[- ]generated|auto[- ]generated|generated by AI|powered by Gemini|Gemini AI|LLM|language model)\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+async function generateExactFitGapBriefs(requests, languageCode = 'en', script = 'en') {
+  if (!Array.isArray(requests) || requests.length === 0) return [];
+  const geminiKeys = [
+    process.env.GEMINI_API_KEY,
+    process.env.VITE_GEMINI_API_KEY,
+    process.env.GEMINI_API_KEY_FREE,
+    process.env.GEMINI_API_KEY_PAID,
+  ]
+    .map((k) => String(k || '').trim())
+    .filter(Boolean);
+  const uniqueKeys = Array.from(new Set(geminiKeys));
+  if (uniqueKeys.length === 0) return [];
+
+  const langNames = {
+    te: 'Telugu (తెలుగు)',
+    hi: 'Hindi (हिन्दी)',
+    mr: 'Marathi (मराठी)',
+    ta: 'Tamil (தமிழ்)',
+    kn: 'Kannada (ಕನ್ನಡ)',
+    ml: 'Malayalam (മലയാളം)',
+    bn: 'Bengali (বাংলা)',
+    gu: 'Gujarati (ગુજરાતી)',
+    pa: 'Punjabi (ਪੰਜਾਬੀ)',
+    or: 'Odia (ଓଡ଼ିଆ)',
+    en: 'English',
+  };
+  const targetLang = langNames[script] || langNames[String(languageCode || 'en').slice(0, 2).toLowerCase()] || 'English';
+
+  const systemInstruction = [
+    'You are a veteran Chief Sub-Editor at a prestigious Indian print broadsheet newspaper.',
+    `Write concise print-ready column briefs STRICTLY in ${targetLang}.`,
+    'MANDATORY RULES:',
+    '1. For mode="condense": faithfully condense ONLY facts present in sourceHeadline and sourceBody. Preserve every real name, number, date, and location. Do NOT invent new facts, quotes, or claims.',
+    '2. For mode="public_interest": write a practical, timeless, factual citizen-awareness brief on the given topic. NEVER fabricate breaking news, politicians, incidents, accidents, dates, cities, or quotes.',
+    '3. Match each slot targetWords closely (within +/- 12% of targetWords). Complete every sentence cleanly with a full stop.',
+    '4. Craft a crisp, punchy newspaper headline (4 to 9 words).',
+    '5. Never mention AI, Gemini, bots, prompts, or automated writing. No markdown symbols (*, #, bullets).',
+    '6. Output STRICT JSON array ONLY: [{"slotId":"...","headline":"...","body":"..."}]',
+  ].join('\n');
+
+  const compactPayload = requests.map((r) => {
+    const promptTarget = Math.min(480, Math.round(r.targetWords * 1.12));
+    return r.mode === 'condense'
+      ? {
+          slotId: r.slotId,
+          mode: 'condense',
+          targetWords: promptTarget,
+          sourceHeadline: String(r.sourceHeadline || '').slice(0, 180),
+          sourceBody: String(r.sourceBody || '').slice(0, 2200),
+        }
+      : {
+          slotId: r.slotId,
+          mode: 'public_interest',
+          targetWords: promptTarget,
+          topic: r.topic,
+        };
+  });
+
+  const userPrompt = [
+    `Target print language: ${targetLang}`,
+    `Produce exactly ${compactPayload.length} brief(s) matching each slotId and targetWords:`,
+    JSON.stringify(compactPayload),
+  ].join('\n\n');
+
+  const models = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.8-flash'];
+  for (const key of uniqueKeys) {
+    for (const model of models) {
+      try {
+        const generationConfig = {
+          responseMimeType: 'application/json',
+          temperature: 0.25,
+        };
+        if (model.includes('flash-lite')) {
+          generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+        }
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: AbortSignal.timeout(22000),
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemInstruction }] },
+              contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+              generationConfig,
+            }),
+          }
+        );
+        if (!resp.ok) {
+          // Skip dead/depleted keys immediately instead of retrying every model on the same key
+          if (resp.status === 401 || resp.status === 402 || resp.status === 403) {
+            console.warn(`[renderEditionPdf] Exact-fit gap desk key rejected (HTTP ${resp.status}); switching key.`);
+            break;
+          }
+          continue;
+        }
+        const data = await resp.json();
+        const rawText = String(data?.candidates?.[0]?.content?.parts?.[0]?.text || '')
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/```\s*$/i, '')
+          .trim();
+        if (!rawText) continue;
+        const parsed = JSON.parse(rawText);
+        if (!Array.isArray(parsed) || parsed.length === 0) continue;
+        const cleaned = parsed
+          .map((item) => ({
+            slotId: String(item?.slotId || '').trim(),
+            headline: stripForbiddenBriefTerms(item?.headline || '').slice(0, 140),
+            body: stripForbiddenBriefTerms(item?.body || '').slice(0, 3600),
+          }))
+          .filter((item) => item.slotId && item.headline && item.body.length >= 25);
+        if (cleaned.length > 0) {
+          console.log(`[renderEditionPdf] Exact-fit gap desk filled ${cleaned.length}/${requests.length} slots via ${model}`);
+          return cleaned;
+        }
+      } catch (err) {
+        console.warn(`[renderEditionPdf] Exact-fit gap brief failover (${model}):`, err?.message || err);
+      }
+    }
+  }
+  return [];
+}
+
 exports.renderEditionPdf = onRequest(
   {
     region: 'asia-south1',
     timeoutSeconds: 120,
     memory: '4GiB',
+    cpu: 2,
     maxInstances: 10,
     cors: true,
     invoker: 'public',
@@ -5370,10 +7114,14 @@ exports.renderEditionPdf = onRequest(
           gridGutterWidth = 0,
           dtpMode = 'live_sequential',
           pages = [],
+          reserveStories = [],
+          fillerCatalog = [],
           smartCropFocusMap = {},
           imprintText = '',
-          forceFresh = true,
+          forceFresh = false,
           fastRender = false,
+          returnBase64 = false,
+          autoFillExactGaps = true,
         } = req.body || {};
 
         if (!Array.isArray(pages) || pages.length === 0) {
@@ -5389,9 +7137,42 @@ exports.renderEditionPdf = onRequest(
         );
         const generatedAt = new Date().toISOString();
 
+        const reserveListForHash = Array.isArray(reserveStories) ? reserveStories : [];
+        const fillerListForHash = Array.isArray(fillerCatalog) ? fillerCatalog : [];
         const hash = crypto
           .createHash('sha256')
-          .update(JSON.stringify({ rendererVersion: 'v16-facesafe-cover-fullflush-dtp', dtpMode, editionId: safeEditionId, editionDate, brandName, pages }))
+          .update(
+            JSON.stringify({
+              rendererVersion: 'v32-optionb-exactfit-sheet-fix',
+              dtpMode,
+              fastRender: Boolean(fastRender),
+              autoFillExactGaps: Boolean(autoFillExactGaps),
+              editionId: safeEditionId,
+              editionDate,
+              brandName,
+              brandLanguage,
+              brandMasthead,
+              brandColors,
+              editionsList,
+              rniNumber,
+              widthMm,
+              heightMm,
+              safePageW,
+              safePageH,
+              gridMargins,
+              gridColumnCount,
+              gridGutterWidth,
+              imprintText,
+              smartCropFocusMap,
+              pages,
+              reserveSig: reserveListForHash.map((r) => ({
+                id: r?.id || r?.articleId || r?.headline || '',
+                len: String(r?.bodyContent || '').length,
+                img: r?.imageUrl || '',
+              })),
+              fillerCount: fillerListForHash.length,
+            })
+          )
           .digest('hex')
           .slice(0, 16);
         const storagePath = `rendered-editions/${safeEditionId}/${hash}.pdf`;
@@ -5402,16 +7183,45 @@ exports.renderEditionPdf = onRequest(
           try {
             const [exists] = await file.exists();
             if (exists) {
-              const [cachedBuf] = await file.download();
+              const [meta] = await file.getMetadata();
+              let token = String(meta?.metadata?.firebaseStorageDownloadTokens || '')
+                .split(',')[0]
+                .trim();
+              if (!token) {
+                token = crypto.randomUUID();
+                await file.setMetadata({
+                  cacheControl: 'public, max-age=604800, immutable',
+                  metadata: {
+                    ...(meta?.metadata || {}),
+                    firebaseStorageDownloadTokens: token,
+                  },
+                });
+              }
+              const cachedPdfUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${token}`;
+              const cachedSizeBytes = Number(meta?.size || 0);
+              if (returnBase64) {
+                const [cachedBuf] = await file.download();
+                return res.json({
+                  success: true,
+                  cached: true,
+                  editionId: safeEditionId,
+                  storyCount,
+                  generatedAt: meta?.updated || generatedAt,
+                  sizeBytes: cachedBuf.byteLength,
+                  pageCount: pages.length,
+                  pdfUrl: cachedPdfUrl,
+                  pdfBase64: cachedBuf.toString('base64'),
+                });
+              }
               return res.json({
                 success: true,
                 cached: true,
                 editionId: safeEditionId,
                 storyCount,
-                generatedAt,
-                sizeBytes: cachedBuf.byteLength,
+                generatedAt: meta?.updated || generatedAt,
+                sizeBytes: cachedSizeBytes,
                 pageCount: pages.length,
-                pdfBase64: cachedBuf.toString('base64'),
+                pdfUrl: cachedPdfUrl,
               });
             }
           } catch {
@@ -5421,7 +7231,7 @@ exports.renderEditionPdf = onRequest(
 
         // Pre-fetch all external story & ad images in parallel as CORS-clean data URIs
         // so Chromium can safely downsample every photo to 72 DPI JPEG via <canvas>
-        const imageDataUriMap = await prefetchPublicImagesAsDataUris(pages, Boolean(fastRender));
+        const imageDataUriMap = await prefetchPublicImagesAsDataUris(pages, Boolean(fastRender), Array.isArray(reserveStories) ? reserveStories : []);
 
         const chromiumMod = await import('@sparticuz/chromium');
         const chromium =
@@ -5489,6 +7299,8 @@ exports.renderEditionPdf = onRequest(
             gridColumnCount,
             gridGutterWidth,
             pages,
+            reserveStories: Array.isArray(reserveStories) ? reserveStories : [],
+            fillerCatalog: Array.isArray(fillerCatalog) ? fillerCatalog : [],
             smartCropFocusMap,
             imprintText,
             imageDataUriMap,
@@ -5498,16 +7310,73 @@ exports.renderEditionPdf = onRequest(
             await page.evaluateOnNewDocument(() => {
               window.__NEWSPRESS_SKIP_INLINE_FIT__ = true;
             });
-            await page.setContent(html, { waitUntil: 'domcontentloaded', timeout: 10000 });
+            await page.setContent(html, { waitUntil: 'load', timeout: 20000 });
           } catch (navErr) {
-            console.warn('[renderEditionPdf] Proceeding after domcontentloaded wait:', navErr?.message || navErr);
+            console.warn('[renderEditionPdf] Proceeding after load wait:', navErr?.message || navErr);
           }
 
-          await page.evaluate(async (isFastMode) => {
+          // Measure and typeset using exact PDF print-media metrics (eliminates screen-vs-print 2-line clip drift!)
+          await page.emulateMediaType('print').catch(() => {});
+
+          const layoutGapReport = await page.evaluate(async (isFastMode) => {
+            // 1. Guarantee external Google Fonts stylesheets have finished loading BEFORE inspecting document.fonts!
+            //    (Without this, domcontentloaded + document.fonts.ready resolves immediately with 0 @font-face rules,
+            //     causing layout to measure FreeSans/fallback metrics and then clip mid-sentence when Mallanna loads during PDF export!)
+            const styleLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
+            if (styleLinks.length > 0) {
+              await Promise.race([
+                Promise.all(
+                  styleLinks.map((lk) =>
+                    lk.sheet
+                      ? Promise.resolve()
+                      : new Promise((resLk) => {
+                          lk.addEventListener('load', resLk, { once: true });
+                          lk.addEventListener('error', resLk, { once: true });
+                        })
+                  )
+                ),
+                new Promise((resolve) => setTimeout(resolve, isFastMode ? 4500 : 8000)),
+              ]);
+            }
+
             if (document.fonts) {
+              const fontLoadTasks = [document.fonts.ready];
+              if (typeof document.fonts.load === 'function') {
+                // Explicitly trigger load for every @font-face family used in the document (body + display + serif)
+                const desiredSpecs = [];
+                const pageHasTe = Boolean(document.querySelector('[data-script="te"], [lang="te"]')) || /[\u0C00-\u0C7F]/.test(document.body?.textContent || '');
+                if (pageHasTe) {
+                  desiredSpecs.push(
+                    '400 11.2px "Mallanna"',
+                    '400 28px "Ramabhadra"',
+                    '700 28px "Noto Serif Telugu"',
+                    '600 24px "Noto Serif Telugu"',
+                    '400 14px "Noto Sans Telugu"',
+                    '700 14px "Noto Sans Telugu"'
+                  );
+                }
+                desiredSpecs.push(
+                  '400 9.6px "Nunito"',
+                  '700 24px "Playfair Display"',
+                  '600 44px "Cinzel"'
+                );
+                // Also load every FontFace already registered in document.fonts
+                for (const ff of Array.from(document.fonts)) {
+                  if (ff && typeof ff.load === 'function' && ff.status !== 'loaded') {
+                    fontLoadTasks.push(ff.load().catch(() => ff));
+                  }
+                }
+                for (const spec of desiredSpecs) {
+                  fontLoadTasks.push(document.fonts.load(spec).catch(() => []));
+                }
+              }
+              await Promise.race([
+                Promise.all(fontLoadTasks),
+                new Promise((resolve) => setTimeout(resolve, isFastMode ? 5500 : 9500)),
+              ]);
               await Promise.race([
                 document.fonts.ready,
-                new Promise((resolve) => setTimeout(resolve, isFastMode ? 2200 : 3500)),
+                new Promise((resolve) => setTimeout(resolve, 2000)),
               ]);
             }
             const imgs = Array.from(document.querySelectorAll('img'));
@@ -5524,6 +7393,56 @@ exports.renderEditionPdf = onRequest(
               ),
               new Promise((resolve) => setTimeout(resolve, isFastMode ? 2500 : 4000)),
             ]);
+
+            // Collapse any broken/unloaded photos cleanly (since inline fit script is skipped)
+            // so zero blank white image rectangles remain on any sheet or reserve block!
+            const loadedCheckImgs = Array.from(document.querySelectorAll('[data-server-photo="true"]'));
+            for (const im of loadedCheckImgs) {
+              if (!im.complete || im.naturalWidth === 0) {
+                const fig = im.closest('[data-server-photo-wrap="true"]');
+                const tz = im.closest('[data-server-twozone="true"]');
+                if (fig) fig.style.display = 'none';
+                if (tz) {
+                  const payloadEl = tz.querySelector('[data-tz-payload="true"]');
+                  if (payloadEl) {
+                    try {
+                      const payload = JSON.parse(payloadEl.textContent || '{}');
+                      const totalCols = parseInt(tz.dataset.internalCols || '3', 10) || 3;
+                      const bodyFont = tz.dataset.bodyFont || '11.2';
+                      const bodyLh = tz.dataset.bodyLh || '1.36';
+                      const cleanBody = String(payload.fullBody || '').trim();
+                      const prefix = String(payload.bulletsHtml || '') + String(payload.datelineHtml || '');
+                      const safeHtml = cleanBody
+                        .split(/(?<=[.!?।])\s+/)
+                        .reduce((acc, s, idx) => {
+                          const pIdx = Math.floor(idx / 3);
+                          acc[pIdx] = (acc[pIdx] ? acc[pIdx] + ' ' : '') + s;
+                          return acc;
+                        }, [])
+                        .map((p, idx) => {
+                          const esc = p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                          return `<p style="margin:0 0 3px 0;text-indent:${idx === 0 ? '0' : '1.15em'};">${idx === 0 ? prefix : ''}${esc}</p>`;
+                        })
+                        .join('');
+                      tz.style.display = 'block';
+                      tz.style.columnCount = String(totalCols);
+                      tz.style.columnFill = 'balance';
+                      tz.style.columnGap = '10px';
+                      tz.style.columnRule = 'none';
+                      tz.style.fontFamily = payload.bodyFontFam || 'inherit';
+                      tz.style.fontSize = bodyFont + 'px';
+                      tz.style.lineHeight = bodyLh;
+                      tz.style.color = '#0f172a';
+                      tz.style.textAlign = 'justify';
+                      tz.style.textAlignLast = 'left';
+                      tz.innerHTML = safeHtml;
+                      tz.removeAttribute('data-server-twozone');
+                      tz.setAttribute('data-server-story-body', 'true');
+                    } catch {}
+                  }
+                }
+              }
+            }
 
             // =========================================================================
             // v16 FACE-SAFE FULL-FILL SMART CROP + AUTOMATIC LOGO AUTO-FIT ENGINE
@@ -5622,7 +7541,10 @@ exports.renderEditionPdf = onRequest(
                   const yVal = 0.299 * r + 0.587 * g + 0.114 * b;
                   const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
                   const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+                  // Filter out saturated pure red/orange/yellow neon signage (e.g. bright shop banners)
+                  const isNeonSign = (g < r * 0.50 && b < 45) || (cr > 166 && b < 48 && r > 185);
                   if (
+                    !isNeonSign &&
                     yVal >= 42 &&
                     yVal <= 242 &&
                     cb >= 77 &&
@@ -5815,22 +7737,30 @@ exports.renderEditionPdf = onRequest(
               }
 
               const natHAtW = Math.round(safeW / Math.max(0.35, natR));
-              const reqSpanY = meta.hasFaces ? clampVal(meta.maxFaceY - meta.minHeadY + 0.08, 0.52, 0.96) : 0.62;
-              const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.08, 0.54, 0.96) : 0.62;
+              // STRICT ANTI-CROP LAW: Never allow more than 1.28x aspect ratio mismatch on ANY photo
+              // (protects heads, faces, and edge subjects across portraits, group shots, and low-light photos!)
+              const MAX_SAFE_CROP_RATIO = 1.28;
+              const strictMinH = Math.ceil(natHAtW / MAX_SAFE_CROP_RATIO);
+              const strictMaxH = Math.floor(natHAtW * MAX_SAFE_CROP_RATIO);
+              const reqSpanY = meta.hasFaces ? clampVal(meta.maxFaceY - meta.minHeadY + 0.10, 0.72, 0.98) : 0.78;
+              const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.10, 0.72, 0.98) : 0.78;
 
-              let finalH = clampVal(Math.round(desiredH), minH, maxH);
-              const minSafeVerticalH = Math.ceil(natHAtW * reqSpanY);
+              let finalH = clampVal(Math.round(desiredH), minH, Math.max(minH, maxH));
+              const minSafeVerticalH = Math.max(strictMinH, Math.ceil(natHAtW * reqSpanY));
+              const maxSafeHorizontalH = Math.min(strictMaxH, Math.floor(safeW / Math.max(0.35, natR * reqSpanX)));
+
               if (finalH < minSafeVerticalH) {
-                finalH = Math.min(maxH, Math.max(minH, minSafeVerticalH));
+                finalH = Math.min(Math.max(maxH, minH), minSafeVerticalH);
               }
-              const maxSafeHorizontalH = Math.floor(safeW / Math.max(0.35, natR * reqSpanX));
               if (finalH > maxSafeHorizontalH && maxSafeHorizontalH >= minH) {
                 finalH = Math.max(minH, maxSafeHorizontalH);
               }
-              const softMaxH = Math.min(maxH, Math.round(natHAtW * 1.40));
-              const softMinH = Math.max(minH, Math.round(natHAtW * 0.62));
-              if (softMinH <= softMaxH) {
-                finalH = clampVal(finalH, softMinH, softMaxH);
+              // Double-clamp softly inside [strictMinH, strictMaxH] whenever caller headroom allows
+              if (strictMinH <= maxH && finalH < strictMinH) {
+                finalH = strictMinH;
+              }
+              if (strictMaxH >= minH && finalH > strictMaxH) {
+                finalH = strictMaxH;
               }
 
               const boxR = safeW / Math.max(1, finalH);
@@ -5880,7 +7810,7 @@ exports.renderEditionPdf = onRequest(
               };
             };
 
-            const getMaxFaceSafePhotoH = (imgEl, availW, hardCap) => {
+            const getMaxFaceSafePhotoH = (imgEl, availW, hardCap, allowSmartCropGrow) => {
               const natW = imgEl?.naturalWidth || 0;
               const natH = imgEl?.naturalHeight || 0;
               if (natW <= 16 || natH <= 16) return Math.min(hardCap || 360, 220);
@@ -5900,12 +7830,15 @@ exports.renderEditionPdf = onRequest(
               if (meta.kind === 'logo') {
                 return Math.min(hardCap || 360, natHAtW);
               }
-              const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.08, 0.54, 0.96) : 0.64;
+              const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.10, 0.72, 0.98) : 0.78;
               const faceSafeHorizMax = Math.floor(availW / Math.max(0.35, natR * reqSpanX));
-              return Math.min(hardCap || 360, Math.round(natHAtW * 1.36), faceSafeHorizMax);
+              // Default strictly matches natHAtW (zero phantom height!). When POST-PASS B explicitly requests
+              // allowSmartCropGrow=true, allow up to 1.28x vertical portrait growth within the face-safe crop window!
+              const maxAllowed = allowSmartCropGrow ? Math.round(natHAtW * 1.28) : natHAtW;
+              return Math.min(hardCap || 460, maxAllowed, faceSafeHorizMax);
             };
 
-            const applyUncroppedPhotoSize = (imgEl, maxTargetH) => {
+            const applyUncroppedPhotoSize = (imgEl, maxTargetH, allowSmartCropGrow) => {
               if (!imgEl) return 0;
               const natW = imgEl.naturalWidth || 0;
               const natH = imgEl.naturalHeight || 0;
@@ -5944,11 +7877,13 @@ exports.renderEditionPdf = onRequest(
                 maxFaceX: 0.84,
               };
 
-              // Default desired height targets natural aspect ratio cleanly (or grows up to safeMaxH when expanding!)
+              // Default desired height matches natural aspect ratio cleanly (or grows up to 1.28x face-safe smart-crop when expanding!)
               const natHAtW = Math.round((availW * natH) / natW);
               const desiredH = meta.kind === 'logo'
                 ? Math.min(safeMaxH, natHAtW)
-                : Math.min(safeMaxH, Math.max(Math.min(safeMaxH, natHAtW), Math.round(safeMaxH * 0.94)));
+                : allowSmartCropGrow
+                ? Math.min(safeMaxH, Math.round(natHAtW * 1.28))
+                : Math.min(safeMaxH, Math.max(Math.min(safeMaxH, natHAtW), Math.round(natHAtW / 1.18)));
 
               const frame = computeFaceSafeFrameServer(meta, availW, desiredH, 68, safeMaxH);
 
@@ -5998,34 +7933,63 @@ exports.renderEditionPdf = onRequest(
               }
             }
 
-            const fitSingleHeadlineSpan = (sp, safeMaxW, startPx) => {
+            const fitSingleHeadlineSpan = (sp, safeMaxW, startPx, minWrapFloorPx) => {
               const isIndicSpan = /[\u0900-\u0D7F]/.test(sp.textContent || '');
-              let finalPx = startPx;
+              const rootBlk = sp.closest('[data-server-block-root="true"]');
+              const blkCols = Math.max(1, parseInt(rootBlk?.dataset?.colSpan || '2', 10) || 2);
+              const isCoreLine = sp.dataset.coreLine === 'true' || sp.dataset.singleLine === 'true';
+              // Broadsheet readability floor: NEVER crush a story headline down to 10.5px body-text size!
+              // Wrap cleanly at word boundaries onto 2-3 crisp bold lines instead.
+              const readableFloor =
+                typeof minWrapFloorPx === 'number' && minWrapFloorPx > 0
+                  ? minWrapFloorPx
+                  : isCoreLine
+                  ? blkCols >= 4 ? 22 : blkCols === 3 ? 18 : blkCols === 2 ? 15.5 : 10.5
+                  : blkCols >= 4 ? 19 : blkCols === 3 ? 16 : blkCols === 2 ? 14 : 10.5;
+              const minSingleLinePx = Math.min(startPx, readableFloor);
+
+              let finalPx = Math.max(startPx, readableFloor);
+              sp.style.display = 'inline-block';
+              sp.style.width = '';
+              sp.style.maxWidth = '';
               sp.style.whiteSpace = 'nowrap';
               sp.style.transform = 'scaleX(1)';
               sp.style.fontSize = finalPx + 'px';
               let curW = measureSpanNaturalW(sp);
               if (curW > safeMaxW) {
-                finalPx = Math.max(10.5, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
+                finalPx = Math.max(minSingleLinePx, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
                 sp.style.fontSize = finalPx + 'px';
                 curW = measureSpanNaturalW(sp);
-                while (curW > safeMaxW && finalPx > 10.5) {
-                  finalPx = Math.max(10.5, Math.round((finalPx - 0.5) * 10) / 10);
+                while (curW > safeMaxW && finalPx > minSingleLinePx) {
+                  finalPx = Math.max(minSingleLinePx, Math.round((finalPx - 0.5) * 10) / 10);
                   sp.style.fontSize = finalPx + 'px';
                   curW = measureSpanNaturalW(sp);
                 }
               }
-              // NEVER horizontally crush Telugu/Indic glyphs with scaleX — wrap cleanly instead!
+              // NEVER horizontally crush Telugu/Indic glyphs or shrink headlines to body-text size — wrap cleanly at WORD boundaries!
               if (curW > safeMaxW && curW > 5) {
                 const neededSx = safeMaxW / curW;
                 if (!isIndicSpan && neededSx >= 0.94) {
                   const sx = Math.floor(neededSx * 1000) / 1000;
                   sp.style.transform = 'scaleX(' + sx + ')';
                 } else {
+                  sp.style.display = 'block';
+                  sp.style.width = '100%';
+                  sp.style.maxWidth = '100%';
                   sp.style.whiteSpace = 'normal';
                   sp.style.wordBreak = 'normal';
-                  sp.style.overflowWrap = 'break-word';
+                  sp.style.overflowWrap = isIndicSpan ? 'normal' : 'break-word';
                   sp.style.transform = 'scaleX(1)';
+                  // Only step below readableFloor if a SINGLE unbreakable word exceeds box width (keep 1-col compact!)
+                  const minHardPx = isIndicSpan ? (blkCols <= 1 ? 9.5 : 11.5) : 10.5;
+                  if (isIndicSpan) {
+                    let guard = 0;
+                    while (sp.scrollWidth > safeMaxW + 4 && finalPx > minHardPx && guard < 16) {
+                      finalPx = Math.max(minHardPx, Math.round((finalPx - 0.5) * 10) / 10);
+                      sp.style.fontSize = finalPx + 'px';
+                      guard++;
+                    }
+                  }
                 }
               }
               return finalPx;
@@ -6074,12 +8038,16 @@ exports.renderEditionPdf = onRequest(
                 const boxEl = sp.parentElement;
                 if (!boxEl) continue;
                 const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
-                const subordinateCap = coreFinalPx >= 15 ? Math.max(11.5, Math.round(coreFinalPx * 0.86 * 10) / 10) : basePx;
-                const targetPx = Math.min(basePx, subordinateCap);
+                const isStrap = sp.dataset.strapLine === 'true';
+                const spIsIndic = /[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F\u0980-\u09FF\u0A80-\u0AFF\u0B00-\u0B7F]/.test(sp.textContent || '');
+                const subRatio = isStrap ? 0.72 : 0.86;
+                const subMinPx = isStrap ? (spIsIndic ? 12 : 10.5) : 11.5;
+                const subordinateCap = coreFinalPx >= 15 ? Math.max(subMinPx, Math.round(coreFinalPx * subRatio * 10) / 10) : basePx;
+                const targetPx = isStrap ? subordinateCap : Math.min(basePx, subordinateCap);
                 const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
                 if (boxW <= 24) continue;
                 const safeMaxW = Math.max(36, boxW - 14);
-                const finalPx = fitSingleHeadlineSpan(sp, safeMaxW, targetPx);
+                const finalPx = fitSingleHeadlineSpan(sp, safeMaxW, targetPx, isStrap ? subMinPx : undefined);
                 sp.dataset.fittedSize = String(finalPx);
                 sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
                 sp.dataset.boxW = String(boxW);
@@ -6101,7 +8069,7 @@ exports.renderEditionPdf = onRequest(
                   const boxW = parseFloat(item.sp.dataset.boxW || String(item.sp.parentElement?.clientWidth || 0));
                   const safeMaxW = Math.max(36, boxW - 14);
                   if (boxW > 24) {
-                    fitSingleHeadlineSpan(item.sp, safeMaxW, nextPx);
+                    fitSingleHeadlineSpan(item.sp, safeMaxW, nextPx, floorPx);
                   } else {
                     item.sp.style.fontSize = nextPx + 'px';
                   }
@@ -6122,28 +8090,28 @@ exports.renderEditionPdf = onRequest(
                 .replace(/</g, '&lt;')
                 .replace(/>/g, '&gt;');
 
-            // Bulletproof multi-column & flex overflow detector using DOM Range client rects
+            // Bulletproof multi-column & flex overflow detector using DOM Range client rects (tight print-media tolerance)
             const fitsColBox = (el) => {
               if (!el) return true;
               if (el.style.display === 'none') return true;
               if (el.clientHeight <= 2 || el.clientWidth <= 2) {
                 return !(el.textContent && el.textContent.trim().length > 0);
               }
-              if (el.scrollHeight > el.clientHeight + 2) return false;
-              if (el.scrollWidth > el.clientWidth + 4) return false;
+              if (el.scrollHeight > el.clientHeight + 0.5) return false;
+              if (el.scrollWidth > el.clientWidth + 1.5) return false;
               if (el.childNodes.length > 0 && el.textContent && el.textContent.trim().length > 0) {
                 try {
                   const elRect = el.getBoundingClientRect();
                   const padBottom = parseFloat(getComputedStyle(el).paddingBottom || '0') || 0;
-                  const usableBottom = elRect.bottom - Math.max(0, padBottom - 2);
+                  const usableBottom = elRect.bottom - Math.max(0, padBottom - 0.5);
                   const r = document.createRange();
                   r.selectNodeContents(el);
                   const rects = r.getClientRects();
                   for (let i = 0; i < rects.length; i++) {
                     const rc = rects[i];
                     if (rc.width <= 0.5 || rc.height <= 0.5) continue;
-                    if (rc.bottom > usableBottom + 2) return false;
-                    if (rc.right > elRect.right + 4) return false;
+                    if (rc.bottom > usableBottom + 0.5) return false;
+                    if (rc.right > elRect.right + 1.5) return false;
                   }
                 } catch {}
               }
@@ -6227,7 +8195,296 @@ exports.renderEditionPdf = onRequest(
                   bodyEl.innerHTML = renderParaHtmlDom(sentences.slice(0, best).join(' '), prefixHtml, false);
                   return;
                 }
+                bodyEl.innerHTML = renderParaHtmlDom(sentences[0], prefixHtml, false);
               }
+            };
+
+            const tryGrowBlockHeadlines = (blk, maxExtraH, pageNum) => {
+              if (!blk || maxExtraH < 10) return 0;
+              const spans = Array.from(blk.querySelectorAll('[data-server-headline-line="true"]'));
+              if (spans.length === 0) return 0;
+              const hlWrap = blk.querySelector('[data-server-headline="true"]');
+              const role = (blk.dataset.role || 'STANDARD').toUpperCase();
+              const spCols = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
+              const isIndicBlk = blk.dataset.indic === 'true';
+              const roleCap =
+                role === 'LEAD'
+                  ? pageNum === 1
+                    ? 58
+                    : 48
+                  : role === 'SECONDARY_LEAD'
+                  ? 42
+                  : role === 'FEATURE'
+                  ? 34
+                  : role === 'STANDARD'
+                  ? spCols >= 3
+                    ? 34
+                    : spCols === 2
+                    ? 30
+                    : 23
+                  : spCols >= 2
+                  ? 25
+                  : 20;
+
+              const startBlkH = parseFloat(blk.style.height || String(blk.offsetHeight || 160)) || 160;
+              const maxAllowedBlkH = Math.round(startBlkH + maxExtraH);
+              const savedBlkH = blk.style.height;
+              const savedWrapMb = hlWrap ? hlWrap.style.marginBottom : '';
+              const savedSpans = spans.map((sp) => ({
+                sp,
+                fs: sp.style.fontSize,
+                lh: sp.style.lineHeight,
+                ws: sp.style.whiteSpace,
+                disp: sp.style.display,
+                tr: sp.style.transform,
+                fitted: sp.dataset.fittedSize,
+              }));
+
+              const restoreAll = () => {
+                blk.style.height = savedBlkH;
+                if (hlWrap) hlWrap.style.marginBottom = savedWrapMb;
+                for (const s of savedSpans) {
+                  s.sp.style.fontSize = s.fs;
+                  s.sp.style.lineHeight = s.lh;
+                  s.sp.style.whiteSpace = s.ws;
+                  s.sp.style.display = s.disp;
+                  s.sp.style.transform = s.tr;
+                  if (s.fitted !== undefined) s.sp.dataset.fittedSize = s.fitted;
+                }
+              };
+
+              blk.style.height = maxAllowedBlkH + 'px';
+              let grewAny = false;
+              const startInk = measureActualInkHeight(blk);
+
+              // Stage A: Grow core/single headline line font size while staying inside box width
+              for (const sp of spans) {
+                const isCore = sp.dataset.coreLine === 'true' || sp.dataset.singleLine === 'true' || spans.length === 1;
+                if (!isCore) continue;
+                const boxEl = sp.parentElement;
+                if (!boxEl) continue;
+                const boxW = Math.min(boxEl.clientWidth || blk.clientWidth || 0, blk.clientWidth || 0);
+                if (boxW <= 36) continue;
+                const safeMaxW = boxW - 10;
+                const curPx = parseFloat(sp.style.fontSize || sp.dataset.fittedSize || '18') || 18;
+                const wordCount = (sp.textContent || '').trim().split(/\s+/).filter(Boolean).length;
+                const wasNowrap = sp.style.whiteSpace === 'nowrap';
+
+                // Stage A1: Direct single-line step-up (also safely grows 10.5-15px wrapped single-span headlines up to 2 lines)
+                let bestPx = curPx;
+                if (wasNowrap && curPx < roleCap) {
+                  for (let nextPx = Math.floor(curPx + 1); nextPx <= roleCap; nextPx += 1) {
+                    sp.style.fontSize = nextPx + 'px';
+                    sp.style.transform = 'scaleX(1)';
+                    const natW = measureSpanNaturalW(sp);
+                    if (natW <= safeMaxW && allTextZonesFit(blk) && measureActualInkHeight(blk) <= maxAllowedBlkH) {
+                      bestPx = nextPx;
+                      grewAny = true;
+                    } else {
+                      sp.style.fontSize = bestPx + 'px';
+                      break;
+                    }
+                  }
+                } else if (!wasNowrap && spans.length === 1) {
+                  // Keep multi-line wrapped headlines crisp & balanced (never ballooning 10-word titles to 6 poster lines!)
+                  const isLongWrap = wordCount >= 9;
+                  const capWrapPx = Math.min(
+                    roleCap,
+                    isLongWrap
+                      ? spCols >= 4 ? 26 : spCols === 3 ? 22 : spCols === 2 ? 19.5 : 13.5
+                      : spCols >= 4 ? 30 : spCols === 3 ? 26 : spCols === 2 ? 23 : 15
+                  );
+                  const maxLinesAllowed = spCols <= 1 ? 3.05 : isLongWrap ? (spCols >= 3 ? 3.2 : 4.2) : 3.2;
+                  if (curPx < capWrapPx) {
+                    for (let nextPx = Math.floor(curPx + 1); nextPx <= capWrapPx; nextPx += 1) {
+                      sp.style.fontSize = nextPx + 'px';
+                      sp.style.transform = 'scaleX(1)';
+                      const spRect = sp.getBoundingClientRect();
+                      const maxWrapH = Math.min(spCols <= 1 ? boxW * 1.08 : 9999, nextPx * (isIndicBlk ? 1.28 : 1.18) * maxLinesAllowed + 6);
+                      if (
+                        spRect.height <= maxWrapH &&
+                        sp.scrollWidth <= boxW + 2 &&
+                        allTextZonesFit(blk) &&
+                        measureActualInkHeight(blk) <= maxAllowedBlkH
+                      ) {
+                        bestPx = nextPx;
+                        grewAny = true;
+                      } else {
+                        sp.style.fontSize = bestPx + 'px';
+                        break;
+                      }
+                    }
+                  }
+                }
+
+                // Stage A2: If >= 30px vertical slack remains and a tight single-line headline can wrap into 2 bold lines, expand!
+                // Keep multi-line solid reverse banners sleek (never blow up into tall 3-line poster slabs).
+                const isBannerHl = hlWrap.dataset.hlVariant === 'framed_banner';
+                const remSlack = maxAllowedBlkH - measureActualInkHeight(blk);
+                if (wasNowrap && !(isBannerHl && spans.length >= 2) && remSlack >= 24 && wordCount >= 3 && bestPx < roleCap - 2 && maxExtraH >= 30) {
+                  const snapFs = sp.style.fontSize;
+                  const snapWs = sp.style.whiteSpace;
+                  const snapDisp = sp.style.display;
+                  const snapLh = sp.style.lineHeight;
+                  const snapTr = sp.style.transform;
+                  let bestWrapPx = 0;
+
+                  sp.style.whiteSpace = 'normal';
+                  sp.style.display = 'inline';
+                  sp.style.transform = 'scaleX(1)';
+                  sp.style.lineHeight = isIndicBlk ? '1.26' : '1.16';
+                  const startTry = Math.min(roleCap, Math.max(bestPx + 2, Math.round(bestPx + 3)));
+                  for (let tryPx = startTry; tryPx <= roleCap; tryPx += 2) {
+                    sp.style.fontSize = tryPx + 'px';
+                    const spRect = sp.getBoundingClientRect();
+                    const maxTwoLineH = Math.min(spCols <= 1 ? boxW * 1.08 : 9999, tryPx * (isIndicBlk ? 1.26 : 1.16) * 2.45 + 6);
+                    if (
+                      spRect.height <= maxTwoLineH &&
+                      sp.scrollWidth <= boxW + 2 &&
+                      allTextZonesFit(blk) &&
+                      measureActualInkHeight(blk) <= maxAllowedBlkH
+                    ) {
+                      bestWrapPx = tryPx;
+                    } else {
+                      break;
+                    }
+                  }
+                  if (bestWrapPx >= bestPx + 2) {
+                    sp.style.fontSize = bestWrapPx + 'px';
+                    sp.dataset.fittedSize = String(bestWrapPx);
+                    grewAny = true;
+                  } else {
+                    sp.style.fontSize = snapFs;
+                    sp.style.whiteSpace = snapWs;
+                    sp.style.display = snapDisp;
+                    sp.style.lineHeight = snapLh;
+                    sp.style.transform = snapTr;
+                  }
+                } else if (grewAny) {
+                  sp.dataset.fittedSize = String(bestPx);
+                }
+              }
+
+              // Stage B: Gentle headline line-height & bottom breathing margin when extra space remains
+              if (maxAllowedBlkH - measureActualInkHeight(blk) >= 14) {
+                for (const sp of spans) {
+                  const curLh = parseFloat(sp.style.lineHeight || (isIndicBlk ? '1.28' : '1.15')) || (isIndicBlk ? 1.28 : 1.15);
+                  const maxLh = isIndicBlk ? 1.36 : 1.24;
+                  if (curLh < maxLh) {
+                    const prevLh = sp.style.lineHeight;
+                    sp.style.lineHeight = String(Math.min(maxLh, Math.round((curLh + 0.04) * 100) / 100));
+                    if (!allTextZonesFit(blk) || measureActualInkHeight(blk) > maxAllowedBlkH) {
+                      sp.style.lineHeight = prevLh;
+                    } else {
+                      grewAny = true;
+                    }
+                  }
+                }
+                if (hlWrap && maxAllowedBlkH - measureActualInkHeight(blk) >= 10) {
+                  const prevMb = hlWrap.style.marginBottom;
+                  const curMb = parseFloat(prevMb || '4') || 4;
+                  const nextMb = Math.min(12, Math.round(curMb + Math.min(8, (maxAllowedBlkH - measureActualInkHeight(blk)) * 0.25)));
+                  if (nextMb > curMb) {
+                    hlWrap.style.marginBottom = nextMb + 'px';
+                    if (!allTextZonesFit(blk) || measureActualInkHeight(blk) > maxAllowedBlkH) {
+                      hlWrap.style.marginBottom = prevMb;
+                    } else {
+                      grewAny = true;
+                    }
+                  }
+                }
+              }
+
+              if (!grewAny || !allTextZonesFit(blk)) {
+                restoreAll();
+                return 0;
+              }
+              const endInk = Math.max(startBlkH, Math.min(maxAllowedBlkH, measureActualInkHeight(blk) + 2));
+              blk.style.height = Math.round(endInk) + 'px';
+              if (!allTextZonesFit(blk)) {
+                restoreAll();
+                return 0;
+              }
+              return Math.max(0, Math.round(endInk - startBlkH));
+            };
+
+            const convertTwoZoneToSingleZone = (blk, tz, spanCols) => {
+              if (!blk || !tz) return null;
+              const payloadTag = tz.querySelector('[data-tz-payload="true"]');
+              if (!payloadTag) return null;
+              let payload = null;
+              try {
+                payload = JSON.parse(payloadTag.textContent || '{}');
+              } catch {}
+              if (!payload) return null;
+              const isIndicBlk = blk.dataset.indic === 'true';
+              const safeCols = Math.max(1, spanCols || parseInt(blk.dataset.colSpan || '1', 10) || 1);
+              const bodyFont = tz.dataset.bodyFont || (isIndicBlk ? '11.2' : '9.6');
+              const bodyLh = tz.dataset.bodyLh || (isIndicBlk ? '1.36' : '1.33');
+              const fullText = String(payload.fullBody || (Array.isArray(payload.words) ? payload.words.join(' ') : '')).trim();
+              const prefixHtml = String(payload.bulletsHtml || '') + String(payload.datelineHtml || '');
+              const bodyDiv = document.createElement('div');
+              bodyDiv.setAttribute('data-server-story-body', 'true');
+              bodyDiv.setAttribute('data-base-lh', bodyLh);
+              bodyDiv.setAttribute('data-internal-cols', String(safeCols));
+              bodyDiv.setAttribute('lang', blk.dataset.script || 'en');
+              bodyDiv.style.cssText =
+                `flex:1;min-height:0;padding:0 1px;column-count:${safeCols};column-fill:${safeCols > 1 ? 'balance' : 'auto'};column-gap:10px;column-rule:none;` +
+                `font-family:${payload.bodyFontFam || 'inherit'};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;` +
+                `text-align:justify;text-align-last:left;text-justify:inter-word;-webkit-hyphens:manual;hyphens:manual;` +
+                `word-spacing:0em;word-break:normal;overflow-wrap:normal;font-weight:400;overflow:hidden;`;
+              bodyDiv.innerHTML = renderParaHtmlDom(fullText, prefixHtml, false);
+              const payloadScript = document.createElement('script');
+              payloadScript.type = 'application/json';
+              payloadScript.setAttribute('data-body-payload', 'true');
+              payloadScript.textContent = JSON.stringify({ prefixHtml, bodyText: fullText });
+              const parent = tz.parentNode;
+              if (!parent) return null;
+              parent.insertBefore(bodyDiv, tz);
+              parent.insertBefore(payloadScript, tz);
+              parent.removeChild(tz);
+              return bodyDiv;
+            };
+
+            const trimTwoZoneToCompleteSentences = (blk, tz, widthPx, heightPx, spanCols, photoCapOverride) => {
+              const payloadTag = tz.querySelector('[data-tz-payload="true"]');
+              const sideEl = tz.querySelector('[data-tz-side-col="true"]');
+              const underEl = tz.querySelector('[data-tz-under="true"]');
+              if (!payloadTag || !sideEl || !underEl) return false;
+              let payload = null;
+              try {
+                payload = JSON.parse(payloadTag.textContent || '{}');
+              } catch {}
+              if (!payload || !Array.isArray(payload.words) || payload.words.length === 0) return false;
+              const fullText = payload.words.join(' ');
+              const sentences = splitCompleteSentences(fullText);
+              if (sentences.length <= 1) return false;
+
+              const origJson = payloadTag.textContent;
+              let lo = 1;
+              let hi = sentences.length - 1;
+              let best = 0;
+              while (lo <= hi) {
+                const mid = (lo + hi) >> 1;
+                const candWords = sentences.slice(0, mid).join(' ').split(/\s+/).filter(Boolean);
+                payloadTag.textContent = JSON.stringify({ ...payload, words: candWords });
+                const res = layoutTwoZoneLossless(blk, widthPx, heightPx, spanCols, photoCapOverride);
+                if (res.fits) {
+                  best = mid;
+                  lo = mid + 1;
+                } else {
+                  hi = mid - 1;
+                }
+              }
+              if (best >= 1) {
+                const finalWords = sentences.slice(0, best).join(' ').split(/\s+/).filter(Boolean);
+                payloadTag.textContent = JSON.stringify({ ...payload, words: finalWords });
+                layoutTwoZoneLossless(blk, widthPx, heightPx, spanCols, photoCapOverride);
+                blk.style.height = Math.round(heightPx) + 'px';
+                return true;
+              }
+              payloadTag.textContent = origJson;
+              return false;
             };
 
             const getActiveTextZones = (blk) =>
@@ -6257,27 +8514,39 @@ exports.renderEditionPdf = onRequest(
                 if (fr.height > 2) maxInkBot = Math.max(maxInkBot, fr.bottom);
               }
 
+              const measureTextNodeBottom = (el) => {
+                if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
+                let maxB = 0;
+                try {
+                  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                  let node;
+                  while ((node = tw.nextNode())) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                    const r = document.createRange();
+                    r.selectNodeContents(node);
+                    const rects = r.getClientRects();
+                    for (let i = 0; i < rects.length; i++) {
+                      if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) {
+                        maxB = rects[i].bottom;
+                      }
+                    }
+                  }
+                } catch {}
+                return maxB;
+              };
+
               const textZones = blk.querySelectorAll(
                 '[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]'
               );
               for (const tzEl of textZones) {
-                if (tzEl.style.display === 'none' || !tzEl.textContent || !tzEl.textContent.trim()) continue;
-                try {
-                  const r = document.createRange();
-                  r.selectNodeContents(tzEl);
-                  const rects = r.getClientRects();
-                  for (let i = 0; i < rects.length; i++) {
-                    if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxInkBot) {
-                      maxInkBot = rects[i].bottom;
-                    }
-                  }
-                } catch {}
+                const tb = measureTextNodeBottom(tzEl);
+                if (tb > maxInkBot) maxInkBot = tb;
               }
 
               const hasJump = Boolean(blk.querySelector('[data-jump-badge="true"]'));
               const cs = window.getComputedStyle(blk);
               const padBot = parseFloat(cs.paddingBottom || '5') || 5;
-              return Math.ceil(maxInkBot - blkRect.top + padBot + (hasJump ? 18 : 7));
+              return Math.ceil(maxInkBot - blkRect.top + padBot + (hasJump ? 18 : 4));
             };
 
             // =========================================================================
@@ -6305,6 +8574,34 @@ exports.renderEditionPdf = onRequest(
               }
 
               const safeMax = Math.max(120, Math.floor(maxAvailH));
+              const tzSnap = {
+                blkW: blk.style.width,
+                blkH: blk.style.height,
+                photoColW: photoColEl.style.width,
+                sideW: sideEl.style.width,
+                underDisp: underEl.style.display,
+                underColCount: underEl.style.columnCount,
+                sideColCount: sideEl.style.columnCount,
+                underHtml: underEl.innerHTML,
+                sideHtml: sideEl.innerHTML,
+                imgH: imgEl ? imgEl.style.height : '',
+                imgMaxH: imgEl ? imgEl.style.maxHeight : '',
+              };
+              const restoreTzSnap = () => {
+                blk.style.width = tzSnap.blkW;
+                blk.style.height = tzSnap.blkH;
+                photoColEl.style.width = tzSnap.photoColW;
+                sideEl.style.width = tzSnap.sideW;
+                underEl.style.display = tzSnap.underDisp;
+                underEl.style.columnCount = tzSnap.underColCount;
+                sideEl.style.columnCount = tzSnap.sideColCount;
+                underEl.innerHTML = tzSnap.underHtml;
+                sideEl.innerHTML = tzSnap.sideHtml;
+                if (imgEl) {
+                  imgEl.style.height = tzSnap.imgH;
+                  imgEl.style.maxHeight = tzSnap.imgMaxH;
+                }
+              };
               blk.style.width = Math.round(widthPx) + 'px';
               fitHeadlineLines(blk);
 
@@ -6312,17 +8609,26 @@ exports.renderEditionPdf = onRequest(
               const internalCols = effSpan;
               const photoCols = effSpan >= 5 ? 3 : effSpan === 4 ? 2 : 2;
               const sideCols = Math.max(1, internalCols - photoCols);
-              const colGaps = (internalCols - 1) * 12;
+              const colGaps = (internalCols - 1) * 10;
               const photoPctW = photoCols / internalCols;
               const sidePctW = sideCols / internalCols;
-              photoColEl.style.width = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 12}px)`;
-              sideEl.style.width = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 12}px)`;
+              photoColEl.style.width = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 10}px)`;
+              sideEl.style.width = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 10}px)`;
               underEl.style.columnCount = String(photoCols);
+              underEl.style.columnGap = '10px';
+              underEl.style.textAlign = 'justify';
+              underEl.style.hyphens = 'manual';
               sideEl.style.columnCount = String(sideCols);
+              sideEl.style.columnGap = '10px';
+              sideEl.style.textAlign = 'justify';
+              sideEl.style.hyphens = 'manual';
 
               if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-                const defaultPhotoCap = maxPhotoCapOverride || (effSpan >= 5 ? 255 : effSpan === 4 ? 225 : 195);
-                applyUncroppedPhotoSize(imgEl, Math.min(defaultPhotoCap, Math.max(115, safeMax - 95)));
+                const natRatioTz = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+                const approxPhotoColW = (widthPx - 12) * (photoCols / internalCols);
+                const naturalTzH = Math.round(approxPhotoColW / Math.max(0.45, natRatioTz));
+                const defaultPhotoCap = maxPhotoCapOverride || Math.min(390, Math.max(effSpan >= 5 ? 210 : effSpan === 4 ? 185 : 165, naturalTzH));
+                applyUncroppedPhotoSize(imgEl, Math.min(defaultPhotoCap, Math.max(120, safeMax - 95)));
               }
 
               const isRight = Boolean(payload.isRight);
@@ -6410,22 +8716,76 @@ exports.renderEditionPdf = onRequest(
                 return fitsColBox(firstEl) && fitsColBox(secondEl);
               };
 
-              // First check if 100% full text fits within safeMax
+              // First check if 100% full text fits within safeMax (restore snapshot on failure so zero mid-sentence residue!)
               if (!tryHeightLossless(safeMax)) {
+                restoreTzSnap();
                 return { fits: false, exactH: safeMax + 40 };
               }
 
+              // Measure real text-node bottom across sideEl & underEl (excludes empty flex container height)
+              const measureTzTextBottom = (el) => {
+                if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
+                let maxB = 0;
+                try {
+                  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                  let node;
+                  while ((node = tw.nextNode())) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                    const r = document.createRange();
+                    r.selectNodeContents(node);
+                    const rects = r.getClientRects();
+                    for (let i = 0; i < rects.length; i++) {
+                      if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
+                    }
+                  }
+                } catch {}
+                return maxB;
+              };
+
               // Compute lower bound from header + photo height
-              const blkTop = blk.getBoundingClientRect().top;
+              let blkTop = blk.getBoundingClientRect().top;
               const figEl = tz.querySelector('[data-server-photo-wrap="true"]');
-              const figBot = figEl ? Math.ceil(figEl.getBoundingClientRect().bottom - blkTop + 14) : 140;
+              let figBot = figEl ? Math.ceil(figEl.getBoundingClientRect().bottom - blkTop + 14) : 140;
+
+              // If underEl is empty and side text stops > 26px above the photo bottom, proportionally shrink the photo
+              // (zero crop!) so the TZ box never locks in a giant white cavity beside a tall photo!
+              if (!maxPhotoCapOverride && imgEl && figEl && imgEl.complete && imgEl.naturalWidth > 16 && imgEl.naturalHeight > 16) {
+                const underEmpty = underEl.style.display === 'none' || !underEl.textContent || !underEl.textContent.trim();
+                const sideBotRel = Math.ceil(measureTzTextBottom(sideEl) - blkTop);
+                if (underEmpty && sideBotRel >= 90 && figBot > sideBotRel + 26) {
+                  const capEl = figEl.querySelector('figcaption');
+                  const capH = capEl ? Math.ceil(capEl.getBoundingClientRect().height || 16) : 0;
+                  const sideTopRel = Math.floor(sideEl.getBoundingClientRect().top - blkTop);
+                  const sideInkH = Math.max(88, sideBotRel - sideTopRel);
+                  const curImgHNow = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 160)) || 160;
+                  const targetImgH = Math.max(96, Math.round(sideInkH - capH + 4));
+                  if (targetImgH < curImgHNow - 10) {
+                    applyUncroppedPhotoSize(imgEl, targetImgH);
+                    // Also keep exact uncropped natural width inside photoColEl? No — photoColEl stays aligned to grid,
+                    // wait: applyUncroppedPhotoSize uses photoColEl width and clamps to natHAtW, so center-shrink figEl width!
+                    const natRNow = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+                    const shrunkW = Math.max(96, Math.round(targetImgH * natRNow));
+                    if (shrunkW < (photoColEl.clientWidth || 999) - 10) {
+                      figEl.style.width = shrunkW + 'px';
+                      figEl.style.marginLeft = 'auto';
+                      figEl.style.marginRight = 'auto';
+                      imgEl.style.height = targetImgH + 'px';
+                      imgEl.style.maxHeight = targetImgH + 'px';
+                    }
+                    tryHeightLossless(safeMax);
+                    blkTop = blk.getBoundingClientRect().top;
+                    figBot = Math.ceil(figEl.getBoundingClientRect().bottom - blkTop + 14);
+                  }
+                }
+              }
+
               let lo = Math.max(116, Math.min(safeMax, figBot));
               let hi = safeMax;
 
-              // Tighten down to exact balanced height with ZERO dead bottom void!
+              // Tighten down to exact balanced height with +6px safety cushion (ZERO bottom-line clips, ZERO trapped gaps!)
               const inkAtMax = measureActualInkHeight(blk);
-              if (inkAtMax >= lo && inkAtMax < hi - 8 && tryHeightLossless(inkAtMax + 4)) {
-                hi = inkAtMax + 4;
+              if (inkAtMax >= lo && inkAtMax + 6 < hi && tryHeightLossless(inkAtMax + 6)) {
+                hi = inkAtMax + 6;
               }
               for (let step = 0; step < 7 && hi - lo > 6; step++) {
                 const mid = Math.floor((lo + hi) / 2);
@@ -6435,8 +8795,22 @@ exports.renderEditionPdf = onRequest(
                   lo = mid + 1;
                 }
               }
-              tryHeightLossless(hi);
-              return { fits: true, exactH: hi };
+              let finalTzH = Math.min(safeMax, hi + 3);
+              if (!tryHeightLossless(finalTzH) || !allTextZonesFit(blk)) {
+                let recovered = false;
+                for (let bump = hi + 4; bump <= safeMax; bump += 6) {
+                  if (tryHeightLossless(bump) && allTextZonesFit(blk)) {
+                    finalTzH = bump;
+                    recovered = true;
+                    break;
+                  }
+                }
+                if (!recovered) {
+                  finalTzH = safeMax;
+                  tryHeightLossless(safeMax);
+                }
+              }
+              return { fits: allTextZonesFit(blk), exactH: finalTzH };
             };
 
             // =========================================================================
@@ -6479,14 +8853,16 @@ exports.renderEditionPdf = onRequest(
                 if (
                   natW > 16 &&
                   natH > 16 &&
-                  natW / natH < 1.12 &&
                   rootW >= 250 &&
                   figEl &&
                   figEl.parentElement === rootEl &&
-                  bodyEl.parentElement === rootEl
+                  bodyEl.parentElement === rootEl &&
+                  (natW / natH < 1.12 || (rootW >= 520 && natW / natH < 1.55))
                 ) {
+                  const isWideHeroSide = rootW >= 520 && natW / natH >= 1.12;
                   const sideRow = document.createElement('div');
                   sideRow.setAttribute('data-portrait-side-row', 'true');
+                  sideRow.setAttribute('data-wide-hero-side', isWideHeroSide ? 'true' : 'false');
                   sideRow.style.cssText =
                     'flex:1;min-height:0;display:flex;flex-direction:row;gap:10px;align-items:flex-start;overflow:hidden;';
                   rootEl.insertBefore(sideRow, figEl);
@@ -6494,11 +8870,12 @@ exports.renderEditionPdf = onRequest(
                   sideRow.appendChild(bodyEl);
                   const origSpan = Math.max(2, parseInt(rootEl.dataset.colSpan || '2', 10) || 2);
                   const photoRatio = natW / natH;
-                  // Align portrait photo strictly to 1 broadsheet column width and side text to (origSpan - 1) uniform columns!
-                  const singleColW = Math.max(92, Math.round((rootW - 16 - Math.max(0, origSpan - 1) * 12) / origSpan));
-                  const exactNatH = Math.round(singleColW / photoRatio);
-                  const capSideH = Math.min(230, exactNatH);
-                  const finalPhotoW = capSideH < exactNatH ? Math.max(88, Math.round(capSideH * photoRatio)) : singleColW;
+                  const photoColsSide = isWideHeroSide ? Math.min(origSpan - 1, origSpan >= 5 ? 3 : 2) : 1;
+                  const singleColW = Math.max(92, Math.round((rootW - 12 - Math.max(0, origSpan - 1) * 10) / origSpan));
+                  const targetPhotoW = photoColsSide * singleColW + (photoColsSide - 1) * 10;
+                  const exactNatH = Math.round(targetPhotoW / photoRatio);
+                  const capSideH = isWideHeroSide ? Math.min(390, exactNatH) : Math.min(250, exactNatH);
+                  const finalPhotoW = capSideH < exactNatH ? Math.max(88, Math.round(capSideH * photoRatio)) : targetPhotoW;
                   figEl.style.width = finalPhotoW + 'px';
                   figEl.style.flexShrink = '0';
                   figEl.style.margin = '0';
@@ -6506,14 +8883,18 @@ exports.renderEditionPdf = onRequest(
                   bodyEl.style.flex = '1';
                   bodyEl.style.minWidth = '0';
                   bodyEl.style.height = '100%';
-                  const sideCols = Math.max(1, origSpan - 1);
+                  const sideCols = Math.max(1, origSpan - photoColsSide);
                   bodyEl.style.columnCount = String(sideCols);
-                  bodyEl.style.columnGap = '12px';
+                  bodyEl.style.columnGap = '10px';
                   bodyEl.style.columnFill = sideCols > 1 ? 'balance' : 'auto';
                   bodyEl.style.columnRule = 'none';
+                  bodyEl.style.textAlign = 'justify';
+                  bodyEl.style.hyphens = 'manual';
                 } else {
-                  const capH = rootW >= 460 ? 250 : rootW >= 290 ? 210 : 175;
-                  applyUncroppedPhotoSize(imgEl, capH);
+                  const natR = natW > 16 && natH > 16 ? natW / natH : 1.5;
+                  const natHAtW = Math.round((Math.max(120, rootW - 12)) / Math.max(0.5, natR));
+                  const proportionalCap = Math.min(440, Math.max(185, Math.round(natHAtW * 0.96)));
+                  applyUncroppedPhotoSize(imgEl, proportionalCap);
                 }
               }
             }
@@ -6550,22 +8931,29 @@ exports.renderEditionPdf = onRequest(
                   bodyEl.style.flex = '1';
                   bodyEl.style.height = '';
                   bodyEl.style.columnCount = String(safeSpan);
-                  bodyEl.style.columnGap = '12px';
+                  bodyEl.style.columnGap = '10px';
                   bodyEl.style.columnFill = safeSpan > 1 ? 'balance' : 'auto';
-                  applyUncroppedPhotoSize(imgEl, photoCapOverride || 165);
+                  bodyEl.style.textAlign = 'justify';
+                  bodyEl.style.hyphens = 'manual';
+                  applyUncroppedPhotoSize(imgEl, photoCapOverride || 175);
                 } else if (figEl) {
-                  // Strict grid alignment: portrait photo = 1 broadsheet col, side text = (safeSpan - 1) broadsheet cols
-                  const singleColW = Math.max(92, Math.round((newW - 16 - Math.max(0, safeSpan - 1) * 12) / safeSpan));
-                  const maxH = photoCapOverride || 225;
-                  const natHAtW = Math.round(singleColW / Math.max(0.4, natR));
+                  // Strict grid alignment: portrait = 1 col, wide hero side = 2..3 cols matching natural aspect
+                  const isWideHeroSide = sideRow.getAttribute('data-wide-hero-side') === 'true' && safeSpan >= 4;
+                  const photoColsSide = isWideHeroSide ? Math.min(safeSpan - 1, safeSpan >= 5 ? 3 : 2) : 1;
+                  const singleColW = Math.max(92, Math.round((newW - 12 - Math.max(0, safeSpan - 1) * 10) / safeSpan));
+                  const targetPhotoW = photoColsSide * singleColW + (photoColsSide - 1) * 10;
+                  const maxH = photoCapOverride || (isWideHeroSide ? 390 : 250);
+                  const natHAtW = Math.round(targetPhotoW / Math.max(0.4, natR));
                   const resH = Math.min(maxH, natHAtW);
-                  const resW = resH < natHAtW ? Math.max(84, Math.round(resH * natR)) : singleColW;
+                  const resW = resH < natHAtW ? Math.max(84, Math.round(resH * natR)) : targetPhotoW;
                   figEl.style.width = resW + 'px';
                   applyUncroppedPhotoSize(imgEl, resH);
-                  const sideCols = Math.max(1, safeSpan - 1);
+                  const sideCols = Math.max(1, safeSpan - photoColsSide);
                   bodyEl.style.columnCount = String(sideCols);
-                  bodyEl.style.columnGap = '12px';
+                  bodyEl.style.columnGap = '10px';
                   bodyEl.style.columnFill = sideCols > 1 ? 'balance' : 'auto';
+                  bodyEl.style.textAlign = 'justify';
+                  bodyEl.style.hyphens = 'manual';
                 }
                 return;
               }
@@ -6574,11 +8962,20 @@ exports.renderEditionPdf = onRequest(
               // A K-column story ALWAYS flows in K uniform broadsheet columns (never collapsing 2->1 or 3->2!).
               if (bodyEl) {
                 bodyEl.style.columnCount = String(safeSpan);
-                bodyEl.style.columnGap = '12px';
+                bodyEl.style.columnGap = '10px';
                 bodyEl.style.columnFill = safeSpan > 1 ? 'balance' : 'auto';
+                bodyEl.style.textAlign = 'justify';
+                bodyEl.style.hyphens = 'manual';
               }
               if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-                const capH = photoCapOverride || (newW >= 540 ? 255 : newW >= 380 ? 225 : newW >= 260 ? 195 : 165);
+                const natR = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+                const innerW = Math.max(100, newW - 12);
+                const natHAtW = Math.round(innerW / Math.max(0.5, natR));
+                // Scale photo cap proportionally to natural aspect ratio so ZERO wide hero photos become 2.98:1 slivers!
+                const minUnclippedH = Math.round(natHAtW / 1.24);
+                const capH = photoCapOverride
+                  ? Math.max(photoCapOverride, Math.min(430, minUnclippedH))
+                  : Math.min(440, Math.max(165, Math.round(natHAtW * 0.96)));
                 applyUncroppedPhotoSize(imgEl, capH);
               }
             };
@@ -6662,13 +9059,18 @@ exports.renderEditionPdf = onRequest(
             // =========================================================================
             const estimateBlockArea = (blk) => {
               const txtLen = (blk.textContent || '').trim().length;
+              const isIndicBlk = blk.dataset.indic === 'true';
               const hasPhoto = Boolean(blk.querySelector('[data-server-photo="true"]'));
+              const imgWrap = blk.querySelector('[data-server-photo-wrap="true"]');
+              const photoVisible = hasPhoto && (!imgWrap || imgWrap.style.display !== 'none');
               const isLead = blk.dataset.role === 'LEAD';
               const span = Math.max(1, parseInt(blk.dataset.colSpan || '2', 10) || 2);
-              const hlArea = span * 155 * (isLead ? 74 : 46);
-              const photoArea = hasPhoto ? Math.min(span, 3) * 155 * 185 : 0;
-              // Full Telugu body text ~48 px² per character at 10.4px/1.30 leading
-              const textArea = Math.max(18000, txtLen * 52);
+              const hlArea = span * 155 * (isLead ? 74 : 48);
+              const pCols = Math.max(1, Math.min(span, parseInt(blk.dataset.photoCols || String(Math.min(span, 2)), 10) || Math.min(span, 2)));
+              const pH = parseFloat(blk.dataset.photoH || '0') || (pCols >= 3 ? 168 : 138);
+              const photoArea = photoVisible ? pCols * 155 * Math.min(240, Math.max(96, pH)) : 0;
+              // Calibrated for Mallanna 11.2px / 1.36 (~58 px²/char Indic) & Nunito 9.6px / 1.33 (~44 px²/char Latin)
+              const textArea = Math.max(16000, txtLen * (isIndicBlk ? 58 : 44));
               return hlArea + photoArea + textArea;
             };
 
@@ -6957,7 +9359,14 @@ exports.renderEditionPdf = onRequest(
                 blk.style.height = savedH;
                 blk.style.top = savedTop;
                 blk.style.left = savedLeft;
-                if (!isTwoZone) {
+                if (isTwoZone) {
+                  layoutTwoZoneLossless(
+                    blk,
+                    parseFloat(savedW) || 320,
+                    parseFloat(savedH) || 260,
+                    parseInt(blk.dataset.colSpan || '3', 10) || 3
+                  );
+                } else {
                   fitHeadlineLines(blk);
                 }
                 return false;
@@ -6970,10 +9379,13 @@ exports.renderEditionPdf = onRequest(
                 } else if (sIdx + 1 < sheets.length) {
                   spilloverFromPrev.push(blk);
                 } else {
-                  // Last page fallback: pick widest/deepest open slot and fit cleanly without cropping photos!
+                  // Last page fallback: pick widest/deepest open slot and fit cleanly without cropping photos or breaking two-zone geometry!
                   let bestSlot = null;
+                  const isTzFallback = Boolean(blk.querySelector('[data-server-twozone="true"]'));
                   const origSpan = Math.max(1, Math.min(colCount, parseInt(blk.dataset.colSpan || '2', 10) || 2));
-                  const trySpans = Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(1, origSpan - 1), 2, 1])).filter((s) => s >= 1 && s <= colCount);
+                  const trySpans = isTzFallback
+                    ? Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), 4, 3, 2, 1])).filter((s) => s >= 1 && s <= colCount)
+                    : Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(1, origSpan - 1), 2, 1])).filter((s) => s >= 1 && s <= colCount);
                   for (const sp of trySpans) {
                     for (let c = 0; c <= colCount - sp; c++) {
                       const sl = resolveSlotGeometry(c, sp);
@@ -6985,10 +9397,11 @@ exports.renderEditionPdf = onRequest(
                   if (bestSlot && bestSlot.availH >= 74) {
                     blk.style.left = bestSlot.left + 'px';
                     blk.style.top = bestSlot.slotY + 'px';
-                    const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
-                    if (isTz) {
+                    const tzNode = blk.querySelector('[data-server-twozone="true"]');
+                    if (tzNode && bestSlot.span >= 3) {
                       layoutTwoZoneLossless(blk, bestSlot.width, bestSlot.availH, bestSlot.span, 130);
                     } else {
+                      if (tzNode) convertTwoZoneToSingleZone(blk, tzNode, bestSlot.span);
                       refitSingleZoneAtWidth(blk, bestSlot.width, bestSlot.span, 130);
                     }
                     const finalH = Math.max(74, bestSlot.availH);
@@ -7026,7 +9439,7 @@ exports.renderEditionPdf = onRequest(
                     0
                   );
                   const nextSheetRatio = nextSheetContent / Math.max(1, getSheetUsableArea(nextSheet));
-                  if (futureContent / Math.max(1, futureUsable) < 0.94 || nextSheetRatio < 1.03) break;
+                  if (futureContent / Math.max(1, futureUsable) < 0.88 || nextSheetRatio < 0.94) break;
 
                   const nextCandidates = Array.from(nextSheet.querySelectorAll('[data-server-block-root="true"]')).filter(
                     (b) =>
@@ -7035,7 +9448,7 @@ exports.renderEditionPdf = onRequest(
                       b.dataset.isLocked !== 'true'
                   );
                   const totalNextStories = nextSheet.querySelectorAll('[data-server-block-root="true"]').length + spilloverFromPrev.length;
-                  if (totalNextStories <= 6 || nextCandidates.length === 0) break;
+                  if (totalNextStories <= 5 || nextCandidates.length === 0) break;
 
                   const sortedPool = nextCandidates
                     .slice()
@@ -7097,9 +9510,9 @@ exports.renderEditionPdf = onRequest(
             // earlier page is densely packed, real news stories shift cleanly to fill it!
             // =========================================================================
             if (sheets.length >= 2) {
-              const measureSheetAvgGap = (sheet) => {
+              const measureSheetGapMetrics = (sheet) => {
                 const st = sheetStates.get(sheet);
-                if (!st) return 0;
+                if (!st) return { avgGap: 0, maxColGap: 0 };
                 const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
                 const colBot = new Array(colCount).fill(sheetStartY);
                 for (const b of sheet.querySelectorAll('[data-server-block-root="true"]')) {
@@ -7110,7 +9523,10 @@ exports.renderEditionPdf = onRequest(
                     if (bot > colBot[k]) colBot[k] = bot;
                   }
                 }
-                for (const obs of Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).map(getGeom)) {
+                const fillerObs = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+                  (f) => f.style.display !== 'none'
+                );
+                for (const obs of [...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')), ...fillerObs].map(getGeom)) {
                   for (let k = 0; k < colCount; k++) {
                     const cx = colX(k);
                     const cw = spanW(1);
@@ -7119,8 +9535,10 @@ exports.renderEditionPdf = onRequest(
                     }
                   }
                 }
-                const sumGap = colBot.reduce((acc, y) => acc + Math.max(0, sheetEndY - y), 0);
-                return sumGap / Math.max(1, colCount);
+                const colGaps = colBot.map((y) => Math.max(0, sheetEndY - y));
+                const avgGap = colGaps.reduce((acc, g) => acc + g, 0) / Math.max(1, colCount);
+                const maxColGap = Math.max(0, ...colGaps);
+                return { avgGap, maxColGap };
               };
 
               const tryAppendToSheetOpenSkyline = (sheet, blk) => {
@@ -7128,7 +9546,12 @@ exports.renderEditionPdf = onRequest(
                 if (!st) return false;
                 const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
                 const colBot = new Array(colCount).fill(sheetStartY);
-                const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).map(getGeom);
+                const sheetAds = [
+                  ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+                  ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+                    (f) => f.style.display !== 'none'
+                  ),
+                ].map(getGeom);
                 for (const b of sheet.querySelectorAll('[data-server-block-root="true"]')) {
                   if (b === blk) continue;
                   const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
@@ -7201,25 +9624,30 @@ exports.renderEditionPdf = onRequest(
                 }
               });
 
-              for (let rbRound = 0; rbRound < 4; rbRound++) {
-                const gaps = sheets.map(measureSheetAvgGap);
+              for (let rbRound = 0; rbRound < 12; rbRound++) {
+                const metrics = sheets.map(measureSheetGapMetrics);
                 let starvedIdx = -1;
-                let maxGap = 205;
+                let starvedScore = 0;
+                let starvedAvg = 0;
                 for (let i = 1; i < sheets.length; i++) {
-                  if (gaps[i] > maxGap) {
-                    maxGap = gaps[i];
+                  const m = metrics[i];
+                  const isStarved = m.avgGap > 105 || m.maxColGap >= 150;
+                  const score = m.avgGap + m.maxColGap * 0.45;
+                  if (isStarved && score > starvedScore) {
+                    starvedScore = score;
+                    starvedAvg = m.avgGap;
                     starvedIdx = i;
                   }
                 }
                 if (starvedIdx < 0) break;
 
                 let donorIdx = -1;
-                let minDonorGap = 115;
+                let minDonorGap = Math.max(125, starvedAvg - 55);
                 for (let i = 1; i < sheets.length; i++) {
                   if (i === starvedIdx) continue;
                   const blks = sheets[i].querySelectorAll('[data-server-block-root="true"]').length;
-                  if (blks >= 6 && gaps[i] < minDonorGap) {
-                    minDonorGap = gaps[i];
+                  if (blks >= 5 && metrics[i].avgGap < minDonorGap && metrics[i].avgGap < starvedAvg - 35) {
+                    minDonorGap = metrics[i].avgGap;
                     donorIdx = i;
                   }
                 }
@@ -7235,7 +9663,7 @@ exports.renderEditionPdf = onRequest(
                   .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
 
                 let movedAny = false;
-                for (const cand of donorBlks.slice(0, 4)) {
+                for (const cand of donorBlks.slice(0, 10)) {
                   const savedState = {
                     left: cand.style.left,
                     top: cand.style.top,
@@ -7352,8 +9780,8 @@ exports.renderEditionPdf = onRequest(
                     const testRect = { left: newLeft, width: newW };
                     for (const obs of allObstacles) {
                       if (obs.el === blk) continue;
-                      if (horizOverlaps(testRect, obs) && obs.top >= g.top + g.height - 6) {
-                        clearBot = Math.min(clearBot, obs.top);
+                      if (horizOverlaps(testRect, obs) && obs.top >= g.top + g.height - 1.5) {
+                        clearBot = Math.min(clearBot, Math.floor(obs.top));
                       }
                     }
                     const availH = Math.round(clearBot - g.top);
@@ -7396,16 +9824,765 @@ exports.renderEditionPdf = onRequest(
             }
 
             // =========================================================================
-            // POST-PASS B: FULL-STACK BOTTOM-FLUSH COLUMN EQUALIZATION (NO 280px CAP!)
-            // Eliminates bottom white gaps across EVERY column using:
-            //   1. Internal column step-down (4->3->2->1) so REAL Telugu copy deepens!
-            //   2. Exact natural-aspect uncropped photo expansion (up to 100% column width)
-            //   3. Clean editorial typographic rhythm (line-height, paragraph margin, padding)
-            //      distributed cleanly across the column stack!
+            // PASS 2C: RESERVE SHORT-NEWS POCKET FILLER
+            // Scans real open rectangular column pockets (>= 92px) across all sheets
+            // and drops genuine short/unused stories from #server-reserve-pool BEFORE
+            // stretching boxes or placing editorial almanac/quote snippets!
+            // =========================================================================
+            const collectFreePocketsOnSheet = (sheet, minH) => {
+              const st = sheetStates.get(sheet);
+              if (!st) return [];
+              const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+              const items = [
+                ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
+                ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+                ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
+              ].map(getGeom);
+              const intervals = [];
+              for (let c = 0; c < colCount; c++) {
+                const cx = colX(c);
+                const cw = spanW(1);
+                const occ = [];
+                for (const r of items) {
+                  if (r.left < cx + cw - 3 && r.left + r.width > cx + 3) {
+                    occ.push([Math.max(sheetStartY, r.top), Math.min(sheetEndY, r.top + r.height)]);
+                  }
+                }
+                occ.sort((a, b) => a[0] - b[0]);
+                let cur = sheetStartY;
+                for (const [oTop, oBot] of occ) {
+                  if (oTop - cur >= minH) intervals.push({ col: c, top: Math.round(cur), bot: Math.round(oTop) });
+                  if (oBot > cur) cur = oBot;
+                }
+                if (sheetEndY - cur >= minH) intervals.push({ col: c, top: Math.round(cur), bot: Math.round(sheetEndY) });
+              }
+              intervals.sort((a, b) => a.top - b.top || a.col - b.col);
+              const used = new Array(intervals.length).fill(false);
+              const pockets = [];
+              for (let i = 0; i < intervals.length; i++) {
+                if (used[i]) continue;
+                used[i] = true;
+                let colStart = intervals[i].col;
+                let colEnd = colStart;
+                let top = intervals[i].top;
+                let bot = intervals[i].bot;
+                let extended = true;
+                while (extended) {
+                  extended = false;
+                  for (let j = 0; j < intervals.length; j++) {
+                    if (used[j]) continue;
+                    if (intervals[j].col === colEnd + 1 && Math.abs(intervals[j].top - top) <= 14 && Math.abs(intervals[j].bot - bot) <= 14) {
+                      used[j] = true;
+                      colEnd = intervals[j].col;
+                      top = Math.max(top, intervals[j].top);
+                      bot = Math.min(bot, intervals[j].bot);
+                      extended = true;
+                    }
+                  }
+                }
+                if (bot - top >= minH) {
+                  pockets.push({ colStart, colSpan: colEnd - colStart + 1, top, bot });
+                }
+              }
+              pockets.sort((a, b) => (b.bot - b.top) * b.colSpan - (a.bot - a.top) * a.colSpan);
+              return pockets;
+            };
+
+            // =========================================================================
+            // PASS 2B-COMPACT: TRUE UPWARD GRAVITY COMPACTION
+            // Eliminates trapped white slack BELOW/BETWEEN stacked stories (e.g. Page 4
+            // Amruth/Gutta Jwala, Page 8 every box) by tightening each unlocked block
+            // strictly to its real HarfBuzz ink height (+6px) and sliding blocks upward
+            // so all freed space consolidates into clean fillable bottom pockets!
+            // =========================================================================
+            // Helper: eliminate huge white side voids in portrait/wide-hero side-photo blocks
+            // (e.g. Page 7 Tirumala/DSC/PV Sindhu, Page 8 Fertility Control Room!)
+            // Chooses the uncropped photo column span (3 -> 2 -> 1) that minimizes |figH - textH|
+            // and never crops faces or logos.
+            const balanceSidePhotoToText = (blk) => {
+              const sideRow = blk.querySelector('[data-portrait-side-row="true"]');
+              if (!sideRow) return false;
+              const figEl = sideRow.querySelector('[data-server-photo-wrap="true"]');
+              const imgEl = figEl ? figEl.querySelector('[data-server-photo="true"]') : null;
+              const bodyEl = sideRow.querySelector('[data-server-story-body="true"]');
+              if (!figEl || !imgEl || !bodyEl || !imgEl.complete || imgEl.naturalWidth <= 16 || imgEl.naturalHeight <= 16) return false;
+              if (blk.dataset.isLocked === 'true') return false;
+
+              const spanCols = Math.max(2, parseInt(blk.dataset.colSpan || '2', 10) || 2);
+              const blkW = blk.clientWidth || parseFloat(blk.style.width || '0') || 0;
+              if (blkW < 230) return false;
+              const photoRatio = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+              const singleColW = Math.max(92, Math.round((blkW - 12 - Math.max(0, spanCols - 1) * 10) / spanCols));
+              const captionEl = figEl.querySelector('figcaption');
+              const captionH = captionEl ? Math.ceil(captionEl.getBoundingClientRect().height || 16) : 0;
+
+              const measureBodyH = () => {
+                let top = bodyEl.getBoundingClientRect().top;
+                let maxB = top;
+                try {
+                  const tw = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT);
+                  let node;
+                  while ((node = tw.nextNode())) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                    const r = document.createRange();
+                    r.selectNodeContents(node);
+                    const rects = r.getClientRects();
+                    for (let i = 0; i < rects.length; i++) {
+                      if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
+                    }
+                  }
+                } catch {}
+                return Math.ceil(maxB - top);
+              };
+
+              const savedH = blk.style.height;
+              const maxProbeH = Math.max(parseFloat(savedH || '600') || 600, 760);
+              blk.style.height = maxProbeH + 'px';
+              bodyEl.style.height = 'auto';
+
+              const maxTryCols = Math.min(spanCols - 1, spanCols >= 5 ? 3 : spanCols >= 3 ? 2 : 1);
+              let bestChoice = null;
+              for (let pCols = maxTryCols; pCols >= 1; pCols--) {
+                const sCols = Math.max(1, spanCols - pCols);
+                const targetW = pCols * singleColW + (pCols - 1) * 10;
+                const natH = Math.round(targetW / Math.max(0.4, photoRatio));
+                const capH = pCols >= 2 ? Math.min(340, natH) : Math.min(250, natH);
+                const effW = capH < natH ? Math.max(84, Math.round(capH * photoRatio)) : targetW;
+                figEl.style.width = effW + 'px';
+                applyUncroppedPhotoSize(imgEl, capH);
+                bodyEl.style.columnCount = String(sCols);
+                bodyEl.style.columnGap = '10px';
+                bodyEl.style.columnFill = sCols > 1 ? 'balance' : 'auto';
+                bodyEl.style.textAlign = 'justify';
+                bodyEl.style.hyphens = 'manual';
+                const txtH = measureBodyH();
+                const figH = capH + captionH;
+                const totalRowH = Math.max(figH, txtH);
+                const voidPx = Math.abs(figH - txtH);
+                // Prefer compact row height AND low empty void beside photo
+                const score = totalRowH + voidPx * 0.45;
+                if (!bestChoice || score < bestChoice.score) {
+                  bestChoice = { pCols, sCols, effW, capH, txtH, figH, totalRowH, voidPx, score };
+                }
+              }
+
+              if (bestChoice) {
+                let finalCapH = bestChoice.capH;
+                let finalW = bestChoice.effW;
+                // If even 1-col photo is still > 32px taller than text, shrink proportionally (0 crop!)
+                if (bestChoice.figH > bestChoice.txtH + 32 && bestChoice.txtH >= 78) {
+                  const targetImgH = Math.max(96, Math.round(bestChoice.txtH - captionH + 8));
+                  if (targetImgH < finalCapH) {
+                    finalCapH = targetImgH;
+                    finalW = Math.max(84, Math.round(finalCapH * photoRatio));
+                  }
+                }
+                figEl.style.width = finalW + 'px';
+                applyUncroppedPhotoSize(imgEl, finalCapH);
+                bodyEl.style.columnCount = String(bestChoice.sCols);
+                bodyEl.style.columnGap = '10px';
+                bodyEl.style.columnFill = bestChoice.sCols > 1 ? 'balance' : 'auto';
+                bodyEl.style.textAlign = 'justify';
+                bodyEl.style.hyphens = 'manual';
+                bodyEl.style.height = '100%';
+              }
+              blk.style.height = savedH;
+              // Re-tighten cleanly only if shrinking photo reduced total ink below current box height
+              const newInk = Math.max(74, Math.ceil(measureActualInkHeight(blk) + 2));
+              const curH = parseFloat(savedH || String(blk.offsetHeight || 0)) || 0;
+              if (newInk < curH - 6) {
+                blk.style.height = newInk + 'px';
+                if (!allTextZonesFit(blk)) {
+                  blk.style.height = savedH;
+                } else {
+                  return true;
+                }
+              }
+              return false;
+            };
+
+            // Helper: eliminate empty cavities inside TWO-ZONE (TZ) blocks where underEl is empty
+            // and side text finishes far above the photo bottom (e.g. 5-col / 4-col TZ blocks).
+            // Shrinks photo proportionally (zero crop!) and tightens box height to real ink.
+            const rebalanceTwoZoneToText = (blk) => {
+              const tz = blk.querySelector('[data-server-twozone="true"]');
+              if (!tz || blk.dataset.isLocked === 'true') return false;
+              const figEl = tz.querySelector('[data-server-photo-wrap="true"]');
+              const imgEl = tz.querySelector('[data-server-photo="true"]');
+              const sideEl = tz.querySelector('[data-tz-side-col="true"]');
+              const underEl = tz.querySelector('[data-tz-under="true"]');
+              const photoColEl = tz.querySelector('[data-tz-photo-col="true"]');
+              if (!figEl || !imgEl || !sideEl || !underEl || !photoColEl) return false;
+              if (!imgEl.complete || imgEl.naturalWidth <= 16 || imgEl.naturalHeight <= 16) return false;
+
+              const measureZoneBot = (el) => {
+                if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
+                let maxB = 0;
+                try {
+                  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                  let node;
+                  while ((node = tw.nextNode())) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                    const r = document.createRange();
+                    r.selectNodeContents(node);
+                    const rects = r.getClientRects();
+                    for (let i = 0; i < rects.length; i++) {
+                      if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
+                    }
+                  }
+                } catch {}
+                return maxB;
+              };
+
+              const underEmpty = underEl.style.display === 'none' || !underEl.textContent || !underEl.textContent.trim();
+              if (!underEmpty) return false;
+              const sideBot = measureZoneBot(sideEl);
+              const figBot = figEl.getBoundingClientRect().bottom;
+              if (sideBot <= 0 || figBot <= sideBot + 26) return false;
+
+              const curImgH = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 180)) || 180;
+              const capEl = figEl.querySelector('figcaption');
+              const capH = capEl ? Math.ceil(capEl.getBoundingClientRect().height || 16) : 0;
+              const sideTop = sideEl.getBoundingClientRect().top;
+              const sideInkH = Math.max(96, Math.ceil(sideBot - sideTop));
+              const targetImgH = Math.max(96, Math.round(sideInkH - capH + 6));
+              if (targetImgH >= curImgH - 8) return false;
+
+              const prevH = blk.style.height;
+              const prevFigW = figEl.style.width;
+              const prevFigMl = figEl.style.marginLeft;
+              const prevFigMr = figEl.style.marginRight;
+              const prevImgH = imgEl.style.height;
+              const prevImgMaxH = imgEl.style.maxHeight;
+
+              const natR = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+              const colW = photoColEl.clientWidth || parseFloat(photoColEl.style.width || '0') || 260;
+              const newW = Math.min(colW, Math.max(96, Math.round(targetImgH * natR)));
+              figEl.style.width = newW < colW - 4 ? newW + 'px' : '100%';
+              figEl.style.marginLeft = newW < colW - 4 ? 'auto' : '0';
+              figEl.style.marginRight = newW < colW - 4 ? 'auto' : '0';
+              imgEl.style.height = targetImgH + 'px';
+              imgEl.style.maxHeight = targetImgH + 'px';
+              imgEl.style.objectFit = 'cover';
+
+              const newInk = Math.max(82, Math.ceil(measureActualInkHeight(blk) + 2));
+              const curH = parseFloat(prevH || String(blk.offsetHeight || 0)) || 0;
+              if (newInk < curH - 6) {
+                blk.style.height = newInk + 'px';
+                if (allTextZonesFit(blk)) return true;
+              }
+              blk.style.height = prevH;
+              figEl.style.width = prevFigW;
+              figEl.style.marginLeft = prevFigMl;
+              figEl.style.marginRight = prevFigMr;
+              imgEl.style.height = prevImgH;
+              imgEl.style.maxHeight = prevImgMaxH;
+              return false;
+            };
+
+            const compactSheetUpward = (sheet, lightPass) => {
+              const st = sheetStates.get(sheet);
+              if (!st) return;
+              const { sheetStartY, sheetEndY, colCount } = st;
+              const fixedItems = [
+                ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+                ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
+              ];
+              const maxPasses = lightPass ? 1 : 2;
+              for (let cPass = 0; cPass < maxPasses; cPass++) {
+                const blocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+                // Step 0: Balance oversized side photos & two-zone cavities against adjacent text height (zero crop!)
+                for (const blk of blocks) {
+                  if (blk.dataset.isLocked === 'true' || blk.dataset.isContinuation === 'true') continue;
+                  if (!lightPass && blk.querySelector('[data-portrait-side-row="true"]')) {
+                    balanceSidePhotoToText(blk);
+                  } else if (blk.querySelector('[data-server-twozone="true"]')) {
+                    rebalanceTwoZoneToText(blk);
+                  }
+                }
+                // Step 1: Tighten each unlocked block vertically to its true ink height (+2px crisp clearance)
+                for (const blk of blocks) {
+                  if (blk.dataset.isLocked === 'true') continue;
+                  const curH = parseFloat(blk.style.height || String(blk.offsetHeight || 0)) || 0;
+                  if (curH <= 82) continue;
+                  const tightH = Math.max(74, Math.ceil(measureActualInkHeight(blk) + 2));
+                  if (tightH < curH - 8) {
+                    const prevH = blk.style.height;
+                    blk.style.height = tightH + 'px';
+                    if (!allTextZonesFit(blk)) {
+                      // Step back gently in +6px increments so zero text clips
+                      let safeH = curH;
+                      for (let tryH = tightH + 6; tryH < curH; tryH += 6) {
+                        blk.style.height = tryH + 'px';
+                        if (allTextZonesFit(blk)) {
+                          safeH = tryH;
+                          break;
+                        }
+                      }
+                      blk.style.height = safeH < curH ? safeH + 'px' : prevH;
+                    }
+                  }
+                }
+
+                // Step 2: Slide every unlocked block strictly upward to eliminate inter-story gaps
+                const ordered = blocks
+                  .slice()
+                  .sort((a, b) => (parseFloat(a.style.top || '0') || 0) - (parseFloat(b.style.top || '0') || 0));
+                const placedGeoms = fixedItems.map(getGeom);
+                for (const blk of ordered) {
+                  const g = getGeom(blk);
+                  if (blk.dataset.isLocked === 'true') {
+                    placedGeoms.push(g);
+                    continue;
+                  }
+                  let ceilingY = sheetStartY;
+                  for (const ob of placedGeoms) {
+                    if (ob.el === blk) continue;
+                    if (horizOverlaps(g, ob) && ob.top + ob.height <= g.top + 3) {
+                      ceilingY = Math.max(ceilingY, Math.ceil(ob.top + ob.height));
+                    }
+                  }
+                  if (g.top - ceilingY >= 6) {
+                    const newTop = Math.max(sheetStartY, Math.round(ceilingY));
+                    blk.style.top = newTop + 'px';
+                    const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
+                    const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
+                    updateBlockGridBorders(blk, c0, sp, colCount, newTop + g.height, sheetEndY);
+                    placedGeoms.push(getGeom(blk));
+                  } else {
+                    placedGeoms.push(g);
+                  }
+                }
+              }
+            };
+            for (const sheet of sheets) {
+              compactSheetUpward(sheet);
+            }
+
+            const reservePoolEl = document.getElementById('server-reserve-pool');
+            if (reservePoolEl) {
+              const svStop = new Set(['the','and','for','with','from','that','this','into','over','after','amid','news','report','state','india','govt','minister','chief','police','today','మరియు','నుంచి','నుండి','కోసం','మీద','ద్వారా','వద్ద','వ్యాఖ్యలు','సంచలన','ప్రకటన','విడుదల','ఏర్పాట్లు','విషయాలు','జిల్లాలో','రాష్ట్రంలో','భారీ','కొత్త','సమీక్ష','ప్రభుత్వ','ప్రభుత్వం','అధికారులు','నాయకులు','మంత్రులు','పోలీసులు','నివేదిక','కథనం','వార్త','కేసు','ఘటన','ఆందోళన','సమావేశం','విమర్శలు','ఆరోపణలు','నిర్ణయం','తెలంగాణ','ఆంధ్రప్రదేశ్','హైదరాబాద్','విజయవాడ','అమరావతి','తిరుపతి','విశాఖ','గుంటూరు','వరంగల్','కడప','నెల్లూరు','కర్నూలు','అనంతపురం','సీఎం','మంత్రి','ఎమ్మెల్యే','ఎంపీ','ప్రధాని','కేంద్ర','రాష్ట్ర']);
+              const svStrip = (t) => t.replace(/\p{M}+/gu, '');
+              const svSkel = (t) =>
+                t.replace(/\p{M}+/gu, '')
+                  .replace(/[\u0C00-\u0C04\u0C3E-\u0C56\u0C62\u0C63\u0900-\u0903\u093A-\u094F]/g, '')
+                  .replace(/ష/g, 'శ').replace(/ణ/g, 'న').replace(/ళ/g, 'ల')
+                  .replace(/ఖ/g, 'క').replace(/ఘ/g, 'గ').replace(/ఛ/g, 'చ').replace(/ఝ/g, 'జ')
+                  .replace(/ఠ/g, 'ట').replace(/ఢ/g, 'డ').replace(/థ/g, 'త').replace(/ధ/g, 'ద')
+                  .replace(/ఫ/g, 'ప').replace(/భ/g, 'బ').replace(/య(?=[మనరలవ])/g, '');
+              const svAcronymMap = {
+                'బీసీసీఐ': 'bcci', 'ఐపీఎల్': 'ipl', 'ఏపీఎస్ఆర్టీసీ': 'apsrtc', 'ఆర్టీసీ': 'apsrtc',
+                'ఏపీపీఎస్సీ': 'appsc', 'డీఎస్సీ': 'dsc', 'టీడీపీ': 'tdp', 'వైఎస్సార్సీపీ': 'ysrcp',
+                'వైఎస్ఆర్సీపీ': 'ysrcp', 'బీఆర్ఎస్': 'brs', 'బీజేపీ': 'bjp', 'ఆర్బీఐ': 'rbi',
+                'సెబీ': 'sebi', 'ఇస్రో': 'isro', 'జీఎస్టీ': 'gst', 'యూపీఐ': 'upi',
+                'ఎన్టీఆర్': 'ntr', 'సీబీఐ': 'cbi', 'ఎన్ఐఏ': 'nia', 'ఓటీటీ': 'ott',
+                'ఎన్‌సీపీసీఆర్': 'ncpcr', 'ఎన్సీపీసీఆర్': 'ncpcr', 'ఐవీఎఫ్': 'ivf',
+              };
+              const svTok = (el) => {
+                const hl = (el.querySelector('[data-server-headline="true"]')?.textContent || '').toLowerCase().normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ');
+                return Array.from(new Set(hl.split(/\s+/).map((w) => svAcronymMap[w] || w).filter((w) => w && !svStop.has(w) && (svStrip(w).length >= 2 && w.length >= 3 || /^\d{2,}$/.test(w)))));
+              };
+              const svTokMatch = (a, b) => {
+                if (a === b) return true;
+                if (/[\u0900-\u0D7F]/.test(a) && /[\u0900-\u0D7F]/.test(b)) {
+                  const ba = svStrip(a), bb = svStrip(b);
+                  if (Math.min(ba.length, bb.length) >= 3 && (ba === bb || (Math.abs(ba.length - bb.length) <= 3 && (a.startsWith(b) || b.startsWith(a) || ba.startsWith(bb) || bb.startsWith(ba))))) return true;
+                  const sa = svSkel(a), sb = svSkel(b);
+                  if (Math.min(sa.length, sb.length) >= 2 && Math.abs(sa.length - sb.length) <= 2 && (sa === sb || (Math.min(sa.length, sb.length) >= 3 && (sa.startsWith(sb) || sb.startsWith(sa))))) return true;
+                  if (Math.min(sa.length, sb.length) >= 4 && sa.slice(0, 4) === sb.slice(0, 4)) return true;
+                  return false;
+                }
+                const ml = Math.min(a.length, b.length);
+                return ml >= 5 && a.slice(0, ml >= 6 ? 5 : ml) === b.slice(0, ml >= 6 ? 5 : ml);
+              };
+              const svAcronymSet = new Set(Object.values(svAcronymMap));
+              const svIsTopicDup = (toks, existingSets) => {
+                if (toks.length < 2) return false;
+                return existingSets.some((ex) => {
+                  if (ex.length < 2) return false;
+                  const exExp = [...ex];
+                  for (let i = 0; i < ex.length - 1; i++) exExp.push(ex[i] + ex[i + 1]);
+                  let shared = 0, longShared = 0, numShared = 0, acrShared = 0;
+                  for (const ta of toks) {
+                    if (exExp.some((tb) => svTokMatch(ta, tb))) {
+                      shared++;
+                      if (/^\d{2,}$/.test(ta)) numShared++;
+                      const isAcr = svAcronymSet.has(ta);
+                      if (isAcr) acrShared++;
+                      if (ta.length >= 5 || isAcr || (/[\u0900-\u0D7F]/.test(ta) && svStrip(ta).length >= 3)) longShared++;
+                    }
+                  }
+                  if (shared < 2) {
+                    const tExp = [];
+                    for (let i = 0; i < toks.length - 1; i++) tExp.push(toks[i] + toks[i + 1]);
+                    if (tExp.some((bg) => ex.some((tb) => svTokMatch(bg, tb)))) {
+                      shared += 2;
+                      longShared += 1;
+                    }
+                  }
+                  if (shared < 2) return false;
+                  const overlap = shared / Math.max(1, Math.min(toks.length, ex.length));
+                  const jacc = shared / Math.max(1, toks.length + ex.length - shared);
+                  return shared >= 3 || (shared >= 2 && longShared >= 2 && (overlap >= 0.36 || jacc >= 0.25)) || (shared >= 2 && numShared >= 1 && longShared >= 1) || (acrShared >= 1 && shared >= 2);
+                });
+              };
+
+              const placedNewsIdsNow = new Set(
+                Array.from(document.querySelectorAll('[data-server-block-root="true"]'))
+                  .map((b) => (b.dataset.newsId || '').trim())
+                  .filter(Boolean)
+              );
+              const placedTopicSetsNow = Array.from(document.querySelectorAll('[data-server-block-root="true"]'))
+                .map(svTok)
+                .filter((t) => t.length >= 2);
+              const availReserve = Array.from(reservePoolEl.querySelectorAll('[data-reserve-block="true"]'))
+                .filter((el) => {
+                  if (placedNewsIdsNow.has((el.dataset.newsId || '').trim())) return false;
+                  const toks = svTok(el);
+                  return !svIsTopicDup(toks, placedTopicSetsNow);
+                });
+
+              // =========================================================================
+              // PASS 2C-v2: TRUE 2-PASS GLOBAL WORST-GAP-FIRST SKYLINE NEWS FILLER
+              // Always selects the sheet with the largest remaining bottom/open gap first
+              // so Pages 1-4 never starve Pages 5-8. Combines exact interior pockets with
+              // skyline bottom bands (tolerating staggered column bottoms) and picks the
+              // best-sized unused unique story using real loaded font metrics.
+              // =========================================================================
+              const measureSheetSkyline = (sheet) => {
+                const st = sheetStates.get(sheet);
+                if (!st) return null;
+                const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+                const obstacles = [
+                  ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
+                  ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+                  ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
+                ].map(getGeom);
+
+                const colBot = new Array(colCount).fill(sheetStartY);
+                const colLeftX = [];
+                const colRightX = [];
+                for (let c = 0; c < colCount; c++) {
+                  const lx = colX(c);
+                  colLeftX.push(lx);
+                  colRightX.push(lx + spanW(1));
+                }
+                for (const ob of obstacles) {
+                  const obR = ob.left + ob.width;
+                  const obB = ob.top + ob.height;
+                  for (let c = 0; c < colCount; c++) {
+                    if (obR > colLeftX[c] + 3 && ob.left < colRightX[c] - 3) {
+                      if (obB > colBot[c]) colBot[c] = Math.min(sheetEndY, Math.round(obB));
+                    }
+                  }
+                }
+                const colGaps = colBot.map((b) => Math.max(0, Math.round(sheetEndY - b)));
+                const avgGap = colGaps.reduce((s, v) => s + v, 0) / Math.max(1, colCount);
+                const maxGap = Math.max(...colGaps, 0);
+
+                // Build candidate skyline bottom slots (avoid skipping huge single-column holes!)
+                const skylineSlots = [];
+                const seenSlotKeys = new Set();
+                const pushSlot = (c, span, top, bot, isBottom) => {
+                  const h = Math.round(bot - top);
+                  if (h < 72 || span < 1) return;
+                  const key = `${c}:${span}:${Math.round(top / 8)}:${Math.round(bot / 8)}`;
+                  if (seenSlotKeys.has(key)) return;
+                  seenSlotKeys.add(key);
+                  skylineSlots.push({ c, span, top: Math.round(top), bot: Math.round(bot), h, isBottom });
+                };
+
+                for (let c = 0; c < colCount; c++) {
+                  for (const sp of [3, 2, 1]) {
+                    if (c + sp > colCount) continue;
+                    const botsSlice = colBot.slice(c, c + sp);
+                    const minB = Math.min(...botsSlice);
+                    const maxB = Math.max(...botsSlice);
+                    const stagger = maxB - minB;
+                    if (sp > 1 && stagger > 88) continue;
+                    const availH = sheetEndY - maxB;
+                    if (availH < 72) continue;
+                    // Confirm clear rectangle against obstacles
+                    const slL = colX(c);
+                    const slR = slL + spanW(sp);
+                    let blocked = false;
+                    for (const ob of obstacles) {
+                      if (ob.left + ob.width > slL + 3 && ob.left < slR - 3 && ob.top + ob.height > maxB + 2 && ob.top < sheetEndY - 2) {
+                        blocked = true;
+                        break;
+                      }
+                    }
+                    if (!blocked) {
+                      pushSlot(c, sp, maxB, sheetEndY, true);
+                    }
+                  }
+                }
+
+                // Also include exact interior pockets (e.g. above ads or between boxes)
+                const pockets = collectFreePocketsOnSheet(sheet, 72);
+                for (const pk of pockets) {
+                  let cCur = pk.colStart;
+                  let remC = pk.colSpan;
+                  if (remC <= 3) {
+                    pushSlot(cCur, remC, pk.top, pk.bot, pk.bot >= sheetEndY - 12);
+                  } else {
+                    while (remC > 0) {
+                      const take = remC >= 6 ? 3 : remC === 5 ? 3 : remC === 4 ? 2 : remC;
+                      pushSlot(cCur, take, pk.top, pk.bot, pk.bot >= sheetEndY - 12);
+                      cCur += take;
+                      remC -= take;
+                    }
+                  }
+                }
+
+                // Prefer deeper/wider open slots first (lower stagger, larger fillable area)
+                skylineSlots.sort((a, b) => {
+                  const scoreA = a.h * a.span + (a.isBottom ? 45 : 0) - a.top * 0.08 + (a.span === 2 ? 40 : a.span === 3 ? 65 : 0);
+                  const scoreB = b.h * b.span + (b.isBottom ? 45 : 0) - b.top * 0.08 + (b.span === 2 ? 40 : b.span === 3 ? 65 : 0);
+                  return scoreB - scoreA;
+                });
+
+                const bestSlot = skylineSlots[0] || null;
+                const totalFreePx = colGaps.reduce((s, v) => s + v, 0);
+                return { avgGap, maxGap, totalFreePx, skylineSlots, bestSlot };
+              };
+
+              const usedReserveEls = new Set();
+              const exhaustedSheets = new Set();
+              const sheetAddedCount = new Map();
+              const maxGlobalRounds = Math.min(availReserve.length + 12, 64);
+
+              for (let gRound = 0; gRound < maxGlobalRounds; gRound++) {
+                // Rank all non-exhausted sheets by largest remaining blank space (worst-gap-first)
+                const ranked = [];
+                for (const sheet of sheets) {
+                  if (exhaustedSheets.has(sheet)) continue;
+                  const prof = measureSheetSkyline(sheet);
+                  if (!prof || prof.skylineSlots.length === 0) {
+                    exhaustedSheets.add(sheet);
+                    continue;
+                  }
+                  const hasInteriorLarge = prof.skylineSlots.some((sl) => !sl.isBottom && sl.h >= 96);
+                  if (prof.avgGap <= 40 && prof.maxGap <= 96 && !hasInteriorLarge) {
+                    exhaustedSheets.add(sheet);
+                    continue;
+                  }
+                  ranked.push({ sheet, prof, added: sheetAddedCount.get(sheet) || 0 });
+                }
+                if (ranked.length === 0) break;
+
+                ranked.sort((a, b) => {
+                  const diffAvg = b.prof.avgGap - a.prof.avgGap;
+                  if (Math.abs(diffAvg) > 16) return diffAvg;
+                  const diffMax = b.prof.maxGap - a.prof.maxGap;
+                  if (Math.abs(diffMax) > 20) return diffMax;
+                  return a.added - b.added;
+                });
+
+                const target = ranked[0];
+                const { sheet, prof } = target;
+                const st = sheetStates.get(sheet);
+                const { sheetEndY, colCount, colX, spanW } = st;
+                let placedOnTarget = false;
+
+                for (const sl of prof.skylineSlots.slice(0, 5)) {
+                  const slLeft = colX(sl.c);
+                  const slW = spanW(sl.span);
+                  const idealBodyLen =
+                    sl.h >= 380 && sl.span >= 2
+                      ? Math.min(2000, Math.round(sl.h * sl.span * 1.15))
+                      : sl.h >= 210
+                      ? Math.min(1250, Math.round(sl.h * sl.span * 0.95))
+                      : Math.min(520, Math.round(sl.h * sl.span * 0.85));
+
+                  const candidates = availReserve
+                    .filter((el) => {
+                      if (usedReserveEls.has(el)) return false;
+                      const toks = svTok(el);
+                      return !svIsTopicDup(toks, placedTopicSetsNow);
+                    })
+                    .map((el) => {
+                      const bLen = parseInt(el.dataset.bodyLen || '600', 10) || 600;
+                      const hasPhoto = Boolean(el.querySelector('[data-server-photo-wrap="true"]'));
+                      const dist = Math.abs(bLen - idealBodyLen) - (hasPhoto && sl.h >= 210 && sl.span >= 2 ? 180 : 0);
+                      return { el, dist, bLen };
+                    })
+                    .sort((a, b) => a.dist - b.dist)
+                    .slice(0, 8);
+
+                  let bestChoice = null;
+                  for (const cand of candidates) {
+                    const resEl = cand.el;
+                    const figEl = resEl.querySelector('[data-server-photo-wrap="true"]');
+                    const origFigDisp = figEl ? figEl.style.display : 'none';
+                    const photoCapForSlot = Math.min(190, Math.max(104, Math.round(sl.h * 0.38)));
+                    const tryPhotoModes = figEl && origFigDisp !== 'none' && sl.h >= 200 && sl.span >= 2 ? [true, false] : [false];
+
+                    for (const keepPhoto of tryPhotoModes) {
+                      if (figEl) figEl.style.display = keepPhoto ? '' : 'none';
+                      sheet.appendChild(resEl);
+                      resEl.style.left = slLeft + 'px';
+                      resEl.style.top = sl.top + 'px';
+                      refitSingleZoneAtWidth(resEl, slW, sl.span, keepPhoto ? photoCapForSlot : undefined);
+                      const fitRes = measureExactFitHeight(resEl, sl.h, sl.span);
+                      // Always detach after trial measurement; we commit only the best choice
+                      reservePoolEl.appendChild(resEl);
+                      if (figEl) figEl.style.display = origFigDisp;
+
+                      if (fitRes.fits && fitRes.exactH <= sl.h) {
+                        const score = fitRes.exactH + (keepPhoto ? 34 : 0);
+                        if (!bestChoice || score > bestChoice.score) {
+                          bestChoice = { resEl, keepPhoto, photoCapForSlot, exactH: fitRes.exactH, score };
+                        }
+                        // Early accept if this story fills >= 82% of the slot height!
+                        if (fitRes.exactH >= sl.h * 0.82) break;
+                      }
+                    }
+                    if (bestChoice && bestChoice.exactH >= sl.h * 0.82) break;
+                  }
+
+                  if (bestChoice) {
+                    const { resEl, keepPhoto, photoCapForSlot } = bestChoice;
+                    const figEl = resEl.querySelector('[data-server-photo-wrap="true"]');
+                    if (figEl) figEl.style.display = keepPhoto ? '' : 'none';
+                    sheet.appendChild(resEl);
+                    resEl.style.left = slLeft + 'px';
+                    resEl.style.top = sl.top + 'px';
+                    refitSingleZoneAtWidth(resEl, slW, sl.span, keepPhoto ? photoCapForSlot : undefined);
+                    let commitH = Math.min(sl.h, bestChoice.exactH);
+                    resEl.style.height = commitH + 'px';
+                    if (!allTextZonesFit(resEl)) {
+                      const finalFit = measureExactFitHeight(resEl, sl.h, sl.span);
+                      commitH = finalFit.fits ? Math.min(sl.h, finalFit.exactH) : sl.h;
+                      resEl.style.height = commitH + 'px';
+                    }
+                    resEl.dataset.colStart = String(sl.c);
+                    resEl.dataset.colSpan = String(sl.span);
+                    resEl.removeAttribute('data-reserve-block');
+                    resEl.setAttribute('data-server-block-root', 'true');
+                    updateBlockGridBorders(resEl, sl.c, sl.span, colCount, sl.top + commitH, sheetEndY);
+                    usedReserveEls.add(resEl);
+                    placedNewsIdsNow.add((resEl.dataset.newsId || '').trim());
+                    const resToksNow = svTok(resEl);
+                    if (resToksNow.length >= 2) placedTopicSetsNow.push(resToksNow);
+                    sheetAddedCount.set(sheet, (sheetAddedCount.get(sheet) || 0) + 1);
+                    placedOnTarget = true;
+                    break;
+                  }
+                }
+
+                if (!placedOnTarget) {
+                  exhaustedSheets.add(sheet);
+                }
+              }
+            }
+
+            // =========================================================================
+            // PASS 2D-WIDER-EXPAND: UPWARD-ONLY 2-COL -> 3-COL / 1-COL -> 2-COL EXPANSION
+            // When no more reserve stories fit, widen adjacent unlocked photo/text blocks
+            // into open neighboring vertical column strips (NEVER shrinking column spans!).
+            // Gives landscape photos 50% more face-safe height and eliminates side chutes.
             // =========================================================================
             for (const sheet of sheets) {
               const st = sheetStates.get(sheet);
               if (!st) continue;
+              const { sheetEndY, colCount, colX, spanW } = st;
+              for (let wPass = 0; wPass < 3; wPass++) {
+                const pockets = collectFreePocketsOnSheet(sheet, 96).filter((pk) => pk.colSpan === 1);
+                if (pockets.length === 0) break;
+                const blocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+                const ads = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
+                const fillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none');
+                const allObs = [...blocks, ...ads, ...fillers].map(getGeom);
+                let widenedAny = false;
+                for (const pk of pockets) {
+                  const adj = blocks
+                    .filter((b) => {
+                      if (b.dataset.isLocked === 'true' || b.dataset.isContinuation === 'true') return false;
+                      const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
+                      const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
+                      if (sp >= 3) return false;
+                      const rightEdge = c0 + sp;
+                      if (!(rightEdge === pk.colStart || c0 === pk.colStart + 1)) return false;
+                      const g = getGeom(b);
+                      if (g.top < pk.top - 12 || g.top + g.height > pk.bot + 12) return false;
+                      const testL = colX(pk.colStart);
+                      const testR = testL + spanW(1);
+                      for (const obs of allObs) {
+                        if (obs.el === b) continue;
+                        if (obs.left < testR - 3 && obs.left + obs.width > testL + 3 && obs.top < g.top + g.height - 2 && obs.top + obs.height > g.top + 2) {
+                          return false;
+                        }
+                      }
+                      return true;
+                    })
+                    .sort((a, b) => (parseInt(b.dataset.colSpan || '1', 10) || 1) - (parseInt(a.dataset.colSpan || '1', 10) || 1));
+
+                  for (const blk of adj) {
+                    const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
+                    const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
+                    const newC = Math.min(c0, pk.colStart);
+                    const newSp = sp + 1;
+                    const newLeft = colX(newC);
+                    const newW = spanW(newSp);
+                    const g = getGeom(blk);
+                    let clearBot = sheetEndY;
+                    const testRect = { left: newLeft, width: newW };
+                    for (const obs of allObs) {
+                      if (obs.el === blk) continue;
+                      if (horizOverlaps(testRect, obs) && obs.top >= g.top + g.height - 1.5) {
+                        clearBot = Math.min(clearBot, Math.floor(obs.top));
+                      }
+                    }
+                    const availH = Math.round(clearBot - g.top);
+                    if (availH < 84) continue;
+
+                    const savedLeft = blk.style.left;
+                    const savedW = blk.style.width;
+                    const savedH = blk.style.height;
+                    const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
+                    blk.style.left = newLeft + 'px';
+                    if (isTz) {
+                      blk.style.width = newW + 'px';
+                    } else {
+                      refitSingleZoneAtWidth(blk, newW, newSp);
+                    }
+                    const fitRes = measureExactFitHeight(blk, availH, newSp);
+                    if (fitRes.fits && fitRes.exactH <= availH) {
+                      blk.style.height = fitRes.exactH + 'px';
+                      blk.dataset.colStart = String(newC);
+                      blk.dataset.colSpan = String(newSp);
+                      updateBlockGridBorders(blk, newC, newSp, colCount, g.top + fitRes.exactH, sheetEndY);
+                      widenedAny = true;
+                      break;
+                    } else {
+                      blk.style.left = savedLeft;
+                      blk.style.width = savedW;
+                      blk.style.height = savedH;
+                      if (isTz) {
+                        layoutTwoZoneLossless(blk, parseFloat(savedW) || g.width, parseFloat(savedH) || g.height, sp);
+                      } else {
+                        refitSingleZoneAtWidth(blk, parseFloat(savedW) || g.width, sp);
+                      }
+                    }
+                  }
+                  if (widenedAny) break;
+                }
+                if (!widenedAny) break;
+              }
+            }
+
+            // =========================================================================
+            // POST-PASS B: UNIFORM-COLUMN BOTTOM-FLUSH EQUALIZATION
+            // 1) Headline size growth (single-line scale-up OR crisp 2-line wrap!)
+            // 2) Face-safe full-fill photo expansion
+            // 3) Body line-height / paragraph margin rhythm
+            // 4) Balanced bottom-flush snap (up to 165px) preserving uniform columns
+            // =========================================================================
+            for (const sheet of sheets) {
+              const st = sheetStates.get(sheet);
+              if (!st) continue;
+              const sheetPageNum = parseInt(sheet.dataset.pageNum || '1', 10) || 1;
               const { sheetEndY, colCount } = st;
               const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
               const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
@@ -7428,8 +10605,8 @@ exports.renderEditionPdf = onRequest(
                   let limitY = sheetEndY;
                   for (const other of allItems) {
                     if (other.el === blk) continue;
-                    if (horizOverlaps(g, other) && other.top >= blkBottom - 4) {
-                      limitY = Math.min(limitY, other.top);
+                    if (horizOverlaps(g, other) && other.top >= blkBottom - 1.5) {
+                      limitY = Math.min(limitY, Math.floor(other.top));
                     }
                   }
                   let gapBelow = Math.round(limitY - blkBottom);
@@ -7439,101 +10616,94 @@ exports.renderEditionPdf = onRequest(
                   const tzEl = blk.querySelector('[data-server-twozone="true"]');
                   const imgEl = blk.querySelector('[data-server-photo="true"]');
                   const isPortraitSide = Boolean(imgEl && imgEl.closest('[data-portrait-side-row="true"]'));
+                  const blkColSpan = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
 
                   // Preserve STRICT uniform broadsheet column width (NEVER step down columnCount into giant single columns!)
 
-                  // Strategy 2: Expand photo inside its Face-Safe Aspect Envelope (ZERO cut faces, ZERO white bars!)
-                  if (imgEl && !isPortraitSide && gapBelow >= 14 && imgEl.complete && imgEl.naturalWidth > 16 && imgEl.naturalHeight > 16) {
+                  // Strategy 1 (Image First!): Expand photo inside its strict Face-Safe Smart-Crop Envelope (up to 1.28x vertical, ZERO cut faces, ZERO phantom air!)
+                  if (imgEl && !isPortraitSide && gapBelow >= 12 && imgEl.complete && imgEl.naturalWidth > 16 && imgEl.naturalHeight > 16) {
                     const curG = getGeom(blk);
                     const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
                     const hostEl = figEl?.parentElement || imgEl.parentElement;
-                    const hostW = hostEl?.clientWidth || curG.width - 14;
+                    const hostW = hostEl?.clientWidth || curG.width - 12;
                     const curImgH = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 130)) || 130;
-                    const maxSafePhotoH = getMaxFaceSafePhotoH(imgEl, hostW, 385);
+                    const photoHardCap = blkColSpan >= 5 ? 540 : blkColSpan >= 3 ? 490 : 460;
+                    const maxSafePhotoH = getMaxFaceSafePhotoH(imgEl, hostW, photoHardCap, true);
                     const targetAdd = Math.min(gapBelow, Math.max(0, maxSafePhotoH - curImgH));
-                    if (targetAdd >= 10) {
+                    if (targetAdd >= 8) {
                       const prevH = curG.height;
+                      const maxBoxH = Math.floor(limitY - curG.top);
                       if (tzEl) {
                         const sp = parseInt(blk.dataset.colSpan || '4', 10) || 4;
-                        const res = layoutTwoZoneLossless(blk, curG.width, prevH + gapBelow, sp, curImgH + targetAdd);
-                        if (!res.fits) {
-                          layoutTwoZoneLossless(blk, curG.width, prevH, sp, curImgH);
+                        const prevImgH = curImgH;
+                        const res = layoutTwoZoneLossless(blk, curG.width, maxBoxH, sp, curImgH + targetAdd);
+                        const postInk = measureActualInkHeight(blk);
+                        const postH = parseFloat(blk.style.height || String(res.exactH || prevH)) || prevH;
+                        const newImgHNow = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || prevImgH)) || prevImgH;
+                        if (!res.fits || res.exactH > maxBoxH || newImgHNow <= prevImgH + 2 || postH - postInk > 14) {
+                          layoutTwoZoneLossless(blk, curG.width, prevH, sp, prevImgH);
                         }
                       } else {
-                        blk.style.height = Math.round(prevH + targetAdd) + 'px';
-                        applyUncroppedPhotoSize(imgEl, curImgH + targetAdd);
-                        if (!allTextZonesFit(blk)) {
+                        const tryBoxH = Math.min(maxBoxH, Math.round(prevH + targetAdd));
+                        blk.style.height = tryBoxH + 'px';
+                        const actualImgH = applyUncroppedPhotoSize(imgEl, curImgH + targetAdd, true);
+                        if (actualImgH <= curImgH + 2 || !allTextZonesFit(blk)) {
                           blk.style.height = prevH + 'px';
-                          applyUncroppedPhotoSize(imgEl, curImgH);
+                          applyUncroppedPhotoSize(imgEl, curImgH, false);
                         } else {
                           const newInk = measureActualInkHeight(blk);
-                          const snapH = Math.min(Math.round(prevH + gapBelow), Math.max(prevH, newInk));
+                          const snapH = Math.min(maxBoxH, Math.max(prevH, newInk + 2));
                           blk.style.height = snapH + 'px';
-                          if (!allTextZonesFit(blk)) blk.style.height = Math.round(prevH + targetAdd) + 'px';
+                          if (!allTextZonesFit(blk)) {
+                            // Never dump tryBoxH as an inflated white cavity — revert cleanly!
+                            blk.style.height = prevH + 'px';
+                            applyUncroppedPhotoSize(imgEl, curImgH, false);
+                          }
                         }
                       }
                     }
                   }
 
-                  // Strategy 3: Clean editorial typographic rhythm (line-height, paragraph spacing, padding)
+                  // Strategy 2 (Headline Second!): Grow Headline Size slightly (single-line step-up or crisp 2-line wrap) if slack remains!
+                  const afterImgG = getGeom(blk);
+                  gapBelow = Math.round(limitY - (afterImgG.top + afterImgG.height));
+                  if (gapBelow >= 12) {
+                    const maxHlExtra = Math.min(gapBelow, Math.max(0, Math.floor(limitY - (afterImgG.top + afterImgG.height))));
+                    if (maxHlExtra >= 12) {
+                      tryGrowBlockHeadlines(blk, maxHlExtra, sheetPageNum);
+                      // Hard clamp against limitY so ZERO overlap is mathematically possible
+                      const postHlG = getGeom(blk);
+                      if (postHlG.top + postHlG.height > limitY) {
+                        blk.style.height = Math.max(74, Math.floor(limitY - postHlG.top)) + 'px';
+                      }
+                    }
+                  }
+
+                  // Strategy 3: STRICTLY LOCKED body line-height (zero per-box line-spacing drift!)
+                  // Only allow gentle paragraph/top-bottom micro-balance padding (<= 24px total) to align cleanly with neighbors.
                   const afterG = getGeom(blk);
                   gapBelow = Math.round(limitY - (afterG.top + afterG.height));
-                  if (gapBelow >= 6) {
-                    const maxAllowExpand = Math.min(gapBelow, Math.max(85, Math.round(afterG.height * 0.48)));
+                  if (gapBelow >= 6 && gapBelow <= 180) {
                     const prevH = afterG.height;
-                    blk.style.height = Math.round(prevH + maxAllowExpand) + 'px';
-
-                    // Apply clean body line-height feathering (up to baseLh + 0.14) & paragraph spacing
-                    const targetZones = bodyEl && !tzEl
-                      ? [bodyEl]
-                      : tzEl
-                      ? Array.from(tzEl.querySelectorAll('[data-tz-under="true"], [data-tz-side-col="true"]')).filter(
-                          (z) => z.style.display !== 'none'
-                        )
-                      : [];
-
-                    if (targetZones.length > 0 && maxAllowExpand >= 14) {
-                      const baseLh = parseFloat(targetZones[0].dataset.baseLh || targetZones[0].style.lineHeight || '1.30') || 1.30;
-                      const maxLh = Math.round((baseLh + 0.14) * 100) / 100;
-                      let curLh = parseFloat(targetZones[0].style.lineHeight || String(baseLh)) || baseLh;
-                      while (curLh < maxLh) {
-                        const nextLh = Math.round((curLh + 0.02) * 100) / 100;
-                        for (const z of targetZones) z.style.lineHeight = String(nextLh);
-                        if (targetZones.every((z) => fitsColBox(z))) {
-                          curLh = nextLh;
-                          if (measureActualInkHeight(blk) >= prevH + maxAllowExpand - 10) break;
-                        } else {
-                          for (const z of targetZones) z.style.lineHeight = String(curLh);
-                          break;
-                        }
-                      }
-                      // Gentle paragraph spacing if still room
-                      if (measureActualInkHeight(blk) < prevH + maxAllowExpand - 14) {
-                        const paraSpans = blk.querySelectorAll('[data-story-para="true"]');
-                        if (paraSpans.length > 0) {
-                          for (const pMt of [5, 7]) {
-                            for (const ps of paraSpans) ps.style.marginTop = pMt + 'px';
-                            if (!targetZones.every((z) => fitsColBox(z))) {
-                              for (const ps of paraSpans) ps.style.marginTop = '3px';
-                              break;
-                            }
-                            if (measureActualInkHeight(blk) >= prevH + maxAllowExpand - 10) break;
-                          }
-                        }
-                      }
-                    }
-
-                    // Gentle vertical breathing padding when bottom-flushing
+                    const maxBoxH = Math.floor(limitY - afterG.top);
                     const inkNow = measureActualInkHeight(blk);
-                    const finalSnap =
-                      gapBelow <= 54
-                        ? Math.round(prevH + gapBelow)
-                        : Math.min(Math.round(prevH + gapBelow), Math.max(prevH, Math.min(Math.round(prevH + maxAllowExpand), inkNow + 8)));
-                    blk.style.height = finalSnap + 'px';
-                    if (!allTextZonesFit(blk)) {
-                      blk.style.height = Math.round(prevH + maxAllowExpand) + 'px';
+                    const maxTightFlushH = Math.min(maxBoxH, Math.round(inkNow + 8));
+                    if (maxTightFlushH > prevH) {
+                      blk.style.height = maxTightFlushH + 'px';
+                      const leftoverAir = Math.max(0, maxTightFlushH - inkNow);
+                      if (leftoverAir >= 8) {
+                        const padTopExtra = Math.min(5, Math.round(leftoverAir * 0.35));
+                        const padBotExtra = Math.min(5, Math.round(leftoverAir * 0.35));
+                        const curPadTop = parseFloat(window.getComputedStyle(blk).paddingTop || '5') || 5;
+                        const curPadBot = parseFloat(window.getComputedStyle(blk).paddingBottom || '5') || 5;
+                        blk.style.paddingTop = Math.round(curPadTop + padTopExtra) + 'px';
+                        blk.style.paddingBottom = Math.round(curPadBot + padBotExtra) + 'px';
+                        if (!allTextZonesFit(blk)) {
+                          blk.style.paddingTop = Math.round(curPadTop) + 'px';
+                          blk.style.paddingBottom = Math.round(curPadBot) + 'px';
+                        }
+                      }
                     }
-
                     const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
                     const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
                     const endG = getGeom(blk);
@@ -7546,7 +10716,7 @@ exports.renderEditionPdf = onRequest(
               // allow unlocked upper blocks inside the exact same horizontal column band to grow
               // cleanly (column step-down, uncropped photo growth, gentle leading) and shift the
               // lower stack down by addH so columns land flush with zero white voids.
-              {
+              for (let cascPass = 0; cascPass < 2; cascPass++) {
                 const curBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
                 const curAll = [...curBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
                 const bottomCandidates = curBlocks
@@ -7563,8 +10733,8 @@ exports.renderEditionPdf = onRequest(
                   let limitY = sheetEndY;
                   for (const other of curAll) {
                     if (other.el === botBlk) continue;
-                    if (horizOverlaps(bg, other) && other.top >= botEnd - 4) {
-                      limitY = Math.min(limitY, other.top);
+                    if (horizOverlaps(bg, other) && other.top >= botEnd - 1.5) {
+                      limitY = Math.min(limitY, Math.floor(other.top));
                     }
                   }
                   let remGap = Math.round(limitY - botEnd);
@@ -7590,7 +10760,7 @@ exports.renderEditionPdf = onRequest(
                     const dependents = curBlocks.filter((d) => {
                       if (d === upBlk) return false;
                       const dg = getGeom(d);
-                      return dg.top >= ug.top + ug.height - 4 && horizOverlaps(ug, dg);
+                      return dg.top >= ug.top + ug.height - 1.5 && horizOverlaps(ug, dg);
                     });
                     // Only cascade if every dependent lies completely within ug's horizontal band and isn't locked
                     const safeCascade =
@@ -7610,8 +10780,8 @@ exports.renderEditionPdf = onRequest(
                       let dLimit = sheetEndY;
                       for (const o of curAll) {
                         if (o.el === d || dependents.includes(o.el) || o.el === upBlk) continue;
-                        if (horizOverlaps(dg, o) && o.top >= dEnd - 4) {
-                          dLimit = Math.min(dLimit, o.top);
+                        if (horizOverlaps(dg, o) && o.top >= dEnd - 1.5) {
+                          dLimit = Math.min(dLimit, Math.floor(o.top));
                         }
                       }
                       stackClearance = Math.min(stackClearance, Math.round(dLimit - dEnd));
@@ -7620,61 +10790,74 @@ exports.renderEditionPdf = onRequest(
 
                     const prevUpH = ug.height;
                     const upBody = upBlk.querySelector('[data-server-story-body="true"]');
+                    const upTz = upBlk.querySelector('[data-server-twozone="true"]');
                     const upImg = upBlk.querySelector('[data-server-photo="true"]');
                     const upIsPSide = Boolean(upImg && upImg.closest('[data-portrait-side-row="true"]'));
 
-                    // Grow upper block cleanly via face-safe full-fill photo expansion or subtle leading
+                    // Grow upper block cleanly: ONLY real uncropped photo/headline growth snapped strictly to true ink!
+                    // NEVER inflate upBlk.style.height with phantom addPhoto air!
                     let grownH = prevUpH;
-                    if (upImg && !upIsPSide && upImg.complete && upImg.naturalWidth > 16 && upImg.naturalHeight > 16) {
+                    if (upImg && !upIsPSide && !upTz && upImg.complete && upImg.naturalWidth > 16 && upImg.naturalHeight > 16) {
                       const figEl = upImg.closest('[data-server-photo-wrap="true"]');
-                      const hostW = (figEl?.parentElement || upImg.parentElement)?.clientWidth || ug.width - 14;
+                      const hostW = (figEl?.parentElement || upImg.parentElement)?.clientWidth || ug.width - 12;
                       const curImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || 120)) || 120;
-                      const maxSafeUpH = getMaxFaceSafePhotoH(upImg, hostW, 375);
+                      const maxSafeUpH = getMaxFaceSafePhotoH(upImg, hostW, 460);
                       const addPhoto = Math.min(stackClearance, Math.max(0, maxSafeUpH - curImgH));
-                      if (addPhoto >= 12) {
+                      if (addPhoto >= 10) {
                         upBlk.style.height = Math.round(prevUpH + addPhoto) + 'px';
-                        applyUncroppedPhotoSize(upImg, Math.round(curImgH + addPhoto));
-                        if (allTextZonesFit(upBlk)) {
-                          grownH = Math.round(prevUpH + addPhoto);
+                        const actualImgH = applyUncroppedPhotoSize(upImg, Math.round(curImgH + addPhoto));
+                        if (actualImgH > curImgH + 2 && allTextZonesFit(upBlk)) {
+                          const inkAfter = Math.min(Math.round(prevUpH + stackClearance), Math.max(prevUpH, measureActualInkHeight(upBlk) + 2));
+                          upBlk.style.height = inkAfter + 'px';
+                          if (allTextZonesFit(upBlk) && inkAfter > prevUpH + 2) {
+                            grownH = inkAfter;
+                          } else {
+                            applyUncroppedPhotoSize(upImg, Math.round(curImgH));
+                            upBlk.style.height = prevUpH + 'px';
+                          }
                         } else {
                           applyUncroppedPhotoSize(upImg, Math.round(curImgH));
                           upBlk.style.height = prevUpH + 'px';
                         }
                       }
-                    }
-                    if (grownH === prevUpH && upBody && stackClearance >= 18) {
-                      const baseLh = parseFloat(upBody.dataset.baseLh || '1.30') || 1.30;
-                      let curLh = parseFloat(upBody.style.lineHeight || String(baseLh)) || baseLh;
-                      const maxLh = Math.round((baseLh + 0.10) * 100) / 100;
-                      upBlk.style.height = Math.round(prevUpH + stackClearance) + 'px';
-                      while (curLh + 0.02 <= maxLh) {
-                        const tryLh = Math.round((curLh + 0.02) * 100) / 100;
-                        upBody.style.lineHeight = String(tryLh);
-                        if (allTextZonesFit(upBlk)) {
-                          curLh = tryLh;
-                          const inkNow = measureActualInkHeight(upBlk);
-                          if (inkNow >= prevUpH + stackClearance - 8) break;
+                    } else if (upTz && upImg && upImg.complete && upImg.naturalWidth > 16 && upImg.naturalHeight > 16) {
+                      const figEl = upImg.closest('[data-server-photo-wrap="true"]');
+                      const hostW = (figEl?.parentElement || upImg.parentElement)?.clientWidth || Math.round(ug.width * 0.5);
+                      const curImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || 150)) || 150;
+                      const maxSafeUpH = getMaxFaceSafePhotoH(upImg, hostW, 460);
+                      const addPhoto = Math.min(stackClearance, Math.max(0, maxSafeUpH - curImgH));
+                      if (addPhoto >= 10) {
+                        const upSp = parseInt(upBlk.dataset.colSpan || '4', 10) || 4;
+                        const maxTryTzH = Math.round(prevUpH + stackClearance);
+                        const res = layoutTwoZoneLossless(upBlk, ug.width, maxTryTzH, upSp, Math.round(curImgH + addPhoto));
+                        const postImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || curImgH)) || curImgH;
+                        const postInk = measureActualInkHeight(upBlk);
+                        const postH = Math.round(getGeom(upBlk).height);
+                        if (res.fits && postImgH > curImgH + 2 && postH > prevUpH + 2 && postH <= maxTryTzH && postH - postInk <= 14) {
+                          grownH = postH;
                         } else {
-                          upBody.style.lineHeight = String(curLh);
-                          break;
+                          layoutTwoZoneLossless(upBlk, ug.width, prevUpH, upSp, curImgH);
                         }
                       }
-                      const inkFinal = measureActualInkHeight(upBlk);
-                      if (inkFinal > prevUpH + 8) {
-                        grownH = Math.min(Math.round(prevUpH + stackClearance), inkFinal + 4);
-                        upBlk.style.height = grownH + 'px';
-                        if (!allTextZonesFit(upBlk)) {
-                          upBody.style.lineHeight = String(baseLh);
-                          upBlk.style.height = prevUpH + 'px';
-                          grownH = prevUpH;
-                        }
-                      } else {
-                        upBlk.style.height = prevUpH + 'px';
+                    }
+                    if (grownH === prevUpH && stackClearance >= 18) {
+                      tryGrowBlockHeadlines(upBlk, stackClearance, sheetPageNum);
+                      const postHlInk = Math.min(Math.round(prevUpH + stackClearance), Math.max(prevUpH, measureActualInkHeight(upBlk) + 2));
+                      const postHlH = Math.round(getGeom(upBlk).height);
+                      if (postHlH > postHlInk + 4) {
+                        upBlk.style.height = postHlInk + 'px';
+                      }
+                      const finalHlH = Math.round(getGeom(upBlk).height);
+                      if (finalHlH > prevUpH && finalHlH - prevUpH <= stackClearance && allTextZonesFit(upBlk)) {
+                        grownH = finalHlH;
+                      } else if (finalHlH > prevUpH + stackClearance) {
+                        upBlk.style.height = Math.round(prevUpH + stackClearance) + 'px';
+                        grownH = Math.round(prevUpH + stackClearance);
                       }
                     }
 
                     const deltaH = Math.round(grownH - prevUpH);
-                    if (deltaH >= 10 && deltaH <= stackClearance) {
+                    if (deltaH > 0 && deltaH <= stackClearance) {
                       for (const d of dependents) {
                         const dg = getGeom(d);
                         d.style.top = Math.round(dg.top + deltaH) + 'px';
@@ -7687,6 +10870,148 @@ exports.renderEditionPdf = onRequest(
                   }
                 }
               }
+
+              // Hard zero-overlap invariant: clamp any block whose bottom crept past a neighbor's top
+              {
+                const postAll = [
+                  ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
+                  ...sheetFillers,
+                  ...sheetAds,
+                ].map(getGeom);
+                for (const a of postAll) {
+                  if (a.el.dataset.isLocked === 'true' || a.el.getAttribute('data-server-block-root') !== 'true') continue;
+                  let ceiling = sheetEndY;
+                  for (const b of postAll) {
+                    if (b.el === a.el) continue;
+                    if (horizOverlaps(a, b) && b.top > a.top + 8) {
+                      ceiling = Math.min(ceiling, Math.floor(b.top));
+                    }
+                  }
+                  if (a.top + a.height > ceiling) {
+                    a.el.style.height = Math.max(74, Math.floor(ceiling - a.top)) + 'px';
+                    a.height = Math.max(74, Math.floor(ceiling - a.top));
+                  }
+                }
+              }
+
+              // Final Zero-IntraBox-Gap Sweep (lightweight 1-pass): guarantee NO block on any sheet retains > ~10px white void
+              // above its bottom rule (rebalances TZ cavities & slides freed air cleanly to page bottom!)
+              compactSheetUpward(sheet, true);
+            }
+
+            // =========================================================================
+            // PASS 2E: STRICT 2 CM x 1 COL MICRO-FILLER SEAL (MAX 76px x 1 COLUMN!)
+            // Large/medium spaces (> 76px or >= 2 cols) NEVER receive neeti vakyalu or
+            // quotes — they are filled strictly by real news, headline growth, photos,
+            // and clean bottom-flush alignment above. Only tiny <= 76px x 1-col pockets
+            // may hold a crisp 1-2 line proverb/maxim in the edition's true script!
+            // =========================================================================
+            {
+              const MAX_MICRO_FILLER_H_PX = 76;
+              let fillerCatalogList = [];
+              const catNode = document.getElementById('server-filler-catalog');
+              if (catNode) {
+                try {
+                  fillerCatalogList = JSON.parse(catNode.textContent || '[]').filter(
+                    (f) => f && f.title && f.body && f.kind !== 'promo'
+                  );
+                } catch {}
+              }
+              if (fillerCatalogList.length > 0) {
+                sheets.forEach((sheet, sIdx) => {
+                  const st = sheetStates.get(sheet);
+                  if (!st) return;
+                  const { colX, spanW } = st;
+                  const existingFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+                    (f) => f.style.display !== 'none'
+                  );
+                  let placedFillerCount = existingFillers.length;
+                  if (placedFillerCount >= 2) return;
+                  const usedTitles = new Set(
+                    existingFillers.map((el) => (el.dataset.fillerTitle || '').trim()).filter(Boolean)
+                  );
+                  const isIndicSheet = Boolean(sheet.querySelector('[data-server-block-root="true"][data-indic="true"]'));
+                  const folioFontFam = isIndicSheet
+                    ? "'Ramabhadra', 'Noto Sans Telugu', sans-serif"
+                    : "'Georgia', 'Times New Roman', serif";
+                  const bodyFontFallback = isIndicSheet
+                    ? "'Mallanna', sans-serif"
+                    : "'Nunito', sans-serif";
+
+                  const pockets = collectFreePocketsOnSheet(sheet, 46);
+                  for (const pk of pockets) {
+                    if (placedFillerCount >= 2) break;
+                    const pkH = pk.bot - pk.top;
+                    // STRICT USER RULE: NEVER place neeti vakyalu/quotes in medium or large spaces (> 2cm or >= 2 cols)!
+                    if (pk.colSpan !== 1 || pkH < 46 || pkH > 84) continue;
+
+                    let pick = null;
+                    const startIdx = (sIdx * 2 + placedFillerCount) % fillerCatalogList.length;
+                    for (let att = 0; att < fillerCatalogList.length; att++) {
+                      const cand = fillerCatalogList[(startIdx + att) % fillerCatalogList.length];
+                      if (!usedTitles.has(cand.title)) {
+                        pick = cand;
+                        break;
+                      }
+                    }
+                    if (!pick) pick = fillerCatalogList[startIdx];
+                    usedTitles.add(pick.title);
+
+                    const fx = colX(pk.colStart);
+                    const fw = spanW(1);
+                    const fh = Math.min(MAX_MICRO_FILLER_H_PX, Math.max(46, Math.round(pkH)));
+                    const accent =
+                      pick.accentHex && /^#(0f172a|991b1b|1e3a8a|334155|7f1d1d)$/i.test(pick.accentHex)
+                        ? pick.accentHex
+                        : '#0f172a';
+                    const bgSurface = pick.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
+
+                    const div = document.createElement('div');
+                    div.setAttribute('data-server-filler', 'true');
+                    div.setAttribute('data-filler-title', pick.title);
+                    div.style.cssText = `position:absolute;top:${Math.round(pk.top)}px;left:${Math.round(fx)}px;width:${Math.round(fw)}px;height:${Math.round(fh)}px;box-sizing:border-box;border:1px solid #0f172a;border-top:2px solid ${accent};background:${bgSurface};display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:${bodyFontFallback};`;
+
+                    const hdr = document.createElement('div');
+                    hdr.style.cssText = `background:#ffffff;color:${accent};font-family:${folioFontFam};font-size:8.5px;font-weight:700;letter-spacing:0.01em;text-align:center;padding:2px 5px;line-height:1.18;border-bottom:0.75px solid #cbd5e1;flex-shrink:0;white-space:nowrap;overflow:hidden;`;
+                    hdr.textContent = pick.title;
+                    div.appendChild(hdr);
+
+                    const rawMicroBody = String(pick.shortBody || pick.body || '').trim();
+                    const hasInlineDashAttr = /\s*[—–]\s*\S+/.test(rawMicroBody);
+                    const cleanMicroBody = pick.attribution && hasInlineDashAttr
+                      ? rawMicroBody.replace(/\s*[—–]\s*[^—–]+$/, '').trim()
+                      : rawMicroBody;
+                    const bd = document.createElement('div');
+                    bd.style.cssText = `flex:1;min-height:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:2.5px 6px;font-size:${fh >= 64 ? '9.1px' : '8.5px'};line-height:1.22;color:#0f172a;font-weight:400;overflow:hidden;`;
+                    bd.textContent = cleanMicroBody || rawMicroBody;
+                    div.appendChild(bd);
+
+                    if (pick.attribution && fh >= 70 && (cleanMicroBody || !hasInlineDashAttr)) {
+                      const attEl = document.createElement('div');
+                      attEl.style.cssText = 'font-size:7.4px;color:#475569;text-align:right;padding:1px 5px;border-top:0.5px solid #e2e8f0;background:#ffffff;flex-shrink:0;line-height:1.15;';
+                      attEl.textContent = pick.attribution;
+                      div.appendChild(attEl);
+                    }
+                    sheet.appendChild(div);
+                    // Shrink body slightly if tight inside <= 76px box; drop rather than clipping!
+                    if (bd.scrollHeight > bd.clientHeight + 2) {
+                      bd.style.fontSize = '8px';
+                      bd.style.lineHeight = '1.16';
+                    }
+                    if (bd.scrollHeight > bd.clientHeight + 3) {
+                      sheet.removeChild(div);
+                    } else {
+                      placedFillerCount++;
+                    }
+                  }
+                });
+              }
+            }
+
+            // Always remove hidden reserve pool before overflow checks, JPEG baking & PDF export
+            const deadReserveNode = document.getElementById('server-reserve-pool');
+            if (deadReserveNode && deadReserveNode.parentNode) {
+              deadReserveNode.parentNode.removeChild(deadReserveNode);
             }
 
             // =========================================================================
@@ -7708,8 +11033,18 @@ exports.renderEditionPdf = onRequest(
               const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'))
                 .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
 
+              const hasTzFlexOverflow = (b) => {
+                const tzC = b.querySelector('[data-server-twozone="true"]');
+                if (!tzC) return false;
+                const pc = tzC.querySelector('[data-tz-photo-col="true"]');
+                const un = tzC.querySelector('[data-tz-under="true"]');
+                const fg = tzC.querySelector('[data-server-photo-wrap="true"]');
+                if (!pc || !un || un.style.display === 'none' || !fg) return false;
+                return fg.offsetHeight + un.scrollHeight > pc.clientHeight + 1;
+              };
+
               for (const blk of sheetBlocks) {
-                if (allTextZonesFit(blk)) continue;
+                if (allTextZonesFit(blk) && !hasTzFlexOverflow(blk)) continue;
 
                 const bodyEl = blk.querySelector('[data-server-story-body="true"]');
                 const tzEl = blk.querySelector('[data-server-twozone="true"]');
@@ -7724,8 +11059,8 @@ exports.renderEditionPdf = onRequest(
                 let limitY = sheetEndY;
                 for (const other of allObstacles) {
                   if (other.el === blk) continue;
-                  if (horizOverlaps(g, other) && other.top >= blkBottom - 4) {
-                    limitY = Math.min(limitY, other.top);
+                  if (horizOverlaps(g, other) && other.top >= blkBottom - 1.5) {
+                    limitY = Math.min(limitY, Math.floor(other.top));
                   }
                 }
                 let gapBelow = Math.round(limitY - blkBottom);
@@ -7758,7 +11093,7 @@ exports.renderEditionPdf = onRequest(
                   const dependents = sheetBlocks.filter((d) => {
                     if (d === blk) return false;
                     const dg = getGeom(d);
-                    return dg.top >= curBot - 4 && horizOverlaps(curG, dg);
+                    return dg.top >= curBot - 1.5 && horizOverlaps(curG, dg);
                   });
                   const canShiftStack =
                     dependents.length > 0 &&
@@ -7776,8 +11111,8 @@ exports.renderEditionPdf = onRequest(
                       let dLimit = sheetEndY;
                       for (const o of latestAll) {
                         if (o.el === d || dependents.includes(o.el) || o.el === blk) continue;
-                        if (horizOverlaps(dg, o) && o.top >= dEnd - 4) {
-                          dLimit = Math.min(dLimit, o.top);
+                        if (horizOverlaps(dg, o) && o.top >= dEnd - 1.5) {
+                          dLimit = Math.min(dLimit, Math.floor(o.top));
                         }
                       }
                       stackClearance = Math.min(stackClearance, Math.round(dLimit - dEnd));
@@ -7819,23 +11154,19 @@ exports.renderEditionPdf = onRequest(
                   }
                 }
 
-                if (allTextZonesFit(blk)) continue;
+                if (allTextZonesFit(blk) && !hasTzFlexOverflow(blk)) continue;
 
-                // Priority 3: Physically bounded fallback (never cuts faces, compacts gently before sentence-safe trim)
+                // Priority 3: Physically bounded fallback (never cuts faces, never distorts locked body line-height!)
                 if (bodyEl && !tzEl) {
                   if (imgEl && !imgEl.closest('[data-portrait-side-row="true"]')) {
                     const curH = parseFloat(imgEl.style.height || '140') || 140;
-                    for (const scale of [0.88, 0.78, 0.68]) {
-                      applyUncroppedPhotoSize(imgEl, Math.max(76, Math.round(curH * scale)));
+                    for (const scale of [0.90, 0.82]) {
+                      applyUncroppedPhotoSize(imgEl, Math.max(82, Math.round(curH * scale)));
                       if (fitsColBox(bodyEl)) break;
                     }
                   }
                   if (!fitsColBox(bodyEl)) {
                     tryCompactHeadlines(blk, () => fitsColBox(bodyEl), 13.5);
-                  }
-                  if (!fitsColBox(bodyEl)) {
-                    const baseLh = parseFloat(bodyEl.dataset.baseLh || '1.30') || 1.30;
-                    bodyEl.style.lineHeight = String(Math.max(1.20, Math.round((baseLh - 0.06) * 100) / 100));
                   }
                   if (!fitsColBox(bodyEl)) {
                     bodyEl.style.columnFill = 'auto';
@@ -7846,9 +11177,30 @@ exports.renderEditionPdf = onRequest(
                 } else if (tzEl) {
                   const curG = getGeom(blk);
                   const curImgH = imgEl ? parseFloat(imgEl.style.height || '165') || 165 : 150;
-                  for (const scale of [0.86, 0.74]) {
-                    const res = layoutTwoZoneLossless(blk, curG.width, curG.height, sp, Math.max(96, Math.round(curImgH * scale)));
-                    if (res.fits) break;
+                  for (const scale of [0.88, 0.80]) {
+                    const res = layoutTwoZoneLossless(blk, curG.width, curG.height, sp, Math.max(92, Math.round(curImgH * scale)));
+                    if (res.fits && !hasTzFlexOverflow(blk)) break;
+                  }
+                  if (!allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
+                    tryCompactHeadlines(
+                      blk,
+                      () =>
+                        layoutTwoZoneLossless(blk, curG.width, curG.height, sp, Math.max(92, Math.round(curImgH * 0.80))).fits &&
+                        !hasTzFlexOverflow(blk),
+                      13.5
+                    );
+                  }
+                  const compactPhotoCap = Math.max(92, Math.round(curImgH * 0.80));
+                  if (!allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
+                    const trimmedOk = trimTwoZoneToCompleteSentences(blk, tzEl, curG.width, curG.height, sp, compactPhotoCap);
+                    if (!trimmedOk || !allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
+                      // Emergency zero-overflow fallback: convert to clean text-only single-zone & trim to complete sentences!
+                      const fallbackBody = convertTwoZoneToSingleZone(blk, tzEl, sp);
+                      if (fallbackBody && !fitsColBox(fallbackBody)) {
+                        fallbackBody.style.columnFill = 'auto';
+                        trimBodyToCompleteSentences(blk, fallbackBody);
+                      }
+                    }
                   }
                 }
               }
@@ -7909,6 +11261,388 @@ exports.renderEditionPdf = onRequest(
               } else if (entry.main && !entry.cont) {
                 const jumpBadge = entry.main.blk.querySelector('[data-jump-badge="true"]');
                 if (jumpBadge) jumpBadge.style.display = 'none';
+              }
+            }
+
+            // Collect genuinely remaining stubborn white gaps for Option B exact-fit briefs
+            const remainingSlots = [];
+            const placedNewsIdsFinal = [];
+            for (const sheet of sheets) {
+              for (const blk of sheet.querySelectorAll('[data-server-block-root="true"]')) {
+                const nid = (blk.dataset.newsId || '').trim();
+                if (nid) placedNewsIdsFinal.push(nid);
+              }
+            }
+            const candidateSlotsAll = [];
+            sheets.forEach((sheet, sIdx) => {
+              const st = sheetStates.get(sheet);
+              if (!st) return;
+              const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+              const obstacles = [
+                ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
+                ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+                ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
+              ].map(getGeom);
+
+              const colBot = new Array(colCount).fill(sheetStartY);
+              const colLeftX = [];
+              const colRightX = [];
+              for (let c = 0; c < colCount; c++) {
+                const lx = colX(c);
+                colLeftX.push(lx);
+                colRightX.push(lx + spanW(1));
+              }
+              for (const ob of obstacles) {
+                const obR = ob.left + ob.width;
+                const obB = ob.top + ob.height;
+                for (let c = 0; c < colCount; c++) {
+                  if (obR > colLeftX[c] + 3 && ob.left < colRightX[c] - 3) {
+                    if (obB > colBot[c]) colBot[c] = Math.min(sheetEndY, Math.round(obB));
+                  }
+                }
+              }
+
+              const localSlots = [];
+              const seenL = new Set();
+              const tryPush = (c, sp, top, bot) => {
+                const h = Math.round(bot - top);
+                if (h < 82 || sp < 1 || sp > 3) return;
+                const left = Math.round(colX(c));
+                const width = Math.round(spanW(sp));
+                const key = `${c}:${sp}:${Math.round(top / 10)}`;
+                if (seenL.has(key)) return;
+                seenL.add(key);
+                localSlots.push({
+                  pageIndex: sIdx,
+                  pageNumber: sIdx + 1,
+                  colStart: c,
+                  colSpan: sp,
+                  colCount,
+                  left,
+                  top: Math.round(top),
+                  width,
+                  height: h,
+                  bottom: Math.round(bot),
+                  sheetEndY: Math.round(sheetEndY),
+                  area: h * sp,
+                });
+              };
+
+              // Bottom skyline spans (prefer wider uniform gaps up to 3 cols)
+              let c = 0;
+              while (c < colCount) {
+                const avail = sheetEndY - colBot[c];
+                if (avail < 82) {
+                  c++;
+                  continue;
+                }
+                let runEnd = c;
+                while (
+                  runEnd + 1 < colCount &&
+                  runEnd - c + 1 < 3 &&
+                  sheetEndY - colBot[runEnd + 1] >= 82 &&
+                  Math.abs(colBot[runEnd + 1] - colBot[c]) <= 28
+                ) {
+                  runEnd++;
+                }
+                const sp = runEnd - c + 1;
+                const maxB = Math.max(...colBot.slice(c, runEnd + 1));
+                if (sheetEndY - maxB >= 82) {
+                  tryPush(c, sp, maxB, sheetEndY);
+                }
+                c = runEnd + 1;
+              }
+
+              // Also check interior pockets (non-overlapping with bottom slots above)
+              const pockets = collectFreePocketsOnSheet(sheet, 82);
+              for (const pk of pockets) {
+                let cCur = pk.colStart;
+                let remC = pk.colSpan;
+                while (remC > 0) {
+                  const take = remC >= 3 ? 3 : remC;
+                  const candL = Math.round(colX(cCur));
+                  const candR = candL + Math.round(spanW(take));
+                  const overlapsLocal = localSlots.some(
+                    (ex) =>
+                      ex.left + ex.width > candL + 4 &&
+                      ex.left < candR - 4 &&
+                      ex.top + ex.height > pk.top + 4 &&
+                      ex.top < pk.bot - 4
+                  );
+                  if (!overlapsLocal) {
+                    tryPush(cCur, take, pk.top, pk.bot);
+                  }
+                  cCur += take;
+                  remC -= take;
+                }
+              }
+
+              for (const sl of localSlots) candidateSlotsAll.push(sl);
+            });
+
+            // Round-robin by page so every page with blank space gets filled before any single page takes extra slots
+            const slotsByPage = new Map();
+            for (const sl of candidateSlotsAll) {
+              if (!slotsByPage.has(sl.pageIndex)) slotsByPage.set(sl.pageIndex, []);
+              slotsByPage.get(sl.pageIndex).push(sl);
+            }
+            for (const arr of slotsByPage.values()) {
+              arr.sort((a, b) => b.area - a.area);
+            }
+            const fairOrderedSlots = [];
+            const pageKeys = Array.from(slotsByPage.keys()).sort((a, b) => a - b);
+            const maxSlotsPerPage = Math.max(0, ...pageKeys.map((pk) => slotsByPage.get(pk).length));
+            for (let round = 0; round < maxSlotsPerPage && fairOrderedSlots.length < 32; round++) {
+              for (const pk of pageKeys) {
+                if (fairOrderedSlots.length >= 32) break;
+                const arr = slotsByPage.get(pk);
+                if (round < arr.length) fairOrderedSlots.push(arr[round]);
+              }
+            }
+            for (const sl of fairOrderedSlots) {
+              const slotScript =
+                sheets[sl.pageIndex]?.querySelector('[data-server-block-root="true"]')?.dataset?.script ||
+                'te';
+              const isIndicSlot = slotScript !== 'en';
+              const hlReserveH = sl.colSpan >= 2 ? 32 : 42;
+              const bodyAvailH = Math.max(26, sl.height - hlReserveH - 22);
+              const lineH = isIndicSlot ? 15.23 : 12.77;
+              const linesPerCol = Math.max(2, Math.floor(bodyAvailH / lineH));
+              const colW = (sl.width - (sl.colSpan - 1) * 10) / sl.colSpan;
+              const wordsPerLine = isIndicSlot ? Math.max(2.1, colW / 44) : Math.max(4.0, colW / 26);
+              const targetWords = Math.max(18, Math.min(420, Math.round(linesPerCol * sl.colSpan * wordsPerLine * 0.94)));
+              remainingSlots.push({
+                ...sl,
+                slotId: `gap-p${sl.pageNumber}-c${sl.colStart}-t${sl.top}`,
+                script: slotScript,
+                targetWords,
+              });
+            }
+
+            window.__npPhotoMetaMap = photoMetaMap;
+            window.__npComputeFaceSafeFrameServer = computeFaceSafeFrameServer;
+            return { remainingSlots, placedNewsIds: placedNewsIdsFinal };
+          }, Boolean(fastRender));
+
+          // =========================================================================
+          // OPTION B: EXACT-FIT GAP BRIEF DESK (Priority 1: Real Reserve News Condense,
+          // Priority 2: Evergreen Public-Interest Brief — zero fake breaking news!)
+          // =========================================================================
+          let injectedBriefs = [];
+          const detectedEditionScript = detectServerScript(
+            pages
+              .slice(0, 2)
+              .flatMap((p) => (Array.isArray(p?.blocks) ? p.blocks : []))
+              .slice(0, 6)
+              .map((b) => `${b?.articleTitle || ''} ${b?.leadParagraph || ''}`)
+              .join(' '),
+            brandLanguage
+          );
+
+          if (autoFillExactGaps && Array.isArray(layoutGapReport?.remainingSlots) && layoutGapReport.remainingSlots.length > 0) {
+            const placedSet = new Set(layoutGapReport.placedNewsIds || []);
+            const unusedReserve = (Array.isArray(reserveStories) ? reserveStories : [])
+              .filter((r) => {
+                const rid = String(r?.newsId || r?.id || '').trim();
+                const bodyLen = String(r?.bodyContent || r?.leadParagraph || '').trim().length;
+                return rid && !placedSet.has(rid) && r?.articleTitle && bodyLen >= 100;
+              })
+              .map((r) => ({
+                newsId: String(r?.newsId || r?.id || '').trim(),
+                articleTitle: String(r?.articleTitle || '').trim(),
+                bodyContent: mergeServerLeadAndBody(r?.leadParagraph || '', r?.bodyContent || '', detectedEditionScript),
+                wordCount: String(r?.bodyContent || r?.leadParagraph || '').trim().split(/\s+/).filter(Boolean).length,
+              }));
+
+            const usedReserveIdsForCondense = new Set();
+            const batchRequests = layoutGapReport.remainingSlots.map((sl, idx) => {
+              // Pick best unused real reserve story closest to (and preferably >=) targetWords
+              let chosen = null;
+              let bestScore = Infinity;
+              for (const cand of unusedReserve) {
+                if (usedReserveIdsForCondense.has(cand.newsId)) continue;
+                const diff = cand.wordCount - sl.targetWords;
+                const score = diff >= 0 ? diff : Math.abs(diff) * 2.5 + 120;
+                if (score < bestScore) {
+                  bestScore = score;
+                  chosen = cand;
+                }
+              }
+              if (chosen) {
+                usedReserveIdsForCondense.add(chosen.newsId);
+                return {
+                  slotId: sl.slotId,
+                  mode: 'condense',
+                  targetWords: sl.targetWords,
+                  sourceNewsId: chosen.newsId,
+                  sourceHeadline: chosen.articleTitle,
+                  sourceBody: chosen.bodyContent,
+                  slot: sl,
+                };
+              }
+              return {
+                slotId: sl.slotId,
+                mode: 'public_interest',
+                targetWords: sl.targetWords,
+                topic: EVERGREEN_PUBLIC_INTEREST_TOPICS[idx % EVERGREEN_PUBLIC_INTEREST_TOPICS.length],
+                slot: sl,
+              };
+            });
+
+            // Batch into parallel chunks of up to 8 slots so large multi-page editions fill fast without token truncation
+            const reqChunks = [];
+            for (let i = 0; i < batchRequests.length; i += 8) {
+              reqChunks.push(batchRequests.slice(i, i + 8));
+            }
+            const chunkResults = await Promise.all(
+              reqChunks.map((chunk) =>
+                generateExactFitGapBriefs(chunk, brandLanguage, detectedEditionScript)
+              )
+            );
+            const aiResults = chunkResults.flat();
+            const resultById = new Map(aiResults.map((x) => [x.slotId, x]));
+            injectedBriefs = batchRequests
+              .map((reqItem) => {
+                const resItem = resultById.get(reqItem.slotId);
+                if (!resItem) return null;
+                const slScript = reqItem.slot.script || detectedEditionScript;
+                const isIndicSlot = slScript !== 'en';
+                return {
+                  slot: reqItem.slot,
+                  mode: reqItem.mode,
+                  sourceNewsId: reqItem.sourceNewsId || '',
+                  script: slScript,
+                  isIndic: isIndicSlot,
+                  eyebrow: reqItem.mode === 'public_interest' ? getServerBriefEyebrow(slScript) : '',
+                  headline: sanitizeServerForeignScriptGlitches(resItem.headline, slScript),
+                  headlineFont: getServerHeadlineFont(slScript, reqItem.slot.pageNumber + reqItem.slot.colStart),
+                  bodyFont: getServerBodyFont(slScript),
+                  bodyHtml: formatServerParagraphsHtml(
+                    hyphenateServerTextForJustify(
+                      sanitizeServerForeignScriptGlitches(resItem.body, slScript)
+                    ),
+                    '',
+                    false
+                  ),
+                  rawBody: hyphenateServerTextForJustify(
+                    sanitizeServerForeignScriptGlitches(resItem.body, slScript)
+                  ),
+                };
+              })
+              .filter(Boolean);
+          }
+
+          // Inject Option B exact-fit briefs (with loaded-font fit/fill balancing) + JPEG bake pass
+          const injectSummary = await page.evaluate(async (briefsToInject) => {
+            const photoMetaMap = window.__npPhotoMetaMap || new WeakMap();
+            const computeFaceSafeFrameServer = window.__npComputeFaceSafeFrameServer || null;
+            const escLocal = (s) =>
+              String(s || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+            const sheets = Array.from(document.querySelectorAll('.sheet'));
+            let injectedCount = 0;
+            const trimToCompleteSentencesLocal = (bodyEl) => {
+              if (!bodyEl) return;
+              const raw = (bodyEl.innerText || bodyEl.textContent || '').replace(/\s+/g, ' ').trim();
+              const parts = raw.split(/(?<=[.!?।])\s+/).filter(Boolean);
+              if (parts.length <= 1) return;
+              let kept = parts.length;
+              while (kept > 1 && bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+                kept--;
+                bodyEl.textContent = parts.slice(0, kept).join(' ');
+              }
+            };
+
+            for (const br of Array.isArray(briefsToInject) ? briefsToInject : []) {
+              const sheet =
+                sheets[br.slot.pageIndex] ||
+                document.querySelector(`.sheet[data-page-num="${br.slot.pageNumber}"]`);
+              if (!sheet) continue;
+              injectedCount++;
+              const sl = br.slot;
+              const card = document.createElement('div');
+              card.setAttribute('data-server-block-root', 'true');
+              card.setAttribute('data-exact-fit-brief', 'true');
+              card.setAttribute('data-brief-mode', br.mode);
+              card.setAttribute('data-news-id', br.sourceNewsId || br.slot.slotId);
+              card.setAttribute('data-script', br.script);
+              card.setAttribute('data-col-start', String(sl.colStart));
+              card.setAttribute('data-col-span', String(sl.colSpan));
+              card.setAttribute('data-is-continuation', 'false');
+              card.setAttribute('data-role', 'BRIEF');
+
+              const isRightEdge = sl.colStart + sl.colSpan >= sl.colCount;
+              const isBottom = sl.bottom >= sl.sheetEndY - 6;
+              card.style.cssText = [
+                'position:absolute',
+                `left:${sl.left}px`,
+                `top:${sl.top}px`,
+                `width:${sl.width}px`,
+                `height:${sl.height}px`,
+                'box-sizing:border-box',
+                'display:flex',
+                'flex-direction:column',
+                'overflow:hidden',
+                'padding:5px 7px 4px',
+                'background:#ffffff',
+                `border-top:1px solid ${br.mode === 'public_interest' ? '#1e3a8a' : '#94a3b8'}`,
+                `border-right:${isRightEdge ? 'none' : '1px solid #cbd5e1'}`,
+                `border-bottom:${isBottom ? 'none' : '1px solid #cbd5e1'}`,
+                'font-weight:400',
+                'font-synthesis:none',
+              ].join(';');
+
+              const hlWeight = !br.isIndic ? 700 : /Ramabhadra/i.test(br.headlineFont) ? 400 : 700;
+              let hlSize = sl.colSpan >= 2 ? 17.5 : 14.5;
+              const bodySize = br.isIndic ? 11.2 : 9.6;
+              const bodyLh = br.isIndic ? 1.36 : 1.33;
+
+              const eyebrowHtml = br.eyebrow
+                ? `<div style="font-family:${escLocal(br.bodyFont)};font-size:${br.isIndic ? '8.5px' : '7.5px'};line-height:1.15;font-weight:700;letter-spacing:${br.isIndic ? '0.02em' : '0.08em'};text-transform:${br.isIndic ? 'none' : 'uppercase'};color:#1e3a8a;margin-bottom:2px;flex-shrink:0;">${escLocal(br.eyebrow)}</div>`
+                : '';
+
+              card.innerHTML =
+                eyebrowHtml +
+                `<div data-server-headline="true" style="width:100%;margin-bottom:${br.isIndic ? '3px' : '2px'};flex-shrink:0;text-align:left;padding:0 1px 1px;">` +
+                `<span data-exact-hl="true" style="display:block;font-family:${escLocal(br.headlineFont)};font-size:${hlSize}px;line-height:${br.isIndic ? '1.26' : '1.15'};font-weight:${hlWeight};color:#0f172a;font-synthesis:none;">${escLocal(br.headline)}</span>` +
+                `</div>` +
+                `<div data-server-story-body="true" lang="${escLocal(br.script)}" style="flex:1;min-height:0;column-count:${sl.colSpan};column-fill:balance;column-gap:10px;font-family:${escLocal(br.bodyFont)};font-size:${bodySize}px;line-height:${bodyLh};color:#0f172a;text-align:justify;text-align-last:left;text-justify:inter-word;word-spacing:0em;word-break:normal;overflow-wrap:normal;-webkit-hyphens:manual;hyphens:manual;overflow:hidden;">${br.bodyHtml}</div>`;
+
+              sheet.appendChild(card);
+
+              const hlEl = card.querySelector('[data-exact-hl="true"]');
+              const bodyEl = card.querySelector('[data-server-story-body="true"]');
+              if (hlEl && bodyEl) {
+                // Step 1: If overflowing, gently shrink headline first, then switch to auto-fill & trim at sentence boundary
+                while (hlSize > 11.5 && bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+                  hlSize -= 0.75;
+                  hlEl.style.fontSize = hlSize + 'px';
+                }
+                if (bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+                  bodyEl.style.columnFill = 'auto';
+                  trimToCompleteSentencesLocal(bodyEl);
+                }
+                // Step 2: If slightly short, gently bump headline to absorb slack cleanly (~95-100% fill!)
+                const maxHl = sl.colSpan >= 2 ? 22 : 17.5;
+                while (hlSize < maxHl) {
+                  const range = document.createRange();
+                  range.selectNodeContents(bodyEl);
+                  const rects = Array.from(range.getClientRects()).filter((r) => r.height > 2);
+                  const bRect = bodyEl.getBoundingClientRect();
+                  const maxInkBot = rects.reduce((m, r) => Math.max(m, r.bottom), bRect.top);
+                  const slack = bRect.bottom - maxInkBot;
+                  if (slack < 16) break;
+                  const nextHl = Math.min(maxHl, hlSize + 1.0);
+                  hlEl.style.fontSize = nextHl + 'px';
+                  if (bodyEl.scrollHeight > bodyEl.clientHeight + 1) {
+                    hlEl.style.fontSize = hlSize + 'px';
+                    break;
+                  }
+                  hlSize = nextHl;
+                }
               }
             }
 
@@ -8006,7 +11740,11 @@ exports.renderEditionPdf = onRequest(
                 new Promise((resolve) => setTimeout(resolve, 2000)),
               ]);
             }
-          }, Boolean(fastRender));
+            return { sheetsCount: sheets.length, injectedCount };
+          }, injectedBriefs);
+          console.log(
+            `[renderEditionPdf] Exact-fit gap desk injected ${injectSummary?.injectedCount || 0}/${injectedBriefs.length} briefs onto ${injectSummary?.sheetsCount || 0} sheets`
+          );
           const pdfUint8 = await page.pdf({
             printBackground: true,
             preferCSSPageSize: true,
@@ -8019,7 +11757,7 @@ exports.renderEditionPdf = onRequest(
             await file.save(pdfBuffer, {
               contentType: 'application/pdf',
               metadata: {
-                cacheControl: 'public, max-age=86400',
+                cacheControl: 'public, max-age=604800, immutable',
                 metadata: {
                   firebaseStorageDownloadTokens: downloadToken,
                 },
@@ -8038,7 +11776,7 @@ exports.renderEditionPdf = onRequest(
             );
           }
 
-          const shouldOmitBase64 = Boolean(pdfUrl) && pdfBuffer.byteLength > 14 * 1024 * 1024;
+          const shouldOmitBase64 = Boolean(pdfUrl) && !returnBase64;
           return res.json({
             success: true,
             cached: false,

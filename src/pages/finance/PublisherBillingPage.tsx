@@ -590,6 +590,12 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
             GRACE PERIOD
           </Badge>
         );
+      case 'EXPIRED':
+        return (
+          <Badge variant="amber" className="bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800">
+            {authoritativePlanId === 'BASIC' ? 'TRIAL USED' : 'EXPIRED'}
+          </Badge>
+        );
       case 'CANCELLED':
         return (
           <Badge variant="default" className="bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
@@ -1089,8 +1095,8 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
                           ? 'Active Free Trial'
                           : 'Current Plan'
                         : isTrial
-                        ? entitlement?.status === 'EXPIRED'
-                          ? 'Trial Expired'
+                        ? entitlement?.status === 'EXPIRED' || entitlement?.status === 'UNPAID' || entitlement?.status === 'CANCELLED'
+                          ? 'Trial Already Used'
                           : 'Included on Sign-Up'
                         : isPayg
                         ? 'Activate ₹499 Wallet'

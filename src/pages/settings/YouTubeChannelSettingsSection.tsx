@@ -45,6 +45,7 @@ import { AIVideoEditorialService } from '../../services/aiVideoEditorialService'
 import { VideoCompositorService } from '../../services/videoCompositorService';
 import { saveMediaBlob, loadMediaBlob, deleteMediaBlob } from '../../utils/mediaBlobStore';
 import { getInitialsAvatarDataUrl } from '../../utils/avatarFallback';
+import { useAuth } from '../../hooks/useAuth';
 import {
   YouTubeChannelBrandingSettings,
   YouTubeConnectedAccount,
@@ -58,7 +59,11 @@ import {
 } from '../../types/youtube';
 
 export const YouTubeChannelSettingsSection: React.FC = () => {
+  const { user } = useAuth();
   const [settings, setSettings] = useState<YouTubeChannelBrandingSettings>(() => YouTubeService.getSettings());
+  const settingsRef = useRef<YouTubeChannelBrandingSettings>(settings);
+  settingsRef.current = settings;
+  const saveDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [account, setAccount] = useState<YouTubeConnectedAccount>(() => YouTubeService.getConnectedAccount());
   const [accountsList, setAccountsList] = useState<YouTubeConnectedAccount[]>(() => YouTubeService.getConnectedAccountsList());
   const [isConnecting, setIsConnecting] = useState(false);
@@ -69,6 +74,9 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
   const [confirmDisconnectAll, setConfirmDisconnectAll] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [uploadingAsset, setUploadingAsset] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [lowerThirdCycleSec, setLowerThirdCycleSec] = useState<number>(0);
 
   // File upload refs/states
   const [introFileName, setIntroFileName] = useState<string>(settings.introVideoFileName || '');
@@ -85,6 +93,31 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
   const activeSampleUrlRef = useRef<string | null>(null);
   const hydratedUrlsRef = useRef<string[]>([]);
 
+  const updateAndPersistSettings = (
+    updater:
+      | YouTubeChannelBrandingSettings
+      | ((prev: YouTubeChannelBrandingSettings) => YouTubeChannelBrandingSettings),
+    options?: { immediate?: boolean }
+  ) => {
+    setSettings((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      settingsRef.current = next;
+      if (saveDebounceRef.current) {
+        clearTimeout(saveDebounceRef.current);
+        saveDebounceRef.current = null;
+      }
+      if (options?.immediate) {
+        YouTubeService.saveSettings(next);
+      } else {
+        saveDebounceRef.current = setTimeout(() => {
+          saveDebounceRef.current = null;
+          YouTubeService.saveSettings(settingsRef.current);
+        }, 250);
+      }
+      return next;
+    });
+  };
+
   const stopActiveVoiceSample = () => {
     if (audioSampleRef.current) {
       audioSampleRef.current.pause();
@@ -98,14 +131,31 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
     setPlayingSampleActorId(null);
   };
 
-  // Cleanup active sample audio and hydrated preview URLs on unmount
+  // Cleanup active sample audio, flush pending saves, and revoke hydrated preview URLs on unmount
   useEffect(() => {
     return () => {
+      if (saveDebounceRef.current) {
+        clearTimeout(saveDebounceRef.current);
+        saveDebounceRef.current = null;
+        YouTubeService.saveSettings(settingsRef.current);
+      }
       stopActiveVoiceSample();
       hydratedUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       hydratedUrlsRef.current = [];
     };
   }, []);
+
+  // Live 30s alternating preview timer when Lower-Third Sponsor Banner is configured (10s Banner / 20s Headlines)
+  useEffect(() => {
+    if (!settings.lowerThirdBannerUrl) {
+      setLowerThirdCycleSec(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setLowerThirdCycleSec((prev) => (prev + 1) % 30);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [settings.lowerThirdBannerUrl]);
 
   const handleTestVoiceSample = async (actor: VoiceActorProfile) => {
     if (typeof window === 'undefined') return;
@@ -156,31 +206,38 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
     }
   };
 
-  // Keep connected channel state synchronized and proactively verify/refresh session on mount
+  // Keep connected channel state synchronized and proactively verify/refresh session on mount or user auth change
   useEffect(() => {
     const syncAccountState = () => {
       setAccount(YouTubeService.getConnectedAccount());
       setAccountsList(YouTubeService.getConnectedAccountsList());
     };
+    syncAccountState();
     window.addEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, syncAccountState);
-    YouTubeService.ensureFreshTokenSilently().then(syncAccountState).catch(() => {});
+    YouTubeService.syncConnectedChannelsFromServer()
+      .then(() => YouTubeService.ensureFreshTokenSilently())
+      .then(syncAccountState)
+      .catch(() => {});
     return () => {
       window.removeEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, syncAccountState);
     };
-  }, []);
+  }, [user?.uid]);
 
-  // Rehydrate saved Intro, Outro, and Animated Logo blobs from IndexedDB so previews survive page refresh
+  // Rehydrate saved Intro, Outro, Logo, Banner blobs + cloud metadata whenever auth/user resolves
   useEffect(() => {
     let active = true;
     (async () => {
-      const [introBlob, outroBlob, animatedLogoBlob, lowerThirdBannerBlob] = await Promise.all([
+      const cloudOrLocal = await YouTubeService.loadSettingsFromCloud();
+      const [introBlob, outroBlob, animatedLogoBlob, logoImageBlob, lowerThirdBannerBlob] = await Promise.all([
         loadMediaBlob('youtube_intro_video_blob'),
         loadMediaBlob('youtube_outro_video_blob'),
         loadMediaBlob('youtube_animated_logo_blob'),
+        loadMediaBlob('youtube_logo_image_blob'),
         loadMediaBlob('youtube_lower_third_banner_blob'),
       ]);
       if (!active) return;
 
+      hydratedUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
       const createdUrls: string[] = [];
       const introUrl = introBlob ? URL.createObjectURL(introBlob) : undefined;
       const outroUrl = outroBlob ? URL.createObjectURL(outroBlob) : undefined;
@@ -190,30 +247,67 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
       if (outroUrl) createdUrls.push(outroUrl);
       if (logoVideoUrl) createdUrls.push(logoVideoUrl);
       if (lowerThirdBannerUrl) createdUrls.push(lowerThirdBannerUrl);
-      hydratedUrlsRef.current = createdUrls;
 
-      setSettings((prev) => ({
-        ...prev,
-        introVideoUrl: introUrl,
-        outroVideoUrl: outroUrl,
-        lowerThirdBannerUrl,
+      let hydratedLogoDataUrl = cloudOrLocal.watermark?.logoDataUrl;
+      if (!hydratedLogoDataUrl && logoImageBlob && !animatedLogoBlob) {
+        hydratedLogoDataUrl = await new Promise<string | undefined>((resolve) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve((reader.result as string) || undefined);
+          reader.onerror = () => resolve(undefined);
+          reader.readAsDataURL(logoImageBlob);
+        });
+      }
+
+      hydratedUrlsRef.current = createdUrls;
+      setIntroFileName(cloudOrLocal.introVideoFileName || '');
+      setOutroFileName(cloudOrLocal.outroVideoFileName || '');
+      setLowerThirdBannerFileName(cloudOrLocal.lowerThirdBannerFileName || '');
+
+      const hydrated: YouTubeChannelBrandingSettings = {
+        ...cloudOrLocal,
+        introVideoUrl:
+          cloudOrLocal.introVideoUrl && !cloudOrLocal.introVideoUrl.startsWith('blob:')
+            ? cloudOrLocal.introVideoUrl
+            : introUrl,
+        outroVideoUrl:
+          cloudOrLocal.outroVideoUrl && !cloudOrLocal.outroVideoUrl.startsWith('blob:')
+            ? cloudOrLocal.outroVideoUrl
+            : outroUrl,
+        lowerThirdBannerUrl:
+          cloudOrLocal.lowerThirdBannerUrl && !cloudOrLocal.lowerThirdBannerUrl.startsWith('blob:')
+            ? cloudOrLocal.lowerThirdBannerUrl
+            : lowerThirdBannerUrl,
         watermark: {
-          ...prev.watermark,
-          ...(animatedLogoBlob && logoVideoUrl
+          ...cloudOrLocal.watermark,
+          ...(cloudOrLocal.watermark?.logoFormat === 'video' &&
+          ((cloudOrLocal.watermark?.logoVideoUrl && !cloudOrLocal.watermark.logoVideoUrl.startsWith('blob:')) ||
+            (animatedLogoBlob && logoVideoUrl))
             ? {
                 logoFormat: 'video' as const,
                 isAnimatedLogo: true,
-                logoVideoUrl,
-                logoVideoBlob: animatedLogoBlob,
+                logoVideoUrl:
+                  cloudOrLocal.watermark?.logoVideoUrl && !cloudOrLocal.watermark.logoVideoUrl.startsWith('blob:')
+                    ? cloudOrLocal.watermark.logoVideoUrl
+                    : logoVideoUrl,
+                ...(animatedLogoBlob ? { logoVideoBlob: animatedLogoBlob } : {}),
+              }
+            : hydratedLogoDataUrl || cloudOrLocal.watermark?.logoUrl
+            ? {
+                logoDataUrl: hydratedLogoDataUrl,
+                logoUrl: cloudOrLocal.watermark?.logoUrl,
+                logoVideoUrl: undefined,
+                logoVideoBlob: undefined,
               }
             : {}),
         },
-      }));
+      };
+      settingsRef.current = hydrated;
+      setSettings(hydrated);
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [user?.uid]);
 
   const handleConnectChannel = async () => {
     setIsConnecting(true);
@@ -271,81 +365,130 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
 
   const handleLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const isVideo = file.type.startsWith('video/') || file.name.match(/\.(mp4|webm|mov|m4v)$/i);
-      if (isVideo) {
-        await saveMediaBlob('youtube_animated_logo_blob', file);
-        const url = URL.createObjectURL(file);
-        hydratedUrlsRef.current.push(url);
-        setSettings((prev) => {
-          const updated: YouTubeChannelBrandingSettings = {
-            ...prev,
-            watermark: {
-              ...prev.watermark,
-              isAnimatedLogo: true,
-              logoFormat: 'video',
-              logoVideoUrl: url,
-              logoVideoBlob: file,
-              logoFileName: file.name,
-              logoPlacement: prev.watermark.logoPlacement || 'top-right',
-              logoScalePercent: prev.watermark.logoScalePercent || 18,
-              logoOpacityPercent: prev.watermark.logoOpacityPercent ?? 90,
-              logoXPercent: prev.watermark.logoXPercent ?? 88,
-              logoYPercent: prev.watermark.logoYPercent ?? 8,
-            },
-          };
-          YouTubeService.saveSettings(updated);
-          return updated;
-        });
-      } else {
-        await deleteMediaBlob('youtube_animated_logo_blob');
-        const reader = new FileReader();
-        reader.onload = (event) => {
-          const dataUrl = event.target?.result as string;
-          const isGif = file.type.includes('gif') || file.name.endsWith('.gif');
-          setSettings((prev) => {
-            const updated: YouTubeChannelBrandingSettings = {
-              ...prev,
-              watermark: {
-                ...prev.watermark,
-                logoDataUrl: dataUrl,
-                logoVideoUrl: undefined,
-                logoVideoBlob: undefined,
-                logoFormat: isGif ? 'gif' : 'image',
-                isAnimatedLogo: isGif || prev.watermark.logoAnimationType !== 'none',
-                logoPlacement: prev.watermark.logoPlacement || 'top-right',
-                logoScalePercent: prev.watermark.logoScalePercent || 18,
-                logoOpacityPercent: prev.watermark.logoOpacityPercent ?? 90,
-                logoXPercent: prev.watermark.logoXPercent ?? 88,
-                logoYPercent: prev.watermark.logoYPercent ?? 8,
-              },
-            };
-            YouTubeService.saveSettings(updated);
-            return updated;
-          });
-        };
-        reader.readAsDataURL(file);
-      }
-    }
     e.target.value = '';
-  };
+    if (!file) return;
 
-  const handleGenerateSampleAnimatedLogo = async () => {
-    try {
-      setIsGeneratingLogo(true);
-      const res = await VideoCompositorService.createSampleAnimatedLogo({
-        channelName: account.channelTitle || 'NewsPress 24x7',
-      });
-      await saveMediaBlob('youtube_animated_logo_blob', res.blob);
-      hydratedUrlsRef.current.push(res.url);
-      setSettings((prev) => {
-        const updated: YouTubeChannelBrandingSettings = {
+    setUploadError(null);
+    const isVideo = file.type.startsWith('video/') || Boolean(file.name.match(/\.(mp4|webm|mov|m4v)$/i));
+    const prevStoragePath = settingsRef.current.watermark?.logoStoragePath;
+
+    if (isVideo) {
+      setUploadingAsset('logo');
+      await deleteMediaBlob('youtube_logo_image_blob');
+      await saveMediaBlob('youtube_animated_logo_blob', file);
+      const localPreviewUrl = URL.createObjectURL(file);
+      hydratedUrlsRef.current.push(localPreviewUrl);
+      let cloudUrl = localPreviewUrl;
+      let cloudPath = prevStoragePath;
+      try {
+        const up = await YouTubeService.uploadBrandingAssetToCloud(file, 'logo_video', prevStoragePath);
+        if (up.url) cloudUrl = up.url;
+        if (up.storagePath) cloudPath = up.storagePath;
+      } catch (err: any) {
+        setUploadError(err?.message || 'Could not sync logo video to cloud storage.');
+      } finally {
+        setUploadingAsset(null);
+      }
+      updateAndPersistSettings(
+        (prev) => ({
           ...prev,
           watermark: {
             ...prev.watermark,
             isAnimatedLogo: true,
             logoFormat: 'video',
-            logoVideoUrl: res.url,
+            logoDataUrl: undefined,
+            logoUrl: undefined,
+            logoVideoUrl: cloudUrl,
+            logoStoragePath: cloudPath,
+            logoVideoBlob: file,
+            logoFileName: file.name,
+            logoPlacement: prev.watermark.logoPlacement || 'top-right',
+            logoScalePercent: prev.watermark.logoScalePercent || 18,
+            logoOpacityPercent: prev.watermark.logoOpacityPercent ?? 90,
+            logoXPercent: prev.watermark.logoXPercent ?? 88,
+            logoYPercent: prev.watermark.logoYPercent ?? 8,
+          },
+        }),
+        { immediate: true }
+      );
+    } else {
+      setUploadingAsset('logo');
+      await deleteMediaBlob('youtube_animated_logo_blob');
+      await saveMediaBlob('youtube_logo_image_blob', file);
+      const dataUrl = await new Promise<string | undefined>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (event) => resolve((event.target?.result as string) || undefined);
+        reader.onerror = () => resolve(undefined);
+        reader.readAsDataURL(file);
+      });
+      let cloudUrl: string | undefined;
+      let cloudPath = prevStoragePath;
+      try {
+        const up = await YouTubeService.uploadBrandingAssetToCloud(file, 'logo_image', prevStoragePath);
+        cloudUrl = up.url;
+        if (up.storagePath) cloudPath = up.storagePath;
+      } catch (err: any) {
+        setUploadError(err?.message || 'Could not sync logo image to cloud storage.');
+      } finally {
+        setUploadingAsset(null);
+      }
+      const isGif = file.type.includes('gif') || file.name.endsWith('.gif');
+      updateAndPersistSettings(
+        (prev) => ({
+          ...prev,
+          watermark: {
+            ...prev.watermark,
+            logoDataUrl: dataUrl,
+            logoUrl: cloudUrl,
+            logoStoragePath: cloudPath,
+            logoVideoUrl: undefined,
+            logoVideoBlob: undefined,
+            logoFileName: file.name,
+            logoFormat: isGif ? 'gif' : 'image',
+            isAnimatedLogo: isGif || prev.watermark.logoAnimationType !== 'none',
+            logoPlacement: prev.watermark.logoPlacement || 'top-right',
+            logoScalePercent: prev.watermark.logoScalePercent || 18,
+            logoOpacityPercent: prev.watermark.logoOpacityPercent ?? 90,
+            logoXPercent: prev.watermark.logoXPercent ?? 88,
+            logoYPercent: prev.watermark.logoYPercent ?? 8,
+          },
+        }),
+        { immediate: true }
+      );
+    }
+  };
+
+  const handleGenerateSampleAnimatedLogo = async () => {
+    try {
+      setIsGeneratingLogo(true);
+      setUploadError(null);
+      const res = await VideoCompositorService.createSampleAnimatedLogo({
+        channelName: account.channelTitle || 'NewsPress 24x7',
+      });
+      await deleteMediaBlob('youtube_logo_image_blob');
+      await saveMediaBlob('youtube_animated_logo_blob', res.blob);
+      hydratedUrlsRef.current.push(res.url);
+      const prevStoragePath = settingsRef.current.watermark?.logoStoragePath;
+      let cloudUrl = res.url;
+      let cloudPath = prevStoragePath;
+      try {
+        const up = await YouTubeService.uploadBrandingAssetToCloud(res.blob, 'logo_video', prevStoragePath);
+        if (up.url) cloudUrl = up.url;
+        if (up.storagePath) cloudPath = up.storagePath;
+      } catch (err: any) {
+        setUploadError(err?.message || 'Could not sync generated logo to cloud storage.');
+      }
+      updateAndPersistSettings(
+        (prev) => ({
+          ...prev,
+          watermark: {
+            ...prev.watermark,
+            isAnimatedLogo: true,
+            logoFormat: 'video',
+            logoDataUrl: undefined,
+            logoUrl: undefined,
+            logoVideoUrl: cloudUrl,
+            logoStoragePath: cloudPath,
             logoVideoBlob: res.blob,
             logoFileName: res.fileName,
             logoAnimationType: '3d_spin',
@@ -355,100 +498,161 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
             logoXPercent: prev.watermark.logoXPercent ?? 88,
             logoYPercent: prev.watermark.logoYPercent ?? 8,
           },
-        };
-        YouTubeService.saveSettings(updated);
-        return updated;
-      });
+        }),
+        { immediate: true }
+      );
     } catch (err: any) {
       console.error('Failed to generate sample animated logo:', err);
+      setUploadError(err?.message || 'Failed to generate sample animated logo.');
     } finally {
       setIsGeneratingLogo(false);
     }
   };
 
   const handleRemoveLogo = async () => {
-    await deleteMediaBlob('youtube_animated_logo_blob');
-    setSettings((prev) => {
-      const updated: YouTubeChannelBrandingSettings = {
+    const prevPath = settingsRef.current.watermark?.logoStoragePath;
+    await Promise.all([
+      deleteMediaBlob('youtube_animated_logo_blob'),
+      deleteMediaBlob('youtube_logo_image_blob'),
+      YouTubeService.deleteBrandingAssetFromCloud(prevPath),
+    ]);
+    updateAndPersistSettings(
+      (prev) => ({
         ...prev,
         watermark: {
           ...prev.watermark,
           logoDataUrl: undefined,
           logoUrl: undefined,
+          logoStoragePath: undefined,
           logoVideoUrl: undefined,
           logoVideoBlob: undefined,
           logoFileName: undefined,
           isAnimatedLogo: false,
           logoFormat: 'image',
         },
-      };
-      YouTubeService.saveSettings(updated);
-      return updated;
-    });
+      }),
+      { immediate: true }
+    );
   };
 
   const handleIntroUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      await saveMediaBlob('youtube_intro_video_blob', file);
-      const url = URL.createObjectURL(file);
-      setIntroFileName(file.name);
-      setSettings((prev) => {
-        const updated = {
-          ...prev,
-          introVideoUrl: url,
-          introVideoFileName: file.name,
-        };
-        YouTubeService.saveSettings(updated);
-        return updated;
-      });
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadError(null);
+    setUploadingAsset('intro');
+    await saveMediaBlob('youtube_intro_video_blob', file);
+    const localUrl = URL.createObjectURL(file);
+    hydratedUrlsRef.current.push(localUrl);
+    const prevPath = settingsRef.current.introVideoStoragePath;
+    let cloudUrl = localUrl;
+    let cloudPath = prevPath;
+    try {
+      const up = await YouTubeService.uploadBrandingAssetToCloud(file, 'intro_video', prevPath);
+      if (up.url) cloudUrl = up.url;
+      if (up.storagePath) cloudPath = up.storagePath;
+    } catch (err: any) {
+      setUploadError(err?.message || 'Could not sync intro video to cloud storage.');
+    } finally {
+      setUploadingAsset(null);
     }
+    setIntroFileName(file.name);
+    updateAndPersistSettings(
+      (prev) => ({
+        ...prev,
+        introVideoUrl: cloudUrl,
+        introVideoFileName: file.name,
+        introVideoStoragePath: cloudPath,
+      }),
+      { immediate: true }
+    );
   };
 
   const handleOutroUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      await saveMediaBlob('youtube_outro_video_blob', file);
-      const url = URL.createObjectURL(file);
-      setOutroFileName(file.name);
-      setSettings((prev) => {
-        const updated = {
-          ...prev,
-          outroVideoUrl: url,
-          outroVideoFileName: file.name,
-        };
-        YouTubeService.saveSettings(updated);
-        return updated;
-      });
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadError(null);
+    setUploadingAsset('outro');
+    await saveMediaBlob('youtube_outro_video_blob', file);
+    const localUrl = URL.createObjectURL(file);
+    hydratedUrlsRef.current.push(localUrl);
+    const prevPath = settingsRef.current.outroVideoStoragePath;
+    let cloudUrl = localUrl;
+    let cloudPath = prevPath;
+    try {
+      const up = await YouTubeService.uploadBrandingAssetToCloud(file, 'outro_video', prevPath);
+      if (up.url) cloudUrl = up.url;
+      if (up.storagePath) cloudPath = up.storagePath;
+    } catch (err: any) {
+      setUploadError(err?.message || 'Could not sync outro video to cloud storage.');
+    } finally {
+      setUploadingAsset(null);
     }
+    setOutroFileName(file.name);
+    updateAndPersistSettings(
+      (prev) => ({
+        ...prev,
+        outroVideoUrl: cloudUrl,
+        outroVideoFileName: file.name,
+        outroVideoStoragePath: cloudPath,
+      }),
+      { immediate: true }
+    );
   };
 
   const handleLowerThirdBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      await saveMediaBlob('youtube_lower_third_banner_blob', file);
-      const url = URL.createObjectURL(file);
-      setLowerThirdBannerFileName(file.name);
-      setSettings((prev) => {
-        const updated = {
-          ...prev,
-          lowerThirdBannerUrl: url,
-          lowerThirdBannerFileName: file.name,
-        };
-        YouTubeService.saveSettings(updated);
-        return updated;
-      });
+    e.target.value = '';
+    if (!file) return;
+
+    setUploadError(null);
+    setUploadingAsset('banner');
+    await saveMediaBlob('youtube_lower_third_banner_blob', file);
+    const localUrl = URL.createObjectURL(file);
+    hydratedUrlsRef.current.push(localUrl);
+    const prevPath = settingsRef.current.lowerThirdBannerStoragePath;
+    let cloudUrl = localUrl;
+    let cloudPath = prevPath;
+    try {
+      const up = await YouTubeService.uploadBrandingAssetToCloud(file, 'lower_third_banner', prevPath);
+      if (up.url) cloudUrl = up.url;
+      if (up.storagePath) cloudPath = up.storagePath;
+    } catch (err: any) {
+      setUploadError(err?.message || 'Could not sync lower-third banner to cloud storage.');
+    } finally {
+      setUploadingAsset(null);
     }
+    setLowerThirdBannerFileName(file.name);
+    updateAndPersistSettings(
+      (prev) => ({
+        ...prev,
+        lowerThirdBannerUrl: cloudUrl,
+        lowerThirdBannerFileName: file.name,
+        lowerThirdBannerStoragePath: cloudPath,
+      }),
+      { immediate: true }
+    );
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (saveDebounceRef.current) {
+      clearTimeout(saveDebounceRef.current);
+      saveDebounceRef.current = null;
+    }
     setIsSaving(true);
-    YouTubeService.saveSettings(settings);
-    setTimeout(() => {
-      setIsSaving(false);
+    setUploadError(null);
+    try {
+      await YouTubeService.saveSettingsToCloud(settingsRef.current);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
-    }, 400);
+    } catch (err: any) {
+      setUploadError(err?.message || 'Could not save settings to cloud.');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -787,7 +991,10 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
             <select
               value={settings.defaultLanguage}
               onChange={(e) =>
-                setSettings({ ...settings, defaultLanguage: e.target.value as SupportedIndianLanguage })
+                updateAndPersistSettings(
+                  (prev) => ({ ...prev, defaultLanguage: e.target.value as SupportedIndianLanguage }),
+                  { immediate: true }
+                )
               }
               className="w-full px-3.5 py-2.5 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-xl text-sm font-medium focus:ring-2 focus:ring-red-500"
             >
@@ -826,7 +1033,12 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
               max="1.6"
               step="0.05"
               value={settings.speechRate}
-              onChange={(e) => setSettings({ ...settings, speechRate: parseFloat(e.target.value) })}
+              onChange={(e) =>
+                updateAndPersistSettings((prev) => ({
+                  ...prev,
+                  speechRate: parseFloat(e.target.value),
+                }))
+              }
               className="w-full accent-red-600 cursor-pointer"
             />
             <div className="flex items-center justify-between gap-1 mt-1.5">
@@ -839,7 +1051,12 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                 <button
                   key={p.val}
                   type="button"
-                  onClick={() => setSettings({ ...settings, speechRate: p.val })}
+                  onClick={() =>
+                    updateAndPersistSettings(
+                      (prev) => ({ ...prev, speechRate: p.val }),
+                      { immediate: true }
+                    )
+                  }
                   className={`text-[10px] px-2 py-0.5 rounded-md font-semibold transition cursor-pointer ${
                     Math.abs(settings.speechRate - p.val) < 0.03
                       ? 'bg-red-600 text-white shadow-xs'
@@ -860,7 +1077,10 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
             <select
               value={settings.emotionalStyle || 'emotional_breaking'}
               onChange={(e) =>
-                setSettings({ ...settings, emotionalStyle: e.target.value as EmotionalNewsStyle })
+                updateAndPersistSettings(
+                  (prev) => ({ ...prev, emotionalStyle: e.target.value as EmotionalNewsStyle }),
+                  { immediate: true }
+                )
               }
               className="w-full px-3.5 py-2.5 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 rounded-xl text-sm font-medium focus:ring-2 focus:ring-red-500"
             >
@@ -911,11 +1131,14 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                 <div
                   key={actor.id}
                   onClick={() =>
-                    setSettings({
-                      ...settings,
-                      voiceActorId: actor.id,
-                      voiceGender: actor.gender,
-                    })
+                    updateAndPersistSettings(
+                      (prev) => ({
+                        ...prev,
+                        voiceActorId: actor.id,
+                        voiceGender: actor.gender,
+                      }),
+                      { immediate: true }
+                    )
                   }
                   className={`p-4 rounded-xl border transition-all cursor-pointer relative flex flex-col justify-between gap-3 ${
                     isSelected
@@ -1034,10 +1257,10 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                     type="text"
                     value={settings.watermark.text || ''}
                     onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        watermark: { ...settings.watermark, text: e.target.value },
-                      })
+                      updateAndPersistSettings((prev) => ({
+                        ...prev,
+                        watermark: { ...prev.watermark, text: e.target.value },
+                      }))
                     }
                     placeholder="e.g. NEWS 24X7 or Channel Name"
                     className="font-semibold"
@@ -1072,14 +1295,17 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                           key={preset.name}
                           type="button"
                           onClick={() =>
-                            setSettings({
-                              ...settings,
-                              watermark: {
-                                ...settings.watermark,
-                                xPercent: preset.x,
-                                yPercent: preset.y,
-                              },
-                            })
+                            updateAndPersistSettings(
+                              (prev) => ({
+                                ...prev,
+                                watermark: {
+                                  ...prev.watermark,
+                                  xPercent: preset.x,
+                                  yPercent: preset.y,
+                                },
+                              }),
+                              { immediate: true }
+                            )
                           }
                           className={`py-1.5 px-2 text-xs font-medium rounded-lg border transition cursor-pointer text-center ${
                             isActive
@@ -1112,13 +1338,13 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       max="100"
                       value={settings.watermark.xPercent ?? 50}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
+                        updateAndPersistSettings((prev) => ({
+                          ...prev,
                           watermark: {
-                            ...settings.watermark,
+                            ...prev.watermark,
                             xPercent: parseInt(e.target.value, 10),
                           },
-                        })
+                        }))
                       }
                       className="w-full accent-blue-600 cursor-pointer h-2 bg-neutral-200 dark:bg-neutral-700 rounded-lg"
                     />
@@ -1145,13 +1371,13 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       max="100"
                       value={settings.watermark.yPercent ?? 50}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
+                        updateAndPersistSettings((prev) => ({
+                          ...prev,
                           watermark: {
-                            ...settings.watermark,
+                            ...prev.watermark,
                             yPercent: parseInt(e.target.value, 10),
                           },
-                        })
+                        }))
                       }
                       className="w-full accent-blue-600 cursor-pointer h-2 bg-neutral-200 dark:bg-neutral-700 rounded-lg"
                     />
@@ -1178,10 +1404,10 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       max="35"
                       value={settings.watermark.scalePercent || 18}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          watermark: { ...settings.watermark, scalePercent: parseInt(e.target.value, 10) },
-                        })
+                        updateAndPersistSettings((prev) => ({
+                          ...prev,
+                          watermark: { ...prev.watermark, scalePercent: parseInt(e.target.value, 10) },
+                        }))
                       }
                       className="w-full accent-blue-600 cursor-pointer"
                     />
@@ -1200,10 +1426,10 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       max="100"
                       value={settings.watermark.opacityPercent ?? 85}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          watermark: { ...settings.watermark, opacityPercent: parseInt(e.target.value, 10) },
-                        })
+                        updateAndPersistSettings((prev) => ({
+                          ...prev,
+                          watermark: { ...prev.watermark, opacityPercent: parseInt(e.target.value, 10) },
+                        }))
                       }
                       className="w-full accent-blue-600 cursor-pointer"
                     />
@@ -1223,7 +1449,7 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       Supports Animated MP4/WebM video bug, Animated GIF, or transparent PNG with 3D effects
                     </p>
                   </div>
-                  {(settings.watermark.logoDataUrl || settings.watermark.logoVideoUrl) && (
+                  {(settings.watermark.logoDataUrl || settings.watermark.logoUrl || settings.watermark.logoVideoUrl) && (
                     <button
                       type="button"
                       onClick={handleRemoveLogo}
@@ -1236,7 +1462,7 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                 </div>
 
                 {/* Active Logo Status Card or Upload Area */}
-                {(settings.watermark.logoDataUrl || settings.watermark.logoVideoUrl) ? (
+                {(settings.watermark.logoDataUrl || settings.watermark.logoUrl || settings.watermark.logoVideoUrl) ? (
                   <div className="p-3.5 rounded-2xl bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-300 dark:border-neutral-700 space-y-3">
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex items-center gap-3">
@@ -1252,7 +1478,7 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                             />
                           ) : (
                             <img
-                              src={settings.watermark.logoDataUrl}
+                              src={settings.watermark.logoDataUrl || settings.watermark.logoUrl}
                               alt="Channel Logo"
                               className={`max-w-full max-h-full object-contain ${
                                 settings.watermark.logoAnimationType === '3d_spin'
@@ -1376,18 +1602,20 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                           key={effect.id}
                           type="button"
                           onClick={() => {
-                            setSettings((prev) => {
-                              const updated: YouTubeChannelBrandingSettings = {
+                            updateAndPersistSettings(
+                              (prev) => ({
                                 ...prev,
                                 watermark: {
                                   ...prev.watermark,
                                   logoAnimationType: effect.id as any,
-                                  isAnimatedLogo: effect.id !== 'none' || prev.watermark.logoFormat === 'video' || prev.watermark.logoFormat === 'gif',
+                                  isAnimatedLogo:
+                                    effect.id !== 'none' ||
+                                    prev.watermark.logoFormat === 'video' ||
+                                    prev.watermark.logoFormat === 'gif',
                                 },
-                              };
-                              YouTubeService.saveSettings(updated);
-                              return updated;
-                            });
+                              }),
+                              { immediate: true }
+                            );
                           }}
                           className={`p-2 rounded-lg border text-left transition cursor-pointer ${
                             isActive
@@ -1428,14 +1656,17 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                           key={preset.name}
                           type="button"
                           onClick={() =>
-                            setSettings({
-                              ...settings,
-                              watermark: {
-                                ...settings.watermark,
-                                logoXPercent: preset.x,
-                                logoYPercent: preset.y,
-                              },
-                            })
+                            updateAndPersistSettings(
+                              (prev) => ({
+                                ...prev,
+                                watermark: {
+                                  ...prev.watermark,
+                                  logoXPercent: preset.x,
+                                  logoYPercent: preset.y,
+                                },
+                              }),
+                              { immediate: true }
+                            )
                           }
                           className={`py-1.5 px-2 text-xs font-medium rounded-lg border transition cursor-pointer text-center ${
                             isActive
@@ -1468,13 +1699,13 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       max="100"
                       value={settings.watermark.logoXPercent ?? 88}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
+                        updateAndPersistSettings((prev) => ({
+                          ...prev,
                           watermark: {
-                            ...settings.watermark,
+                            ...prev.watermark,
                             logoXPercent: parseInt(e.target.value, 10),
                           },
-                        })
+                        }))
                       }
                       className="w-full accent-blue-600 cursor-pointer h-2 bg-neutral-200 dark:bg-neutral-700 rounded-lg"
                     />
@@ -1501,13 +1732,13 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       max="100"
                       value={settings.watermark.logoYPercent ?? 8}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
+                        updateAndPersistSettings((prev) => ({
+                          ...prev,
                           watermark: {
-                            ...settings.watermark,
+                            ...prev.watermark,
                             logoYPercent: parseInt(e.target.value, 10),
                           },
-                        })
+                        }))
                       }
                       className="w-full accent-blue-600 cursor-pointer h-2 bg-neutral-200 dark:bg-neutral-700 rounded-lg"
                     />
@@ -1534,10 +1765,10 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       max="35"
                       value={settings.watermark.logoScalePercent || 18}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          watermark: { ...settings.watermark, logoScalePercent: parseInt(e.target.value, 10) },
-                        })
+                        updateAndPersistSettings((prev) => ({
+                          ...prev,
+                          watermark: { ...prev.watermark, logoScalePercent: parseInt(e.target.value, 10) },
+                        }))
                       }
                       className="w-full accent-blue-600 cursor-pointer"
                     />
@@ -1556,10 +1787,10 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                       max="100"
                       value={settings.watermark.logoOpacityPercent ?? 90}
                       onChange={(e) =>
-                        setSettings({
-                          ...settings,
-                          watermark: { ...settings.watermark, logoOpacityPercent: parseInt(e.target.value, 10) },
-                        })
+                        updateAndPersistSettings((prev) => ({
+                          ...prev,
+                          watermark: { ...prev.watermark, logoOpacityPercent: parseInt(e.target.value, 10) },
+                        }))
                       }
                       className="w-full accent-blue-600 cursor-pointer"
                     />
@@ -1613,7 +1844,7 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
               </div>
 
               {/* Channel Logo Layer */}
-              {(settings.watermark.logoVideoUrl || settings.watermark.logoDataUrl) ? (
+              {(settings.watermark.logoVideoUrl || settings.watermark.logoDataUrl || settings.watermark.logoUrl) ? (
                 <div
                   className="absolute pointer-events-none transition-all duration-75"
                   style={{
@@ -1636,7 +1867,7 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                     />
                   ) : (
                     <img
-                      src={settings.watermark.logoDataUrl}
+                      src={settings.watermark.logoDataUrl || settings.watermark.logoUrl}
                       alt="Logo Preview"
                       className={`w-full h-auto drop-shadow-xl object-contain ${
                         settings.watermark.logoAnimationType === '3d_spin'
@@ -1663,12 +1894,40 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                 </div>
               )}
 
-              {/* Bottom news bar preview */}
-              <div className="absolute bottom-0 inset-x-0 bg-red-600 text-white text-[10px] font-bold py-1 px-3 flex items-center gap-2">
-                <span className="px-1.5 py-0.5 rounded bg-white text-red-700 text-[9px] font-extrabold tracking-wider">
-                  LIVE
-                </span>
-                <span>REPORT // 24X7 NEWS BULLETIN</span>
+              {/* Bottom 2-Tier Lower-Third Preview (10s Sponsor Banner / 20s Headlines repeating 30s cycle) */}
+              <div className="absolute bottom-0 inset-x-0 pointer-events-none">
+                <div className="bg-red-700/95 text-white text-[9px] font-bold py-0.5 px-3 flex items-center gap-2 border-t border-yellow-400/70">
+                  <span className="px-1.5 py-0.5 rounded bg-white text-red-700 text-[8px] font-extrabold tracking-wider">
+                    BREAKING NEWS
+                  </span>
+                  <span className="truncate">LIVE STUDIO FEED · 24X7 BROADCAST TICKER</span>
+                </div>
+                {settings.lowerThirdBannerUrl && lowerThirdCycleSec < 10 ? (
+                  <div className="relative h-8 w-full bg-black overflow-hidden">
+                    <img
+                      src={settings.lowerThirdBannerUrl}
+                      alt="Lower-Third Sponsor Banner"
+                      className="w-full h-full object-fill"
+                    />
+                    <span className="absolute right-1.5 top-1 px-1.5 py-0.5 rounded bg-black/75 text-amber-300 text-[8px] font-bold tabular-nums">
+                      Banner {10 - lowerThirdCycleSec}s
+                    </span>
+                  </div>
+                ) : (
+                  <div className="h-8 bg-blue-900/95 text-white text-[10px] font-bold px-3 flex items-center justify-between gap-2 border-t border-yellow-400/80">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded bg-yellow-400 text-blue-950 text-[8px] font-extrabold tracking-wider shrink-0">
+                        HEADLINES
+                      </span>
+                      <span className="truncate">TOP STORIES · NATIONAL &amp; REGIONAL UPDATES</span>
+                    </div>
+                    {settings.lowerThirdBannerUrl && (
+                      <span className="text-[8px] text-sky-200 font-semibold tabular-nums shrink-0">
+                        News {30 - lowerThirdCycleSec}s
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1714,11 +1973,21 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                 <button
                   type="button"
                   onClick={async () => {
-                    await deleteMediaBlob('youtube_intro_video_blob');
-                    const updated = { ...settings, introVideoUrl: undefined, introVideoFileName: undefined };
+                    const prevPath = settingsRef.current.introVideoStoragePath;
+                    await Promise.all([
+                      deleteMediaBlob('youtube_intro_video_blob'),
+                      YouTubeService.deleteBrandingAssetFromCloud(prevPath),
+                    ]);
                     setIntroFileName('');
-                    setSettings(updated);
-                    YouTubeService.saveSettings(updated);
+                    updateAndPersistSettings(
+                      (prev) => ({
+                        ...prev,
+                        introVideoUrl: undefined,
+                        introVideoFileName: undefined,
+                        introVideoStoragePath: undefined,
+                      }),
+                      { immediate: true }
+                    );
                   }}
                   className="text-xs text-red-600 hover:underline cursor-pointer"
                 >
@@ -1752,11 +2021,21 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
                 <button
                   type="button"
                   onClick={async () => {
-                    await deleteMediaBlob('youtube_outro_video_blob');
-                    const updated = { ...settings, outroVideoUrl: undefined, outroVideoFileName: undefined };
+                    const prevPath = settingsRef.current.outroVideoStoragePath;
+                    await Promise.all([
+                      deleteMediaBlob('youtube_outro_video_blob'),
+                      YouTubeService.deleteBrandingAssetFromCloud(prevPath),
+                    ]);
                     setOutroFileName('');
-                    setSettings(updated);
-                    YouTubeService.saveSettings(updated);
+                    updateAndPersistSettings(
+                      (prev) => ({
+                        ...prev,
+                        outroVideoUrl: undefined,
+                        outroVideoFileName: undefined,
+                        outroVideoStoragePath: undefined,
+                      }),
+                      { immediate: true }
+                    );
                   }}
                   className="text-xs text-red-600 hover:underline cursor-pointer"
                 >
@@ -1799,15 +2078,21 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
               <button
                 type="button"
                 onClick={async () => {
-                  await deleteMediaBlob('youtube_lower_third_banner_blob');
-                  const updated = {
-                    ...settings,
-                    lowerThirdBannerUrl: undefined,
-                    lowerThirdBannerFileName: undefined,
-                  };
+                  const prevPath = settingsRef.current.lowerThirdBannerStoragePath;
+                  await Promise.all([
+                    deleteMediaBlob('youtube_lower_third_banner_blob'),
+                    YouTubeService.deleteBrandingAssetFromCloud(prevPath),
+                  ]);
                   setLowerThirdBannerFileName('');
-                  setSettings(updated);
-                  YouTubeService.saveSettings(updated);
+                  updateAndPersistSettings(
+                    (prev) => ({
+                      ...prev,
+                      lowerThirdBannerUrl: undefined,
+                      lowerThirdBannerFileName: undefined,
+                      lowerThirdBannerStoragePath: undefined,
+                    }),
+                    { immediate: true }
+                  );
                 }}
                 className="text-xs text-red-600 hover:underline cursor-pointer font-semibold"
               >
@@ -1851,12 +2136,22 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
 
       {/* Save Button Bar */}
       <div className="flex flex-col sm:flex-row sm:justify-end items-stretch sm:items-center gap-3 pt-4 border-t border-neutral-200 dark:border-neutral-800">
+        {uploadingAsset && (
+          <span className="text-xs font-semibold text-blue-600 flex items-center gap-1.5">
+            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> Syncing branding asset to cloud storage...
+          </span>
+        )}
+        {uploadError && (
+          <span className="text-xs font-semibold text-red-600 flex items-center gap-1.5">
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" /> {uploadError}
+          </span>
+        )}
         {saveSuccess && (
           <span className="text-sm font-semibold text-emerald-600 flex items-center gap-1.5">
             <CheckCircle2 className="w-4 h-4 shrink-0" /> YouTube Branding Settings Successfully Saved!
           </span>
         )}
-        <Button onClick={handleSave} disabled={isSaving} className="w-full sm:w-auto bg-red-600 hover:bg-red-700 text-white font-bold px-8 cursor-pointer">
+        <Button onClick={handleSave} disabled={isSaving || Boolean(uploadingAsset)} className="w-full sm:w-auto bg-red-600 hover:bg-red-700 text-white font-bold px-8 cursor-pointer">
           {isSaving ? 'Saving...' : 'Save YouTube Channel Settings'}
         </Button>
       </div>

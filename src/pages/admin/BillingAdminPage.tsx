@@ -21,7 +21,7 @@ import {
   UserX,
   Lock,
 } from 'lucide-react';
-import { doc, setDoc, collection, getDocs } from 'firebase/firestore';
+import { doc, setDoc, collection, getDocs, query, limit } from 'firebase/firestore';
 import { db } from '../../services/firebase';
 import { isFirebaseConfigured } from '../../config/firebase';
 import { handleFirestoreError, OperationType } from '../../utils/firestoreError';
@@ -114,7 +114,7 @@ export const BillingAdminPage = (): ReactElement => {
 
     if (isFirebaseConfigured && db) {
       try {
-        const snap = await getDocs(collection(db, 'publisherSubscriptions'));
+        const snap = await getDocs(query(collection(db, 'publisherSubscriptions'), limit(200)));
         snap.forEach((docSnap) => {
           const d = docSnap.data() as any;
           const uid = String(d.uid || docSnap.id.replace(/^sub_/, '') || '').trim();

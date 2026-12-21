@@ -20,6 +20,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   query,
   setDoc,
   updateDoc,
@@ -57,6 +58,9 @@ const NEWSROOM_STORAGE_KEY = 'youpress_newsroom_state_v2';
 
 // Local storage stores for offline / development / reactive UI sync
 const memoryArticles: Map<string, NewsArticle> = new Map();
+const TENANT_ARTICLE_SYNC_TTL_MS = 10 * 60 * 1000;
+const tenantArticleSyncAt: Map<string, number> = new Map();
+const tenantArticleSyncInFlight: Map<string, Promise<number>> = new Map();
 const memorySubmissions: Map<string, NewsSubmission> = new Map();
 const memoryEvidence: Map<string, ReporterEvidence> = new Map();
 const memoryAssessments: Map<string, OriginalityAssessment> = new Map();
@@ -808,37 +812,57 @@ export class NewsSubmissionService {
     return all;
   }
 
-  async syncTenantArticlesFromFirestore(tenantId: string): Promise<number> {
+  async syncTenantArticlesFromFirestore(tenantId: string, forceRefresh = false): Promise<number> {
     if (!tenantId || !isFirebaseConfigured || !db || !auth?.currentUser) {
       return 0;
     }
-    try {
-      const q = query(collection(db, 'news'), where('tenantId', '==', tenantId));
-      const snap = await getDocs(q);
-      let loadedCount = 0;
-      snap.forEach((docSnap) => {
-        const data = docSnap.data() as NewsArticle;
-        if (!data || !data.headline) return;
-        const articleId = data.articleId || docSnap.id;
-        const existing = memoryArticles.get(articleId);
-        if (!existing || Date.parse(data.updatedAt || '') >= Date.parse(existing.updatedAt || '')) {
-          memoryArticles.set(articleId, {
-            ...data,
-            articleId,
-            tenantId: data.tenantId || tenantId,
-            publicationTier: data.authorType === 'syndicated' ? 2 : 1,
-            storyOrigin: data.authorType === 'syndicated' ? 'MARKETPLACE_PURCHASED' : 'USER_OWNER',
-          });
-          loadedCount++;
-        }
-      });
-      if (loadedCount > 0) {
-        persistNewsroomState();
-      }
-      return loadedCount;
-    } catch {
+    const now = Date.now();
+    const lastAt = tenantArticleSyncAt.get(tenantId) || 0;
+    if (!forceRefresh && now - lastAt < TENANT_ARTICLE_SYNC_TTL_MS) {
       return 0;
     }
+    const inflight = tenantArticleSyncInFlight.get(tenantId);
+    if (inflight) {
+      return inflight;
+    }
+
+    const task = (async () => {
+      try {
+        const q = query(collection(db, 'news'), where('tenantId', '==', tenantId), limit(200));
+        const snap = await getDocs(q);
+        tenantArticleSyncAt.set(tenantId, Date.now());
+        let loadedCount = 0;
+        snap.forEach((docSnap) => {
+          const data = docSnap.data() as NewsArticle;
+          if (!data || !data.headline) return;
+          const articleId = data.articleId || docSnap.id;
+          const existing = memoryArticles.get(articleId);
+          if (!existing || Date.parse(data.updatedAt || '') >= Date.parse(existing.updatedAt || '')) {
+            memoryArticles.set(articleId, {
+              ...data,
+              articleId,
+              tenantId: data.tenantId || tenantId,
+              publicationTier: data.authorType === 'syndicated' ? 2 : 1,
+              storyOrigin: data.authorType === 'syndicated' ? 'MARKETPLACE_PURCHASED' : 'USER_OWNER',
+            });
+            loadedCount++;
+          }
+        });
+        if (loadedCount > 0) {
+          persistNewsroomState();
+        }
+        return loadedCount;
+      } catch {
+        // Back off after errors (including quota exhaustion) so page navigation doesn't retry-storm
+        tenantArticleSyncAt.set(tenantId, Date.now());
+        return 0;
+      } finally {
+        tenantArticleSyncInFlight.delete(tenantId);
+      }
+    })();
+
+    tenantArticleSyncInFlight.set(tenantId, task);
+    return task;
   }
 
   getArticle(articleId: string): NewsArticle | undefined {

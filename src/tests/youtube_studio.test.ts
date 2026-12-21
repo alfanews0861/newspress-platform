@@ -88,10 +88,57 @@ async function runTests() {
       ...settings.watermark,
       placement: 'bottom-left',
       scalePercent: 20,
+      text: 'METRO NEWS HD',
+      xPercent: 25,
+      yPercent: 75,
+      logoXPercent: 90,
+      logoYPercent: 12,
+      logoDataUrl: 'data:image/png;base64,AAA=',
     },
+    lowerThirdBannerUrl: 'blob:https://youpress.in/temp-banner-url',
   });
   assert(updated.watermark.placement === 'bottom-left', 'Watermark placement settings successfully saved and updated');
   assert(updated.defaultLanguage === 'te', 'Telugu saved as target broadcast language');
+  assert(
+    updated.lowerThirdBannerUrl === 'blob:https://youpress.in/temp-banner-url',
+    'In-memory settings retain live blob URL during active session'
+  );
+
+  // Partial update must deep-merge and preserve watermark + logo coordinates
+  const afterPartial = YouTubeService.saveSettings({ defaultLanguage: 'hi' });
+  assert(afterPartial.watermark.text === 'METRO NEWS HD', 'Partial save preserves saved watermark text');
+  assert(afterPartial.watermark.xPercent === 25 && afterPartial.watermark.yPercent === 75, 'Partial save preserves watermark X/Y');
+  assert(afterPartial.watermark.logoXPercent === 90 && afterPartial.watermark.logoYPercent === 12, 'Partial save preserves logo X/Y');
+  assert(afterPartial.watermark.logoDataUrl === 'data:image/png;base64,AAA=', 'Partial save preserves logo image dataUrl');
+
+  // Persisted storage strips ephemeral blob: URLs so dead blob URLs are not restored across reloads
+  const reloadedFromStorage = YouTubeService.getSettings();
+  assert(!reloadedFromStorage.lowerThirdBannerUrl, 'Ephemeral blob: URLs are stripped before localStorage persistence');
+  assert(reloadedFromStorage.watermark.text === 'METRO NEWS HD', 'Reloaded settings restore saved watermark text');
+
+  // QuotaExceededError fallback: oversized logoDataUrl must not prevent saving watermark/logo position settings
+  const prevSetItem = (global as any).localStorage.setItem;
+  let quotaCalls = 0;
+  (global as any).localStorage.setItem = (k: string, v: string) => {
+    quotaCalls++;
+    if (quotaCalls === 1) {
+      throw new Error('QuotaExceededError');
+    }
+    return prevSetItem(k, v);
+  };
+  try {
+    YouTubeService.saveSettings({
+      watermark: {
+        ...reloadedFromStorage.watermark,
+        text: 'QUOTA SAFE BRAND',
+        logoDataUrl: 'data:image/png;base64,' + 'A'.repeat(1000),
+      },
+    });
+    const afterQuotaFallback = YouTubeService.getSettings();
+    assert(afterQuotaFallback.watermark.text === 'QUOTA SAFE BRAND', 'Settings persist cleanly via compact fallback when localStorage quota is tight');
+  } finally {
+    (global as any).localStorage.setItem = prevSetItem;
+  }
 
   // Test 3: Gemini AI Senior Editor Script (60-70 words constraint)
   console.log('\n3. Gemini AI Senior Editor Broadcast Script:');

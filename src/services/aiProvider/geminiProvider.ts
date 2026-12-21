@@ -34,7 +34,7 @@ export class GeminiAIEditorialProvider implements IAIEditorialProvider {
           apiKey,
           httpOptions: {
             headers: {
-              'User-Agent': 'aistudio-build',
+              'User-Agent': 'youpress-platform',
             },
           },
         });

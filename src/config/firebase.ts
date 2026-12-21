@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import appletConfig from '../../firebase-applet-config.json';
+import { GCP_FIREBASE_CONFIG } from './gcpFirebaseConfig';
 
 export interface FirebaseClientConfig {
   apiKey: string;
@@ -26,7 +26,7 @@ const getEnvVar = (name: string): string => {
 };
 
 const resolveAuthDomain = (): string => {
-  const configured = getEnvVar('VITE_FIREBASE_AUTH_DOMAIN') || appletConfig.authDomain || 'youpress.in';
+  const configured = getEnvVar('VITE_FIREBASE_AUTH_DOMAIN') || GCP_FIREBASE_CONFIG.authDomain || 'youpress.in';
   if (typeof window !== 'undefined' && window.location?.hostname) {
     const host = window.location.hostname.toLowerCase();
     if (host === 'youpress.in' || host === 'www.youpress.in') {
@@ -42,14 +42,23 @@ const resolveAuthDomain = (): string => {
   return configured;
 };
 
+const resolveFirestoreDatabaseId = (): string => {
+  const raw = (getEnvVar('VITE_FIREBASE_FIRESTORE_DATABASE_ID') || GCP_FIREBASE_CONFIG.firestoreDatabaseId || '(default)').trim();
+  // Never route back to a legacy AI Studio named database even if an external env injects one
+  if (!raw || raw === '(default)' || /^ai-studio-/i.test(raw)) {
+    return '(default)';
+  }
+  return raw;
+};
+
 export const firebaseConfig: FirebaseClientConfig = {
-  apiKey: getEnvVar('VITE_FIREBASE_API_KEY') || appletConfig.apiKey || '',
+  apiKey: getEnvVar('VITE_FIREBASE_API_KEY') || '',
   authDomain: resolveAuthDomain(),
-  projectId: getEnvVar('VITE_FIREBASE_PROJECT_ID') || appletConfig.projectId || '',
-  storageBucket: getEnvVar('VITE_FIREBASE_STORAGE_BUCKET') || appletConfig.storageBucket || '',
-  messagingSenderId: getEnvVar('VITE_FIREBASE_MESSAGING_SENDER_ID') || appletConfig.messagingSenderId || '',
-  appId: getEnvVar('VITE_FIREBASE_APP_ID') || appletConfig.appId || '',
-  firestoreDatabaseId: getEnvVar('VITE_FIREBASE_FIRESTORE_DATABASE_ID') || appletConfig.firestoreDatabaseId || '(default)',
+  projectId: getEnvVar('VITE_FIREBASE_PROJECT_ID') || GCP_FIREBASE_CONFIG.projectId,
+  storageBucket: getEnvVar('VITE_FIREBASE_STORAGE_BUCKET') || GCP_FIREBASE_CONFIG.storageBucket,
+  messagingSenderId: getEnvVar('VITE_FIREBASE_MESSAGING_SENDER_ID') || GCP_FIREBASE_CONFIG.messagingSenderId,
+  appId: getEnvVar('VITE_FIREBASE_APP_ID') || GCP_FIREBASE_CONFIG.appId,
+  firestoreDatabaseId: resolveFirestoreDatabaseId(),
 };
 
 export const isFirebaseConfigured = Boolean(

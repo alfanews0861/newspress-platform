@@ -123,7 +123,68 @@ export class ThumbnailGeneratorService {
   }
 
   /**
-   * Extracts a crisp keyframe from the video across candidate timestamps.
+   * Computes a lightweight sharpness (gradient variance) + exposure quality score for a video frame.
+   * Runs purely on a small 160x90 offscreen canvas (zero API cost).
+   */
+  private static scoreVideoFrame(videoElement: HTMLVideoElement): number {
+    try {
+      const sampleW = 160;
+      const sampleH = 90;
+      const canvas = document.createElement('canvas');
+      canvas.width = sampleW;
+      canvas.height = sampleH;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return 0;
+
+      ctx.drawImage(videoElement, 0, 0, sampleW, sampleH);
+      const { data } = ctx.getImageData(0, 0, sampleW, sampleH);
+      const pixelCount = sampleW * sampleH;
+      const gray = new Float32Array(pixelCount);
+
+      let sumLuma = 0;
+      for (let i = 0; i < pixelCount; i++) {
+        const idx = i * 4;
+        const luma = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        gray[i] = luma;
+        sumLuma += luma;
+      }
+
+      const meanLuma = sumLuma / pixelCount;
+      // Penalize very dark (<35) or blown-out overexposed (>225) frames
+      let exposureFactor = 1.0;
+      if (meanLuma < 35) exposureFactor = Math.max(0.15, meanLuma / 35);
+      else if (meanLuma > 225) exposureFactor = Math.max(0.15, (255 - meanLuma) / 30);
+
+      // Compute Laplacian edge variance as sharpness proxy
+      let lapSum = 0;
+      let lapSqSum = 0;
+      let samples = 0;
+      for (let y = 1; y < sampleH - 1; y++) {
+        const row = y * sampleW;
+        for (let x = 1; x < sampleW - 1; x++) {
+          const i = row + x;
+          const lap =
+            gray[i - sampleW] +
+            gray[i + sampleW] +
+            gray[i - 1] +
+            gray[i + 1] -
+            4 * gray[i];
+          lapSum += lap;
+          lapSqSum += lap * lap;
+          samples++;
+        }
+      }
+
+      const meanLap = samples > 0 ? lapSum / samples : 0;
+      const sharpnessVariance = samples > 0 ? (lapSqSum / samples) - meanLap * meanLap : 0;
+      return Math.max(0, sharpnessVariance) * exposureFactor;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Extracts the sharpest, best-exposed keyframe from the video across candidate timestamps.
    */
   static async extractBestFaceKeyframe(
     videoElement: HTMLVideoElement,
@@ -133,13 +194,26 @@ export class ThumbnailGeneratorService {
       return '';
     }
 
+    let bestFrame = '';
+    let bestScore = -1;
+    const originalTime = videoElement.currentTime;
+
     try {
       for (const t of candidateTimestamps) {
         if (videoElement.duration && t <= videoElement.duration) {
           const frame = await this.extractFrameAtTimestamp(videoElement, t);
-          if (frame) return frame;
+          if (!frame) continue;
+          const score = this.scoreVideoFrame(videoElement);
+          if (score > bestScore) {
+            bestScore = score;
+            bestFrame = frame;
+          }
         }
       }
+      if (Number.isFinite(originalTime)) {
+        try { videoElement.currentTime = originalTime; } catch {}
+      }
+      if (bestFrame) return bestFrame;
     } catch (e) {
       console.warn('[ThumbnailStudio] Multi-frame extraction notice:', e);
     }

@@ -17,6 +17,7 @@ export interface EditorialFillerItem {
   kind: 'quote' | 'neeti' | 'promo' | 'almanac';
   title: string;
   body: string;
+  shortBody?: string;
   attribution?: string;
   minHeightPx: number;
   maxCols: number;
@@ -47,11 +48,12 @@ const DEFAULT_TELUGU_FILLERS: EditorialFillerItem[] = [
     id: 'te-quote-1',
     language: 'te',
     kind: 'quote',
-    title: 'నేటి స్ఫూర్తి వాక్యం',
+    title: 'నేటి స్ఫూర్తి',
     body: '“లేవండి, మేల్కొనండి, గమ్యం చేరేవరకు విశ్రమించకండి. మీ శక్తి మీలోనే ఉంది; ఆత్మవిశ్వాసంతో అడుగు ముందుకు వేయండి.”',
+    shortBody: '“లేవండి, మేల్కొనండి, గమ్యం చేరేవరకు ఆగకండి.”',
     attribution: '— స్వామి వివేకానంద',
-    minHeightPx: 68,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'te-quote-2',
@@ -59,9 +61,10 @@ const DEFAULT_TELUGU_FILLERS: EditorialFillerItem[] = [
     kind: 'quote',
     title: 'మహనీయుల మాట',
     body: '“నిద్రలో వచ్చేవి కలలు కావు; మిమ్మల్ని నిద్రపోనివ్వకుండా చేసేదే నిజమైన కల. కష్టపడి పనిచేసే వారికే విజయం సొంతం.”',
+    shortBody: '“నిద్రపోనివ్వనిదే నిజమైన కల.”',
     attribution: '— డా. ఏ.పి.జె. అబ్దుల్ కలాం',
-    minHeightPx: 68,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'te-quote-3',
@@ -69,9 +72,10 @@ const DEFAULT_TELUGU_FILLERS: EditorialFillerItem[] = [
     kind: 'quote',
     title: 'ఆలోచనామృతం',
     body: '“దేశమంటే మట్టి కాదోయ్, దేశమంటే మనుషులోయ్! తోటి మనిషికి సహాయం చేయడమే నిజమైన మానవత్వం.”',
+    shortBody: '“దేశమంటే మట్టి కాదోయ్, మనుషులోయ్!”',
     attribution: '— గురజాడ అప్పారావు',
-    minHeightPx: 64,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'te-quote-4',
@@ -79,9 +83,10 @@ const DEFAULT_TELUGU_FILLERS: EditorialFillerItem[] = [
     kind: 'quote',
     title: 'జీవన సత్యం',
     body: '“ప్రపంచంలో మీరు చూడాలనుకునే మార్పు ముందుగా మీతోనే ప్రారంభం కావాలి. సత్యం మరియు అహింస ఎప్పటికీ ఓడిపోవు.”',
+    shortBody: '“మార్పు మీతోనే మొదలవ్వాలి.”',
     attribution: '— మహాత్మా గాంధీ',
-    minHeightPx: 66,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'te-neeti-1',
@@ -89,9 +94,10 @@ const DEFAULT_TELUGU_FILLERS: EditorialFillerItem[] = [
     kind: 'neeti',
     title: 'నీతి వాక్యం',
     body: 'విద్య వినయాన్ని ఇస్తుంది; వినయం వల్ల యోగ్యత, యోగ్యత వల్ల ధనం, ధనం వల్ల ధర్మం, ధర్మం వల్ల సుఖం కలుగుతాయి.',
+    shortBody: 'విద్య వినయాన్ని, వినయం యోగ్యతను ఇస్తాయి.',
     attribution: '— భారతీయ సుభాషితం',
-    minHeightPx: 64,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'te-neeti-2',
@@ -99,9 +105,10 @@ const DEFAULT_TELUGU_FILLERS: EditorialFillerItem[] = [
     kind: 'neeti',
     title: 'సుభాషితం',
     body: 'మాటకంటే చేత గొప్పది; కోపం కంటే ఓర్పు మిన్న. కష్టకాలంలో కూడా ధైర్యాన్ని కోల్పోని వారే జీవితంలో ఉన్నత శిఖరాలను అధిరోహిస్తారు.',
+    shortBody: 'మాటకంటే చేత గొప్పది; కోపంకంటే ఓర్పు మిన్న.',
     attribution: '— నీతి శతకం',
-    minHeightPx: 66,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'te-neeti-3',
@@ -109,19 +116,43 @@ const DEFAULT_TELUGU_FILLERS: EditorialFillerItem[] = [
     kind: 'neeti',
     title: 'సద్భావన',
     body: 'పుస్తకం హస్తభూషణం — ప్రతిరోజూ కనీసం 20 నిమిషాలు మంచి పుస్తకాలు, వార్తాపత్రికలు చదవడం వల్ల ఆలోచనా శక్తి మరియు వివేకం పెరుగుతాయి.',
+    shortBody: 'సత్యం, ధర్మం ఎల్లప్పుడూ జయిస్తాయి.',
     attribution: '— పాఠక మిత్ర',
-    minHeightPx: 68,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
+  },
+  {
+    id: 'te-neeti-4',
+    language: 'te',
+    kind: 'neeti',
+    title: 'వివేక సూక్తి',
+    body: 'కష్టే ఫలే — నిరంతర శ్రమ, క్రమశిక్షణతో కూడిన ప్రయత్నం ఎప్పుడూ మంచి ఫలితాలను ఇస్తాయి.',
+    shortBody: 'నిరంతర శ్రమ, క్రమశిక్షణే విజయానికి మార్గం.',
+    attribution: '— సంపాదకీయ సూక్తి',
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'te-almanac-1',
     language: 'te',
     kind: 'almanac',
-    title: 'ఆరోగ్య – జీవన చిట్కా',
+    title: 'ఆరోగ్య చిట్కా',
     body: 'ఉదయాన్నే గోరువెచ్చని నీరు త్రాగడం, కనీసం 30 నిమిషాల నడక మరియు సమతుల్య ఆహారం తీసుకోవడం వల్ల రోగనిరోధక శక్తి మెరుగుపడుతుంది.',
+    shortBody: 'రోజూ 30 నిమిషాల నడక ఆరోగ్యానికి శ్రీరామరక్ష.',
     attribution: '— దినచర్య సూచన',
-    minHeightPx: 66,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
+  },
+  {
+    id: 'te-almanac-2',
+    language: 'te',
+    kind: 'almanac',
+    title: 'సమాచార సూక్తి',
+    body: 'నిర్ధారణ లేని వదంతులను నమ్మకండి; విశ్వసనీయమైన వార్తలను మాత్రమే పంచుకోండి.',
+    shortBody: 'నిర్ధారణ లేని వదంతులను షేర్ చేయకండి.',
+    attribution: '— పాఠక సూచన',
+    minHeightPx: 46,
+    maxCols: 1,
   },
 ];
 
@@ -140,55 +171,71 @@ const DEFAULT_ENGLISH_FILLERS: EditorialFillerItem[] = [
     id: 'en-quote-1',
     language: 'en',
     kind: 'quote',
-    title: 'THOUGHT FOR THE DAY',
+    title: 'THOUGHT',
     body: '“Arise, awake, and stop not until the goal is reached. Strength is life; weakness is death.”',
+    shortBody: '“Arise, awake, stop not until the goal.” — Vivekananda',
     attribution: '— Swami Vivekananda',
-    minHeightPx: 64,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'en-quote-2',
     language: 'en',
     kind: 'quote',
-    title: 'WORDS OF WISDOM',
+    title: 'WISDOM',
     body: '“Dream is not that which you see while sleeping; it is something that does not let you sleep.”',
+    shortBody: '“Dreams are what keep you awake.” — A.P.J. Kalam',
     attribution: '— Dr. A.P.J. Abdul Kalam',
-    minHeightPx: 64,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
   {
     id: 'en-neeti-1',
     language: 'en',
     kind: 'neeti',
-    title: 'CIVIC MAXIM',
+    title: 'CIVIC NOTE',
     body: 'An informed citizen is the strongest pillar of democracy. Verify facts before sharing, and value independent local journalism.',
+    shortBody: 'Verify facts before sharing. Value honest reporting.',
     attribution: '— Newsroom Almanac',
-    minHeightPx: 64,
-    maxCols: 3,
+    minHeightPx: 46,
+    maxCols: 1,
   },
 ];
 
 export class EditorialFillerService {
   private static customPool: EditorialFillerItem[] = [];
   private static firestoreSynced = false;
+  private static lastSyncedAt = 0;
+  private static syncInFlight: Promise<EditorialFillerItem[]> | null = null;
+  private static readonly SYNC_TTL_MS = 30 * 60 * 1000;
 
-  public static async syncFromFirestore(): Promise<EditorialFillerItem[]> {
+  public static async syncFromFirestore(force = false): Promise<EditorialFillerItem[]> {
     if (!db) return this.customPool;
-    try {
-      const snap = await getDocs(collection(db, 'editorial_fillers'));
-      const loaded: EditorialFillerItem[] = [];
-      snap.forEach((d) => {
-        const data = d.data() as EditorialFillerItem;
-        if (data?.id && data?.body) loaded.push(data);
-      });
-      if (loaded.length > 0) {
-        this.customPool = loaded.slice(0, 80);
-      }
-      this.firestoreSynced = true;
-    } catch (err) {
-      console.warn('[EditorialFillerService] Firestore sync skipped:', err);
+    if (!force && this.firestoreSynced && Date.now() - this.lastSyncedAt < this.SYNC_TTL_MS) {
+      return this.customPool;
     }
-    return this.customPool;
+    if (this.syncInFlight) return this.syncInFlight;
+    this.syncInFlight = (async () => {
+      try {
+        const snap = await getDocs(collection(db, 'editorial_fillers'));
+        const loaded: EditorialFillerItem[] = [];
+        snap.forEach((d) => {
+          const data = d.data() as EditorialFillerItem;
+          if (data?.id && data?.body) loaded.push(data);
+        });
+        if (loaded.length > 0) {
+          this.customPool = loaded.slice(0, 80);
+        }
+        this.firestoreSynced = true;
+        this.lastSyncedAt = Date.now();
+      } catch (err) {
+        console.warn('[EditorialFillerService] Firestore sync skipped:', err);
+      } finally {
+        this.syncInFlight = null;
+      }
+      return this.customPool;
+    })();
+    return this.syncInFlight;
   }
 
   public static getPool(language: 'te' | 'en'): EditorialFillerItem[] {
@@ -224,11 +271,16 @@ export class EditorialFillerService {
     brandName: string;
     usedIds: Set<string>;
     seed?: number;
+    allowedKinds?: EditorialFillerItem['kind'][];
   }): EditorialFillerItem | null {
-    const { widthCols, availHeightPx, language, brandName, usedIds, seed = 0 } = params;
-    if (availHeightPx < 58) return null;
+    const { widthCols, availHeightPx, language, brandName, usedIds, seed = 0, allowedKinds } = params;
+    if (availHeightPx < 44) return null;
 
-    const pool = this.getPool(language);
+    const rawPool = this.getPool(language);
+    const pool =
+      allowedKinds && allowedKinds.length > 0
+        ? rawPool.filter((f) => allowedKinds.includes(f.kind))
+        : rawPool;
     let eligible = pool.filter(
       (f) => !usedIds.has(f.id) && f.minHeightPx <= availHeightPx && widthCols <= Math.max(4, f.maxCols)
     );

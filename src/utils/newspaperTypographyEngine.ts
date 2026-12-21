@@ -39,7 +39,8 @@ export type HeadlineDesignVariant =
   | 'left_accent_rule'
   | 'diamond_divider'
   | 'underline_focus'
-  | 'framed_banner';
+  | 'framed_banner'
+  | 'strap_punchline';
 
 export type SubheadlineDesignVariant =
   | 'crimson_ink_deck'
@@ -307,12 +308,11 @@ export function getHeadlineFontForScript(script: IndicScriptCode, variantIndex: 
   const idx = Math.abs(variantIndex);
   switch (script) {
     case 'te': {
-      // Bold, authentic Telugu broadsheet display fonts with intact matra (ై) & subscript (ల్లి) shaping
+      // Prestigious 2-family Telugu broadsheet display pairing (matches server Chromium PDF compiler):
+      // Ramabhadra (native heavy bold news display) + Noto Serif Telugu (classic editorial serif)
       const teFonts = [
         "'Ramabhadra', 'Noto Sans Telugu', sans-serif",
-        "'Anek Telugu', 'Noto Sans Telugu', sans-serif",
-        "'Noto Sans Telugu', 'Anek Telugu', sans-serif",
-        "'Noto Serif Telugu', 'Noto Sans Telugu', serif",
+        "'Noto Serif Telugu', 'Ramabhadra', serif",
       ];
       return teFonts[idx % teFonts.length];
     }
@@ -1101,26 +1101,34 @@ export function getBlockHeadlineDesignVariant(
   isSpecialBlock: boolean
 ): HeadlineDesignVariant {
   if (block.layoutRole === 'LEAD') {
-    return block.articleTitle?.includes(':') ? 'two_tone_ink' : 'classic_editorial';
+    if (!isSpecialBlock && (block.columnSpan || 1) >= 3) {
+      return 'framed_banner';
+    }
+    return block.articleTitle?.includes(':') ? 'strap_punchline' : 'top_double_rule';
   }
   if (isSpecialBlock) {
     const specialVariants: HeadlineDesignVariant[] = [
-      'diamond_divider',
+      'top_double_rule',
       'left_accent_rule',
-      'classic_editorial',
+      'diamond_divider',
     ];
     return specialVariants[(blockIndex + pageNumber) % specialVariants.length];
   }
+  if (block.layoutRole === 'FEATURE') {
+    return blockIndex % 2 === 0 ? 'top_double_rule' : 'strap_punchline';
+  }
 
-  // Broadsheet editorial restraint: never draw inline underlines beneath headlines
-  // or repetitive colored top double-rules across ordinary stories.
+  // Broadsheet editorial restraint: balanced rotation of clean classic typography,
+  // double-rule anchors, left vertical accent bars, and strapline + bold punchlines.
   const variants: HeadlineDesignVariant[] = [
     'classic_editorial',
-    'two_tone_ink',
+    'left_accent_rule',
+    'strap_punchline',
+    'top_double_rule',
+    'diamond_divider',
+    'strap_punchline',
     'left_accent_rule',
     'classic_editorial',
-    'diamond_divider',
-    'two_tone_ink',
   ];
   return variants[(blockIndex * 3 + pageNumber * 2) % variants.length];
 }
@@ -1833,7 +1841,7 @@ export function enrichPagePlacementTypography(
         const estChromeH = block.layoutRole === 'LEAD' ? 124 : effectiveColumnCount >= 4 ? 104 : 88;
         const estBodyAvailH = Math.max(130, effectiveBlockHeight - estChromeH);
         const estCharsPerLine = isIndicScript
-          ? Math.max(11, (singleColW - 4) / 7.55)
+          ? Math.max(11, (singleColW - 4) / 3.68)
           : Math.max(18, (singleColW - 4) / 4.75);
         const estLineH = lockedTypo.fontSizePx * lockedTypo.lineHeight;
         const estTextColPx =

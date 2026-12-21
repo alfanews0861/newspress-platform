@@ -90,27 +90,30 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     window.addEventListener('story_created', handleStoryCreated);
     window.addEventListener('newspress:brands-updated', reloadData);
 
-    let unsubWire: (() => void) | undefined;
+    let cancelled = false;
     if (user?.uid && currentTenant.tenantId) {
       void newsSubmissionService
         .syncTenantArticlesFromFirestore(currentTenant.tenantId)
         .then((loadedCount) => {
-          if (loadedCount > 0) reloadData();
+          if (!cancelled && loadedCount > 0) reloadData();
         })
         .catch(() => {});
 
-      unsubWire = wireFeedService.subscribeLiveWireListings((liveListings) => {
-        if (liveListings.length > 0) {
-          marketplaceService.upsertLiveWireListings(liveListings);
-          reloadData();
-        }
-      });
+      void wireFeedService
+        .fetchLiveWireListingsOnce(250)
+        .then((liveListings) => {
+          if (!cancelled && liveListings.length > 0) {
+            marketplaceService.upsertLiveWireListings(liveListings);
+            reloadData();
+          }
+        })
+        .catch(() => {});
     }
 
     return () => {
+      cancelled = true;
       window.removeEventListener('story_created', handleStoryCreated);
       window.removeEventListener('newspress:brands-updated', reloadData);
-      if (unsubWire) unsubWire();
     };
   }, [reloadData, user?.uid, currentTenant.tenantId]);
 
