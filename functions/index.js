@@ -6277,6 +6277,26 @@ const EVERGREEN_PUBLIC_INTEREST_TOPICS = [
   'emergency helpline awareness: 112 unified emergency, 108 ambulance, 100 police',
   'basic home first-aid readiness for minor burns, cuts, and heat exhaustion',
   'protecting senior citizens from phone scams and medication mix-ups',
+  'safe food storage, kitchen hygiene, and reading packaged food nutrition labels',
+  'checking ISI and BIS quality marks when buying electrical appliances and helmets',
+  'safe UPI payment habits: verifying recipient names before confirming transfers',
+  'responsible disposal of household e-waste, batteries, and expired medicines',
+  'simple fire safety checks for kitchens, gas tubes, and multi-plug adapters',
+  'summer heatwave protection: ORS awareness, light clothing, and midday rest',
+  'monsoon drainage hygiene and preventing stagnant water around homes',
+  'pedestrian crossing discipline, seat belt use, and helmet strap safety',
+  'protecting children from online stranger risks and healthy screen-time balance',
+  'importance of eye breaks and proper posture during long desk or phone work',
+  'storing drinking water cleanly and boiling or filtering during seasonal changes',
+  'understanding basic medicine label directions and avoiding self-medication',
+  'routine childhood and adult immunization record keeping for family wellness',
+  'courtesy in public spaces: avoiding unnecessary honking and noise pollution',
+  'reading bank passbooks, SMS alerts, and keeping nomination details updated',
+  'safe balcony, window grill, and stairwell precautions in multi-storey homes',
+  'encouraging daily outdoor play, stretching, and posture care for school students',
+  'planting native shade trees and maintaining terrace greenery in urban homes',
+  'carrying essential emergency contacts and blood-group cards while travelling',
+  'preserving important civic documents safely with digital backup copies',
 ];
 
 function getServerBriefEyebrow(script) {
@@ -6334,14 +6354,14 @@ async function generateExactFitGapBriefs(requests, languageCode = 'en', script =
     'MANDATORY RULES:',
     '1. For mode="condense": faithfully condense ONLY facts present in sourceHeadline and sourceBody. Preserve every real name, number, date, and location. Do NOT invent new facts, quotes, or claims.',
     '2. For mode="public_interest": write a practical, timeless, factual citizen-awareness brief on the given topic. NEVER fabricate breaking news, politicians, incidents, accidents, dates, cities, or quotes.',
-    '3. Match each slot targetWords closely (within +/- 12% of targetWords). Complete every sentence cleanly with a full stop.',
+    '3. Match each slot targetWords fully (between targetWords and +16% of targetWords) so the column fills cleanly to the bottom. Complete every sentence cleanly with a full stop.',
     '4. Craft a crisp, punchy newspaper headline (4 to 9 words).',
     '5. Never mention AI, Gemini, bots, prompts, or automated writing. No markdown symbols (*, #, bullets).',
     '6. Output STRICT JSON array ONLY: [{"slotId":"...","headline":"...","body":"..."}]',
   ].join('\n');
 
   const compactPayload = requests.map((r) => {
-    const promptTarget = Math.min(480, Math.round(r.targetWords * 1.12));
+    const promptTarget = Math.min(520, Math.round(r.targetWords * 1.18));
     return r.mode === 'condense'
       ? {
           slotId: r.slotId,
@@ -6622,29 +6642,32 @@ function estimateBlockContentHeightFn(block, script) {
   if (block?.imageUrl) {
     estH += clampNum(block?.imageHeight, 90, 420, 180) + 26;
   }
-  const bodyFontPx = isIndic ? 11.4 : 10.6;
-  const lineHeightPx = bodyFontPx * (isIndic ? 1.56 : 1.44);
-  const wordsPerLine = Math.max(3, Math.floor(colW / (bodyFontPx * (isIndic ? 3.2 : 2.6))));
+  const bodyFontPx = isIndic ? 11.2 : 9.6;
+  const lineHeightPx = bodyFontPx * (isIndic ? 1.36 : 1.33);
+  const wordsPerLine = Math.max(3, Math.floor(colW / (bodyFontPx * (isIndic ? 2.75 : 2.35))));
   const bodyRaw = `${block?.leadParagraph || ''} ${block?.bodyContent || ''}`.trim();
   const words = bodyRaw ? bodyRaw.split(/\s+/).filter(Boolean).length : 0;
   const bodyLines = words > 0 ? Math.ceil(words / Math.max(1, wordsPerLine * cols)) : 0;
-  estH += bodyLines * lineHeightPx + 18;
+  estH += bodyLines * lineHeightPx + 14;
   return Math.round(estH);
 }
 
-async function autoExpandBottomGapStoriesInFn(pages, safePageW, safePageH, brandLanguage, gridMargins) {
+async function autoExpandBottomGapStoriesInFn(pages, safePageW, safePageH, brandLanguage, gridMargins, imprintText) {
   if (!Array.isArray(pages) || pages.length === 0) return 0;
   if (getStoryFitApiKeysFn().length === 0) return 0;
 
   const marginB = Math.round(clampNum(gridMargins?.bottom, 16, 120, 36));
-  const contentBottomY = safePageH - marginB - 28;
+  const footerTop = safePageH - Math.max(26, marginB - 10) - 20;
+  const totalP = pages.length;
   const candidates = [];
   const seen = new Set();
 
-  for (let pIdx = 0; pIdx < pages.length; pIdx++) {
+  for (let pIdx = 0; pIdx < totalP; pIdx++) {
     const pg = pages[pIdx];
     const blocks = Array.isArray(pg?.blocks) ? pg.blocks : [];
     if (blocks.length === 0) continue;
+    const isLast = pIdx === totalP - 1;
+    const contentBottomY = isLast && imprintText ? footerTop - 48 : footerTop - 6;
 
     for (const blk of blocks) {
       if (!blk || blk.locked || blk.continuedOnPage) continue;
@@ -6662,15 +6685,16 @@ async function autoExpandBottomGapStoriesInFn(pages, safePageW, safePageH, brand
           (Number(other.x) || 0) < (Number(blk.x) || 0) + (Number(blk.width) || 0) - 8 &&
           (Number(other.x) || 0) + (Number(other.width) || 0) > (Number(blk.x) || 0) + 8
       );
-      if (isLowestInCol && outerGap >= 42 && outerGap <= 260 && !seen.has(blk)) {
+      if (isLowestInCol && outerGap >= 36 && outerGap <= 260 && !seen.has(blk)) {
         const script = detectServerScript(`${headline} ${body}`, brandLanguage);
         const isIndic = script !== 'en';
         const cols = Math.max(1, Number(blk.columnSpan) || 1);
-        const colW = Math.max(66, ((Number(blk.width) || 160) - (cols - 1) * 12) / cols);
-        const lineH = (isIndic ? 11.4 : 10.6) * (isIndic ? 1.56 : 1.44);
-        const wordsPerLine = Math.max(3, Math.floor(colW / ((isIndic ? 11.4 : 10.6) * (isIndic ? 3.2 : 2.6))));
+        const colW = Math.max(66, ((Number(blk.width) || 160) - (cols - 1) * 10) / cols);
+        const bodyFontPx = isIndic ? 11.2 : 9.6;
+        const lineH = bodyFontPx * (isIndic ? 1.36 : 1.33);
+        const wordsPerLine = Math.max(3, Math.floor(colW / (bodyFontPx * (isIndic ? 2.75 : 2.35))));
         const linesAdded = Math.max(2, Math.floor(outerGap / lineH));
-        const neededWords = Math.max(24, Math.min(130, linesAdded * cols * wordsPerLine));
+        const neededWords = Math.max(24, Math.min(145, linesAdded * cols * wordsPerLine));
         seen.add(blk);
         candidates.push({ block: blk, gapPx: outerGap, neededWords, script, expandBoxHeight: true });
         continue;
@@ -6680,14 +6704,15 @@ async function autoExpandBottomGapStoriesInFn(pages, safePageW, safePageH, brand
       const script = detectServerScript(`${headline} ${body}`, brandLanguage);
       const estH = estimateBlockContentHeightFn(blk, script);
       const internalGap = (Number(blk.height) || 0) - estH;
-      if (internalGap >= 48 && internalGap <= 320 && !seen.has(blk)) {
+      if (internalGap >= 38 && internalGap <= 320 && !seen.has(blk)) {
         const isIndic = script !== 'en';
         const cols = Math.max(1, Number(blk.columnSpan) || 1);
-        const colW = Math.max(66, ((Number(blk.width) || 160) - (cols - 1) * 12) / cols);
-        const lineH = (isIndic ? 11.4 : 10.6) * (isIndic ? 1.56 : 1.44);
-        const wordsPerLine = Math.max(3, Math.floor(colW / ((isIndic ? 11.4 : 10.6) * (isIndic ? 3.2 : 2.6))));
+        const colW = Math.max(66, ((Number(blk.width) || 160) - (cols - 1) * 10) / cols);
+        const bodyFontPx = isIndic ? 11.2 : 9.6;
+        const lineH = bodyFontPx * (isIndic ? 1.36 : 1.33);
+        const wordsPerLine = Math.max(3, Math.floor(colW / (bodyFontPx * (isIndic ? 2.75 : 2.35))));
         const linesAdded = Math.max(2, Math.floor(internalGap / lineH));
-        const neededWords = Math.max(24, Math.min(140, linesAdded * cols * wordsPerLine));
+        const neededWords = Math.max(24, Math.min(155, linesAdded * cols * wordsPerLine));
         seen.add(blk);
         candidates.push({ block: blk, gapPx: internalGap, neededWords, script, expandBoxHeight: false });
       }
@@ -6696,7 +6721,7 @@ async function autoExpandBottomGapStoriesInFn(pages, safePageW, safePageH, brand
 
   if (candidates.length === 0) return 0;
   candidates.sort((a, b) => (b.expandBoxHeight ? 1 : 0) - (a.expandBoxHeight ? 1 : 0) || b.gapPx - a.gapPx);
-  const selected = candidates.slice(0, 16);
+  const selected = candidates.slice(0, 22);
 
   let expandedCount = 0;
   for (let start = 0; start < selected.length; start += 6) {
@@ -6844,7 +6869,7 @@ exports.renderEditionPdf = onRequest(
           .createHash('sha256')
           .update(
             JSON.stringify({
-              rendererVersion: 'v33-exactfit-expand-storyfit',
+              rendererVersion: 'v34-exactfit-nodupe-tightfill',
               dtpMode,
               fastRender: Boolean(fastRender),
               autoFillExactGaps: Boolean(autoFillExactGaps),
@@ -6938,7 +6963,8 @@ exports.renderEditionPdf = onRequest(
             safePageW,
             safePageH,
             brandLanguage,
-            gridMargins
+            gridMargins,
+            imprintText
           );
           if (expandedStories > 0) {
             console.log(`[renderEditionPdf] Auto-expanded ${expandedStories} trailing/under-filled story block(s).`);
@@ -10636,6 +10662,7 @@ exports.renderEditionPdf = onRequest(
                 } catch {}
               }
               if (fillerCatalogList.length > 0) {
+                const editionUsedFillerTitles = new Set();
                 sheets.forEach((sheet, sIdx) => {
                   const st = sheetStates.get(sheet);
                   if (!st) return;
@@ -10648,6 +10675,7 @@ exports.renderEditionPdf = onRequest(
                   const usedTitles = new Set(
                     existingFillers.map((el) => (el.dataset.fillerTitle || '').trim()).filter(Boolean)
                   );
+                  for (const t of usedTitles) editionUsedFillerTitles.add(t);
                   const isIndicSheet = Boolean(sheet.querySelector('[data-server-block-root="true"][data-indic="true"]'));
                   const folioFontFam = isIndicSheet
                     ? "'Ramabhadra', 'Noto Sans Telugu', sans-serif"
@@ -10667,13 +10695,23 @@ exports.renderEditionPdf = onRequest(
                     const startIdx = (sIdx * 2 + placedFillerCount) % fillerCatalogList.length;
                     for (let att = 0; att < fillerCatalogList.length; att++) {
                       const cand = fillerCatalogList[(startIdx + att) % fillerCatalogList.length];
-                      if (!usedTitles.has(cand.title)) {
+                      if (!usedTitles.has(cand.title) && !editionUsedFillerTitles.has(cand.title)) {
                         pick = cand;
                         break;
                       }
                     }
+                    if (!pick) {
+                      for (let att = 0; att < fillerCatalogList.length; att++) {
+                        const cand = fillerCatalogList[(startIdx + att) % fillerCatalogList.length];
+                        if (!usedTitles.has(cand.title)) {
+                          pick = cand;
+                          break;
+                        }
+                      }
+                    }
                     if (!pick) pick = fillerCatalogList[startIdx];
                     usedTitles.add(pick.title);
+                    editionUsedFillerTitles.add(pick.title);
 
                     const fx = colX(pk.colStart);
                     const fw = spanW(1);
@@ -11127,8 +11165,8 @@ exports.renderEditionPdf = onRequest(
               const lineH = isIndicSlot ? 15.23 : 12.77;
               const linesPerCol = Math.max(2, Math.floor(bodyAvailH / lineH));
               const colW = (sl.width - (sl.colSpan - 1) * 10) / sl.colSpan;
-              const wordsPerLine = isIndicSlot ? Math.max(2.1, colW / 44) : Math.max(4.0, colW / 26);
-              const targetWords = Math.max(18, Math.min(420, Math.round(linesPerCol * sl.colSpan * wordsPerLine * 0.94)));
+              const wordsPerLine = isIndicSlot ? Math.max(2.4, colW / 37) : Math.max(4.4, colW / 24);
+              const targetWords = Math.max(20, Math.min(460, Math.round(linesPerCol * sl.colSpan * wordsPerLine * 1.06)));
               remainingSlots.push({
                 ...sl,
                 slotId: `gap-p${sl.pageNumber}-c${sl.colStart}-t${sl.top}`,
@@ -11173,7 +11211,27 @@ exports.renderEditionPdf = onRequest(
               }));
 
             const usedReserveIdsForCondense = new Set();
-            const batchRequests = layoutGapReport.remainingSlots.map((sl, idx) => {
+            const usedTopicIndexes = new Set();
+            const dateDigits = String(editionDate || '').replace(/\D/g, '');
+            const topicSeed = dateDigits
+              ? Number(dateDigits.slice(-3)) % EVERGREEN_PUBLIC_INTEREST_TOPICS.length
+              : 0;
+            let topicCursor = 0;
+            const pickUniqueTopic = () => {
+              const total = EVERGREEN_PUBLIC_INTEREST_TOPICS.length;
+              for (let att = 0; att < total; att++) {
+                const ti = (topicSeed + topicCursor + att) % total;
+                if (!usedTopicIndexes.has(ti)) {
+                  usedTopicIndexes.add(ti);
+                  topicCursor += att + 1;
+                  return EVERGREEN_PUBLIC_INTEREST_TOPICS[ti];
+                }
+              }
+              const fallbackIdx = (topicSeed + topicCursor++) % total;
+              return EVERGREEN_PUBLIC_INTEREST_TOPICS[fallbackIdx];
+            };
+
+            const batchRequests = layoutGapReport.remainingSlots.map((sl) => {
               // Pick best unused real reserve story closest to (and preferably >=) targetWords
               let chosen = null;
               let bestScore = Infinity;
@@ -11202,7 +11260,7 @@ exports.renderEditionPdf = onRequest(
                 slotId: sl.slotId,
                 mode: 'public_interest',
                 targetWords: sl.targetWords,
-                topic: EVERGREEN_PUBLIC_INTEREST_TOPICS[idx % EVERGREEN_PUBLIC_INTEREST_TOPICS.length],
+                topic: pickUniqueTopic(),
                 slot: sl,
               };
             });
@@ -11219,10 +11277,17 @@ exports.renderEditionPdf = onRequest(
             );
             const aiResults = chunkResults.flat();
             const resultById = new Map(aiResults.map((x) => [x.slotId, x]));
+            const usedBriefHeadlines = new Set();
             injectedBriefs = batchRequests
               .map((reqItem) => {
                 const resItem = resultById.get(reqItem.slotId);
                 if (!resItem) return null;
+                const cleanHl = sanitizeServerForeignScriptGlitches(resItem.headline, reqItem.slot.script || detectedEditionScript);
+                const hlNorm = String(cleanHl || '').toLowerCase().replace(/\s+/g, ' ').trim();
+                if (reqItem.mode === 'public_interest' && hlNorm && usedBriefHeadlines.has(hlNorm)) {
+                  return null;
+                }
+                if (hlNorm) usedBriefHeadlines.add(hlNorm);
                 const slScript = reqItem.slot.script || detectedEditionScript;
                 const isIndicSlot = slScript !== 'en';
                 return {
@@ -11232,7 +11297,7 @@ exports.renderEditionPdf = onRequest(
                   script: slScript,
                   isIndic: isIndicSlot,
                   eyebrow: reqItem.mode === 'public_interest' ? getServerBriefEyebrow(slScript) : '',
-                  headline: sanitizeServerForeignScriptGlitches(resItem.headline, slScript),
+                  headline: cleanHl,
                   headlineFont: getServerHeadlineFont(slScript, reqItem.slot.pageNumber + reqItem.slot.colStart),
                   bodyFont: getServerBodyFont(slScript),
                   bodyHtml: formatServerParagraphsHtml(
@@ -11268,7 +11333,10 @@ exports.renderEditionPdf = onRequest(
               const parts = raw.split(/(?<=[.!?।])\s+/).filter(Boolean);
               if (parts.length <= 1) return;
               let kept = parts.length;
-              while (kept > 1 && bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+              while (
+                kept > 1 &&
+                (bodyEl.scrollHeight > bodyEl.clientHeight + 2 || bodyEl.scrollWidth > bodyEl.clientWidth + 2)
+              ) {
                 kept--;
                 bodyEl.textContent = parts.slice(0, kept).join(' ');
               }
@@ -11334,32 +11402,81 @@ exports.renderEditionPdf = onRequest(
               const hlEl = card.querySelector('[data-exact-hl="true"]');
               const bodyEl = card.querySelector('[data-server-story-body="true"]');
               if (hlEl && bodyEl) {
+                const measureInkSlack = () => {
+                  const bRect = bodyEl.getBoundingClientRect();
+                  let maxInkBot = bRect.top;
+                  const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT);
+                  let node;
+                  while ((node = walker.nextNode())) {
+                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                    const rg = document.createRange();
+                    rg.selectNodeContents(node);
+                    const rects = rg.getClientRects();
+                    for (let ri = 0; ri < rects.length; ri++) {
+                      const rc = rects[ri];
+                      if (rc.height > 2 && rc.bottom > maxInkBot) maxInkBot = rc.bottom;
+                    }
+                  }
+                  return bRect.bottom - maxInkBot;
+                };
+
+                const briefOverflows = (tol = 1) =>
+                  bodyEl.scrollHeight > bodyEl.clientHeight + tol ||
+                  bodyEl.scrollWidth > bodyEl.clientWidth + tol;
+
                 // Step 1: If overflowing, gently shrink headline first, then switch to auto-fill & trim at sentence boundary
-                while (hlSize > 11.5 && bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+                while (hlSize > 11.5 && briefOverflows(2)) {
                   hlSize -= 0.75;
                   hlEl.style.fontSize = hlSize + 'px';
                 }
-                if (bodyEl.scrollHeight > bodyEl.clientHeight + 2) {
+                if (briefOverflows(2)) {
                   bodyEl.style.columnFill = 'auto';
                   trimToCompleteSentencesLocal(bodyEl);
                 }
-                // Step 2: If slightly short, gently bump headline to absorb slack cleanly (~95-100% fill!)
-                const maxHl = sl.colSpan >= 2 ? 22 : 17.5;
+
+                // Step 2: If slightly short, gently bump headline to absorb slack cleanly
+                const maxHl = sl.colSpan >= 2 ? 22 : 18;
                 while (hlSize < maxHl) {
-                  const range = document.createRange();
-                  range.selectNodeContents(bodyEl);
-                  const rects = Array.from(range.getClientRects()).filter((r) => r.height > 2);
-                  const bRect = bodyEl.getBoundingClientRect();
-                  const maxInkBot = rects.reduce((m, r) => Math.max(m, r.bottom), bRect.top);
-                  const slack = bRect.bottom - maxInkBot;
-                  if (slack < 16) break;
+                  const slack = measureInkSlack();
+                  if (slack < 14) break;
                   const nextHl = Math.min(maxHl, hlSize + 1.0);
                   hlEl.style.fontSize = nextHl + 'px';
-                  if (bodyEl.scrollHeight > bodyEl.clientHeight + 1) {
+                  if (briefOverflows(1)) {
                     hlEl.style.fontSize = hlSize + 'px';
                     break;
                   }
                   hlSize = nextHl;
+                }
+
+                // Step 3: Strictly inside exact-fit brief cards only (never touching real news stories),
+                // ease line-height & paragraph gap gently if noticeable bottom slack remains.
+                let curLh = bodyLh;
+                const maxBriefLh = br.isIndic ? 1.58 : 1.52;
+                while (curLh < maxBriefLh && measureInkSlack() >= 16) {
+                  const nextLh = Math.min(maxBriefLh, Math.round((curLh + 0.03) * 100) / 100);
+                  bodyEl.style.lineHeight = String(nextLh);
+                  if (briefOverflows(1)) {
+                    bodyEl.style.lineHeight = String(curLh);
+                    break;
+                  }
+                  curLh = nextLh;
+                }
+                const briefParas = Array.from(bodyEl.querySelectorAll('p'));
+                if (briefParas.length > 1 && measureInkSlack() >= 16) {
+                  let curGap = 3;
+                  while (curGap < 7 && measureInkSlack() >= 14) {
+                    const nextGap = curGap + 1;
+                    briefParas.forEach((pEl, pi) => {
+                      if (pi < briefParas.length - 1) pEl.style.marginBottom = nextGap + 'px';
+                    });
+                    if (briefOverflows(1)) {
+                      briefParas.forEach((pEl, pi) => {
+                        if (pi < briefParas.length - 1) pEl.style.marginBottom = curGap + 'px';
+                      });
+                      break;
+                    }
+                    curGap = nextGap;
+                  }
                 }
               }
             }
