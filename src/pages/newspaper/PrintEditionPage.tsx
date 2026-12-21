@@ -45,6 +45,7 @@ import { EditionAdvertisementService } from '../../services/editionAdvertisement
 import { AdvertisementLayoutAdapter } from '../../services/advertisementLayoutAdapter';
 import { EditorialFillerService } from '../../services/editorialFillerService';
 import { enforceEditionBottomFlush } from '../../services/bottomFlushSolver';
+import { autoExpandTrailingStoriesViaServer } from '../../services/storyFitClient';
 import { newsSubmissionService } from '../../services/newsSubmissionService';
 import { marketplaceService } from '../../services/marketplaceService';
 import { marketplaceContentWorkspaceService } from '../../services/marketplaceContentWorkspaceService';
@@ -823,8 +824,17 @@ export const PrintEditionPage: React.FC = () => {
           brand.language || 'en'
         );
 
-        const preparedFlush = enforceEditionBottomFlush({
+        const expandedPrepared = await autoExpandTrailingStoriesViaServer({
           pages: enrichedPreparedPages,
+          grid: targetGrid,
+          brandLanguage: brand.language || 'en',
+          paperFormat: targetTemplate.format || brand.paperSize || 'broadsheet',
+          headerHeightMm: targetTemplate.headerHeightMm,
+          maxStories: 14,
+        });
+
+        const preparedFlush = enforceEditionBottomFlush({
+          pages: expandedPrepared.pages,
           grid: targetGrid,
           brandName: brand.name || 'Daily Press Dispatch',
           brandLanguage: brand.language || 'en',

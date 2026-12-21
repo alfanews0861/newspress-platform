@@ -2456,7 +2456,12 @@ export class PagePlanningEngine {
           if (aCont !== bCont) return bCont - aCont;
           // Strict Tier Priority ALWAYS wins first: Tier 1 (Owner) -> Tier 2 (Purchased) -> Tier 3 (Free)
           if (a.tier !== b.tier) return a.tier - b.tier;
-          // Within Tier 3 (Free App News) or Lead slots, strict score ordering dominates
+          // Front Page above-the-fold LEAD / SECONDARY_LEAD MUST prioritize photo-bearing stories
+          // so the top banner never prints as a photo-less wall of text when photo stories exist!
+          if (page.pageNumber === 1 && isLeadDeckSlot && group.preferPhoto && a.priority.hasImage !== b.priority.hasImage) {
+            return a.priority.hasImage ? -1 : 1;
+          }
+          // Within Tier 3 (Free App News) or inner-page Lead slots, strict score ordering dominates
           if (a.tier === 3 || isLeadDeckSlot) {
             if (b.score !== a.score) return b.score - a.score;
           }

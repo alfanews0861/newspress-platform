@@ -673,6 +673,19 @@ export async function composeEditionLiveSequentialDtp(
         score: blk.priority?.calculatedScore || 50,
       });
     }
+    // Front Page chief-editor rule: guarantee the Page 1 Top Lead slot showcases a strong photograph
+    // whenever any photo-bearing story is queued on Page 1.
+    if (pIdx === 0 && queue.length > 1 && !queue[0].imageUrl) {
+      const photoIdx = queue.findIndex((it, idx) => idx > 0 && Boolean(it.imageUrl));
+      if (photoIdx > 0) {
+        const [promoted] = queue.splice(photoIdx, 1);
+        const demoted = queue[0];
+        promoted.role = 'LEAD';
+        promoted.preferredSpan = Math.max(4, demoted.preferredSpan || 5);
+        demoted.role = 'SECONDARY_LEAD';
+        queue.unshift(promoted);
+      }
+    }
     pageQueues.push(queue);
   }
 
