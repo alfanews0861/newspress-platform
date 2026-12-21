@@ -3130,28 +3130,16 @@ const billingApi = onRequest(
 
       if (rawPath === '/api/account/delete' && req.method === 'POST') {
         const db = getBillingDb();
+        const safeUid = sanitizeDocId(caller.uid);
         await markFreeTrialUsedForEmail(db, caller.email, caller.uid);
-        const subDocId = `sub_${sanitizeDocId(caller.uid)}`;
-        await db.collection('publisherSubscriptions').doc(subDocId).delete().catch(() => {});
-        await db
-          .collection('userAccountStates')
-          .doc(sanitizeDocId(caller.uid))
-          .set(
-            {
-              uid: caller.uid,
-              email: caller.email || '',
-              tenantId:
-                typeof body.tenantId === 'string' && body.tenantId.trim()
-                  ? body.tenantId.trim().slice(0, 128)
-                  : `tenant_${caller.uid}`,
-              status: 'deleted',
-              deletedAt: new Date().toISOString(),
-              updatedBy: caller.email || caller.uid,
-              updatedAt: new Date().toISOString(),
-            },
-            { merge: true }
-          )
-          .catch(() => {});
+        const failSnap = await db.collection('operationFailures').where('uid', '==', caller.uid).limit(100).get().catch(() => null);
+        const quotaSnap = await db.collection('editionPdfQuotas').where('userId', '==', caller.uid).limit(50).get().catch(() => null);
+        await Promise.all([
+          db.collection('userAccountStates').doc(safeUid).delete().catch(() => {}),
+          db.collection('publisherSubscriptions').doc(`sub_${safeUid}`).delete().catch(() => {}),
+          ...(failSnap ? failSnap.docs.map((d) => d.ref.delete().catch(() => {})) : []),
+          ...(quotaSnap ? quotaSnap.docs.map((d) => d.ref.delete().catch(() => {})) : []),
+        ]);
         return res.status(200).json({ success: true });
       }
 
@@ -3180,20 +3168,6 @@ const billingApi = onRequest(
           )
           .catch(() => {});
         return res.status(200).json({ ok: true });
-      }
-
-      if (rawPath === '/api/account/delete' && req.method === 'POST') {
-        const db = getBillingDb();
-        const safeUid = sanitizeDocId(caller.uid);
-        const failSnap = await db.collection('operationFailures').where('uid', '==', caller.uid).limit(100).get().catch(() => null);
-        const quotaSnap = await db.collection('editionPdfQuotas').where('userId', '==', caller.uid).limit(50).get().catch(() => null);
-        await Promise.all([
-          db.collection('userAccountStates').doc(safeUid).delete().catch(() => {}),
-          db.collection('publisherSubscriptions').doc(`sub_${safeUid}`).delete().catch(() => {}),
-          ...(failSnap ? failSnap.docs.map((d) => d.ref.delete().catch(() => {})) : []),
-          ...(quotaSnap ? quotaSnap.docs.map((d) => d.ref.delete().catch(() => {})) : []),
-        ]);
-        return res.status(200).json({ success: true });
       }
 
       // 14. Opt-In Marketing Contacts & Consent Management
