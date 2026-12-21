@@ -86,6 +86,7 @@ import { NewspaperMastheadRenderer } from '../../components/newspaper/NewspaperM
 import { GridCalculationService } from '../../services/gridCalculationService';
 import { PagePlanningEngine, getSectionNameForPage } from '../../services/pagePlanningEngine';
 import { PageBalanceService } from '../../services/pageBalanceService';
+import { enforceEditionBottomFlush } from '../../services/bottomFlushSolver';
 import { EditionPersistenceService } from '../../services/editionPersistenceService';
 import { EditionContentEligibilityService } from '../../services/editionContentEligibilityService';
 import { EditionPreflightService, PreflightCheckResult } from '../../services/editionPreflightService';
@@ -3256,11 +3257,25 @@ export const PageDesignerPage: React.FC = () => {
         stage: 'Rendering compact print-ready PDF on server...',
       });
 
-      const enrichedPages = enrichPagePlacementTypography(
+      const preEnrichedPages = enrichPagePlacementTypography(
         pages,
         grid,
         activeBrand.language || 'en'
       );
+      const flushResult = enforceEditionBottomFlush({
+        pages: preEnrichedPages,
+        grid,
+        brandName: activeBrand.name || 'Daily Press Dispatch',
+        brandLanguage: activeBrand.language || 'en',
+        paperFormat: template.format || activeBrand.paperSize || 'broadsheet',
+        headerHeightMm: template.headerHeightMm,
+        reserveStories: availableStories,
+        maxIterations: 6,
+      });
+      const enrichedPages = flushResult.pages;
+      if (flushResult.totalFixesApplied > 0) {
+        setPages(enrichedPages);
+      }
 
       const resp = await authFetch('/api/renderEditionPdf', {
         method: 'POST',
@@ -3423,10 +3438,10 @@ export const PageDesignerPage: React.FC = () => {
         visualWeight: { topHalf: 0, bottomHalf: 0, leftHalf: 0, rightHalf: 0 },
         headlineHierarchy: { leadFound: false, leadFontSize: 0, secondaryLeadFound: false, ratio: 1, verdict: 'Empty' },
         imageBalance: { imageAreaPercent: 0, count: 0 },
-        errors: [],
+        errors: ['Empty page requires content before finalization.'],
         warnings: ['Empty page.'],
         info: [],
-        canFinalize: true,
+        canFinalize: false,
       },
       status: 'draft',
     };
@@ -3632,14 +3647,29 @@ export const PageDesignerPage: React.FC = () => {
     pushHistoryState(nextPages);
   };
 
-  // Open Finalize Dialog with Preflight Run
+  // Open Finalize Dialog with Auto-Flush + Blocking Preflight Run
   const handleOpenFinalizeDialog = () => {
     setFinalizeError(null);
     setAcknowledgeWarnings(false);
 
+    const flushRes = enforceEditionBottomFlush({
+      pages,
+      grid,
+      brandName: selectedBrand.name || 'Daily Press Dispatch',
+      brandLanguage: selectedBrand.language || 'en',
+      paperFormat: selectedTemplate?.format || selectedBrand.paperSize || 'broadsheet',
+      headerHeightMm: selectedTemplate?.headerHeightMm,
+      reserveStories: availableStories,
+      maxIterations: 6,
+    });
+    const candidatePages = flushRes.pages;
+    if (flushRes.totalFixesApplied > 0) {
+      setPages(candidatePages);
+    }
+
     const summary = EditionPreflightService.validateForFinalization({
       edition,
-      pages,
+      pages: candidatePages,
       template: selectedTemplate,
       brand: selectedBrand,
       articles: availableStories,
@@ -3650,12 +3680,48 @@ export const PageDesignerPage: React.FC = () => {
     setShowFinalizeDialog(true);
   };
 
-  // Finalize Gatekeeper Check & Snapshot Freeze
+  // Finalize Gatekeeper Check & Snapshot Freeze (auto-flushes first, blocks if unflushable)
   const handleAttemptFinalize = async () => {
     setFinalizeError(null);
     setIsFinalizing(true);
 
     try {
+      const flushRes = enforceEditionBottomFlush({
+        pages,
+        grid,
+        brandName: selectedBrand.name || 'Daily Press Dispatch',
+        brandLanguage: selectedBrand.language || 'en',
+        paperFormat: selectedTemplate?.format || selectedBrand.paperSize || 'broadsheet',
+        headerHeightMm: selectedTemplate?.headerHeightMm,
+        reserveStories: availableStories,
+        maxIterations: 6,
+      });
+      if (flushRes.totalFixesApplied > 0) {
+        setPages(flushRes.pages);
+        await EditionPersistenceService.saveEdition(
+          edition,
+          flushRes.pages,
+          user?.uid || 'user-editor-in-chief',
+          'Auto-reflow bottom-flush verification before finalization'
+        );
+      }
+
+      const gateCheck = EditionPreflightService.validateForFinalization({
+        edition,
+        pages: flushRes.pages,
+        template: selectedTemplate,
+        brand: selectedBrand,
+        articles: availableStories,
+        licenses,
+      });
+      if (!gateCheck.canFinalize) {
+        setPreflightSummary(gateCheck);
+        setFinalizeError(
+          gateCheck.hardErrors.join('\n') || 'Finalization blocked until all columns are flush to the bottom margin.'
+        );
+        return;
+      }
+
       const res = await EditionPersistenceService.finalizeEdition(
         edition.editionId,
         currentTenant.tenantId,
@@ -3765,7 +3831,7 @@ export const PageDesignerPage: React.FC = () => {
     errors: [],
     warnings: [],
     info: ['Grid calibrated.'],
-    canFinalize: true,
+    canFinalize: false,
   };
 
   // Render Page Content Elements (used for interactive canvas and print export)
@@ -4196,10 +4262,18 @@ export const PageDesignerPage: React.FC = () => {
                 const uniqueStorySentences = getUniqueCompleteStorySentences(block, blockIndex, pageToRender.pageNumber);
                 const allowFullStoryFit = true;
 
-                // Strictly Locked Paper-Wide Body Typography (never scaled per box)
+                // Paper-wide body typography with bounded print-safe bottom-flush leading feathering
                 const lockedBodyTypography = getLockedBodyTypography(editionBodyScript);
                 const uniformBodyFontPx = lockedBodyTypography.fontSizePx;
-                const uniformBodyLineHeight = lockedBodyTypography.lineHeight;
+                const uniformBodyLineHeight = block.bodyLineHeight
+                  ? Math.max(
+                      lockedBodyTypography.lineHeight,
+                      Math.min(
+                        Math.round((lockedBodyTypography.lineHeight + 0.16) * 100) / 100,
+                        block.bodyLineHeight
+                      )
+                    )
+                  : lockedBodyTypography.lineHeight;
 
                 const blockLabels = getLocalizedPrintLabels(blockScript);
 
@@ -5394,7 +5468,7 @@ export const PageDesignerPage: React.FC = () => {
           );
         })}
 
-        {/* 3B. CLASSIC PRINT EDITORIAL FILLER BOXES (Sharp 0px Corners, Flat Newsprint, Oxford Rules) */}
+        {/* 3B. EXACT-FIT PRINT EDITORIAL FILLER BOXES (Proportional Typography, Ribbon Strips & Oxford Rules) */}
         {(pageToRender.fillerPlacements || []).map((filler) => {
           const isPromo = filler.kind === 'promo';
           const accent =
@@ -5404,6 +5478,42 @@ export const PageDesignerPage: React.FC = () => {
               ? '#991b1b'
               : '#0f172a';
           const bgSurface = filler.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
+          const isCompact = Boolean(filler.compactMode) || filler.height < 58;
+          const bodyFontPx =
+            filler.fontSizePx ||
+            (isCompact ? 8.5 : filler.height >= 130 ? 11.6 : filler.height >= 100 ? 10.6 : 9.6);
+          const bodyLineHeight = filler.lineHeight || (isCompact ? 1.24 : filler.height >= 130 ? 1.48 : 1.38);
+
+          if (isCompact) {
+            return (
+              <div
+                key={filler.fillerId}
+                data-filler-block="true"
+                className="absolute overflow-hidden z-10 flex items-center justify-center px-2.5 select-none"
+                style={{
+                  top: `${filler.y}px`,
+                  left: `${filler.x}px`,
+                  width: `${filler.width}px`,
+                  height: `${filler.height}px`,
+                  boxSizing: 'border-box',
+                  border: '1px solid #0f172a',
+                  borderTop: `2.5px solid ${accent}`,
+                  backgroundColor: bgSurface,
+                  fontFamily: isTelugu ? "'Mallanna', sans-serif" : "'Nunito', sans-serif",
+                }}
+              >
+                <p
+                  className="text-slate-900 font-normal truncate text-center"
+                  style={{ fontSize: `${bodyFontPx}px`, lineHeight: String(bodyLineHeight) }}
+                >
+                  <span className="font-bold mr-1.5" style={{ color: accent }}>
+                    {filler.title}:
+                  </span>
+                  {filler.body}
+                </p>
+              </div>
+            );
+          }
 
           return (
             <div
@@ -5423,23 +5533,23 @@ export const PageDesignerPage: React.FC = () => {
               }}
             >
               <div
-                className="px-2.5 py-1 text-[10px] font-bold tracking-wide text-center shrink-0 truncate border-b border-slate-300"
+                className="px-2.5 py-1 text-[10.5px] font-bold tracking-wide text-center shrink-0 truncate border-b border-slate-300"
                 style={{ color: accent, backgroundColor: '#ffffff' }}
               >
                 {filler.title}
               </div>
-              <div className="flex-1 min-h-0 px-3 py-1 flex flex-col items-center justify-center text-center overflow-hidden">
+              <div className="flex-1 min-h-0 px-3 py-1.5 flex flex-col items-center justify-center text-center overflow-hidden">
                 <p
-                  className="text-slate-900 font-normal line-clamp-4"
+                  className="text-slate-900 font-normal"
                   style={{
-                    fontSize: filler.height >= 104 ? '11px' : filler.height >= 90 ? '10px' : '9.5px',
-                    lineHeight: '1.36',
+                    fontSize: `${bodyFontPx}px`,
+                    lineHeight: String(bodyLineHeight),
                   }}
                 >
                   {filler.body}
                 </p>
               </div>
-              {filler.attribution && (
+              {filler.attribution && filler.height >= 54 && (
                 <div
                   className="px-2.5 py-0.5 border-t border-slate-200 text-[8px] text-right shrink-0 truncate text-slate-700"
                 >

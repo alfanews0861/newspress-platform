@@ -24,6 +24,7 @@ import { HeadlineFittingService } from './headlineFittingService';
 import { BodyTextFittingService } from './bodyTextFittingService';
 import { ImageLayoutEngine } from './imageLayoutEngine';
 import { PageBalanceService } from './pageBalanceService';
+import { enforceEditionBottomFlush } from './bottomFlushSolver';
 import {
   detectIndicScript,
   enrichPagePlacementTypography,
@@ -4797,129 +4798,8 @@ export class PagePlanningEngine {
             },
           ];
 
-      // Seal ANY remaining unfillable bottom pocket (>= 92px) cleanly — capped strictly at <= 2 compact
-      // editorial snippets (never 4 promo boxes!) unless an unavoidable mandatory >= 96px void remains.
-      const residualPockets = mergePockets(collectFreeColumnIntervals())
-        .filter((pk) => pk.bot - pk.top >= 92 && pk.colSpan >= 1)
-        .sort((a, b) => (b.bot - b.top) - (a.bot - a.top) || b.colSpan - a.colSpan);
-
-      const maxFillerAreaBudget = Math.round(grid.contentWidth * (state.endY - state.startY) * 0.10);
-      let usedFillerArea = 0;
-
-      for (const pk of residualPockets) {
-        const rawPkH = pk.bot - pk.top;
-        const isMandatoryVoid = rawPkH >= 96;
-        const maxFillersAllowed = isMandatoryVoid ? 2 : 1;
-        if (state.fillerPlacements.length >= maxFillersAllowed) break;
-        // Never leave an unsealed white chasm above or below a bottom-anchored editorial card!
-        let boxTop = pk.top;
-        let boxH = Math.min(rawPkH, 175);
-        if (rawPkH > 165) {
-          const desiredH = 128;
-          const extraAbove = rawPkH - desiredH;
-          const touchingAbove = state.pageDrafts.filter(
-            (d) =>
-              d.columnStart >= pk.colStart &&
-              d.columnStart + d.columnSpan <= pk.colStart + pk.colSpan &&
-              Math.abs(d.y + d.height - pk.top) <= 14 &&
-              (d.imgPlacement !== 'none' || d.entry.priority.hasImage || extraAbove <= 78)
-          );
-          const coveredCols = touchingAbove.reduce((sum, td) => sum + td.columnSpan, 0);
-          if (coveredCols >= pk.colSpan && extraAbove <= 185) {
-            let extendedAll = true;
-            for (const td of touchingAbove) {
-              const testR = { x: td.x, y: td.y, width: td.width, height: td.height + extraAbove };
-              if (overlapsAnyOccupied(testR, td)) {
-                extendedAll = false;
-                break;
-              }
-            }
-            if (extendedAll) {
-              boxTop = pk.bot - desiredH;
-              boxH = desiredH;
-              for (const td of touchingAbove) {
-                td.height += extraAbove;
-                if (td.imgPlacement !== 'none') {
-                  const bnds = getPhotoHeightBounds(td.columnSpan);
-                  const maxP = Math.min(Math.round(bnds.maxH * 1.25), Math.round(td.height * 0.58));
-                  td.imageHeightHint = Math.max(
-                    td.imageHeightHint || bnds.defaultH,
-                    Math.min(maxP, Math.round((td.imageHeightHint || bnds.defaultH) + extraAbove * 0.78))
-                  );
-                } else if (td.imgPlacement === 'none') {
-                  tryPromotePhotoSafely(td, extraAbove);
-                }
-              }
-            }
-          }
-        }
-
-        // Split wide bottom strips (>= 6 cols) into 2 side-by-side promo cards,
-        // OR split extra-tall narrow residual pockets (>= 250px) vertically into 2 stacked promo cards flush to pk.bot
-        // so ZERO >= 1-inch blank void can ever remain beneath a bottom filler!
-        const subCards: { colStart: number; colSpan: number; y: number; h: number }[] =
-          pk.colSpan >= 6 && state.fillerPlacements.length === 0
-            ? [
-                { colStart: pk.colStart, colSpan: Math.ceil(pk.colSpan / 2), y: boxTop, h: Math.min(180, boxH) },
-                { colStart: pk.colStart + Math.ceil(pk.colSpan / 2), colSpan: Math.floor(pk.colSpan / 2), y: boxTop, h: Math.min(180, boxH) },
-              ]
-            : isMandatoryVoid && pk.bot - (boxTop + boxH) >= 88
-            ? [
-                { colStart: pk.colStart, colSpan: pk.colSpan, y: boxTop, h: Math.min(180, Math.floor((pk.bot - boxTop) / 2)) },
-                {
-                  colStart: pk.colStart,
-                  colSpan: pk.colSpan,
-                  y: boxTop + Math.min(180, Math.floor((pk.bot - boxTop) / 2)),
-                  h: Math.min(180, pk.bot - boxTop - Math.min(180, Math.floor((pk.bot - boxTop) / 2))),
-                },
-              ]
-            : [{ colStart: pk.colStart, colSpan: pk.colSpan, y: boxTop, h: Math.min(180, isMandatoryVoid && pk.bot - boxTop <= 180 ? pk.bot - boxTop : boxH) }];
-
-        const usedFillerTitlesOnPage = new Set<string>(state.fillerPlacements.map((f) => f.title));
-        for (let scIdx = 0; scIdx < subCards.length; scIdx++) {
-          if (state.fillerPlacements.length >= maxFillersAllowed) break;
-          const sc = subCards[scIdx];
-          const fb = calculateBroadsheetFlushXBounds(grid, sc.colStart, sc.colSpan);
-          const candidateArea = fb.width * sc.h;
-          if (!isMandatoryVoid && usedFillerArea + candidateArea > maxFillerAreaBudget * 1.15 && state.fillerPlacements.length >= 1) {
-            break;
-          }
-          const cardRect = { x: fb.x, y: sc.y, width: fb.width, height: sc.h };
-          if (overlapsAnyOccupied(cardRect)) continue;
-
-          // Guarantee distinct promo cards on the same page even across separate residual pockets
-          let catalogIdx = (pIdx * 2 + state.fillerPlacements.length) % brandedFillerCatalog.length;
-          for (let attempt = 0; attempt < brandedFillerCatalog.length; attempt++) {
-            const candidate = brandedFillerCatalog[(catalogIdx + attempt) % brandedFillerCatalog.length];
-            if (!usedFillerTitlesOnPage.has(candidate.title)) {
-              catalogIdx = (catalogIdx + attempt) % brandedFillerCatalog.length;
-              break;
-            }
-          }
-          const item = brandedFillerCatalog[catalogIdx];
-          usedFillerTitlesOnPage.add(item.title);
-          state.fillerPlacements.push({
-            fillerId: `filler-${edition.editionId}-p${state.page.pageNumber}-${state.fillerPlacements.length + 1}`,
-            pageId: state.page.pageId,
-            editionId: edition.editionId,
-            kind: item.kind,
-            title: item.title,
-            body: item.body,
-            attribution: item.attribution,
-            columnStart: sc.colStart,
-            columnSpan: sc.colSpan,
-            x: fb.x,
-            y: sc.y,
-            width: fb.width,
-            height: sc.h,
-            accentHex: item.accentHex,
-            bgHex: item.bgHex,
-            paperName: safePaperTitle,
-          });
-          usedFillerArea += candidateArea;
-        }
-      }
-
+      // Residual trailing pockets are handled solely by enforceEditionBottomFlush() after typography enrichment
+      // so stories preserve their locked natural typography/photo sizes and never receive duplicate 180px filler boxes.
       state.page.fillerPlacements = state.fillerPlacements;
 
       // Emit final ArticlePlacement records for this page
@@ -5121,33 +5001,83 @@ export class PagePlanningEngine {
 
     // Enrich all placed pages with authoritative Page Designer typography, balanced headline splits,
     // two-tone editorial inks, 15-20% special highlight blocks, 2D photo partition, and localized labels.
-    const enrichedPages = enrichPagePlacementTypography(
+    const preFlushEnrichedPages = enrichPagePlacementTypography(
       pages,
       grid,
       (edition as any).language || editionScript
     );
+
+    // Unified Bottom-Flush Convergence Stage (zero trailing blank white space on every generated page)
+    const flushReserveStories = availablePool
+      .filter((entry) => !globalUsedStoryIds.has(entry.story.articleId))
+      .map((entry) => entry.story);
+
+    const flushResult = enforceEditionBottomFlush({
+      pages: preFlushEnrichedPages,
+      grid,
+      brandName: brandName || edition.brandName || 'Daily Press Dispatch',
+      brandLanguage: (edition as any).language || editionScript,
+      paperFormat: template.format || (edition as any)?.paperSize || 'broadsheet',
+      headerHeightMm: template.headerHeightMm,
+      reserveStories: flushReserveStories,
+      maxIterations: 6,
+    });
+
+    for (const pulledId of flushResult.pulledStoryIds) {
+      globalUsedStoryIds.add(pulledId);
+    }
+
+    const enrichedPages =
+      flushResult.pulledStoryIds.length > 0
+        ? enrichPagePlacementTypography(flushResult.pages, grid, (edition as any).language || editionScript)
+        : flushResult.pages;
     const enrichedPlacements: ArticlePlacement[] = enrichedPages.flatMap((p) => p.blocks || []);
+
+    // Recompute final diagnostics including strict per-column bottom-flush verification
+    for (const pg of enrichedPages) {
+      pg.diagnostics = PageBalanceService.evaluatePage(
+        grid,
+        pg.blocks || [],
+        pg.adPlacements || [],
+        pg.fillerPlacements || [],
+        {
+          pageNumber: pg.pageNumber,
+          totalPages: enrichedPages.length,
+          paperFormat: template.format || (edition as any)?.paperSize || 'broadsheet',
+          headerHeightMm: template.headerHeightMm,
+        }
+      );
+      pg.occupiedArea = pg.diagnostics.occupiedAreaPercent;
+    }
+
+    // Reconcile unplaced stories after bottom-flush pullback
+    const remainingUnplaced = availablePool
+      .filter((entry) => !globalUsedStoryIds.has(entry.story.articleId))
+      .map((entry) => ({
+        story: entry.story,
+        reason: `Additional story reserved in edition pool after filling all ${totalPages} pages cleanly.`,
+      }));
 
     return {
       pages: enrichedPages,
       placements: enrichedPlacements,
       adPlacements: finalAdPlacements,
-      unplacedStories,
+      unplacedStories: remainingUnplaced,
       summary: {
-        totalPages: pages.length,
-        placedCount: finalPlacements.length,
-        unplacedCount: unplacedStories.length,
+        totalPages: enrichedPages.length,
+        placedCount: enrichedPlacements.length,
+        unplacedCount: remainingUnplaced.length,
         lockedPreservedCount,
-        leadStoryId: leadStoryId || finalPlacements[0]?.newsId,
+        leadStoryId: leadStoryId || enrichedPlacements[0]?.newsId,
         tierBreakdown: {
-          userOwnerPlaced: new Set(finalPlacements.filter((p) => p.priority?.publicationTier === 1).map((p) => p.newsId)).size,
+          userOwnerPlaced: new Set(enrichedPlacements.filter((p) => p.priority?.publicationTier === 1).map((p) => p.newsId)).size,
           userOwnerTotal: scoredStories.filter((s) => s.tier === 1).length,
-          marketplacePlaced: new Set(finalPlacements.filter((p) => p.priority?.publicationTier === 2).map((p) => p.newsId)).size,
+          marketplacePlaced: new Set(enrichedPlacements.filter((p) => p.priority?.publicationTier === 2).map((p) => p.newsId)).size,
           marketplaceTotal: scoredStories.filter((s) => s.tier === 2).length,
-          freeAppPlaced: new Set(finalPlacements.filter((p) => (p.priority?.publicationTier ?? 3) === 3).map((p) => p.newsId)).size,
+          freeAppPlaced: new Set(enrichedPlacements.filter((p) => (p.priority?.publicationTier ?? 3) === 3).map((p) => p.newsId)).size,
           freeAppTotal: scoredStories.filter((s) => s.tier === 3).length,
         },
-        unplacedMandatoryCount: unplacedStories.filter(
+        unplacedMandatoryCount: remainingUnplaced.filter(
           (u) => EditionContentEligibilityService.classifyStoryTier(u.story, edition.tenantId).publicationTier <= 2
         ).length,
         optimizationReport,

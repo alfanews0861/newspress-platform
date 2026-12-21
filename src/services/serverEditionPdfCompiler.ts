@@ -23,6 +23,8 @@ import {
   splitIntoJournalisticSentences,
 } from '../utils/newspaperTypographyEngine';
 import { ImageLayoutEngine } from './imageLayoutEngine';
+import { enforceEditionBottomFlush } from './bottomFlushSolver';
+import type { PageGrid } from '../types/edition';
 
 const MM_TO_PT = 2.8346456693;
 const FONT_CACHE_DIR = path.join(os.tmpdir(), 'newspress-pdf-fonts-v2');
@@ -798,8 +800,8 @@ export interface CompiledEditionPdfResult {
 export async function compileEditionPagesToPdfBuffer(
   params: CompileEditionPdfParams
 ): Promise<CompiledEditionPdfResult> {
-  const pages = Array.isArray(params.pages) ? params.pages : [];
-  if (pages.length === 0) {
+  const rawPages = Array.isArray(params.pages) ? params.pages : [];
+  if (rawPages.length === 0) {
     throw new Error('Cannot compile PDF: no planned pages provided.');
   }
 
@@ -812,6 +814,35 @@ export async function compileEditionPagesToPdfBuffer(
   const sx = pageWidthPt / pxW;
   const sy = pageHeightPt / pxH;
   const scaleFont = (px: number) => Math.max(6.2, px * ((sx + sy) / 2));
+
+  // Final server-side bottom-flush safety seal so even cached/legacy payloads export with zero blank bottom gaps
+  const colCount = params.paperFormat === 'tabloid' ? 5 : 8;
+  const mTop = params.gridMargins?.top ?? 24;
+  const mBottom = params.gridMargins?.bottom ?? 24;
+  const mLeft = params.gridMargins?.left ?? 22;
+  const mRight = params.gridMargins?.right ?? 22;
+  const contentWpx = Math.max(200, pxW - mLeft - mRight);
+  const gutterPx = 10;
+  const serverGrid: PageGrid = {
+    pageWidth: pxW,
+    pageHeight: pxH,
+    margins: { top: mTop, right: mRight, bottom: mBottom, left: mLeft },
+    contentWidth: contentWpx,
+    contentHeight: Math.max(300, pxH - mTop - mBottom),
+    columnCount: colCount,
+    columnWidth: (contentWpx - gutterPx * (colCount - 1)) / colCount,
+    gutterWidth: gutterPx,
+    baselineGrid: 12,
+  };
+  const sealedResult = enforceEditionBottomFlush({
+    pages: rawPages,
+    grid: serverGrid,
+    brandName: params.brandName || 'Daily Press Dispatch',
+    brandLanguage: params.brandLanguage || 'en',
+    paperFormat: params.paperFormat || 'broadsheet',
+    maxIterations: 6,
+  });
+  const pages = sealedResult.pages;
 
   // Resolve primary script font bundle (with static Indic display TTFs)
   const textSample = [
@@ -2027,33 +2058,86 @@ export async function compileEditionPagesToPdfBuffer(
         doc.restore();
       }
 
-      // 4. Classic Print Editorial Fillers (Sharp 0pt Corners, Flat Newsprint, Oxford Rules)
+      // 4. Exact-Fit Print Editorial Fillers (Proportional Typography, Ribbon Strips & Oxford Rules)
       for (const f of page.fillerPlacements || []) {
         const fx = (f.x || 0) * sx;
         const fy = (f.y || 0) * sy;
         const fw = Math.max(40, (f.width || 140) * sx);
-        const fh = Math.max(32, (f.height || 70) * sy);
-        const accent = f.kind === 'promo' ? '#991b1b' : '#0f172a';
+        const fh = Math.max(22, (f.height || 70) * sy);
+        const accent =
+          f.accentHex && /^#(0f172a|991b1b|1e3a8a|334155|7f1d1d)$/i.test(f.accentHex)
+            ? f.accentHex
+            : f.kind === 'promo'
+            ? '#991b1b'
+            : '#0f172a';
         const bgFill = f.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
-        const hdrH = 15 * sy;
+        const isCompact = Boolean(f.compactMode) || (f.height || 70) < 58;
 
         doc.save();
         doc.rect(fx, fy, fw, fh).clip();
         doc.rect(fx, fy, fw, fh).lineWidth(0.9).fillAndStroke(bgFill, '#0f172a');
         doc.moveTo(fx, fy + 1).lineTo(fx + fw, fy + 1).lineWidth(2.0).strokeColor(accent).stroke();
-        doc.moveTo(fx, fy + hdrH).lineTo(fx + fw, fy + hdrH).lineWidth(0.6).strokeColor('#cbd5e1').stroke();
-        drawMixedText(doc, f.title || 'Edition Notice', fx + 4, fy + 3.5 * sy, fontBundle.body, fontBundle.latinBold, scaleFont(8.8), accent, isIndicDoc, {
-          width: fw - 8,
-          align: 'center',
-          lineBreak: false,
-          ellipsis: true,
-        });
-        drawMixedText(doc, f.body || '', fx + 6, fy + hdrH + 4 * sy, fontBundle.body, fontBundle.latinRegular, scaleFont(fh >= 80 * sy ? 10.2 : 9.2), '#0f172a', isIndicDoc, {
-          width: fw - 12,
-          height: Math.max(12, fh - hdrH - 12 * sy),
-          align: 'center',
-          ellipsis: true,
-        });
+
+        if (isCompact) {
+          const compactFont = scaleFont(f.fontSizePx || 8.4);
+          const ribbonText = `${f.title || 'Editorial Note'}: ${f.body || ''}`.trim();
+          drawMixedText(
+            doc,
+            ribbonText,
+            fx + 6,
+            fy + Math.max(4, (fh - compactFont * 1.4) / 2),
+            fontBundle.body,
+            fontBundle.latinRegular,
+            compactFont,
+            '#0f172a',
+            isIndicDoc,
+            {
+              width: Math.max(20, fw - 12),
+              height: Math.max(10, fh - 4),
+              align: 'center',
+              ellipsis: true,
+            }
+          );
+        } else {
+          const hdrH = Math.min(20 * sy, Math.max(14 * sy, fh * 0.19));
+          const hasAttr = Boolean(f.attribution) && (f.height || 70) >= 54;
+          const attrH = hasAttr ? Math.min(15 * sy, Math.max(11 * sy, fh * 0.13)) : 0;
+          const bodyFontPx = Math.min(10.8, f.fontSizePx || ((f.height || 70) >= 120 ? 10.2 : (f.height || 70) >= 85 ? 9.6 : 9.0));
+          const scaledBodyPt = scaleFont(bodyFontPx);
+          const targetBodyLineGap = Math.max(1.2, scaledBodyPt * Math.min(1.42, f.lineHeight || 1.38) - scaledBodyPt);
+          const bodyZoneTop = fy + hdrH + 3 * sy;
+          const bodyZoneH = Math.max(14, fh - hdrH - attrH - 6 * sy);
+          doc.font(fontBundle.body).fontSize(scaledBodyPt);
+          const bodyTextClean = cleanPdfText(f.body || '');
+          const measuredBodyH = bodyTextClean
+            ? doc.heightOfString(bodyTextClean, { width: Math.max(20, fw - 14), lineGap: targetBodyLineGap, align: 'center' })
+            : 0;
+          const centeredBodyY = bodyZoneTop + Math.max(0, (bodyZoneH - Math.min(bodyZoneH, measuredBodyH)) / 2);
+
+          doc.moveTo(fx, fy + hdrH).lineTo(fx + fw, fy + hdrH).lineWidth(0.6).strokeColor('#cbd5e1').stroke();
+          drawMixedText(doc, f.title || 'Edition Notice', fx + 4, fy + Math.max(2.5, (hdrH - scaleFont(8.8)) / 2), fontBundle.body, fontBundle.latinBold, scaleFont(8.8), accent, isIndicDoc, {
+            width: fw - 8,
+            align: 'center',
+            lineBreak: false,
+            ellipsis: true,
+          });
+          drawMixedText(doc, bodyTextClean, fx + 7, centeredBodyY, fontBundle.body, fontBundle.latinRegular, scaledBodyPt, '#0f172a', isIndicDoc, {
+            width: Math.max(20, fw - 14),
+            height: bodyZoneH,
+            align: 'center',
+            lineGap: targetBodyLineGap,
+            ellipsis: true,
+          });
+          if (hasAttr && f.attribution) {
+            doc.moveTo(fx, fy + fh - attrH).lineTo(fx + fw, fy + fh - attrH).lineWidth(0.5).strokeColor('#e2e8f0').stroke();
+            drawMixedText(doc, f.attribution, fx + 6, fy + fh - attrH + 2.5 * sy, fontBundle.body, fontBundle.latinRegular, scaleFont(7.5), '#334155', isIndicDoc, {
+              width: fw - 12,
+              align: 'right',
+              lineBreak: false,
+              ellipsis: true,
+            });
+          }
+        }
         doc.restore();
       }
 

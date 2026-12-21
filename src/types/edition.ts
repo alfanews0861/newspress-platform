@@ -395,6 +395,7 @@ export interface ArticlePlacement {
   categoryAccentHex?: string;
   categoryTintHex?: string;
   bodyLineHeight?: number;
+  paragraphGapPx?: number;
   effectiveInternalCols?: number;
   effectivePhotoPlacement?: 'top' | 'left' | 'right' | 'middle' | 'none';
   showTopAccentRule?: boolean;
@@ -509,6 +510,17 @@ export interface PageDiagnostics {
   warnings: string[];
   info: string[];
   canFinalize: boolean;
+  columnBottomGapsPx?: number[];
+  maxColumnBottomGapPx?: number;
+  blankBottomAreaPct?: number;
+  unsealedBottomPockets?: {
+    colStart: number;
+    colSpan: number;
+    yStart: number;
+    yEnd: number;
+    heightPx: number;
+  }[];
+  bottomFlushPassed?: boolean;
 }
 
 export interface FillerPlacement {
@@ -528,6 +540,9 @@ export interface FillerPlacement {
   accentHex?: string;
   bgHex?: string;
   paperName?: string;
+  fontSizePx?: number;
+  lineHeight?: number;
+  compactMode?: boolean;
 }
 
 export interface NewspaperPage {

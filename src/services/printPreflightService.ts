@@ -59,7 +59,13 @@ export class PrintPreflightService {
       const placements = page.blocks || [];
       const ads = page.adPlacements || [];
 
-      const balance = PageBalanceService.evaluatePage(grid, placements, ads);
+      const balance = PageBalanceService.evaluatePage(grid, placements, ads, page.fillerPlacements || [], {
+        pageNumber: page.pageNumber,
+        totalPages: snapshot.pages.length,
+        paperFormat: template.format,
+        headerHeightMm: template.headerHeightMm,
+        enforceBottomFlush: grid.pageWidth >= 900,
+      });
       if (balance.errors.length > 0) {
         pageErrors.push(...balance.errors);
       }

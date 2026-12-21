@@ -113,8 +113,14 @@ export class EditionPreflightService {
         }
       }
 
-      // Check Page Balance & Collisions
-      const diag = PageBalanceService.evaluatePage(grid, placements, ads, page.fillerPlacements || []);
+      // Check Page Balance, Collisions & Blocking Bottom-Flush Compliance
+      const diag = PageBalanceService.evaluatePage(grid, placements, ads, page.fillerPlacements || [], {
+        pageNumber: page.pageNumber,
+        totalPages: pages.length,
+        paperFormat: template.format,
+        headerHeightMm: template.headerHeightMm,
+        enforceBottomFlush: grid.pageWidth >= 900,
+      });
       for (const err of diag.errors) {
         // Hard errors: overflow or collision
         pageErrors.push(`Page ${page.pageNumber}: ${err}`);

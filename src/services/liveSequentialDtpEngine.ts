@@ -30,6 +30,9 @@ import { NewsArticle } from '../types/news';
 import { GridCalculationService } from './gridCalculationService';
 import { PageBalanceService } from './pageBalanceService';
 import { PagePlanningEngine, PagePlanningInput, PagePlanningOutput } from './pagePlanningEngine';
+import { enforceEditionBottomFlush } from './bottomFlushSolver';
+import { EditorialFillerService } from './editorialFillerService';
+import { autoExpandTrailingStoriesViaServer } from './storyFitClient';
 import {
   detectIndicScript,
   enrichPagePlacementTypography,
@@ -1243,8 +1246,72 @@ export async function composeEditionLiveSequentialDtp(
   }
 
   // Enrich all live-typeset pages with two-tone headline splits, fonts, and localized labels
-  const enrichedPages = enrichPagePlacementTypography(finalPages, grid, brandLanguage);
+  const preFlushEnrichedPages = enrichPagePlacementTypography(finalPages, grid, brandLanguage);
+
+  // Automatic background step: expand short trailing stories above bottom gaps via server
+  // strictly preserving source facts (fails open cleanly into deterministic bottom-flush solver)
+  const serverFitRes = await autoExpandTrailingStoriesViaServer({
+    pages: preFlushEnrichedPages,
+    grid,
+    brandLanguage,
+    paperFormat: input.template.format || (input.edition as any)?.paperSize || 'broadsheet',
+    headerHeightMm: input.template.headerHeightMm,
+    maxStories: 6,
+  });
+
+  // Unified Bottom-Flush Convergence Stage (Stages 1..4: spare stories -> content growth -> stack distribute -> exact-fit boxes)
+  const reserveArticlesForFlush = (input.stories || []).filter(
+    (s) => s?.articleId && !usedAcrossEdition.has(s.articleId)
+  );
+  const customBoxSeeds = EditorialFillerService.getPool(
+    String(brandLanguage).toLowerCase().startsWith('te') ? 'te' : 'en'
+  ).map((it) => ({
+    id: it.id,
+    kind: it.kind,
+    title: it.title,
+    body: it.body,
+    attribution: it.attribution || '',
+    accentHex: it.kind === 'promo' ? '#991b1b' : '#0f172a',
+    bgHex: it.kind === 'neeti' || it.kind === 'almanac' ? '#f8fafc' : '#ffffff',
+  }));
+
+  const flushResult = enforceEditionBottomFlush({
+    pages: serverFitRes.pages,
+    grid,
+    brandName: input.brandName || input.edition.brandName || 'Daily Press Dispatch',
+    brandLanguage,
+    paperFormat: input.template.format || (input.edition as any)?.paperSize || 'broadsheet',
+    headerHeightMm: input.template.headerHeightMm,
+    reserveStories: reserveArticlesForFlush,
+    customFillerPool: customBoxSeeds,
+    maxIterations: 6,
+  });
+
+  // Track any newly pulled stories & re-enrich typography cleanly
+  for (const pulledId of flushResult.pulledStoryIds) {
+    usedAcrossEdition.add(pulledId);
+  }
+  const enrichedPages = flushResult.pulledStoryIds.length > 0
+    ? enrichPagePlacementTypography(flushResult.pages, grid, brandLanguage)
+    : flushResult.pages;
   const enrichedPlacements: ArticlePlacement[] = enrichedPages.flatMap((p) => p.blocks || []);
+
+  // Re-evaluate final page diagnostics including exact per-column bottom-flush status
+  for (const pg of enrichedPages) {
+    pg.diagnostics = PageBalanceService.evaluatePage(
+      grid,
+      pg.blocks || [],
+      pg.adPlacements || [],
+      pg.fillerPlacements || [],
+      {
+        pageNumber: pg.pageNumber,
+        totalPages: enrichedPages.length,
+        paperFormat: input.template.format || (input.edition as any)?.paperSize || 'broadsheet',
+        headerHeightMm: input.template.headerHeightMm,
+      }
+    );
+    pg.occupiedArea = pg.diagnostics.occupiedAreaPercent;
+  }
 
   // Recompute unplaced stories list accurately
   const unplacedStories = (input.stories || [])

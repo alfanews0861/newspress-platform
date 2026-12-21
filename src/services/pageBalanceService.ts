@@ -10,6 +10,11 @@
 import { PageGrid, ArticlePlacement, AdvertisementPlacement, FillerPlacement, PageDiagnostics } from '../types/edition';
 import { GridCalculationService } from './gridCalculationService';
 import { NEWSPAPER_DESIGN_RULES } from '../config/newspaperDesignStandards';
+import {
+  analyzePageBottomFlush,
+  BOTTOM_FLUSH_TOLERANCE_PX,
+  resolvePageVerticalBounds,
+} from './bottomFlushSolver';
 
 export class PageBalanceService {
   /**
@@ -19,7 +24,15 @@ export class PageBalanceService {
     grid: PageGrid,
     placements: ArticlePlacement[],
     adPlacements: AdvertisementPlacement[] = [],
-    fillerPlacements: FillerPlacement[] = []
+    fillerPlacements: FillerPlacement[] = [],
+    boundsOpts?: {
+      pageNumber?: number;
+      totalPages?: number;
+      paperFormat?: string;
+      headerHeightMm?: number;
+      enforceBottomFlush?: boolean;
+      tolerancePx?: number;
+    }
   ): PageDiagnostics {
     const errors: string[] = [];
     const warnings: string[] = [];
@@ -227,6 +240,65 @@ export class PageBalanceService {
       warnings.push('Page contains no photographs or visual artwork (text-heavy grey wall).');
     }
 
+    // 7. Per-column bottom-flush verification (exact gap against footer / imprint boundary)
+    let columnBottomGapsPx: number[] | undefined;
+    let maxColumnBottomGapPx: number | undefined;
+    let blankBottomAreaPct: number | undefined;
+    let unsealedBottomPockets: PageDiagnostics['unsealedBottomPockets'];
+    let bottomFlushPassed: boolean | undefined;
+
+    if (placements.length > 0 || adPlacements.length > 0 || fillerPlacements.length > 0) {
+      const tol = boundsOpts?.tolerancePx ?? BOTTOM_FLUSH_TOLERANCE_PX;
+      const vBounds =
+        boundsOpts?.pageNumber && boundsOpts?.totalPages
+          ? resolvePageVerticalBounds({
+              grid,
+              pageNumber: boundsOpts.pageNumber,
+              totalPages: boundsOpts.totalPages,
+              paperFormat: boundsOpts.paperFormat,
+              headerHeightMm: boundsOpts.headerHeightMm,
+            })
+          : {
+              startY: grid.margins.top,
+              endY: grid.margins.top + grid.contentHeight,
+            };
+
+      const flushCheck = analyzePageBottomFlush({
+        grid,
+        blocks: placements,
+        adPlacements,
+        fillerPlacements,
+        startY: vBounds.startY,
+        endY: vBounds.endY,
+        tolerancePx: tol,
+      });
+
+      columnBottomGapsPx = flushCheck.columnBottomGapsPx;
+      maxColumnBottomGapPx = flushCheck.maxColumnBottomGapPx;
+      blankBottomAreaPct = flushCheck.blankBottomAreaPct;
+      unsealedBottomPockets = flushCheck.unsealedBottomPockets.map((p) => ({
+        colStart: p.colStart,
+        colSpan: p.colSpan,
+        yStart: p.top,
+        yEnd: p.bot,
+        heightPx: p.height,
+      }));
+      bottomFlushPassed = flushCheck.bottomFlushPassed;
+
+      if (!flushCheck.bottomFlushPassed) {
+        const affectedCols = flushCheck.columnBottomGapsPx
+          .map((gap, idx) => (gap > tol ? `Col ${idx + 1} (${gap}px)` : null))
+          .filter(Boolean)
+          .join(', ');
+        const msg = `Bottom white space detected (${flushCheck.maxColumnBottomGapPx}px max gap; ${flushCheck.blankBottomAreaPct}% blank bottom area). Unflush columns: ${affectedCols || 'multiple columns'}.`;
+        if (boundsOpts?.enforceBottomFlush) {
+          errors.push(msg);
+        } else {
+          warnings.push(msg);
+        }
+      }
+    }
+
     // Determine overall diagnostic status
     let status: PageDiagnostics['status'] = 'balanced';
     if (errors.length > 0 || hasOverlap) {
@@ -241,7 +313,7 @@ export class PageBalanceService {
 
     if (errors.length === 0 && warnings.length === 0) {
       info.push('Page layout is well-proportioned with clear lead hierarchy.');
-      info.push('All story blocks snap accurately to column grid lines.');
+      info.push('All story blocks snap accurately to column grid lines and bottom margin.');
     }
 
     return {
@@ -268,7 +340,12 @@ export class PageBalanceService {
       errors,
       warnings,
       info,
-      canFinalize: errors.length === 0,
+      canFinalize: errors.length === 0 && (bottomFlushPassed !== false || !boundsOpts?.enforceBottomFlush),
+      columnBottomGapsPx,
+      maxColumnBottomGapPx,
+      blankBottomAreaPct,
+      unsealedBottomPockets,
+      bottomFlushPassed,
     };
   }
 }

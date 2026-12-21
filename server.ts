@@ -17,8 +17,14 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { PagePlanningEngine } from './src/services/pagePlanningEngine';
 import { GridCalculationService } from './src/services/gridCalculationService';
-import { enrichPagePlacementTypography } from './src/utils/newspaperTypographyEngine';
+import { enrichPagePlacementTypography, detectIndicScript } from './src/utils/newspaperTypographyEngine';
 import { compileEditionPagesToPdfBuffer } from './src/services/serverEditionPdfCompiler';
+import {
+  analyzePageBottomFlush,
+  findUnderfilledStoryBlocks,
+  resolvePageVerticalBounds,
+} from './src/services/bottomFlushSolver';
+import { getLockedBodyTypography } from './src/config/newspaperDesignStandards';
 import { razorpayServerGateway, RazorpayGatewayError } from './src/services/payment/razorpayServerGateway';
 import { PaymentWebhookService } from './src/services/paymentWebhookService';
 import { buildKnowledgeBasePrompt } from './src/services/helpKnowledgeService';
@@ -167,6 +173,261 @@ async function callGeminiJson(
     }
   }
   return null;
+}
+
+// Bounded in-memory cache for fact-preserving column-fit story expansions
+const storyExpansionCache = new Map<string, { sentences: string[]; createdAt: number }>();
+const MAX_EXPANSION_CACHE_ITEMS = 220;
+
+const ALLOWED_EXPANSION_LANGS = new Set(['te', 'hi', 'ta', 'kn', 'ml', 'bn', 'mr', 'gu', 'pa', 'or', 'en']);
+
+function sanitizeExpandedSentences(rawList: unknown, existingText: string, language: string): string[] {
+  if (!Array.isArray(rawList)) return [];
+  const normExisting = String(existingText || '').toLowerCase().replace(/\s+/g, ' ');
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawList) {
+    const cleaned = String(item || '')
+      .replace(/^[-*•\d.)\s]+/, '')
+      .replace(/```[\s\S]*?```/g, '')
+      .replace(/[*_#`]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned.length < 18 || cleaned.length > 420) continue;
+    const norm = cleaned.toLowerCase();
+    if (seen.has(norm) || normExisting.includes(norm.slice(0, Math.min(48, norm.length)))) continue;
+    // Reject purely English boilerplate inside Indic story copy
+    if (language !== 'en' && /^[A-Za-z0-9\s.,!?:;"'()\-]+$/.test(cleaned)) continue;
+    seen.add(norm);
+    out.push(cleaned);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+async function expandStoryPreservingFacts(params: {
+  headline: string;
+  leadParagraph?: string;
+  bodyContent: string;
+  neededWords: number;
+  language: string;
+  timeoutMs?: number;
+}): Promise<{ sentences: string[]; cached: boolean }> {
+  const headline = String(params.headline || '').trim().slice(0, 300);
+  const lead = String(params.leadParagraph || '').trim().slice(0, 1200);
+  const body = String(params.bodyContent || '').trim().slice(0, 5000);
+  const language = ALLOWED_EXPANSION_LANGS.has(String(params.language || 'en').toLowerCase().slice(0, 2))
+    ? String(params.language || 'en').toLowerCase().slice(0, 2)
+    : 'en';
+  const neededWords = Math.max(20, Math.min(160, Math.round(Number(params.neededWords) || 55)));
+  const timeoutMs = Math.max(2500, Math.min(12000, Number(params.timeoutMs) || 7500));
+
+  if (!headline && !body) return { sentences: [], cached: false };
+
+  const cacheKey = `${language}::${neededWords}::${headline.slice(0, 80)}::${body.slice(0, 160)}`;
+  const cached = storyExpansionCache.get(cacheKey);
+  if (cached && Date.now() - cached.createdAt < 6 * 60 * 60 * 1000) {
+    return { sentences: cached.sentences, cached: true };
+  }
+
+  const clients = getGeminiClients();
+  if (clients.length === 0) return { sentences: [], cached: false };
+
+  const langLabel = LANGUAGE_PROMPT_NAMES[language] || 'Indian English';
+  const sentenceCount = Math.max(2, Math.min(7, Math.round(neededWords / 18)));
+  const existingCombined = `${headline}\n${lead}\n${body}`.trim();
+
+  const systemInstruction = [
+    `You are a senior sub-editor preparing print-ready copy in ${langLabel}.`,
+    'CRITICAL FACT-PRESERVATION RULE: Never invent, fabricate, or assume any new facts, names, people, ministries, quotes, statistics, percentages, dates, budgets, places, or events not explicitly stated in the source article.',
+    'Expand length ONLY by providing neutral journalistic elaboration, clear restatement of public relevance already implied by the story, structured editorial context strictly grounded in the source facts, and a measured concluding takeaway.',
+    `Write strictly in natural, authoritative newspaper ${langLabel}. No markdown, no bullets, no headings, no numbering.`,
+    `Return ONLY a JSON array of ${sentenceCount} complete sentences totaling approximately ${neededWords} words.`,
+  ].join(' ');
+
+  const promptInput = `Source Headline: ${headline}\nSource Lead: ${lead}\nSource Body: ${body.slice(0, 2400)}\n\nWrite ${sentenceCount} complete continuation sentences (~${neededWords} words) that naturally follow the source body and fit the remaining newspaper column space without altering or inventing any facts.`;
+
+  for (const { client, label } of clients) {
+    try {
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error(`Story fit timeout (${timeoutMs}ms)`)), timeoutMs)
+      );
+      const callPromise = client.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: promptInput,
+        generation_config: { thinking_level: 'low' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+      });
+      const interaction = await Promise.race([callPromise, timeoutPromise]);
+      const rawText = interaction?.output_text;
+      if (rawText) {
+        let parsed: unknown = null;
+        try {
+          parsed = JSON.parse(stripJsonCodeFence(rawText));
+        } catch {
+          const match = rawText.match(/\[[\s\S]*\]/);
+          if (match) {
+            try { parsed = JSON.parse(match[0]); } catch {}
+          }
+        }
+        const sentences = sanitizeExpandedSentences(parsed, existingCombined, language);
+        if (sentences.length > 0) {
+          if (storyExpansionCache.size >= MAX_EXPANSION_CACHE_ITEMS) {
+            const oldestKey = storyExpansionCache.keys().next().value;
+            if (oldestKey) storyExpansionCache.delete(oldestKey);
+          }
+          storyExpansionCache.set(cacheKey, { sentences, createdAt: Date.now() });
+          return { sentences, cached: false };
+        }
+      }
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      console.warn(`[Story Fit Server] ${label}: ${msg.slice(0, 160)}`);
+      if (
+        msg.includes('402') ||
+        msg.includes('RESOURCE_EXHAUSTED') ||
+        msg.includes('PERMISSION_DENIED') ||
+        msg.includes('API_KEY_INVALID')
+      ) {
+        continue;
+      }
+    }
+  }
+
+  return { sentences: [], cached: false };
+}
+
+/**
+ * Automatically expands short trailing stories above bottom white gaps inside the server
+ * before PDF compilation so real fact-grounded news prose fills the column cleanly.
+ * Capped for low latency (max 6 blocks per edition) with safe fallback to deterministic flush.
+ */
+async function autoExpandBottomGapStoriesOnServer(params: {
+  pages: any[];
+  grid: any;
+  paperFormat?: string;
+  brandLanguage?: string;
+}): Promise<number> {
+  const { pages, grid, paperFormat = 'broadsheet', brandLanguage = 'en' } = params;
+  if (!Array.isArray(pages) || pages.length === 0 || !grid) return 0;
+  if (getGeminiClients().length === 0) return 0;
+
+  type Candidate = { page: any; block: any; gapPx: number; neededWords: number; lang: string; expandBoxHeight: boolean };
+  const candidates: Candidate[] = [];
+  const seenBlockIds = new Set<any>();
+  const totalPages = pages.length;
+
+  // 1. Detect outer bottom-edge gaps (unsealed pockets)
+  for (let i = 0; i < totalPages; i++) {
+    const pg = pages[i];
+    const blocks: any[] = Array.isArray(pg?.blocks) ? pg.blocks : [];
+    if (blocks.length === 0) continue;
+    const vb = resolvePageVerticalBounds({
+      grid,
+      pageNumber: pg.pageNumber || i + 1,
+      totalPages,
+      paperFormat,
+    });
+    const status = analyzePageBottomFlush({
+      grid,
+      blocks,
+      adPlacements: Array.isArray(pg?.adPlacements) ? pg.adPlacements : [],
+      fillerPlacements: Array.isArray(pg?.fillerPlacements) ? pg.fillerPlacements : [],
+      startY: vb.startY,
+      endY: vb.endY,
+      tolerancePx: 12,
+    });
+    if (status.bottomFlushPassed) continue;
+
+    for (const pk of status.unsealedBottomPockets) {
+      if (!pk.isBottomEdge || pk.height < 42 || pk.height > 260) continue;
+      const above = blocks.filter(
+        (b) =>
+          b &&
+          !b.locked &&
+          !b.continuedOnPage &&
+          Math.abs((b.y || 0) + (b.height || 0) - pk.top) <= 22 &&
+          (b.x || 0) >= pk.x - 4 &&
+          (b.x || 0) + (b.width || 0) <= pk.x + pk.width + 4 &&
+          String(b.articleTitle || '').trim().length > 4
+      );
+      if (above.length !== 1) continue;
+      const target = above[0];
+      const lang = detectIndicScript(`${target.articleTitle || ''} ${target.bodyContent || ''}`, brandLanguage);
+      const typo = getLockedBodyTypography(lang as any);
+      const isIndic = lang !== 'en';
+      const cols = Math.max(1, Number(target.columnSpan) || 1);
+      const colW = Math.max(66, ((target.width || 160) - (cols - 1) * 12) / cols);
+      const linesAdded = Math.max(2, Math.floor(pk.height / (typo.fontSizePx * typo.lineHeight)));
+      const wordsPerLine = Math.max(3, Math.floor(colW / (typo.fontSizePx * (isIndic ? 3.2 : 2.6))));
+      const neededWords = Math.max(24, Math.min(130, linesAdded * cols * wordsPerLine));
+      seenBlockIds.add(target);
+      candidates.push({ page: pg, block: target, gapPx: pk.height, neededWords, lang, expandBoxHeight: true });
+    }
+  }
+
+  // 2. Also detect stretched/under-filled story boxes whose outer rectangle already reaches endY
+  const underfilled = findUnderfilledStoryBlocks({
+    pages,
+    grid,
+    brandLanguage,
+    paperFormat,
+    minBlankPx: 46,
+  });
+  for (const uf of underfilled) {
+    if (seenBlockIds.has(uf.block)) continue;
+    seenBlockIds.add(uf.block);
+    candidates.push({
+      page: pages[uf.pageIndex],
+      block: uf.block,
+      gapPx: uf.internalGapPx,
+      neededWords: uf.neededWords,
+      lang: uf.script,
+      expandBoxHeight: false,
+    });
+  }
+
+  if (candidates.length === 0) return 0;
+  // Prioritize outer gaps and largest internal blank voids, capped at 18 blocks in batches of 6
+  const selected = candidates.slice(0, 18);
+
+  let expandedCount = 0;
+  for (let start = 0; start < selected.length; start += 6) {
+    const chunk = selected.slice(start, start + 6);
+    await Promise.all(
+      chunk.map(async (c) => {
+        const res = await expandStoryPreservingFacts({
+          headline: c.block.articleTitle || '',
+          leadParagraph: c.block.leadParagraph || '',
+          bodyContent: c.block.bodyContent || '',
+          neededWords: c.neededWords,
+          language: c.lang,
+          timeoutMs: 7000,
+        });
+        if (res.sentences.length > 0) {
+          const currentBody = String(c.block.bodyContent || '').trim();
+          c.block.bodyContent = currentBody
+            ? `${currentBody}\n\n${res.sentences.join(' ')}`
+            : res.sentences.join(' ');
+          if (c.expandBoxHeight) {
+            c.block.height = Math.round((c.block.height || 160) + c.gapPx);
+          }
+          expandedCount++;
+        }
+      })
+    );
+  }
+
+  return expandedCount;
 }
 
 const ALLOWED_IMAGE_PROXY_MIMES = new Set([
@@ -2342,6 +2603,32 @@ ${newsText.slice(0, 10000)}`;
         pages = enrichPagePlacementTypography(pages, calculatedGrid, brandLanguage);
       }
 
+      // Automatic server-side fact-preserving story expansion for short trailing blocks above bottom gaps
+      const expansionGrid = calculatedGrid || {
+        pageWidth: pageWidthPx,
+        pageHeight: pageHeightPx,
+        margins: body.gridMargins || { top: 24, right: 22, bottom: 24, left: 22 },
+        contentWidth: Math.max(200, pageWidthPx - ((body.gridMargins?.left ?? 22) + (body.gridMargins?.right ?? 22))),
+        contentHeight: Math.max(300, pageHeightPx - ((body.gridMargins?.top ?? 24) + (body.gridMargins?.bottom ?? 24))),
+        columnCount: body.paperFormat === 'tabloid' ? 5 : 8,
+        columnWidth: 140,
+        gutterWidth: 10,
+        baselineGrid: 12,
+      };
+      try {
+        const expandedCount = await autoExpandBottomGapStoriesOnServer({
+          pages,
+          grid: expansionGrid,
+          paperFormat: body.paperFormat || 'broadsheet',
+          brandLanguage,
+        });
+        if (expandedCount > 0) {
+          console.log(`[Print Edition Server] Auto-expanded ${expandedCount} trailing story block(s) to fit bottom margin.`);
+        }
+      } catch (expErr: any) {
+        console.warn('[Print Edition Server] Auto story expansion skipped:', expErr?.message || expErr);
+      }
+
       const storyCount = pages.reduce((sum: number, p: any) => sum + (Array.isArray(p.blocks) ? p.blocks.length : 0), 0);
 
       let pdfBase64 = '';
@@ -2484,6 +2771,42 @@ ${newsText.slice(0, 10000)}`;
     '/api/renderEditionPdf',
     serverEntitlementGate.requirePaidEntitlement('edition'),
     handleServerEditionPdfGeneration
+  );
+
+  // 5B-2. Fact-Preserving Story Column-Fit Expansion Endpoint (Paid Plan Required)
+  app.post(
+    '/api/newspaper/expand-story-fit',
+    serverEntitlementGate.requirePaidEntitlement('edition'),
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const {
+          headline = '',
+          leadParagraph = '',
+          bodyContent = '',
+          neededWords = 55,
+          language = 'en',
+        } = req.body || {};
+
+        if (typeof headline !== 'string' || typeof bodyContent !== 'string') {
+          return res.status(400).json({ error: 'Headline and bodyContent must be strings.' });
+        }
+        const result = await expandStoryPreservingFacts({
+          headline: headline.slice(0, 300),
+          leadParagraph: typeof leadParagraph === 'string' ? leadParagraph.slice(0, 1200) : '',
+          bodyContent: bodyContent.slice(0, 5000),
+          neededWords: Math.max(20, Math.min(160, Number(neededWords) || 55)),
+          language: typeof language === 'string' ? language.slice(0, 16) : 'en',
+        });
+        const addedWords = result.sentences.join(' ').split(/\s+/).filter(Boolean).length;
+        return res.json({
+          sentences: result.sentences,
+          addedWords,
+          cached: result.cached,
+        });
+      } catch {
+        return res.status(500).json({ error: 'Unable to expand story for column fit.' });
+      }
+    }
   );
 
   // 5C. Editorial Filler Pool Generator Endpoint (Paid Plan Required)

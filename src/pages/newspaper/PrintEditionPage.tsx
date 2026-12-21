@@ -40,6 +40,7 @@ import { EditionContentEligibilityService } from '../../services/editionContentE
 import { EditionAdvertisementService } from '../../services/editionAdvertisementService';
 import { AdvertisementLayoutAdapter } from '../../services/advertisementLayoutAdapter';
 import { EditorialFillerService } from '../../services/editorialFillerService';
+import { enforceEditionBottomFlush } from '../../services/bottomFlushSolver';
 import { newsSubmissionService } from '../../services/newsSubmissionService';
 import { marketplaceService } from '../../services/marketplaceService';
 import { marketplaceContentWorkspaceService } from '../../services/marketplaceContentWorkspaceService';
@@ -809,11 +810,22 @@ export const PrintEditionPage: React.FC = () => {
           })),
         }));
 
-        const preparedPages = enrichPagePlacementTypography(
+        const enrichedPreparedPages = enrichPagePlacementTypography(
           rawPreparedPages,
           targetGrid,
           brand.language || 'en'
         );
+
+        const preparedFlush = enforceEditionBottomFlush({
+          pages: enrichedPreparedPages,
+          grid: targetGrid,
+          brandName: brand.name || 'Daily Press Dispatch',
+          brandLanguage: brand.language || 'en',
+          paperFormat: targetTemplate.format || brand.paperSize || 'broadsheet',
+          headerHeightMm: targetTemplate.headerHeightMm,
+          maxIterations: 6,
+        });
+        const preparedPages = preparedFlush.pages;
 
         if (preparedPages.length === 0) {
           throw new Error('Unable to compose print edition pages: no eligible stories available.');
