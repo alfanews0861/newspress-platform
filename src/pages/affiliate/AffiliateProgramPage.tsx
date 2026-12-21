@@ -35,7 +35,11 @@ import { Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
-import { AffiliateService } from '../../services/affiliateService';
+import {
+  AffiliateService,
+  PAN_REGEX,
+  REFERRAL_ATTRIBUTION_DAYS,
+} from '../../services/affiliateService';
 import {
   AffiliatePartner,
   ReferralLead,
@@ -72,27 +76,58 @@ export const AffiliateProgramPage: React.FC = () => {
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string>('');
   const [qrError, setQrError] = useState<string | null>(null);
 
-  const loadData = () => {
-    try {
-      const prof = AffiliateService.getAffiliateProfile(user?.uid);
-      if (prof) {
-        setPartner(prof);
-        setPayoutUpi(prof.upiId || '');
-        setPayoutPan(prof.panNumber || '');
+  const [isSyncing, setIsSyncing] = useState(false);
 
-        setLeads(AffiliateService.getLeads(prof.affiliateId));
-        setCommissions(AffiliateService.getCommissions(prof.affiliateId));
-        setPayouts(AffiliateService.getPayoutHistory(prof.affiliateId));
-        setAssets(AffiliateService.getMarketingAssets(prof.referralCode));
-      }
+  const loadData = async () => {
+    if (!user?.uid) {
+      setPartner(null);
+      setLeads([]);
+      setCommissions([]);
+      setPayouts([]);
+      setAssets([]);
+      return;
+    }
+    const userInput = {
+      uid: user.uid,
+      email: user.email,
+      displayName: user.displayName,
+    };
+    try {
+      // Paint immediately from local cache, then hydrate from authoritative Firestore backend
+      const localProf = AffiliateService.getAffiliateProfile(userInput);
+      setPartner(localProf);
+      setPayoutUpi(localProf.upiId || '');
+      setPayoutPan(localProf.panNumber || '');
+      setLeads(AffiliateService.getLeads(localProf.affiliateId));
+      setCommissions(AffiliateService.getCommissions(localProf.affiliateId));
+      setPayouts(AffiliateService.getPayoutHistory(localProf.affiliateId));
+      setAssets(AffiliateService.getMarketingAssets(localProf.referralCode));
+
+      setIsSyncing(true);
+      const live = await AffiliateService.fetchAffiliateDashboard(userInput);
+      setPartner(live.partner);
+      setPayoutUpi(live.partner.upiId || '');
+      setPayoutPan(live.partner.panNumber || '');
+      setPayoutAmount((prev) => {
+        if (live.partner.availableBalance >= 1000 && prev > live.partner.availableBalance) {
+          return live.partner.availableBalance;
+        }
+        return prev < 1000 ? 1000 : prev;
+      });
+      setLeads(live.leads);
+      setCommissions(live.commissions);
+      setPayouts(live.payouts);
+      setAssets(AffiliateService.getMarketingAssets(live.partner.referralCode));
     } catch (err) {
       console.error('Failed to load affiliate partner data:', err);
+    } finally {
+      setIsSyncing(false);
     }
   };
 
   useEffect(() => {
-    loadData();
-  }, [user]);
+    void loadData();
+  }, [user?.uid, user?.email, user?.displayName]);
 
   useEffect(() => {
     const targetUrl = partner?.referralLink;
@@ -119,9 +154,38 @@ export const AffiliateProgramPage: React.FC = () => {
     };
   }, [partner?.referralLink]);
 
-  if (!partner) {
-    return <div className="p-8 text-slate-500">Loading Affiliate Partner Console...</div>;
+  if (!user?.uid || !partner) {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 text-center text-sm text-slate-500 dark:text-slate-400">
+        {user?.uid ? 'Loading Affiliate Partner Console...' : 'Please sign in to access your exclusive partner referral link.'}
+      </div>
+    );
   }
+
+  const copyTextSafely = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {
+      // Fallback below
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  };
 
   const handleDownloadQrPng = () => {
     if (!qrCodeDataUrl || !document.body) return;
@@ -133,22 +197,28 @@ export const AffiliateProgramPage: React.FC = () => {
     link.remove();
   };
 
-  const handleCopyLink = () => {
-    navigator.clipboard.writeText(partner.referralLink);
-    setCopiedLink(true);
-    setTimeout(() => setCopiedLink(false), 2500);
+  const handleCopyLink = async () => {
+    const ok = await copyTextSafely(partner.referralLink);
+    if (ok) {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2500);
+    }
   };
 
-  const handleCopyCode = () => {
-    navigator.clipboard.writeText(partner.referralCode);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2500);
+  const handleCopyCode = async () => {
+    const ok = await copyTextSafely(partner.referralCode);
+    if (ok) {
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2500);
+    }
   };
 
-  const handleCopyAsset = (asset: AffiliateMarketingAsset) => {
-    navigator.clipboard.writeText(asset.content);
-    setCopiedAssetId(asset.assetId);
-    setTimeout(() => setCopiedAssetId(null), 2500);
+  const handleCopyAsset = async (asset: AffiliateMarketingAsset) => {
+    const ok = await copyTextSafely(asset.content);
+    if (ok) {
+      setCopiedAssetId(asset.assetId);
+      setTimeout(() => setCopiedAssetId(null), 2500);
+    }
   };
 
   const handleShareWhatsApp = (asset: AffiliateMarketingAsset) => {
@@ -156,7 +226,7 @@ export const AffiliateProgramPage: React.FC = () => {
     window.open(`https://api.whatsapp.com/send?text=${encoded}`, '_blank');
   };
 
-  const handleRequestPayoutSubmit = (e: React.FormEvent) => {
+  const handleRequestPayoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPayoutError(null);
     setPayoutSuccess(null);
@@ -176,14 +246,13 @@ export const AffiliateProgramPage: React.FC = () => {
 
     try {
       setIsSubmittingPayout(true);
-      const res = AffiliateService.requestPayout(
-        partner.affiliateId,
+      const res = await AffiliateService.requestPayoutServer(
         payoutAmount,
         payoutUpi.trim(),
         payoutPan.trim()
       );
-      setPayoutSuccess(`Payout request submitted successfully! Net ₹${res.netPayoutAmount} will be transferred to your UPI (${res.upiId}) within 24 hours.`);
-      loadData();
+      setPayoutSuccess(`Payout request submitted successfully! Net ₹${res.netPayoutAmount} will be transferred to your UPI (${res.upiId}) after verification.`);
+      await loadData();
       setTimeout(() => {
         setIsPayoutModalOpen(false);
         setPayoutSuccess(null);
@@ -194,6 +263,21 @@ export const AffiliateProgramPage: React.FC = () => {
       setIsSubmittingPayout(false);
     }
   };
+
+  // Live metrics calculated strictly from partner records (no hardcoded placeholders)
+  const conversionRateDisplay =
+    partner.clicksCount > 0
+      ? `${((partner.conversionsCount / partner.clicksCount) * 100).toFixed(1)}%`
+      : '0.0%';
+  const estimatedMonthlyCommission = Math.round(
+    leads
+      .filter((l) => l.status === 'ACTIVE_SUBSCRIPTION' || l.status === 'PAYG_ACTIVE')
+      .reduce((sum, l) => sum + (l.monthlyRevenue * partner.commissionRatePercent) / 100, 0)
+  );
+  const hasValidPayoutPan = PAN_REGEX.test(payoutPan.trim().toUpperCase());
+  const previewTdsRate = hasValidPayoutPan ? 5 : 20;
+  const previewTdsAmount = Math.round((payoutAmount * previewTdsRate) / 100);
+  const previewNetPayout = Math.max(0, payoutAmount - previewTdsAmount);
 
   // Tier info calculation (Silver 1–10: 15%, Gold 11–25: 18%, Platinum 26+: 20% for first 12 billing cycles)
   const nextTierTarget = partner.tier === 'SILVER' ? 11 : 26;
@@ -224,7 +308,7 @@ export const AffiliateProgramPage: React.FC = () => {
               </span>
             </div>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              NewsPress Strategic Partner &amp; Affiliate Dashboard
+              YouPress Strategic Partner &amp; Affiliate Dashboard
             </h1>
             <p className="text-sm text-blue-100 max-w-2xl font-normal leading-relaxed">
               Refer Indian newspapers, district bureaus, and YouTube news channels. Earn 15% to 20% recurring commissions for the first 12 billing cycles on subscriptions, plus 10% on Pay As You Go recharges &amp; Add-On packs.
@@ -260,7 +344,7 @@ export const AffiliateProgramPage: React.FC = () => {
             </div>
 
             <div className="flex items-center justify-between text-[11px] text-blue-200">
-              <span>Coupon Code: <strong className="text-amber-300">{partner.referralCode}</strong></span>
+              <span>Partner Code: <strong className="text-amber-300">{partner.referralCode}</strong></span>
               <button
                 onClick={handleCopyCode}
                 className="underline hover:text-white cursor-pointer"
@@ -345,7 +429,7 @@ export const AffiliateProgramPage: React.FC = () => {
             </div>
           </div>
           <div className="text-[11px] text-[#d93025] dark:text-red-300 font-medium bg-red-50 dark:bg-red-950/40 p-2 rounded-xl border border-red-100 dark:border-red-900">
-            Estimated Monthly Commission: ~₹2,550/mo (12-mo cycle)
+            Estimated Monthly Commission: ₹{estimatedMonthlyCommission.toLocaleString('en-IN')}/mo (12-mo cycle)
           </div>
         </div>
 
@@ -364,11 +448,11 @@ export const AffiliateProgramPage: React.FC = () => {
               {partner.clicksCount} <span className="text-sm font-normal text-slate-500">Clicks</span>
             </div>
             <div className="text-[11px] text-[#5f6368] dark:text-[#c4c7c5] mt-1">
-              Conversion Rate: <strong>2.3%</strong> (8 Paid Accounts)
+              Conversion Rate: <strong>{conversionRateDisplay}</strong> ({partner.conversionsCount} Paid Accounts)
             </div>
           </div>
           <div className="text-[11px] text-amber-700 dark:text-amber-300 font-medium bg-amber-50 dark:bg-amber-950/40 p-2 rounded-xl border border-amber-100 dark:border-amber-900">
-            Cookie Lifetime: 60 Days · 10% on PAYG &amp; Add-Ons
+            Attribution Window: {REFERRAL_ATTRIBUTION_DAYS} Days · 10% on PAYG &amp; Add-Ons
           </div>
         </div>
       </div>
@@ -460,9 +544,16 @@ export const AffiliateProgramPage: React.FC = () => {
                 Commissions credited automatically whenever your referred publications renew subscriptions or recharge pay-as-you-go wallets.
               </p>
             </div>
-            <Badge variant="outline" className="text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300">
-              Live Ledger
-            </Badge>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold text-emerald-700 bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300 cursor-pointer hover:bg-emerald-100 transition-colors"
+              title="Refresh live ledger from server"
+            >
+              <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+              {isSyncing ? 'Syncing...' : 'Live Ledger'}
+            </button>
           </div>
 
           <div className="overflow-x-auto">
@@ -479,45 +570,61 @@ export const AffiliateProgramPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#dadce0] dark:divide-[#3c4043]">
-                {commissions.map((comm) => (
-                  <tr key={comm.commissionId} className="hover:bg-[#f1f3f4]/50 dark:hover:bg-[#28292a]/50">
-                    <td className="py-3.5 px-4 font-semibold text-[#202124] dark:text-[#f2f2f2]">
-                      {comm.organizationName}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      {comm.commissionType === 'PAYG_WALLET' ? (
-                        <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 text-[10px] font-bold border border-amber-200">
-                          PAYG Wallet Top-up
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200">
-                          SaaS Monthly Subscription
-                        </span>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono font-medium text-slate-700 dark:text-slate-300">
-                      ₹{comm.orderAmount.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
-                      {comm.commissionRatePercent}%
-                    </td>
-                    <td className="py-3.5 px-4 text-right font-extrabold text-emerald-600 dark:text-emerald-400 font-mono text-sm">
-                      +₹{comm.commissionAmount.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3.5 px-4 text-center">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 font-bold text-[10px]">
-                        CLEARED
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-500 text-[11px]">
-                      {new Date(comm.createdAt).toLocaleDateString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
+                {commissions.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 px-4 text-center text-slate-500 dark:text-slate-400">
+                      No commission credits recorded yet. Share your exclusive referral link to start earning recurring commissions.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  commissions.map((comm) => (
+                    <tr key={comm.commissionId} className="hover:bg-[#f1f3f4]/50 dark:hover:bg-[#28292a]/50">
+                      <td className="py-3.5 px-4 font-semibold text-[#202124] dark:text-[#f2f2f2]">
+                        {comm.organizationName}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        {comm.commissionType === 'PAYG_WALLET' ? (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 text-[10px] font-bold border border-amber-200">
+                            PAYG Wallet Top-up
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 text-[10px] font-bold border border-blue-200">
+                            SaaS Monthly Subscription
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono font-medium text-slate-700 dark:text-slate-300">
+                        ₹{comm.orderAmount.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3.5 px-4 font-semibold text-slate-900 dark:text-white">
+                        {comm.commissionRatePercent}%
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-extrabold text-emerald-600 dark:text-emerald-400 font-mono text-sm">
+                        +₹{comm.commissionAmount.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                            comm.status === 'CLEARED' || comm.status === 'PAID'
+                              ? 'bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300'
+                              : comm.status === 'REVERSED'
+                              ? 'bg-red-50 dark:bg-red-950/80 text-red-700 dark:text-red-300'
+                              : 'bg-amber-50 dark:bg-amber-950/80 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {comm.status}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-500 text-[11px]">
+                        {new Date(comm.createdAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -551,38 +658,46 @@ export const AffiliateProgramPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#dadce0] dark:divide-[#3c4043]">
-                {leads.map((lead) => (
-                  <tr key={lead.leadId} className="hover:bg-[#f1f3f4]/50 dark:hover:bg-[#28292a]/50">
-                    <td className="py-3.5 px-4 font-semibold text-[#202124] dark:text-[#f2f2f2]">
-                      <div className="flex items-center gap-2">
-                        <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
-                        <span>{lead.organizationName}</span>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400">
-                      <div>{lead.contactPerson}</div>
-                      <div className="text-[10px] text-slate-400">{lead.email}</div>
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950 text-[#1a73e8] dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                        {lead.currentPlanId}
-                      </span>
-                    </td>
-                    <td className="py-3.5 px-4 font-mono font-medium text-slate-700 dark:text-slate-300">
-                      ₹{lead.monthlyRevenue.toLocaleString('en-IN')}/mo
-                    </td>
-                    <td className="py-3.5 px-4 font-mono font-extrabold text-emerald-600 dark:text-emerald-400">
-                      ₹{lead.commissionEarnedToDate.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3.5 px-4 text-slate-500 text-[11px]">
-                      {new Date(lead.joinedAt).toLocaleDateString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
+                {leads.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-10 px-4 text-center text-slate-500 dark:text-slate-400">
+                      No referred publications yet. Share your link or QR code to track sign-ups here.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  leads.map((lead) => (
+                    <tr key={lead.leadId} className="hover:bg-[#f1f3f4]/50 dark:hover:bg-[#28292a]/50">
+                      <td className="py-3.5 px-4 font-semibold text-[#202124] dark:text-[#f2f2f2]">
+                        <div className="flex items-center gap-2">
+                          <Building2 className="w-4 h-4 text-blue-600 shrink-0" />
+                          <span>{lead.organizationName}</span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-600 dark:text-slate-400">
+                        <div>{lead.contactPerson}</div>
+                        <div className="text-[10px] text-slate-400">{lead.email}</div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-blue-50 dark:bg-blue-950 text-[#1a73e8] dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+                          {lead.currentPlanId}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono font-medium text-slate-700 dark:text-slate-300">
+                        ₹{lead.monthlyRevenue.toLocaleString('en-IN')}/mo
+                      </td>
+                      <td className="py-3.5 px-4 font-mono font-extrabold text-emerald-600 dark:text-emerald-400">
+                        ₹{lead.commissionEarnedToDate.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3.5 px-4 text-slate-500 text-[11px]">
+                        {new Date(lead.joinedAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -624,37 +739,53 @@ export const AffiliateProgramPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#dadce0] dark:divide-[#3c4043]">
-                {payouts.map((pay) => (
-                  <tr key={pay.payoutId} className="hover:bg-[#f1f3f4]/50 dark:hover:bg-[#28292a]/50">
-                    <td className="py-3.5 px-4 font-mono text-slate-500">
-                      {new Date(pay.requestedAt).toLocaleDateString('en-IN', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono font-medium text-slate-700 dark:text-slate-300">
-                      ₹{pay.grossAmount.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono text-red-600 dark:text-red-400">
-                      -₹{pay.tdsAmount.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono font-extrabold text-emerald-600 dark:text-emerald-400 text-sm">
-                      ₹{pay.netPayoutAmount.toLocaleString('en-IN')}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono text-slate-700 dark:text-slate-300">
-                      {pay.upiId}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono text-[10px] text-slate-500">
-                      {pay.utrNumber || 'PROCESSING'}
-                    </td>
-                    <td className="py-3.5 px-4 text-center">
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200">
-                        {pay.status}
-                      </span>
+                {payouts.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-10 px-4 text-center text-slate-500 dark:text-slate-400">
+                      No payout requests submitted yet. Once your available balance reaches ₹1,000, you can withdraw via UPI.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  payouts.map((pay) => (
+                    <tr key={pay.payoutId} className="hover:bg-[#f1f3f4]/50 dark:hover:bg-[#28292a]/50">
+                      <td className="py-3.5 px-4 font-mono text-slate-500">
+                        {new Date(pay.requestedAt).toLocaleDateString('en-IN', {
+                          day: '2-digit',
+                          month: 'short',
+                          year: 'numeric',
+                        })}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono font-medium text-slate-700 dark:text-slate-300">
+                        ₹{pay.grossAmount.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-red-600 dark:text-red-400">
+                        -₹{pay.tdsAmount.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono font-extrabold text-emerald-600 dark:text-emerald-400 text-sm">
+                        ₹{pay.netPayoutAmount.toLocaleString('en-IN')}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-slate-700 dark:text-slate-300">
+                        {pay.upiId}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-[10px] text-slate-500">
+                        {pay.utrNumber || 'PROCESSING'}
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            pay.status === 'COMPLETED'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : pay.status === 'REJECTED'
+                              ? 'bg-red-50 text-red-700 border-red-200'
+                              : 'bg-amber-50 text-amber-700 border-amber-200'
+                          }`}
+                        >
+                          {pay.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -800,15 +931,15 @@ export const AffiliateProgramPage: React.FC = () => {
               <span className="font-mono">₹{payoutAmount.toLocaleString('en-IN')}</span>
             </div>
             <div className="flex justify-between text-red-600 dark:text-red-400">
-              <span>TDS Deduction ({payoutPan.length === 10 ? '5%' : '20%'}):</span>
+              <span>TDS Deduction ({previewTdsRate}%):</span>
               <span className="font-mono">
-                -₹{Math.round((payoutAmount * (payoutPan.length === 10 ? 5 : 20)) / 100).toLocaleString('en-IN')}
+                -₹{previewTdsAmount.toLocaleString('en-IN')}
               </span>
             </div>
             <div className="border-t border-slate-200 dark:border-slate-700 pt-1.5 flex justify-between font-bold text-emerald-600 dark:text-emerald-400 text-sm">
               <span>Net Payout to Your UPI:</span>
               <span className="font-mono">
-                ₹{(payoutAmount - Math.round((payoutAmount * (payoutPan.length === 10 ? 5 : 20)) / 100)).toLocaleString('en-IN')}
+                ₹{previewNetPayout.toLocaleString('en-IN')}
               </span>
             </div>
           </div>
@@ -824,7 +955,7 @@ export const AffiliateProgramPage: React.FC = () => {
             </Button>
             <Button
               type="submit"
-              disabled={isSubmittingPayout}
+              disabled={isSubmittingPayout || partner.availableBalance < 1000}
               className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl"
             >
               {isSubmittingPayout ? 'Processing...' : 'Submit Payout Request'}

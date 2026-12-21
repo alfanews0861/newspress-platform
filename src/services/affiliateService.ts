@@ -13,9 +13,19 @@ import {
   AffiliateMarketingAsset,
 } from '../types/affiliate';
 import { auth } from './firebase';
+import { authFetch } from '../utils/authFetch';
 import { readLocalJson, writeLocalJson } from '../utils/localStore';
 
 const AFFILIATE_STORAGE_KEY = 'youpress_affiliate_state_v2';
+export const REFERRAL_ATTRIBUTION_DAYS = 30;
+export const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+export interface AffiliateUserInput {
+  uid?: string;
+  email?: string | null;
+  displayName?: string | null;
+  phoneNumber?: string | null;
+}
 
 interface PersistedAffiliateState {
   partners: Record<string, AffiliatePartner>;
@@ -24,18 +34,46 @@ interface PersistedAffiliateState {
   payouts: Record<string, AffiliatePayoutRequest[]>;
 }
 
-function buildPartnerCode(userId?: string, email?: string | null): string {
+/**
+ * Deterministic 32-bit FNV-1a hash converted to uppercase base36.
+ * Ensures every distinct Firebase UID produces a unique, stable suffix.
+ */
+function hashUidToBase36(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part1 = (h1 >>> 0).toString(36).toUpperCase().padStart(6, '0').slice(0, 5);
+  const part2 = (h2 >>> 0).toString(36).toUpperCase().padStart(6, '0').slice(0, 4);
+  return `${part1}${part2}`;
+}
+
+export function normalizeReferralCode(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
+}
+
+function buildPartnerCode(userId: string, email?: string | null, displayName?: string | null): string {
   const emailPrefix = (email || '')
     .split('@')[0]
     .replace(/[^A-Za-z0-9]/g, '')
     .toUpperCase()
-    .slice(0, 8);
-  const uidSuffix = (userId || '')
+    .slice(0, 6);
+  const namePrefix = (displayName || '')
     .replace(/[^A-Za-z0-9]/g, '')
     .toUpperCase()
-    .slice(0, 4);
-  const combined = `${emailPrefix || 'YOUPRESS'}_${uidSuffix || 'PARTNER'}`;
-  return combined.slice(0, 24);
+    .slice(0, 6);
+  const prefix = emailPrefix || namePrefix || 'YP';
+  const uniqueSuffix = hashUidToBase36(userId);
+  return `${prefix}_${uniqueSuffix}`.slice(0, 24);
 }
 
 export class AffiliateService {
@@ -95,20 +133,14 @@ export class AffiliateService {
   }
 
   public static buildReferralLink(referralCode: string): string {
-    const cleanCode =
-      String(referralCode || 'YOUPRESS_PARTNER')
-        .replace(/[^A-Za-z0-9_-]/g, '')
-        .slice(0, 40) || 'YOUPRESS_PARTNER';
+    const cleanCode = normalizeReferralCode(referralCode) || 'YOUPRESS_PARTNER';
     return `${this.getReferralBaseUrl()}/r/${cleanCode}`;
   }
 
   public static captureReferralCode(rawCode: string): string | null {
     this.hydrate();
-    const cleanCode = String(rawCode || '')
-      .trim()
-      .replace(/[^A-Za-z0-9_-]/g, '')
-      .slice(0, 40);
-    if (cleanCode.length < 2) return null;
+    const cleanCode = normalizeReferralCode(rawCode);
+    if (cleanCode.length < 3) return null;
 
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -124,13 +156,18 @@ export class AffiliateService {
           JSON.stringify({
             code: cleanCode,
             capturedAt: Date.now(),
-            expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000,
+            expiresAt: Date.now() + REFERRAL_ATTRIBUTION_DAYS * 24 * 60 * 60 * 1000,
           })
         );
 
+        const currentUid = auth?.currentUser?.uid || null;
         if (!alreadyCapturedSame) {
           for (const p of this.partners.values()) {
-            if (p.referralCode.toUpperCase() === cleanCode.toUpperCase()) {
+            if (normalizeReferralCode(p.referralCode) === cleanCode) {
+              // Prevent self-referral click inflation when a signed-in partner opens their own link
+              if (currentUid && p.userId === currentUid) {
+                break;
+              }
               p.clicksCount += 1;
               p.updatedAt = new Date().toISOString();
               this.persist();
@@ -161,23 +198,35 @@ export class AffiliateService {
     return null;
   }
 
-  public static getAffiliateProfile(userId?: string): AffiliatePartner {
+  public static getAffiliateProfile(userOrId?: string | AffiliateUserInput): AffiliatePartner {
     this.hydrate();
     const fbUser = auth?.currentUser || null;
-    const resolvedUserId = userId || fbUser?.uid || 'partner-self';
+    const userObj: AffiliateUserInput | null =
+      typeof userOrId === 'string'
+        ? { uid: userOrId }
+        : userOrId || null;
+
+    const resolvedUserId = userObj?.uid || fbUser?.uid || 'partner-self';
+    const resolvedEmail = userObj?.email ?? fbUser?.email ?? '';
+    const resolvedName =
+      userObj?.displayName ||
+      fbUser?.displayName ||
+      (resolvedEmail ? resolvedEmail.split('@')[0] : '') ||
+      'YouPress Partner';
+    const resolvedPhone = userObj?.phoneNumber ?? fbUser?.phoneNumber ?? '';
     const affiliateId = `aff-${resolvedUserId}`;
 
     let partner = this.partners.get(resolvedUserId) || this.partners.get(affiliateId);
 
     if (!partner) {
       const now = new Date().toISOString();
-      const referralCode = buildPartnerCode(resolvedUserId, fbUser?.email);
+      const referralCode = buildPartnerCode(resolvedUserId, resolvedEmail, resolvedName);
       partner = {
         affiliateId,
         userId: resolvedUserId,
-        fullName: fbUser?.displayName || fbUser?.email?.split('@')[0] || 'YouPress Partner',
-        email: fbUser?.email || '',
-        phone: fbUser?.phoneNumber || '',
+        fullName: resolvedName,
+        email: resolvedEmail,
+        phone: resolvedPhone,
         referralCode,
         referralLink: this.buildReferralLink(referralCode),
         tier: 'SILVER',
@@ -196,17 +245,49 @@ export class AffiliateService {
       this.partners.set(affiliateId, partner);
       this.partners.set(resolvedUserId, partner);
       this.persist();
-    }
+    } else {
+      let changed = false;
+      const updates: Partial<AffiliatePartner> = {};
 
-    // Always keep referralLink synchronized with the live origin (e.g. https://youpress.in/r/CODE)
-    const liveLink = this.buildReferralLink(partner.referralCode);
-    if (partner.referralLink !== liveLink) {
-      partner = { ...partner, referralLink: liveLink };
-      this.partners.set(partner.affiliateId, partner);
-      if (partner.userId) {
-        this.partners.set(partner.userId, partner);
+      // Upgrade placeholder identity if real user details arrived after initial load
+      if (!partner.email && resolvedEmail) {
+        updates.email = resolvedEmail;
+        changed = true;
       }
-      this.persist();
+      if (
+        (!partner.fullName || partner.fullName === 'YouPress Partner') &&
+        resolvedName !== 'YouPress Partner'
+      ) {
+        updates.fullName = resolvedName;
+        changed = true;
+      }
+      if (!partner.phone && resolvedPhone) {
+        updates.phone = resolvedPhone;
+        changed = true;
+      }
+
+      const normalizedCode = normalizeReferralCode(partner.referralCode);
+      if (normalizedCode && normalizedCode !== partner.referralCode) {
+        updates.referralCode = normalizedCode;
+        changed = true;
+      }
+
+      // Always keep referralLink synchronized with the live origin (e.g. https://youpress.in/r/CODE)
+      const effectiveCode = updates.referralCode || partner.referralCode;
+      const liveLink = this.buildReferralLink(effectiveCode);
+      if (partner.referralLink !== liveLink) {
+        updates.referralLink = liveLink;
+        changed = true;
+      }
+
+      if (changed) {
+        partner = { ...partner, ...updates, updatedAt: new Date().toISOString() };
+        this.partners.set(partner.affiliateId, partner);
+        if (partner.userId) {
+          this.partners.set(partner.userId, partner);
+        }
+        this.persist();
+      }
     }
 
     return partner;
@@ -229,7 +310,12 @@ export class AffiliateService {
     };
 
     if (updates.referralCode) {
-      updated.referralLink = this.buildReferralLink(updates.referralCode);
+      const normalized = normalizeReferralCode(updates.referralCode);
+      if (normalized.length < 3) {
+        throw new Error('Referral code must be at least 3 alphanumeric characters.');
+      }
+      updated.referralCode = normalized;
+      updated.referralLink = this.buildReferralLink(normalized);
     }
 
     // Sustainable 12-month recurring tiers: Silver (1-10: 15%), Gold (11-25: 18%), Platinum (26+: 20%)
@@ -285,8 +371,10 @@ export class AffiliateService {
       throw new Error('Insufficient available balance in your wallet');
     }
 
-    // Indian Income Tax Section 194H: 5% TDS with PAN, 20% without PAN
-    const tdsRate = panNumber && panNumber.trim().length === 10 ? 5 : 20;
+    // Indian Income Tax Section 194H: 5% TDS with valid PAN, 20% without PAN (Sec 206AA)
+    const normalizedPan = (panNumber || '').trim().toUpperCase();
+    const hasValidPan = PAN_REGEX.test(normalizedPan);
+    const tdsRate = hasValidPan ? 5 : 20;
     const tdsAmount = Math.round((requestedAmount * tdsRate) / 100);
     const netPayout = requestedAmount - tdsAmount;
 
@@ -298,14 +386,18 @@ export class AffiliateService {
       tdsAmount,
       netPayoutAmount: netPayout,
       payoutMethod: 'UPI',
-      upiId,
+      upiId: upiId.trim(),
       status: 'PENDING',
       requestedAt: new Date().toISOString(),
-      notes: `TDS (${tdsRate}% under 194H): ₹${tdsAmount} deducted. Net ₹${netPayout} to ${upiId}`,
+      notes: `TDS (${tdsRate}% under ${hasValidPan ? '194H' : '206AA'}): ₹${tdsAmount} deducted. Net ₹${netPayout} to ${upiId.trim()}`,
     };
 
+    // Reserve balance on pending request; only credit paidEarnings after settlement completes
     partner.availableBalance -= requestedAmount;
-    partner.paidEarnings += requestedAmount;
+    partner.upiId = upiId.trim();
+    if (hasValidPan) {
+      partner.panNumber = normalizedPan;
+    }
     partner.updatedAt = new Date().toISOString();
 
     const currentPayouts = this.payouts.get(affiliateId) || [];
@@ -314,6 +406,148 @@ export class AffiliateService {
     this.persist();
 
     return payout;
+  }
+
+  /**
+   * Public server-side click tracking for /r/:code or ?ref=CODE visits.
+   * Works across devices/browsers without requiring visitor sign-in.
+   */
+  public static async trackClickServer(rawCode: string): Promise<boolean> {
+    const cleanCode = normalizeReferralCode(rawCode);
+    if (cleanCode.length < 3) return false;
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      const fbUser = auth?.currentUser;
+      if (fbUser) {
+        try {
+          const token = await fbUser.getIdToken();
+          if (token) headers.Authorization = `Bearer ${token}`;
+        } catch {
+          // Proceed anonymously if token unavailable
+        }
+      }
+      const res = await fetch('/api/affiliate/track-click', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ code: cleanCode }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => ({}));
+      return Boolean(data?.valid);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Bind the currently signed-in user to a captured referral code on the server (first-touch lock).
+   */
+  public static async syncAttributionToServer(
+    rawCode?: string | null,
+    tenantId?: string
+  ): Promise<boolean> {
+    const cleanCode = normalizeReferralCode(rawCode || this.getCapturedReferralCode() || '');
+    if (cleanCode.length < 3 || !auth?.currentUser) return false;
+    try {
+      const res = await authFetch('/api/affiliate/attribute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          referralCode: cleanCode,
+          tenantId,
+          displayName: auth.currentUser.displayName || undefined,
+        }),
+      });
+      if (!res.ok) return false;
+      const data = await res.json().catch(() => ({}));
+      return Boolean(data?.attributed || data?.reason === 'ALREADY_ATTRIBUTED');
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Fetch authoritative partner profile, leads, commissions, and payouts from Firestore backend.
+   * Synchronizes local cache and gracefully falls back if offline.
+   */
+  public static async fetchAffiliateDashboard(
+    userOrId?: string | AffiliateUserInput
+  ): Promise<{
+    partner: AffiliatePartner;
+    leads: ReferralLead[];
+    commissions: AffiliateCommission[];
+    payouts: AffiliatePayoutRequest[];
+    syncedFromServer: boolean;
+  }> {
+    this.hydrate();
+    try {
+      const res = await authFetch('/api/affiliate/me', { method: 'GET' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.partner?.affiliateId) {
+          const liveLink = this.buildReferralLink(data.partner.referralCode);
+          const serverPartner: AffiliatePartner = {
+            ...data.partner,
+            referralLink: liveLink,
+          };
+          const serverLeads: ReferralLead[] = Array.isArray(data.leads) ? data.leads : [];
+          const serverComms: AffiliateCommission[] = Array.isArray(data.commissions) ? data.commissions : [];
+          const serverPayouts: AffiliatePayoutRequest[] = Array.isArray(data.payouts) ? data.payouts : [];
+
+          this.partners.set(serverPartner.affiliateId, serverPartner);
+          if (serverPartner.userId) {
+            this.partners.set(serverPartner.userId, serverPartner);
+          }
+          this.leads.set(serverPartner.affiliateId, serverLeads);
+          this.commissions.set(serverPartner.affiliateId, serverComms);
+          this.payouts.set(serverPartner.affiliateId, serverPayouts);
+          this.persist();
+
+          return {
+            partner: serverPartner,
+            leads: serverLeads,
+            commissions: serverComms,
+            payouts: serverPayouts,
+            syncedFromServer: true,
+          };
+        }
+      }
+    } catch {
+      // Offline or backend not deployed yet — fall back to local cache
+    }
+
+    const localPartner = this.getAffiliateProfile(userOrId);
+    return {
+      partner: localPartner,
+      leads: this.getLeads(localPartner.affiliateId),
+      commissions: this.getCommissions(localPartner.affiliateId),
+      payouts: this.getPayoutHistory(localPartner.affiliateId),
+      syncedFromServer: false,
+    };
+  }
+
+  /**
+   * Submit a payout withdrawal request to the authoritative server ledger.
+   */
+  public static async requestPayoutServer(
+    requestedAmount: number,
+    upiId: string,
+    panNumber?: string
+  ): Promise<AffiliatePayoutRequest> {
+    const res = await authFetch('/api/affiliate/payout-request', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        amount: requestedAmount,
+        upiId: upiId.trim(),
+        panNumber: (panNumber || '').trim().toUpperCase(),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.payout) {
+      throw new Error(data?.error || 'Unable to submit payout request to server.');
+    }
+    return data.payout as AffiliatePayoutRequest;
   }
 
   public static getMarketingAssets(affiliateCode: string = 'YOUPRESS_PARTNER'): AffiliateMarketingAsset[] {

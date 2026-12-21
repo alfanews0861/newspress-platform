@@ -20,8 +20,7 @@
     "ignore": [
       "firebase.json",
       "**/.*",
-      "**/node_modules/**",
-      "assets/aistudio/Samhitha-Publications-2026-12-06__6__377cf6d9.pdf"
+      "**/node_modules/**"
     ],
     "headers": [
       {
@@ -157,7 +156,21 @@
         }
       },
       {
+        "source": "/api/affiliate/**",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
         "source": "/api/user/heartbeat",
+        "function": {
+          "functionId": "billingApi",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/account/delete",
         "function": {
           "functionId": "billingApi",
           "region": "asia-south1"
@@ -177,6 +190,7 @@
     ]
   },
   "firestore": {
+    "database": "(default)",
     "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },

@@ -21,10 +21,10 @@ export interface AffiliatePartner {
   fullName: string;
   email: string;
   phone?: string;
-  referralCode: string; // e.g. "NEWS_TELUGU", "ALFA_PRO"
-  referralLink: string; // e.g. "https://newspress.app/r/NEWS_TELUGU"
+  referralCode: string; // e.g. "RAVI_K7M2P9Q4"
+  referralLink: string; // e.g. "https://youpress.in/r/RAVI_K7M2P9Q4"
   tier: AffiliatePartnerTier;
-  commissionRatePercent: number; // 20% for Silver, 25% for Gold, 30% for Platinum
+  commissionRatePercent: number; // 15% for Silver, 18% for Gold, 20% for Platinum (first 12 billing cycles)
   upiId?: string;
   panNumber?: string;
   bankAccountNumber?: string;

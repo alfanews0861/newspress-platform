@@ -338,27 +338,46 @@ export const AppContent: React.FC = () => {
 
   // Capture partner referral codes from /r/:code QR scans or ?ref=CODE links
   React.useEffect(() => {
+    let captured: string | null = null;
     if (basePath.startsWith('/r/')) {
       try {
         const code = decodeURIComponent(basePath.slice(3).split('/')[0] || '');
         if (code) {
-          AffiliateService.captureReferralCode(code);
+          captured = AffiliateService.captureReferralCode(code);
         }
       } catch {
         // Ignore malformed URI encoding
       }
-    } else if (currentPath.includes('?')) {
+    } else {
       try {
-        const params = new URLSearchParams(currentPath.split('?')[1] || '');
-        const refParam = params.get('ref');
-        if (refParam) {
-          AffiliateService.captureReferralCode(refParam);
+        const searchFromPath = currentPath.includes('?') ? `?${currentPath.split('?')[1]}` : '';
+        const searchStr =
+          (typeof window !== 'undefined' && window.location?.search) || searchFromPath;
+        if (searchStr) {
+          const params = new URLSearchParams(searchStr);
+          const refParam = params.get('ref');
+          if (refParam) {
+            captured = AffiliateService.captureReferralCode(refParam);
+          }
         }
       } catch {
         // Ignore malformed query
       }
     }
+
+    if (captured) {
+      void AffiliateService.trackClickServer(captured);
+    }
   }, [currentPath, basePath]);
+
+  // Bind any captured referral code to the signed-in user once on the server (first-touch lock)
+  React.useEffect(() => {
+    if (!user?.uid) return;
+    const captured = AffiliateService.getCapturedReferralCode();
+    if (captured) {
+      void AffiliateService.syncAttributionToServer(captured);
+    }
+  }, [user?.uid]);
 
   // 1. Public routes MUST render immediately without waiting on Firebase Auth hydration
   if (basePath === '/' || basePath === '/landing' || basePath.startsWith('/r/')) {
@@ -433,10 +452,11 @@ export const AppContent: React.FC = () => {
     );
   }
 
-  // Enforce Suspended / Deleted Account Lockout for non-admin users across workspace routes
+  // Enforce Suspended Account Lockout for non-admin users across workspace routes
   if (
     user &&
     isAccountBlocked &&
+    accountBlockedStatus === 'suspended' &&
     basePath !== '/contact' &&
     basePath !== '/contact-us'
   ) {
@@ -444,7 +464,7 @@ export const AppContent: React.FC = () => {
       <div className="min-h-screen bg-[#f8fafd] dark:bg-[#1a1c1e] flex items-center justify-center p-6">
         <div className="max-w-md w-full rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] p-8 text-center shadow-lg">
           <div className="text-xs font-bold uppercase tracking-wider text-[#d93025] dark:text-[#f28b82] mb-2">
-            {accountBlockedStatus === 'deleted' ? 'Account Deactivated' : 'Account Suspended'}
+            Account Suspended
           </div>
           <h1 className="text-lg font-bold text-[#202124] dark:text-[#f8f9fa]">
             Workspace Access Restricted

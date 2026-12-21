@@ -1758,6 +1758,57 @@ service cloud.firestore {
     }
 
     // =========================================================================
+    // PHASE 20: SERVER-ONLY AFFILIATE, REFERRAL & PARTNER LEDGER COLLECTIONS
+    // All writes strictly via Cloud Functions Admin SDK (billingApi).
+    // =========================================================================
+
+    match /affiliatePartners/{uid} {
+      allow get: if isSignedIn() && (isPlatformAdmin() || request.auth.uid == uid);
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /affiliateCodes/{code} {
+      allow read: if false;
+      allow write: if false;
+    }
+
+    match /affiliateAttributions/{referredUid} {
+      allow get: if isSignedIn() && (isPlatformAdmin() || request.auth.uid == referredUid);
+      allow list: if isPlatformAdmin();
+      allow write: if false;
+    }
+
+    match /affiliateLeads/{referredUid} {
+      allow get: if isSignedIn() && (
+        isPlatformAdmin() ||
+        request.auth.uid == referredUid ||
+        (resource != null && resource.data.affiliateUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.affiliateUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    match /affiliateCommissions/{commissionId} {
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.affiliateUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    match /affiliatePayouts/{payoutId} {
+      allow get, list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.affiliateUid == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    // =========================================================================
     // PHASE 20: SERVER-ONLY YOUTUBE BROADCAST QUOTA POOL & TOKEN VAULT
     // Strictly inaccessible from browser SDKs; accessed solely by Cloud Functions Admin SDK.
     // =========================================================================

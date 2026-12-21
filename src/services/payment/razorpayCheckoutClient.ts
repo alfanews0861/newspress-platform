@@ -9,6 +9,7 @@
  */
 
 import { authFetch } from '../../utils/authFetch';
+import { AffiliateService } from '../affiliateService';
 
 export interface RazorpayClientConfig {
   configured: boolean;
@@ -220,6 +221,7 @@ export async function openRazorpayCheckout(
       billingInterval: req.billingInterval,
       packId: req.packId,
       couponCode: req.couponCode ? req.couponCode.trim().toUpperCase() : undefined,
+      referralCode: AffiliateService.getCapturedReferralCode() || undefined,
       notes: req.notes,
       routeTransfer: req.routeTransfer,
     }),

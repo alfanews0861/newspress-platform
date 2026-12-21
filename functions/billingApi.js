@@ -9,8 +9,8 @@
  * - Private secrets (RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET) live strictly in process.env.
  * - Every authenticated endpoint cryptographically verifies Firebase ID tokens via admin.auth().verifyIdToken().
  * - Commercial plan, add-on, and wallet pricing (+ 18% GST) is computed authoritatively on the server.
- * - Subscriptions, pending orders, and webhook deduplication records persist in Firestore database
- *   `ai-studio-9028c422-4dc9-4d54-bb36-aecf77ecd094`.
+ * - Subscriptions, pending orders, and webhook deduplication records persist in the default GCP
+ *   Cloud Firestore database `(default)`.
  */
 
 const { onRequest } = require('firebase-functions/v2/https');
@@ -24,8 +24,11 @@ if (!admin.apps.length) {
   });
 }
 
+const RAW_FIRESTORE_DATABASE_ID = (process.env.FIRESTORE_DATABASE_ID || '').trim();
 const FIRESTORE_DATABASE_ID =
-  (process.env.FIRESTORE_DATABASE_ID || '').trim() || 'ai-studio-9028c422-4dc9-4d54-bb36-aecf77ecd094';
+  !RAW_FIRESTORE_DATABASE_ID || /^ai-studio-/i.test(RAW_FIRESTORE_DATABASE_ID)
+    ? '(default)'
+    : RAW_FIRESTORE_DATABASE_ID;
 
 const PLATFORM_ADMIN_EMAILS = new Set([
   'alfanews0861@gmail.com',
@@ -125,7 +128,9 @@ const ADDON_PACK_CATALOG = {
 };
 
 function getBillingDb() {
-  return getFirestore(admin.app(), FIRESTORE_DATABASE_ID);
+  return FIRESTORE_DATABASE_ID && FIRESTORE_DATABASE_ID !== '(default)'
+    ? getFirestore(admin.app(), FIRESTORE_DATABASE_ID)
+    : getFirestore(admin.app());
 }
 
 function isAllowedOrigin(origin) {
@@ -375,6 +380,76 @@ function sanitizeDocId(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
 }
 
+const TRIAL_ALREADY_USED_REASON =
+  'You have already used your free trial on this account. Please subscribe to any paid plan or Pay As You Go (₹499 wallet) below to continue.';
+
+function normalizeEmail(email) {
+  return typeof email === 'string' ? email.trim().toLowerCase() : '';
+}
+
+function getTrialEmailDocId(email) {
+  const clean = normalizeEmail(email);
+  if (!clean) return '';
+  return `trial_${crypto.createHash('sha256').update(clean).digest('hex').slice(0, 40)}`;
+}
+
+async function markFreeTrialUsedForEmail(db, email, uid) {
+  const docId = getTrialEmailDocId(email);
+  if (!docId) return;
+  const clean = normalizeEmail(email);
+  const nowIso = new Date().toISOString();
+  await db
+    .collection('usedFreeTrialEmails')
+    .doc(docId)
+    .set(
+      {
+        email: clean,
+        ...(uid ? { lastUid: uid } : {}),
+        trialUsedAt: nowIso,
+      },
+      { merge: true }
+    )
+    .catch(() => {});
+}
+
+async function hasEmailUsedFreeTrial(db, email) {
+  const docId = getTrialEmailDocId(email);
+  if (!docId) return false;
+  try {
+    const snap = await db.collection('usedFreeTrialEmails').doc(docId).get();
+    return snap.exists;
+  } catch {
+    return false;
+  }
+}
+
+function buildTrialUsedEntitlement({ tenantId, caller, sub }) {
+  return {
+    hasPaidAccess: false,
+    isPlatformAdmin: false,
+    status: 'EXPIRED',
+    planId: 'BASIC',
+    planName: 'Free Trial',
+    billingInterval: 'MONTHLY',
+    source: 'FREE_TRIAL',
+    tenantId: sub?.tenantId || tenantId,
+    uid: caller.uid,
+    email: caller.email,
+    ...(sub?.currentPeriodStart ? { currentPeriodStart: sub.currentPeriodStart } : {}),
+    ...(sub?.currentPeriodEnd ? { currentPeriodEnd: sub.currentPeriodEnd } : {}),
+    walletBalanceInr: 0,
+    usage: {
+      editionsUsed: Number(sub?.editionsUsed || 0),
+      editionsLimit: 2,
+      videosUsed: Number(sub?.videosUsed || 0),
+      videosLimit: 2,
+      deskOpsUsed: Number(sub?.deskOpsUsed || 0),
+      deskOpsLimit: 20,
+    },
+    reason: TRIAL_ALREADY_USED_REASON,
+  };
+}
+
 async function fetchSubscriptionDoc(uid, tenantId) {
   const db = getBillingDb();
   const candidates = Array.from(
@@ -425,18 +500,19 @@ async function resolveEntitlementForCaller(caller, requestedTenantId) {
     };
   }
 
+  let accountStateDeleted = false;
   try {
     const db = getBillingDb();
     const stateSnap = await db.collection('userAccountStates').doc(sanitizeDocId(caller.uid)).get();
     if (stateSnap.exists) {
       const stateData = stateSnap.data() || {};
-      if (stateData.status === 'suspended' || stateData.status === 'deleted') {
+      if (stateData.status === 'suspended') {
         return {
           hasPaidAccess: false,
           isPlatformAdmin: false,
-          status: stateData.status === 'deleted' ? 'CANCELLED' : 'SUSPENDED',
+          status: 'SUSPENDED',
           planId: 'BASIC',
-          planName: stateData.status === 'deleted' ? 'Account Removed' : 'Account Suspended',
+          planName: 'Account Suspended',
           billingInterval: 'MONTHLY',
           source: 'ADMIN_ACTION',
           tenantId,
@@ -451,11 +527,11 @@ async function resolveEntitlementForCaller(caller, requestedTenantId) {
             deskOpsUsed: 0,
             deskOpsLimit: 0,
           },
-          reason:
-            stateData.status === 'deleted'
-              ? 'This account has been deactivated and removed by an administrator.'
-              : stateData.reason || 'Your account has been suspended by a platform administrator.',
+          reason: stateData.reason || 'Your account has been suspended by a platform administrator.',
         };
+      }
+      if (stateData.status === 'deleted') {
+        accountStateDeleted = true;
       }
     }
   } catch {
@@ -465,11 +541,49 @@ async function resolveEntitlementForCaller(caller, requestedTenantId) {
   let found = await fetchSubscriptionDoc(caller.uid, tenantId);
   let sub = found?.data || null;
 
+  if (accountStateDeleted) {
+    return buildTrialUsedEntitlement({ tenantId, caller, sub });
+  }
+
   // Auto-activate one-time 14-day Free Trial (2 Print Editions + 2 YouTube Videos) upon first authenticated session
   if (!sub) {
     const db = getBillingDb();
+    const alreadyUsedTrial = await hasEmailUsedFreeTrial(db, caller.email);
     const trialDocId = `sub_${sanitizeDocId(caller.uid || tenantId)}`;
     const now = new Date();
+    const nowIso = now.toISOString();
+
+    if (alreadyUsedTrial) {
+      const expiredTrialRecord = {
+        subscriptionId: trialDocId,
+        uid: caller.uid,
+        tenantId,
+        email: caller.email || '',
+        planId: 'BASIC',
+        billingInterval: 'MONTHLY',
+        status: 'EXPIRED',
+        source: 'FREE_TRIAL',
+        provider: 'FREE_TRIAL',
+        price: 0,
+        amountPaidInr: 0,
+        walletBalanceInr: 0,
+        currentPeriodStart: nowIso,
+        currentPeriodEnd: nowIso,
+        editionsUsed: 0,
+        videosUsed: 0,
+        deskOpsUsed: 0,
+        bonusEditions: 0,
+        bonusVideos: 0,
+        bonusDeskOps: 0,
+        hasUsedFreeTrial: true,
+        reason: TRIAL_ALREADY_USED_REASON,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      await db.collection('publisherSubscriptions').doc(trialDocId).set(expiredTrialRecord, { merge: true }).catch(() => {});
+      return buildTrialUsedEntitlement({ tenantId, caller, sub: expiredTrialRecord });
+    }
+
     const trialEnd = new Date(now.getTime() + 14 * 86400 * 1000);
     const trialRecord = {
       subscriptionId: trialDocId,
@@ -484,7 +598,7 @@ async function resolveEntitlementForCaller(caller, requestedTenantId) {
       price: 0,
       amountPaidInr: 0,
       walletBalanceInr: 0,
-      currentPeriodStart: now.toISOString(),
+      currentPeriodStart: nowIso,
       currentPeriodEnd: trialEnd.toISOString(),
       editionsUsed: 0,
       videosUsed: 0,
@@ -494,13 +608,14 @@ async function resolveEntitlementForCaller(caller, requestedTenantId) {
       bonusDeskOps: 0,
       hasUsedFreeTrial: true,
       reason: 'Auto-activated 14-day Free Trial (2 Print Editions & 2 Broadcast Videos)',
-      createdAt: now.toISOString(),
-      updatedAt: now.toISOString(),
+      createdAt: nowIso,
+      updatedAt: nowIso,
     };
 
     try {
       await db.collection('publisherSubscriptions').doc(trialDocId).create(trialRecord);
       sub = trialRecord;
+      await markFreeTrialUsedForEmail(db, caller.email, caller.uid);
     } catch (createErr) {
       // Handle concurrent first-request race cleanly by reading the existing doc
       const existingSnap = await db.collection('publisherSubscriptions').doc(trialDocId).get();
@@ -546,7 +661,9 @@ async function resolveEntitlementForCaller(caller, requestedTenantId) {
           deskOpsLimit: baseDeskOps,
         },
         reason:
-          effectiveStatus === 'EXPIRED'
+          sub.reason === TRIAL_ALREADY_USED_REASON
+            ? TRIAL_ALREADY_USED_REASON
+            : effectiveStatus === 'EXPIRED'
             ? 'Your 14-day Free Trial has expired. Choose Pay As You Go (₹499 wallet) or a monthly publishing plan to continue.'
             : `Your Free Trial status is ${effectiveStatus}. Activate a paid publishing plan to continue.`,
       };
@@ -798,6 +915,18 @@ async function activateSubscriptionFromVerifiedPayment({
         updatedAt: nowIso,
       };
       await subRef.set(updated, { merge: true });
+      await recordAffiliateCommissionForPayment(db, {
+        paymentId,
+        orderId,
+        uid: targetUid || existing?.uid || '',
+        tenantId: targetTenantId || existing?.tenantId || '',
+        email: targetEmail || existing?.email || '',
+        planId: pending.packId,
+        purpose: 'ADDON_PACK',
+        subtotalInr: Number(pending.subtotalInr || Math.round((paidAmountPaise || 0) / 118)),
+        totalInr: Number(pending.totalInr || Math.round((paidAmountPaise || 0) / 100)),
+        fallbackRefCode: pending.referralCode || null,
+      }).catch((err) => console.warn('[affiliate] Commission log error (ADDON_PACK):', err?.message || err));
       return updated;
     }
   }
@@ -849,6 +978,46 @@ async function activateSubscriptionFromVerifiedPayment({
   };
 
   await subRef.set(record, { merge: true });
+
+  const resolvedUid = targetUid || existing?.uid || '';
+  const resolvedEmail = targetEmail || existing?.email || '';
+  if (resolvedUid) {
+    await recordAffiliateCommissionForPayment(db, {
+      paymentId,
+      orderId,
+      uid: resolvedUid,
+      tenantId: record.tenantId,
+      email: resolvedEmail,
+      planId,
+      purpose: pending?.purpose || (planId === 'PAY_AS_YOU_GO' ? 'WALLET_TOPUP' : 'SUBSCRIPTION_UPGRADE'),
+      subtotalInr: Number(pending?.subtotalInr || record.price || Math.round((paidAmountPaise || 0) / 118)),
+      totalInr: Number(pending?.totalInr || record.amountPaidInr || Math.round((paidAmountPaise || 0) / 100)),
+      fallbackRefCode: pending?.referralCode || null,
+    }).catch((err) => console.warn('[affiliate] Commission log error:', err?.message || err));
+    await Promise.all([
+      db
+        .collection('userAccountStates')
+        .doc(sanitizeDocId(resolvedUid))
+        .set(
+          {
+            uid: resolvedUid,
+            email: resolvedEmail,
+            tenantId: record.tenantId,
+            status: 'active',
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        )
+        .catch(() => {}),
+      db
+        .collection('users')
+        .doc(sanitizeDocId(resolvedUid))
+        .set({ status: 'active', deletedReason: '', suspendedReason: '', updatedAt: nowIso }, { merge: true })
+        .catch(() => {}),
+    ]);
+  }
+  await markFreeTrialUsedForEmail(db, resolvedEmail, resolvedUid);
+
   return record;
 }
 
@@ -918,6 +1087,347 @@ async function verifyPaidCloudFunctionRequest(req, capability = 'any') {
   }
 
   return { ok: true, caller, entitlement };
+}
+
+// =========================================================================
+// AFFILIATE, REFERRAL & PARTNER LEDGER ENGINE (Pure (default) Firestore)
+// =========================================================================
+
+const AFFILIATE_ATTRIBUTION_DAYS = 30;
+const AFFILIATE_MAX_RECURRING_MONTHS = 12;
+const AFFILIATE_PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+function normalizeAffiliateCode(raw) {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 32);
+}
+
+function hashAffiliateUid(input) {
+  const str = String(input || '');
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b1;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part1 = (h1 >>> 0).toString(36).toUpperCase().padStart(6, '0').slice(0, 5);
+  const part2 = (h2 >>> 0).toString(36).toUpperCase().padStart(6, '0').slice(0, 4);
+  return `${part1}${part2}`;
+}
+
+function buildAffiliateCode(uid, email, displayName) {
+  const emailPrefix = String(email || '')
+    .split('@')[0]
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 6);
+  const namePrefix = String(displayName || '')
+    .replace(/[^A-Za-z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 6);
+  const prefix = emailPrefix || namePrefix || 'YP';
+  const suffix = hashAffiliateUid(uid);
+  return `${prefix}_${suffix}`.slice(0, 24);
+}
+
+function computeAffiliateTier(activeReferralsCount) {
+  const count = Math.max(0, Number(activeReferralsCount) || 0);
+  if (count >= 26) return { tier: 'PLATINUM', commissionRatePercent: 20 };
+  if (count >= 11) return { tier: 'GOLD', commissionRatePercent: 18 };
+  return { tier: 'SILVER', commissionRatePercent: 15 };
+}
+
+async function ensureAffiliatePartnerDoc(db, caller) {
+  const uid = String(caller.uid || '').trim();
+  if (!uid) throw new Error('Valid user ID required for affiliate profile.');
+  const partnerRef = db.collection('affiliatePartners').doc(sanitizeDocId(uid));
+  const snap = await partnerRef.get();
+  const nowIso = new Date().toISOString();
+
+  if (snap.exists) {
+    const existing = snap.data();
+    const updates = {};
+    if (!existing.email && caller.email) updates.email = caller.email;
+    if ((!existing.fullName || existing.fullName === 'YouPress Partner') && caller.name) {
+      updates.fullName = caller.name;
+    }
+    if (Object.keys(updates).length > 0) {
+      updates.updatedAt = nowIso;
+      await partnerRef.set(updates, { merge: true });
+      return { ...existing, ...updates };
+    }
+    return existing;
+  }
+
+  // Generate collision-free unique code and reserve atomically in affiliateCodes/{CODE}
+  const baseCode = buildAffiliateCode(uid, caller.email, caller.name);
+  let chosenCode = baseCode;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidate = attempt === 0 ? baseCode : `${baseCode.slice(0, 19)}_${attempt}${Math.floor(Math.random() * 9)}`;
+    const codeRef = db.collection('affiliateCodes').doc(candidate);
+    const reserved = await db.runTransaction(async (tx) => {
+      const codeSnap = await tx.get(codeRef);
+      if (codeSnap.exists && codeSnap.data()?.uid !== uid) {
+        return false;
+      }
+      const partnerSnap = await tx.get(partnerRef);
+      if (partnerSnap.exists) {
+        return partnerSnap.data();
+      }
+      const record = {
+        affiliateId: `aff-${uid}`,
+        userId: uid,
+        fullName: caller.name || (caller.email ? caller.email.split('@')[0] : 'YouPress Partner'),
+        email: caller.email || '',
+        phone: '',
+        referralCode: candidate,
+        referralLink: `https://youpress.in/r/${candidate}`,
+        tier: 'SILVER',
+        commissionRatePercent: 15,
+        upiId: '',
+        panNumber: '',
+        totalEarnings: 0,
+        availableBalance: 0,
+        paidEarnings: 0,
+        activeReferralsCount: 0,
+        clicksCount: 0,
+        conversionsCount: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      tx.set(codeRef, {
+        code: candidate,
+        uid,
+        affiliateId: record.affiliateId,
+        createdAt: nowIso,
+      });
+      tx.set(partnerRef, record);
+      return record;
+    });
+    if (reserved) return reserved;
+    chosenCode = candidate;
+  }
+  throw new Error(`Could not reserve unique referral code near ${chosenCode}.`);
+}
+
+async function recordAffiliateAttribution(db, { uid, email, displayName, tenantId, rawCode }) {
+  const cleanCode = normalizeAffiliateCode(rawCode);
+  if (!uid || cleanCode.length < 3) return { attributed: false, reason: 'INVALID_CODE' };
+
+  const codeSnap = await db.collection('affiliateCodes').doc(cleanCode).get();
+  if (!codeSnap.exists) return { attributed: false, reason: 'CODE_NOT_FOUND' };
+
+  const codeData = codeSnap.data();
+  const affiliateUid = String(codeData.uid || '');
+  const affiliateId = String(codeData.affiliateId || `aff-${affiliateUid}`);
+  if (!affiliateUid || affiliateUid === uid) {
+    return { attributed: false, reason: 'SELF_REFERRAL_BLOCKED' };
+  }
+
+  const attrRef = db.collection('affiliateAttributions').doc(sanitizeDocId(uid));
+  const leadRef = db.collection('affiliateLeads').doc(sanitizeDocId(uid));
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const expiresIso = new Date(now.getTime() + AFFILIATE_ATTRIBUTION_DAYS * 24 * 60 * 60 * 1000).toISOString();
+
+  const result = await db.runTransaction(async (tx) => {
+    const existingAttr = await tx.get(attrRef);
+    if (existingAttr.exists) {
+      return { attributed: false, reason: 'ALREADY_ATTRIBUTED', attribution: existingAttr.data() };
+    }
+    const attribution = {
+      referredUid: uid,
+      affiliateUid,
+      affiliateId,
+      referralCode: cleanCode,
+      attributedAt: nowIso,
+      expiresAt: expiresIso,
+      firstPaidAt: null,
+      cyclesCredited: 0,
+    };
+    const lead = {
+      leadId: `lead_${sanitizeDocId(uid)}`,
+      affiliateId,
+      affiliateUid,
+      referredUid: uid,
+      tenantId: tenantId || `tenant_${uid}`,
+      organizationName: displayName || (email ? email.split('@')[0] : 'New Publication'),
+      contactPerson: displayName || (email ? email.split('@')[0] : 'Publisher'),
+      email: email || '',
+      currentPlanId: 'FREE_TRIAL',
+      status: 'SIGNED_UP',
+      monthlyRevenue: 0,
+      commissionEarnedToDate: 0,
+      firstClickAt: nowIso,
+      joinedAt: nowIso,
+    };
+    tx.set(attrRef, attribution);
+    tx.set(leadRef, lead, { merge: true });
+    return { attributed: true, attribution };
+  });
+
+  return result;
+}
+
+async function recordAffiliateCommissionForPayment(db, {
+  paymentId,
+  orderId,
+  uid,
+  tenantId,
+  email,
+  planId,
+  purpose,
+  subtotalInr,
+  totalInr,
+  fallbackRefCode,
+}) {
+  if (!paymentId || !uid || !(subtotalInr > 0)) return null;
+
+  const commDocId = `comm_${sanitizeDocId(paymentId)}`;
+  const commRef = db.collection('affiliateCommissions').doc(commDocId);
+  const existingComm = await commRef.get();
+  if (existingComm.exists) return existingComm.data();
+
+  // Check existing attribution; if missing and order carried a referralCode, bind it first
+  const attrRef = db.collection('affiliateAttributions').doc(sanitizeDocId(uid));
+  let attrSnap = await attrRef.get();
+  if (!attrSnap.exists && fallbackRefCode) {
+    await recordAffiliateAttribution(db, {
+      uid,
+      email,
+      displayName: '',
+      tenantId,
+      rawCode: fallbackRefCode,
+    });
+    attrSnap = await attrRef.get();
+  }
+  if (!attrSnap.exists) return null;
+
+  const attr = attrSnap.data();
+  const affiliateUid = String(attr.affiliateUid || '');
+  if (!affiliateUid || affiliateUid === uid) return null;
+
+  const now = new Date();
+  const nowIso = now.toISOString();
+
+  // Respect 12-month recurring cycle limit per referred publication
+  const cyclesCredited = Number(attr.cyclesCredited || 0);
+  if (cyclesCredited >= AFFILIATE_MAX_RECURRING_MONTHS) {
+    return null;
+  }
+  if (attr.firstPaidAt) {
+    const firstPaidMs = new Date(attr.firstPaidAt).getTime();
+    if (Number.isFinite(firstPaidMs) && now.getTime() - firstPaidMs > 370 * 24 * 60 * 60 * 1000) {
+      return null;
+    }
+  } else if (attr.expiresAt) {
+    // First paid conversion must occur within the 30-day attribution window
+    const expMs = new Date(attr.expiresAt).getTime();
+    if (Number.isFinite(expMs) && now.getTime() > expMs) {
+      return null;
+    }
+  }
+
+  const partnerRef = db.collection('affiliatePartners').doc(sanitizeDocId(affiliateUid));
+  const leadRef = db.collection('affiliateLeads').doc(sanitizeDocId(uid));
+  const isPaygOrAddon =
+    purpose === 'WALLET_TOPUP' ||
+    purpose === 'ADDON_PACK' ||
+    String(planId || '').toUpperCase() === 'PAY_AS_YOU_GO';
+
+  const result = await db.runTransaction(async (tx) => {
+    const cSnap = await tx.get(commRef);
+    if (cSnap.exists) return cSnap.data();
+
+    const pSnap = await tx.get(partnerRef);
+    if (!pSnap.exists) return null;
+    const partner = pSnap.data();
+
+    const lSnap = await tx.get(leadRef);
+    const lead = lSnap.exists ? lSnap.data() : null;
+
+    const isFirstConversion = !attr.firstPaidAt;
+    const nextActiveCount = Number(partner.activeReferralsCount || 0) + (isFirstConversion ? 1 : 0);
+    const nextTierInfo = computeAffiliateTier(nextActiveCount);
+    const commissionRatePercent = isPaygOrAddon ? 10 : nextTierInfo.commissionRatePercent;
+    const baseAmount = Math.max(0, Math.round(Number(subtotalInr) || 0));
+    const commissionAmount = Math.round((baseAmount * commissionRatePercent) / 100);
+    if (commissionAmount <= 0) return null;
+
+    const commission = {
+      commissionId: commDocId,
+      affiliateId: partner.affiliateId || `aff-${affiliateUid}`,
+      affiliateUid,
+      referredUid: uid,
+      tenantId: tenantId || `tenant_${uid}`,
+      organizationName: lead?.organizationName || (email ? email.split('@')[0] : 'Referred Publication'),
+      invoiceId: orderId || paymentId,
+      paymentId,
+      orderAmount: baseAmount,
+      orderTotalWithGst: Math.round(Number(totalInr) || baseAmount),
+      commissionRatePercent,
+      commissionAmount,
+      commissionType: isPaygOrAddon ? 'PAYG_WALLET' : 'RECURRING_SUBSCRIPTION',
+      status: 'CLEARED',
+      createdAt: nowIso,
+      clearedAt: nowIso,
+    };
+
+    tx.set(commRef, commission);
+    tx.set(
+      partnerRef,
+      {
+        tier: nextTierInfo.tier,
+        commissionRatePercent: nextTierInfo.commissionRatePercent,
+        activeReferralsCount: nextActiveCount,
+        conversionsCount: Number(partner.conversionsCount || 0) + (isFirstConversion ? 1 : 0),
+        totalEarnings: Number(partner.totalEarnings || 0) + commissionAmount,
+        availableBalance: Number(partner.availableBalance || 0) + commissionAmount,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+    tx.set(
+      attrRef,
+      {
+        firstPaidAt: attr.firstPaidAt || nowIso,
+        cyclesCredited: cyclesCredited + 1,
+        lastPaymentAt: nowIso,
+      },
+      { merge: true }
+    );
+    tx.set(
+      leadRef,
+      {
+        leadId: lead?.leadId || `lead_${sanitizeDocId(uid)}`,
+        affiliateId: partner.affiliateId || `aff-${affiliateUid}`,
+        affiliateUid,
+        referredUid: uid,
+        tenantId: tenantId || `tenant_${uid}`,
+        organizationName: lead?.organizationName || (email ? email.split('@')[0] : 'Referred Publication'),
+        contactPerson: lead?.contactPerson || (email ? email.split('@')[0] : 'Publisher'),
+        email: lead?.email || email || '',
+        currentPlanId: String(planId || lead?.currentPlanId || 'STANDARD'),
+        status: isPaygOrAddon ? 'PAYG_ACTIVE' : 'ACTIVE_SUBSCRIPTION',
+        monthlyRevenue: isPaygOrAddon ? Number(lead?.monthlyRevenue || 0) : baseAmount,
+        commissionEarnedToDate: Number(lead?.commissionEarnedToDate || 0) + commissionAmount,
+        firstClickAt: lead?.firstClickAt || attr.attributedAt || nowIso,
+        joinedAt: lead?.joinedAt || attr.attributedAt || nowIso,
+        lastPaymentAt: nowIso,
+      },
+      { merge: true }
+    );
+
+    return commission;
+  });
+
+  return result;
 }
 
 async function verifyRazorpayPaymentCore({ razorpay_order_id, razorpay_payment_id, razorpay_signature }) {
@@ -1073,6 +1583,39 @@ const billingApi = onRequest(
         return res.status(200).json({ received: true, duplicate: false, eventId });
       }
 
+      // Public referral click tracking endpoint (no auth required for anonymous visitors)
+      if (req.method === 'POST' && rawPath === '/api/affiliate/track-click') {
+        const cleanCode = normalizeAffiliateCode(body.code || body.referralCode || '');
+        if (cleanCode.length < 3) {
+          return res.status(400).json({ ok: false, valid: false, error: 'Invalid referral code.' });
+        }
+        const db = getBillingDb();
+        const codeSnap = await db.collection('affiliateCodes').doc(cleanCode).get();
+        if (!codeSnap.exists) {
+          return res.status(200).json({ ok: true, valid: false, referralCode: cleanCode });
+        }
+        const affiliateUid = String(codeSnap.data()?.uid || '');
+        if (!affiliateUid) {
+          return res.status(200).json({ ok: true, valid: false, referralCode: cleanCode });
+        }
+        // Prevent self-referral inflation if caller sends a valid auth token
+        const maybeCaller = await verifyCallerIdentity(req).catch(() => null);
+        if (maybeCaller && maybeCaller.uid === affiliateUid) {
+          return res.status(200).json({ ok: true, valid: true, selfClick: true, referralCode: cleanCode });
+        }
+        await db
+          .collection('affiliatePartners')
+          .doc(sanitizeDocId(affiliateUid))
+          .set(
+            {
+              clicksCount: admin.firestore.FieldValue.increment(1),
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          );
+        return res.status(200).json({ ok: true, valid: true, referralCode: cleanCode });
+      }
+
       // All remaining endpoints require verified Firebase ID token
       const caller = await verifyCallerIdentity(req);
       if (!caller) {
@@ -1167,6 +1710,16 @@ const billingApi = onRequest(
         };
 
         await db.collection('publisherSubscriptions').doc(subDocId).set(record, { merge: true });
+        if (status === 'ACTIVE' && targetUid) {
+          await db
+            .collection('userAccountStates')
+            .doc(sanitizeDocId(targetUid))
+            .set(
+              { uid: targetUid, email: targetEmail || existing?.email || '', tenantId: record.tenantId, status: 'active', updatedAt: now.toISOString() },
+              { merge: true }
+            )
+            .catch(() => {});
+        }
         return res.status(200).json({ success: true, subscription: record });
       }
 
@@ -1214,6 +1767,7 @@ const billingApi = onRequest(
           body.receipt || `yp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
         ).slice(0, 40);
 
+        const orderReferralCode = normalizeAffiliateCode(body.referralCode || notes.referralCode || '');
         const orderPayload = {
           amount: priced.amountPaise,
           currency,
@@ -1224,6 +1778,7 @@ const billingApi = onRequest(
             email: caller.email,
             tenantId,
             purpose,
+            ...(orderReferralCode.length >= 3 ? { referralCode: orderReferralCode } : {}),
             ...(priced.resolvedPlanId ? { planId: priced.resolvedPlanId } : {}),
             ...(priced.resolvedInterval ? { billingInterval: priced.resolvedInterval } : {}),
             ...(priced.resolvedPackId ? { packId: priced.resolvedPackId } : {}),
@@ -1275,6 +1830,7 @@ const billingApi = onRequest(
           totalInr: priced.totalInr,
           amountPaise: priced.amountPaise,
           currency: rzpOrder.currency || currency,
+          referralCode: orderReferralCode.length >= 3 ? orderReferralCode : null,
           createdAt: new Date().toISOString(),
         });
 
@@ -1435,6 +1991,7 @@ const billingApi = onRequest(
           totalInr: priced.totalInr,
           amountPaise: priced.amountPaise,
           currency: rzpOrder.currency || currency,
+          referralCode: normalizeAffiliateCode(body.referralCode || '') || null,
           createdAt: new Date().toISOString(),
         });
 
@@ -2049,6 +2606,13 @@ const billingApi = onRequest(
           updatedAt: nowIso,
         };
         await subRef.set(record, { merge: true });
+        if (nextStatus === 'ACTIVE' || nextStatus === 'TRIALING') {
+          await db
+            .collection('userAccountStates')
+            .doc(sanitizeDocId(targetUid))
+            .set({ uid: targetUid, email: targetEmail, tenantId: targetTenantId, status: 'active', updatedAt: nowIso }, { merge: true })
+            .catch(() => {});
+        }
 
         const disputeRef = typeof body.disputeRef === 'string' ? body.disputeRef.trim().slice(0, 120) : '';
         const auditId = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -2564,6 +3128,33 @@ const billingApi = onRequest(
         return res.status(200).json({ ok: true, failureId });
       }
 
+      if (rawPath === '/api/account/delete' && req.method === 'POST') {
+        const db = getBillingDb();
+        await markFreeTrialUsedForEmail(db, caller.email, caller.uid);
+        const subDocId = `sub_${sanitizeDocId(caller.uid)}`;
+        await db.collection('publisherSubscriptions').doc(subDocId).delete().catch(() => {});
+        await db
+          .collection('userAccountStates')
+          .doc(sanitizeDocId(caller.uid))
+          .set(
+            {
+              uid: caller.uid,
+              email: caller.email || '',
+              tenantId:
+                typeof body.tenantId === 'string' && body.tenantId.trim()
+                  ? body.tenantId.trim().slice(0, 128)
+                  : `tenant_${caller.uid}`,
+              status: 'deleted',
+              deletedAt: new Date().toISOString(),
+              updatedBy: caller.email || caller.uid,
+              updatedAt: new Date().toISOString(),
+            },
+            { merge: true }
+          )
+          .catch(() => {});
+        return res.status(200).json({ success: true });
+      }
+
       if (rawPath === '/api/user/heartbeat' && req.method === 'POST') {
         const tenantId =
           typeof body.tenantId === 'string' && body.tenantId.trim()
@@ -2714,6 +3305,264 @@ const billingApi = onRequest(
         const db = getBillingDb();
         await db.collection('marketingContacts').doc(sanitizeDocId(targetId)).delete();
         return res.status(200).json({ success: true, deleted: true });
+      }
+
+      // =====================================================================
+      // Affiliate & Referral Partner Authenticated Endpoints
+      // =====================================================================
+
+      if (rawPath === '/api/affiliate/me' && req.method === 'GET') {
+        const db = getBillingDb();
+        const partner = await ensureAffiliatePartnerDoc(db, caller);
+        const [leadsSnap, commsSnap, payoutsSnap] = await Promise.all([
+          db.collection('affiliateLeads').where('affiliateUid', '==', caller.uid).limit(200).get(),
+          db.collection('affiliateCommissions').where('affiliateUid', '==', caller.uid).limit(300).get(),
+          db.collection('affiliatePayouts').where('affiliateUid', '==', caller.uid).limit(100).get(),
+        ]);
+        const leads = leadsSnap.docs
+          .map((d) => d.data())
+          .sort((a, b) => String(b.joinedAt || '').localeCompare(String(a.joinedAt || '')));
+        const commissions = commsSnap.docs
+          .map((d) => d.data())
+          .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+        const payouts = payoutsSnap.docs
+          .map((d) => d.data())
+          .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
+
+        return res.status(200).json({
+          partner,
+          leads,
+          commissions,
+          payouts,
+          attributionDays: AFFILIATE_ATTRIBUTION_DAYS,
+          maxRecurringMonths: AFFILIATE_MAX_RECURRING_MONTHS,
+        });
+      }
+
+      if (rawPath === '/api/affiliate/me' && req.method === 'PATCH') {
+        const db = getBillingDb();
+        const partner = await ensureAffiliatePartnerDoc(db, caller);
+        const partnerRef = db.collection('affiliatePartners').doc(sanitizeDocId(caller.uid));
+        const nowIso = new Date().toISOString();
+        const updates = { updatedAt: nowIso };
+
+        if (typeof body.upiId === 'string') {
+          updates.upiId = body.upiId.trim().slice(0, 100);
+        }
+        if (typeof body.panNumber === 'string') {
+          const pan = body.panNumber.trim().toUpperCase().slice(0, 10);
+          if (pan && !AFFILIATE_PAN_REGEX.test(pan)) {
+            return res.status(400).json({ error: 'Invalid PAN format. Expected e.g. ABCDE1234F.' });
+          }
+          updates.panNumber = pan;
+        }
+        if (typeof body.referralCode === 'string' && body.referralCode.trim()) {
+          const nextCode = normalizeAffiliateCode(body.referralCode);
+          if (nextCode.length < 3) {
+            return res.status(400).json({ error: 'Referral code must be at least 3 alphanumeric characters.' });
+          }
+          if (nextCode !== partner.referralCode) {
+            const newCodeRef = db.collection('affiliateCodes').doc(nextCode);
+            const oldCodeRef = db.collection('affiliateCodes').doc(normalizeAffiliateCode(partner.referralCode));
+            await db.runTransaction(async (tx) => {
+              const takenSnap = await tx.get(newCodeRef);
+              if (takenSnap.exists && takenSnap.data()?.uid !== caller.uid) {
+                const err = new Error(`Referral code "${nextCode}" is already taken. Please choose another.`);
+                err.statusCode = 409;
+                throw err;
+              }
+              tx.set(newCodeRef, {
+                code: nextCode,
+                uid: caller.uid,
+                affiliateId: partner.affiliateId,
+                createdAt: nowIso,
+              });
+              if (oldCodeRef.id && oldCodeRef.id !== nextCode) {
+                tx.delete(oldCodeRef);
+              }
+              tx.set(
+                partnerRef,
+                {
+                  ...updates,
+                  referralCode: nextCode,
+                  referralLink: `https://youpress.in/r/${nextCode}`,
+                },
+                { merge: true }
+              );
+            });
+            const freshSnap = await partnerRef.get();
+            return res.status(200).json({ success: true, partner: freshSnap.data() });
+          }
+        }
+
+        await partnerRef.set(updates, { merge: true });
+        const freshSnap = await partnerRef.get();
+        return res.status(200).json({ success: true, partner: freshSnap.data() });
+      }
+
+      if (rawPath === '/api/affiliate/attribute' && req.method === 'POST') {
+        const db = getBillingDb();
+        const result = await recordAffiliateAttribution(db, {
+          uid: caller.uid,
+          email: caller.email,
+          displayName: caller.name || (typeof body.displayName === 'string' ? body.displayName.trim().slice(0, 80) : ''),
+          tenantId:
+            typeof body.tenantId === 'string' && body.tenantId.trim()
+              ? body.tenantId.trim().slice(0, 128)
+              : `tenant_${caller.uid}`,
+          rawCode: body.referralCode || body.code || '',
+        });
+        return res.status(200).json(result);
+      }
+
+      if (rawPath === '/api/affiliate/payout-request' && req.method === 'POST') {
+        const requestedAmount = Math.round(Number(body.amount || 0));
+        const upiId = typeof body.upiId === 'string' ? body.upiId.trim() : '';
+        const panNumber = typeof body.panNumber === 'string' ? body.panNumber.trim().toUpperCase() : '';
+
+        if (!Number.isFinite(requestedAmount) || requestedAmount < 1000) {
+          return res.status(400).json({ error: 'Minimum withdrawal amount is ₹1,000.' });
+        }
+        if (!upiId || !upiId.includes('@')) {
+          return res.status(400).json({ error: 'Please provide a valid UPI ID.' });
+        }
+
+        const hasValidPan = AFFILIATE_PAN_REGEX.test(panNumber);
+        const tdsRatePercent = hasValidPan ? 5 : 20;
+        const tdsAmount = Math.round((requestedAmount * tdsRatePercent) / 100);
+        const netPayoutAmount = requestedAmount - tdsAmount;
+        const nowIso = new Date().toISOString();
+        const payoutId = `payout_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+        const db = getBillingDb();
+        const partnerRef = db.collection('affiliatePartners').doc(sanitizeDocId(caller.uid));
+        const payoutRef = db.collection('affiliatePayouts').doc(payoutId);
+
+        const createdPayout = await db.runTransaction(async (tx) => {
+          const pSnap = await tx.get(partnerRef);
+          if (!pSnap.exists) {
+            const err = new Error('Affiliate partner profile not found.');
+            err.statusCode = 404;
+            throw err;
+          }
+          const partner = pSnap.data();
+          const balance = Number(partner.availableBalance || 0);
+          if (requestedAmount > balance) {
+            const err = new Error('Insufficient available balance in your partner wallet.');
+            err.statusCode = 400;
+            throw err;
+          }
+          const payout = {
+            payoutId,
+            affiliateId: partner.affiliateId || `aff-${caller.uid}`,
+            affiliateUid: caller.uid,
+            partnerEmail: partner.email || caller.email || '',
+            grossAmount: requestedAmount,
+            tdsRatePercent,
+            tdsAmount,
+            netPayoutAmount,
+            payoutMethod: 'UPI',
+            upiId,
+            status: 'PENDING',
+            requestedAt: nowIso,
+            notes: `TDS (${tdsRatePercent}% under ${hasValidPan ? '194H' : '206AA'}): ₹${tdsAmount} deducted. Net ₹${netPayoutAmount} to ${upiId}`,
+          };
+          tx.set(payoutRef, payout);
+          tx.set(
+            partnerRef,
+            {
+              availableBalance: balance - requestedAmount,
+              upiId,
+              ...(hasValidPan ? { panNumber } : {}),
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+          return payout;
+        });
+
+        return res.status(201).json({ success: true, payout: createdPayout });
+      }
+
+      // Admin Affiliate Payout Management
+      if (rawPath === '/api/admin/affiliate/payouts' && req.method === 'GET') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform admin access required.' });
+        }
+        const db = getBillingDb();
+        const snap = await db.collection('affiliatePayouts').limit(300).get();
+        const payouts = snap.docs
+          .map((d) => d.data())
+          .sort((a, b) => String(b.requestedAt || '').localeCompare(String(a.requestedAt || '')));
+        return res.status(200).json({ payouts });
+      }
+
+      const affPayoutMatch = rawPath.match(/^\/api\/admin\/affiliate\/payouts\/([^/]+)\/process$/);
+      if (affPayoutMatch && req.method === 'POST') {
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform admin access required.' });
+        }
+        const payoutId = sanitizeDocId(decodeURIComponent(affPayoutMatch[1] || ''));
+        const action = String(body.action || '').toUpperCase();
+        const utrNumber = typeof body.utrNumber === 'string' ? body.utrNumber.trim().slice(0, 64) : '';
+        if (action !== 'COMPLETE' && action !== 'REJECT') {
+          return res.status(400).json({ error: 'Action must be COMPLETE or REJECT.' });
+        }
+
+        const db = getBillingDb();
+        const payoutRef = db.collection('affiliatePayouts').doc(payoutId);
+        const nowIso = new Date().toISOString();
+
+        const updatedPayout = await db.runTransaction(async (tx) => {
+          const snap = await tx.get(payoutRef);
+          if (!snap.exists) {
+            const err = new Error('Payout request not found.');
+            err.statusCode = 404;
+            throw err;
+          }
+          const payout = snap.data();
+          if (payout.status !== 'PENDING') {
+            const err = new Error(`Payout is already ${payout.status}.`);
+            err.statusCode = 400;
+            throw err;
+          }
+          const partnerRef = db.collection('affiliatePartners').doc(sanitizeDocId(payout.affiliateUid));
+          const pSnap = await tx.get(partnerRef);
+          const nextStatus = action === 'COMPLETE' ? 'COMPLETED' : 'REJECTED';
+          const next = {
+            ...payout,
+            status: nextStatus,
+            ...(utrNumber ? { utrNumber } : {}),
+            processedAt: nowIso,
+            processedBy: caller.email || caller.uid,
+          };
+          tx.set(payoutRef, next, { merge: true });
+          if (pSnap.exists) {
+            const partner = pSnap.data();
+            if (action === 'COMPLETE') {
+              tx.set(
+                partnerRef,
+                {
+                  paidEarnings: Number(partner.paidEarnings || 0) + Number(payout.grossAmount || 0),
+                  updatedAt: nowIso,
+                },
+                { merge: true }
+              );
+            } else {
+              tx.set(
+                partnerRef,
+                {
+                  availableBalance: Number(partner.availableBalance || 0) + Number(payout.grossAmount || 0),
+                  updatedAt: nowIso,
+                },
+                { merge: true }
+              );
+            }
+          }
+          return next;
+        });
+
+        return res.status(200).json({ success: true, payout: updatedPayout });
       }
 
       return res.status(404).json({ error: `Unknown billing endpoint: ${req.method} ${rawPath}` });
