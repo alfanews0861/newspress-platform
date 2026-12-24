@@ -3149,6 +3149,147 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
     }
   });
 
+  // 5D-3. Broadcast Studio Video Guide Multi-Language Narration (v1beta Interactions API)
+  const guideNarrationCache = new Map<string, { audioBase64: string; mimeType: string }>();
+  const MAX_GUIDE_NARRATION_CACHE = 80;
+  const GUIDE_LANG_TO_BCP47: Record<string, string> = {
+    te: 'te-IN',
+    hi: 'hi-IN',
+    ta: 'ta-IN',
+    kn: 'kn-IN',
+    ml: 'ml-IN',
+    bn: 'bn-IN',
+    mr: 'mr-IN',
+    gu: 'gu-IN',
+    pa: 'pa-IN',
+    or: 'or-IN',
+    en: 'en-IN',
+  };
+
+  function getGuideAudioClients(): Array<{ client: GoogleGenAI; label: string }> {
+    const keys = [
+      { key: process.env.GEMINI_API_KEY, label: 'Primary Server Key' },
+      { key: process.env.GEMINI_API_KEY_FREE, label: 'Secondary Free Key' },
+      { key: process.env.GEMINI_API_KEY_PAID, label: 'Secondary Paid Key' },
+    ];
+    const seen = new Set<string>();
+    const list: Array<{ client: GoogleGenAI; label: string }> = [];
+    for (const item of keys) {
+      const trimmed = item.key?.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      list.push({
+        client: new GoogleGenAI({
+          apiKey: trimmed,
+          apiVersion: 'v1beta',
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        }),
+        label: item.label,
+      });
+    }
+    return list;
+  }
+
+  app.post('/api/guides/narration-tts', async (req: Request, res: Response) => {
+    try {
+      const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+      const langCode = typeof req.body?.language === 'string' ? req.body.language.toLowerCase().slice(0, 2) : 'te';
+      const bcp47 = GUIDE_LANG_TO_BCP47[langCode] || 'te-IN';
+      const voiceName = normalizeTtsVoice(
+        typeof req.body?.voiceName === 'string' ? req.body.voiceName : 'Kore'
+      );
+      const cleanText = rawText.replace(/\s+/g, ' ').trim().slice(0, 1200);
+
+      if (!cleanText) {
+        return res.status(400).json({ error: 'Narration text is required.' });
+      }
+
+      const cacheKey = `${bcp47}:${voiceName}:${cleanText}`;
+      const cached = guideNarrationCache.get(cacheKey);
+      if (cached) {
+        return res.json({
+          audioBase64: cached.audioBase64,
+          mimeType: cached.mimeType,
+          language: langCode,
+          cached: true,
+        });
+      }
+
+      const clients = getGuideAudioClients();
+      if (clients.length === 0) {
+        return res.status(503).json({
+          error: 'Studio narration service is not configured on this server.',
+        });
+      }
+
+      const stylePrompt =
+        'Warm, clear, confident Indian television broadcast presenter guiding a publisher step by step through a studio tutorial.';
+
+      for (const { client, label } of clients) {
+        try {
+          const timeoutPromise = new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Guide narration timeout (28s)')), 28000)
+          );
+          const callPromise = client.interactions.create({
+            model: 'gemini-3.8-flash-lite-tts',
+            input: [
+              {
+                type: 'text',
+                text: cleanText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: stylePrompt,
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: bcp47,
+                  voice: voiceName,
+                },
+              ],
+            },
+            store: false,
+          } as any);
+
+          const interaction: any = await Promise.race([callPromise, timeoutPromise]);
+          const audioOut = interaction?.output_audio;
+          if (audioOut?.data) {
+            const audioBase64 = String(audioOut.data);
+            const mimeType = typeof audioOut.mime_type === 'string' ? audioOut.mime_type : 'audio/wav';
+            if (guideNarrationCache.size >= MAX_GUIDE_NARRATION_CACHE) {
+              const oldest = guideNarrationCache.keys().next().value;
+              if (oldest) guideNarrationCache.delete(oldest);
+            }
+            guideNarrationCache.set(cacheKey, { audioBase64, mimeType });
+            return res.json({ audioBase64, mimeType, language: langCode, cached: false });
+          }
+        } catch (err: any) {
+          const msg = err?.message || String(err);
+          console.warn(`[Guide Narration TTS] ${label}: ${msg.slice(0, 180)}`);
+          if (
+            msg.includes('PERMISSION_DENIED') ||
+            msg.includes('API_KEY_INVALID') ||
+            msg.includes('RESOURCE_EXHAUSTED')
+          ) {
+            continue;
+          }
+        }
+      }
+
+      return res.status(503).json({
+        error: 'Unable to synthesize studio narration right now. Please try again shortly.',
+      });
+    } catch (err: any) {
+      console.error('[Guide Narration TTS] Error:', err);
+      return res.status(500).json({ error: 'Unable to generate narration audio.' });
+    }
+  });
+
   // 5E. Multi-Purpose Contact Form Submission -> alfanews0861@gmail.com
   app.post('/api/contact/submit', async (req: Request, res: Response) => {
     try {

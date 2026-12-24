@@ -2403,6 +2403,12 @@ service cloud.firestore {
         request.auth.uid == uid
       );
     }
+
+    // --- Public Tutorial Video Guides (Zero-Egress YouTube Manifest) ---
+    match /publicGuides/{guideId} {
+      allow get, list: if true;
+      allow create, update, delete: if isPlatformAdmin() && isValidId(guideId);
+    }
   }
 }
 

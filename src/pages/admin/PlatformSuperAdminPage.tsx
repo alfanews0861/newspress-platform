@@ -57,13 +57,15 @@ import {
   ArrowRight,
   TrendingUp,
   Radio,
+  Film,
 } from 'lucide-react';
 import { YouTubeQuotaPoolPanel } from '../../components/admin/YouTubeQuotaPoolPanel';
+import { VideoGuideManagerPanel } from '../../components/admin/VideoGuideManagerPanel';
 
 export const PlatformSuperAdminPage: React.FC = () => {
   const { user, isPlatformAdmin } = useAuth();
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'publishers' | 'broadcast_capacity' | 'configuration' | 'billing' | 'gates' | 'support' | 'readiness'
+    'overview' | 'publishers' | 'broadcast_capacity' | 'video_guides' | 'configuration' | 'billing' | 'gates' | 'support' | 'readiness'
   >('overview');
 
   // State
@@ -252,6 +254,7 @@ export const PlatformSuperAdminPage: React.FC = () => {
           { id: 'overview', label: 'Platform Pulse', icon: TrendingUp },
           { id: 'publishers', label: 'Publishers & Onboarding', icon: Building2, count: onboardings.length },
           { id: 'broadcast_capacity', label: 'Broadcast Capacity', icon: Radio },
+          { id: 'video_guides', label: 'Video Guides', icon: Film },
           { id: 'configuration', label: 'Platform Config', icon: Sliders, count: `v${config.version}` },
           { id: 'billing', label: 'Commercial Plans', icon: DollarSign },
           { id: 'gates', label: 'Financial & Mkt Gates', icon: ShieldCheck },
@@ -509,6 +512,9 @@ export const PlatformSuperAdminPage: React.FC = () => {
 
       {/* TAB 2B: BROADCAST CAPACITY & AUTO-SCALING QUOTA POOL */}
       {activeTab === 'broadcast_capacity' && <YouTubeQuotaPoolPanel />}
+
+      {/* TAB 2C: BROADCAST STUDIO VIDEO GUIDES */}
+      {activeTab === 'video_guides' && <VideoGuideManagerPanel />}
 
       {/* TAB 3: PLATFORM CONFIGURATION */}
       {activeTab === 'configuration' && (

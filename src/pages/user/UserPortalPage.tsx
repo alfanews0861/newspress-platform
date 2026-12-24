@@ -29,6 +29,7 @@ import {
   Mail,
 } from 'lucide-react';
 import { BroadcastHistoryPanel } from '../../components/editorial/BroadcastHistoryPanel';
+import { openBroadcastGuide } from '../../services/broadcastGuideService';
 import { UserPortalService } from '../../services/userPortalService';
 import { MarketingConsentService } from '../../services/marketingConsentService';
 import { GoogleProfileOnboardingModal } from '../../components/auth/GoogleProfileOnboardingModal';
@@ -1116,10 +1117,30 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
          TAB 7: BROADCAST VIDEO LOGS & HISTORY
          ========================================================================= */}
       {activeTab === 'broadcasts' && (
-        <BroadcastHistoryPanel
-          tenantId={currentTenant?.tenantId}
-          onCreateNew={() => onNavigate?.('/newsroom/youtube-studio')}
-        />
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-0.5 min-w-0">
+              <div className="text-xs font-bold text-slate-900 dark:text-white">
+                How to publish news in Broadcast Studio
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                16:9 Full Walkthrough &amp; 9:16 Short · Telugu narration · English captions · Indian language audio
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => openBroadcastGuide({ format: '16:9', language: 'te' })}
+              className="min-h-[38px] px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              <Play className="w-3.5 h-3.5 shrink-0" />
+              <span>Watch Guide</span>
+            </button>
+          </div>
+          <BroadcastHistoryPanel
+            tenantId={currentTenant?.tenantId}
+            onCreateNew={() => onNavigate?.('/newsroom/youtube-studio')}
+          />
+        </div>
       )}
 
       {/* =========================================================================

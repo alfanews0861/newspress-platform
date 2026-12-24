@@ -20,7 +20,10 @@ import {
   Radio,
   FileText,
   Youtube,
+  Play,
 } from 'lucide-react';
+import { BroadcastGuidePlayer } from '../../components/guide/BroadcastGuidePlayer';
+import { openBroadcastGuide } from '../../services/broadcastGuideService';
 
 interface LandingPageProps {
   onNavigate: (path: string) => void;
@@ -181,6 +184,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 <ChevronRight className="w-4 h-4 shrink-0" />
               </button>
             </div>
+            <div className="pt-0.5">
+              <button
+                type="button"
+                onClick={() => openBroadcastGuide({ format: '16:9', language: 'te' })}
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-[#5f6368] hover:text-[#c5221f] transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Play className="w-3.5 h-3.5 text-[#ea4335] shrink-0" />
+                <span>Watch how to publish news in Broadcast Studio (16:9 &amp; 9:16 · Telugu &amp; Indian languages)</span>
+              </button>
+            </div>
           </div>
 
           {/* Visual Showcase Grid */}
@@ -309,6 +322,43 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
               );
             })}
           </div>
+        </div>
+      </section>
+
+      {/* 2B. BROADCAST STUDIO VIDEO GUIDE */}
+      <section
+        id="video-guide"
+        className="py-12 sm:py-16 bg-[#f8f9fa] border-b border-[#e0e3e7]"
+      >
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-10 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <p className="text-xs sm:text-sm font-bold text-[#c5221f]">
+                Video Walkthrough
+              </p>
+              <h2 className="text-2xl sm:text-4xl font-extrabold text-black tracking-tight text-balance">
+                See how a news story goes live in Broadcast Studio.
+              </h2>
+              <p className="text-xs sm:text-sm text-[#444746]">
+                Streamed from YouTube in 16:9 full walkthrough and 9:16 vertical short formats with Telugu voiceover, English captions, and Indian language audio options.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => openBroadcastGuide({ format: '9:16', language: 'te' })}
+              className="self-start sm:self-auto min-h-[40px] px-4 rounded-lg border border-[#dadce0] bg-white hover:bg-[#f1f3f4] text-xs font-semibold text-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Play className="w-3.5 h-3.5 text-[#ea4335] shrink-0" />
+              <span>Watch 60s Short (9:16)</span>
+            </button>
+          </div>
+
+          <BroadcastGuidePlayer
+            initialFormat="16:9"
+            initialLanguage="te"
+            showStudioCta
+            onOpenStudio={() => navigateTo('/newsroom/youtube-studio')}
+          />
         </div>
       </section>
 

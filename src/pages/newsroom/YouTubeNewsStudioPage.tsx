@@ -47,7 +47,9 @@ import {
   BookOpen,
   Flame,
   Sliders,
+  Play,
 } from 'lucide-react';
+import { openBroadcastGuide } from '../../services/broadcastGuideService';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { YouTubeQueueDrawer } from '../../components/editorial/YouTubeQueueDrawer';
@@ -1893,6 +1895,17 @@ export const YouTubeNewsStudioPage: React.FC = () => {
               </span>
             </button>
           </div>
+
+          {/* Watch Video Guide (Non-destructive modal) */}
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => openBroadcastGuide({ format: '16:9', language: 'te' })}
+            className="text-xs font-semibold flex items-center gap-1.5 cursor-pointer border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/30 whitespace-nowrap"
+          >
+            <Play className="w-3.5 h-3.5 text-red-600 shrink-0" />
+            <span>Watch Guide</span>
+          </Button>
 
           {/* Channel Settings Link */}
           <Button

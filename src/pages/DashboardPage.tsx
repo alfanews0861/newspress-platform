@@ -17,7 +17,9 @@ import {
   ChevronUp,
   Youtube,
   Sliders,
+  Play,
 } from 'lucide-react';
+import { openBroadcastGuide } from '../services/broadcastGuideService';
 import { StatusBadge } from '../components/ui/StatusBadge';
 import { useTenant } from '../hooks/useTenant';
 import { useAuth } from '../hooks/useAuth';
@@ -219,6 +221,35 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               <span>Paper</span>
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Broadcast Studio Video Walkthrough Strip */}
+      <div className="bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] rounded-2xl px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
+          <div className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa]">
+            New to Broadcast Studio? Watch the step-by-step video guide.
+          </div>
+          <div className="text-[11px] text-[#5f6368] dark:text-[#9aa0a6]">
+            16:9 Full Walkthrough &amp; 9:16 Short · Telugu voiceover · English captions · Multi-language audio
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => openBroadcastGuide({ format: '9:16', language: 'te' })}
+            className="min-h-[38px] px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] text-xs font-semibold text-[#202124] dark:text-[#f8f9fa] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <span>60s Short</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openBroadcastGuide({ format: '16:9', language: 'te' })}
+            className="min-h-[38px] px-4 rounded-lg bg-[#ea4335] hover:bg-[#d33426] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Play className="w-3.5 h-3.5 shrink-0" />
+            <span>Watch Guide</span>
+          </button>
         </div>
       </div>
 

@@ -20,7 +20,9 @@ import {
   BookOpen,
   ArrowRight,
   Mail,
+  Play,
 } from 'lucide-react';
+import { BroadcastGuidePlayer } from '../../components/guide/BroadcastGuidePlayer';
 import { useAuth } from '../../hooks/useAuth';
 import { useTenant } from '../../hooks/useTenant';
 import { Card } from '../../components/ui/Card';
@@ -190,6 +192,27 @@ export const HelpCenterPage: React.FC<HelpCenterPageProps> = ({ onNavigate }) =>
           </div>
         </div>
       </div>
+
+      {/* Featured Broadcast Studio Video Walkthrough */}
+      <section aria-label="Broadcast Studio Video Walkthrough" className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-0.5">
+            <h2 className="text-base sm:text-lg font-bold text-[#202124] dark:text-[#f8f9fa] flex items-center gap-2">
+              <Play className="w-4 h-4 text-[#ea4335]" />
+              <span>Video Walkthroughs</span>
+            </h2>
+            <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6]">
+              Hosted on YouTube in both 16:9 landscape and 9:16 short formats with Telugu narration, English captions, and Indian language options.
+            </p>
+          </div>
+        </div>
+        <BroadcastGuidePlayer
+          initialFormat="16:9"
+          initialLanguage="te"
+          showStudioCta
+          onOpenStudio={() => navigate('/newsroom/youtube-studio')}
+        />
+      </section>
 
       {/* Category Filter Pills */}
       <div className="flex flex-wrap items-center gap-2">
