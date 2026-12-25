@@ -41,8 +41,115 @@ const CLIPS_FILE = path.resolve(DATA_DIR, 'epaper_clips.json');
 const CLIP_CACHE_DIR = path.resolve(DATA_DIR, 'epaper_clip_images');
 
 const CNAME_TARGET = process.env.EPAPER_CNAME_TARGET || `epaper-edge.${PRIMARY_EPAPER_DOMAIN}`;
+const CLOUDFLARE_API_BASE = 'https://api.cloudflare.com/client/v4/zones';
 const MAX_CLIP_PNG_BYTES = 4 * 1024 * 1024; // 4 MB safety cap per cached clip image
 const clipUploadRateMap = new Map<string, { count: number; resetAt: number }>();
+
+function getCloudflareConfig(): { configured: boolean; apiToken: string; zoneId: string } {
+  const apiToken = String(process.env.CLOUDFLARE_API_TOKEN || '').trim();
+  const zoneId = String(process.env.CLOUDFLARE_ZONE_ID || '').trim();
+  return {
+    configured: Boolean(apiToken && /^[a-f0-9]{32}$/i.test(zoneId)),
+    apiToken,
+    zoneId,
+  };
+}
+
+async function registerCloudflareCustomHostname(rawHostname: string): Promise<{
+  configured: boolean;
+  ok: boolean;
+  id?: string;
+  sslStatus?: string;
+  error?: string;
+}> {
+  const cfg = getCloudflareConfig();
+  if (!cfg.configured) return { configured: false, ok: false };
+  const check = validateCustomDomain(rawHostname);
+  if (!check.valid || !check.domain) {
+    return { configured: true, ok: false, error: 'Invalid hostname.' };
+  }
+  const headers = {
+    Authorization: `Bearer ${cfg.apiToken}`,
+    'Content-Type': 'application/json',
+  };
+  try {
+    const createRes = await fetch(`${CLOUDFLARE_API_BASE}/${cfg.zoneId}/custom_hostnames`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        hostname: check.domain,
+        ssl: {
+          method: 'http',
+          type: 'dv',
+          settings: { min_tls_version: '1.2', http2: 'on' },
+        },
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const createJson: any = await createRes.json().catch(() => null);
+    if (createRes.ok && createJson?.success && createJson?.result) {
+      return {
+        configured: true,
+        ok: true,
+        id: String(createJson.result.id || ''),
+        sslStatus: String(createJson.result.ssl?.status || 'initializing'),
+      };
+    }
+    const errors: any[] = Array.isArray(createJson?.errors) ? createJson.errors : [];
+    const isDuplicate = errors.some((e) => Number(e?.code) === 1406 || /already exists/i.test(String(e?.message || '')));
+    if (isDuplicate) {
+      const lookupRes = await fetch(
+        `${CLOUDFLARE_API_BASE}/${cfg.zoneId}/custom_hostnames?hostname=${encodeURIComponent(check.domain)}`,
+        { method: 'GET', headers, signal: AbortSignal.timeout(10000) }
+      );
+      const lookupJson: any = await lookupRes.json().catch(() => null);
+      const existing = Array.isArray(lookupJson?.result) ? lookupJson.result[0] : null;
+      if (existing?.id) {
+        return {
+          configured: true,
+          ok: true,
+          id: String(existing.id),
+          sslStatus: String(existing.ssl?.status || 'active'),
+        };
+      }
+    }
+    return { configured: true, ok: false, error: String(errors[0]?.message || `HTTP ${createRes.status}`).slice(0, 200) };
+  } catch (err: any) {
+    return { configured: true, ok: false, error: String(err?.message || 'Cloudflare request failed.').slice(0, 200) };
+  }
+}
+
+async function deleteCloudflareCustomHostname(hostnameId?: string, rawHostname?: string): Promise<void> {
+  const cfg = getCloudflareConfig();
+  if (!cfg.configured) return;
+  const headers = {
+    Authorization: `Bearer ${cfg.apiToken}`,
+    'Content-Type': 'application/json',
+  };
+  try {
+    let targetId = String(hostnameId || '').trim();
+    if (!/^[a-f0-9-]{8,64}$/i.test(targetId) && rawHostname) {
+      const check = validateCustomDomain(rawHostname);
+      if (check.valid && check.domain) {
+        const lookupRes = await fetch(
+          `${CLOUDFLARE_API_BASE}/${cfg.zoneId}/custom_hostnames?hostname=${encodeURIComponent(check.domain)}`,
+          { method: 'GET', headers, signal: AbortSignal.timeout(10000) }
+        );
+        const lookupJson: any = await lookupRes.json().catch(() => null);
+        const found = Array.isArray(lookupJson?.result) ? lookupJson.result[0] : null;
+        if (found?.id) targetId = String(found.id);
+      }
+    }
+    if (!/^[a-f0-9-]{8,64}$/i.test(targetId)) return;
+    await fetch(`${CLOUDFLARE_API_BASE}/${cfg.zoneId}/custom_hostnames/${targetId}`, {
+      method: 'DELETE',
+      headers,
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch {
+    // Non-fatal cleanup
+  }
+}
 
 function isClipUploadRateLimited(ip: string): boolean {
   const now = Date.now();
@@ -218,7 +325,7 @@ export async function handleGetPublicPublication(req: Request, res: Response): P
   }
 
   // Strip internal verification secrets from public payload
-  const { dnsVerifyToken: _token, domainLastError: _err, ...publicView } = pub;
+  const { dnsVerifyToken: _token, domainLastError: _err, cloudflareHostnameId: _cf, ...publicView } = pub;
   res.setHeader('Cache-Control', 'public, max-age=60');
   res.json({ publication: publicView });
 }
@@ -599,6 +706,8 @@ export async function handleSaveMyPortalSettings(req: AuthenticatedRequest, res:
         : 'pending',
     domainVerifiedAt: isSameDomain ? previous?.domainVerifiedAt : undefined,
     domainLastError: isSameDomain ? previous?.domainLastError : undefined,
+    cloudflareHostnameId: isSameDomain ? previous?.cloudflareHostnameId : undefined,
+    cloudflareSslStatus: isSameDomain ? previous?.cloudflareSslStatus : undefined,
     retentionDays,
     published: req.body?.published !== false,
     websiteUrl: rawWebsiteUrl.slice(0, 300),
@@ -607,6 +716,10 @@ export async function handleSaveMyPortalSettings(req: AuthenticatedRequest, res:
     createdAt: previous?.createdAt || nowIso,
     updatedAt: nowIso,
   };
+
+  if (previous?.customDomain && previous.customDomain !== domainCheck.domain) {
+    await deleteCloudflareCustomHostname(previous.cloudflareHostnameId, previous.customDomain);
+  }
 
   // If slug changed, migrate editions & clips to new slug cleanly
   if (previous && previous.slug !== slugCheck.slug) {
@@ -682,7 +795,7 @@ export async function handleVerifyCustomDomain(req: AuthenticatedRequest, res: R
 
   const nowIso = new Date().toISOString();
   const verified = txtMatched && cnameMatched;
-  const message = verified
+  let message = verified
     ? `${domain} is verified and ready to serve your e-Paper portal.`
     : !txtMatched && !cnameMatched
       ? `Neither the TXT record (${txtHost}) nor CNAME (${CNAME_TARGET}) was found yet. DNS changes can take up to 30 minutes.`
@@ -690,11 +803,34 @@ export async function handleVerifyCustomDomain(req: AuthenticatedRequest, res: R
         ? `CNAME matched, but TXT record at ${txtHost} did not match the verification token.`
         : `TXT ownership verified, but CNAME for ${domain} must point to ${CNAME_TARGET}.`;
 
+  let cloudflareHostnameId = pub.cloudflareHostnameId;
+  let cloudflareSslStatus = pub.cloudflareSslStatus;
+  let edgeProvisioned = false;
+
+  if (verified) {
+    const cfResult = await registerCloudflareCustomHostname(domain);
+    if (cfResult.configured) {
+      if (cfResult.ok) {
+        cloudflareHostnameId = cfResult.id || cloudflareHostnameId;
+        cloudflareSslStatus = cfResult.sslStatus || 'initializing';
+        edgeProvisioned = true;
+        message =
+          cloudflareSslStatus === 'active'
+            ? `${domain} is verified and live with HTTPS.`
+            : `${domain} is verified and registered automatically. HTTPS certificate will activate within 1–2 minutes.`;
+      } else {
+        message = `${domain} DNS verified, but automatic SSL provisioning returned an error. Please retry in a minute.`;
+      }
+    }
+  }
+
   const updated: EpaperPublication = {
     ...pub,
     domainStatus: verified ? 'verified' : 'pending',
     domainVerifiedAt: verified ? nowIso : pub.domainVerifiedAt,
     domainLastError: verified ? undefined : message,
+    cloudflareHostnameId,
+    cloudflareSslStatus,
     updatedAt: nowIso,
   };
   pubMap[pub.slug] = updated;
@@ -705,7 +841,14 @@ export async function handleVerifyCustomDomain(req: AuthenticatedRequest, res: R
     await db.collection('epaperPublications').doc(pub.slug).set(updated, { merge: true });
   }
 
-  res.json({ verified, status: updated.domainStatus, message, publication: updated });
+  res.json({
+    verified,
+    edgeProvisioned,
+    sslStatus: cloudflareSslStatus,
+    status: updated.domainStatus,
+    message,
+    publication: updated,
+  });
 }
 
 export async function handleRemoveCustomDomain(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -722,6 +865,10 @@ export async function handleRemoveCustomDomain(req: AuthenticatedRequest, res: R
     return;
   }
 
+  if (pub.customDomain || pub.cloudflareHostnameId) {
+    await deleteCloudflareCustomHostname(pub.cloudflareHostnameId, pub.customDomain);
+  }
+
   const updated: EpaperPublication = {
     ...pub,
     customDomain: undefined,
@@ -729,6 +876,8 @@ export async function handleRemoveCustomDomain(req: AuthenticatedRequest, res: R
     domainStatus: 'unconfigured',
     domainVerifiedAt: undefined,
     domainLastError: undefined,
+    cloudflareHostnameId: undefined,
+    cloudflareSslStatus: undefined,
     updatedAt: new Date().toISOString(),
   };
   pubMap[pub.slug] = updated;

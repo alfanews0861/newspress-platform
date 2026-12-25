@@ -27,6 +27,21 @@ export default {
     headers.set('X-Forwarded-Proto', 'https');
     headers.set('X-Epaper-Original-Url', request.url);
 
+    // Route social share crawlers to dynamic OpenGraph endpoint so WhatsApp/FB/X show rich clip cards
+    const userAgent = request.headers.get('user-agent') || '';
+    const isSocialBot = /WhatsApp|facebookexternalhit|Facebot|Twitterbot|LinkedInBot|TelegramBot|Slackbot|Discordbot/i.test(
+      userAgent
+    );
+    const isApiOrAsset =
+      incomingUrl.pathname.startsWith('/api/') ||
+      incomingUrl.pathname.startsWith('/assets/') ||
+      /\.[a-z0-9]{2,6}$/i.test(incomingUrl.pathname);
+
+    if (request.method === 'GET' && isSocialBot && !isApiOrAsset) {
+      targetUrl.pathname = '/api/epaper/public/og';
+      targetUrl.search = `?host=${encodeURIComponent(originalHost)}&path=${encodeURIComponent(incomingUrl.pathname)}`;
+    }
+
     const response = await fetch(
       new Request(targetUrl.toString(), {
         method: request.method,

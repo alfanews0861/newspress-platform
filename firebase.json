@@ -212,6 +212,13 @@
         }
       },
       {
+        "source": "/api/epaper/**",
+        "function": {
+          "functionId": "epaperPortalApi",
+          "region": "asia-south1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

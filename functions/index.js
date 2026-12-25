@@ -116,6 +116,22 @@ exports.editionDeliveryApi = createEditionDeliveryApi({
   getDb: getBillingDb,
 });
 
+// Public e-Paper Portal, Custom Domain DNS Verification, Clip Caching & Archive Retention
+const {
+  createEpaperPortalApi,
+  cleanupExpiredEpaperArchives,
+  extractPageClipMapFromPage,
+  captureSheetBuffers,
+  findActivePublicationByOwner,
+  publishExtractedPortalEdition,
+} = require('./epaperPortalApi');
+exports.epaperPortalApi = createEpaperPortalApi({
+  verifyCallerIdentity,
+  resolveEntitlementForCaller,
+  getDb: getBillingDb,
+});
+exports.cleanupExpiredEpaperArchives = cleanupExpiredEpaperArchives;
+
 // Global Default OAuth Credentials for YouTube Publishing
 const DEFAULT_CLIENT_ID = process.env.VITE_YOUTUBE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID || '';
 const DEFAULT_CLIENT_SECRET = process.env.YOUTUBE_CLIENT_SECRET || process.env.VITE_YOUTUBE_CLIENT_SECRET || '';
@@ -12813,6 +12829,14 @@ async function runSingleNightlyEditionJob(jobId) {
 
     let pdfBuffer;
     let thumbBuffer = null;
+    let nightlyActivePub = null;
+    let nightlyClipMap = [];
+    let nightlyPageBuffers = [];
+    try {
+      nightlyActivePub = await findActivePublicationByOwner(db, uid).catch(() => null);
+    } catch {
+      nightlyActivePub = null;
+    }
     try {
       const page = await browser.newPage();
       await page.setRequestInterception(true);
@@ -12877,6 +12901,18 @@ async function runSingleNightlyEditionJob(jobId) {
         thumbBuffer = Buffer.from(shot);
       } catch {
         thumbBuffer = null;
+      }
+      if (nightlyActivePub) {
+        try {
+          nightlyClipMap = await extractPageClipMapFromPage(page);
+          if (Array.isArray(nightlyClipMap) && nightlyClipMap.length > 0) {
+            nightlyPageBuffers = await captureSheetBuffers(page, nightlyClipMap);
+          }
+        } catch (mapErr) {
+          console.warn(`[nightlyEpaper] Clip map extraction skipped for ${jobId}:`, mapErr?.message || mapErr);
+          nightlyClipMap = [];
+          nightlyPageBuffers = [];
+        }
       }
       const pdfUint8 = await page.pdf({
         printBackground: true,
@@ -12954,6 +12990,31 @@ async function runSingleNightlyEditionJob(jobId) {
       { merge: true }
     );
 
+    let portalResult = null;
+    if (nightlyActivePub && Array.isArray(nightlyClipMap) && nightlyClipMap.length > 0) {
+      try {
+        portalResult = await publishExtractedPortalEdition({
+          db,
+          bucket,
+          ownerUid: uid,
+          tenantId: claimed.tenantId || `tenant_${uid}`,
+          editionId,
+          editionDate,
+          brandName: claimed.brandName || 'Newspaper',
+          language: claimed.language || 'en',
+          pdfUrl,
+          thumbnailUrl,
+          sizeKb,
+          extractedPageClipMap: nightlyClipMap,
+          pageBuffers: nightlyPageBuffers,
+          source: 'nightly_auto',
+          activePubEntry: nightlyActivePub,
+        });
+      } catch (portalErr) {
+        console.warn(`[nightlyEpaper] Auto portal publish skipped for ${jobId}:`, portalErr?.message || portalErr);
+      }
+    }
+
     await jobRef.update({
       status: 'COMPLETED',
       editionSlot: jobSlot,
@@ -12962,6 +13023,13 @@ async function runSingleNightlyEditionJob(jobId) {
       storyCount: layout.storyCount,
       pageCount: layout.pages.length,
       deliveryStatus: 'PENDING',
+      ...(portalResult
+        ? {
+            epaperPortalPublished: true,
+            epaperPortalUrl: portalResult.portalUrl,
+            epaperClipCount: portalResult.mappedClipCount,
+          }
+        : {}),
       completedAt: generatedAt,
       updatedAt: generatedAt,
     });

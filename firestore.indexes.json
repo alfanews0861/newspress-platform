@@ -1,4 +1,49 @@
 {
-  "indexes": [],
+  "indexes": [
+    {
+      "collectionGroup": "epaperPublications",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "customDomain", "order": "ASCENDING" },
+        { "fieldPath": "domainStatus", "order": "ASCENDING" },
+        { "fieldPath": "published", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "epaperEditions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "slug", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" },
+        { "fieldPath": "editionDate", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "epaperEditions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "slug", "order": "ASCENDING" },
+        { "fieldPath": "editionDate", "order": "ASCENDING" },
+        { "fieldPath": "status", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "epaperClips",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "slug", "order": "ASCENDING" },
+        { "fieldPath": "editionDate", "order": "ASCENDING" },
+        { "fieldPath": "clipId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "epaperClips",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "editionId", "order": "ASCENDING" },
+        { "fieldPath": "pageNum", "order": "ASCENDING" }
+      ]
+    }
+  ],
   "fieldOverrides": []
 }

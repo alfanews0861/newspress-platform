@@ -45,6 +45,10 @@ export interface EpaperPublication {
   domainVerifiedAt?: string;
   /** Last verification error message if any */
   domainLastError?: string;
+  /** Cloudflare for SaaS custom hostname record ID (server-only) */
+  cloudflareHostnameId?: string;
+  /** Cloudflare SSL certificate status for custom domain */
+  cloudflareSslStatus?: string;
   /** Subscription-derived archive retention window */
   retentionDays: ArchiveRetentionDays;
   /** Whether the public reader portal is live */
