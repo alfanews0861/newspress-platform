@@ -85,9 +85,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
           } ${isCollapsed ? 'lg:pl-20' : 'lg:pl-60'}`}
         >
           {!isPlatformAdmin && !isEntitlementLoading && !hasPaidAccess && currentPath !== '/finance/billing' && (
-            <div className="bg-amber-50/90 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/60 px-3.5 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
-              <div className="flex items-start sm:items-center gap-2.5 text-xs sm:text-[13px] text-amber-950 dark:text-amber-200 font-medium leading-relaxed">
-                <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="bg-gradient-to-r from-amber-50 via-orange-50/75 to-rose-50/65 dark:from-amber-950/35 dark:via-orange-950/25 dark:to-rose-950/25 border-b border-amber-200/90 dark:border-amber-800/60 px-3.5 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
+              <div className="flex items-start sm:items-center gap-2.5 text-xs sm:text-[13px] text-amber-950 dark:text-amber-100 font-medium leading-relaxed">
+                <Lock className="w-4 h-4 text-orange-600 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
                 <span>
                   <strong>Plan Required:</strong> Activate a publishing plan to unlock Print Editions, Digital Broadcast Studio, Editorial Desk, and Marketplace.
                 </span>
@@ -95,7 +95,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('/finance/billing')}
-                className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-[#1a73e8] to-[#4f46e5] hover:from-[#1557b0] hover:to-[#4338ca] text-white text-xs font-semibold shadow-xs transition-all cursor-pointer whitespace-nowrap shrink-0"
               >
                 <span>Activate Plan</span>
                 <ArrowRight className="w-3.5 h-3.5" />

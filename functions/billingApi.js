@@ -2150,24 +2150,65 @@ const billingApi = onRequest(
           caller,
           typeof req.query?.tenantId === 'string' ? req.query.tenantId : undefined
         );
-        const dateKey =
-          typeof req.query?.dateKey === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.dateKey.trim())
-            ? req.query.dateKey.trim()
-            : new Date().toISOString().slice(0, 10);
-        const withinEditionAllowance =
-          entitlement.hasPaidAccess &&
-          (entitlement.usage.editionsLimit === -1 ||
-            entitlement.usage.editionsUsed < entitlement.usage.editionsLimit);
+        const rawMonthOrDate =
+          typeof req.query?.monthKey === 'string' && /^\d{4}-\d{2}/.test(req.query.monthKey.trim())
+            ? req.query.monthKey.trim().slice(0, 7)
+            : typeof req.query?.dateKey === 'string' && /^\d{4}-\d{2}/.test(req.query.dateKey.trim())
+              ? req.query.dateKey.trim().slice(0, 7)
+              : new Date().toISOString().slice(0, 7);
+        const [yrStr, moStr] = rawMonthOrDate.split('-');
+        const yr = Number(yrStr);
+        const mo = Number(moStr);
+        const daysInMonth = yr && mo >= 1 && mo <= 12 ? new Date(yr, mo, 0).getDate() : 30;
+        const bucketDateKey = `${rawMonthOrDate}-00`;
+        const quotaId = `${caller.uid}_${bucketDateKey}`;
+        const monthlyExtraLimit = 3;
+
+        let usedThisMonth = 0;
+        let lastEditionId;
+        let lastBrandName;
+        let lastGeneratedAt;
+        try {
+          const db = getBillingDb();
+          const snap = await db.collection('editionPdfQuotas').doc(quotaId).get();
+          if (snap.exists) {
+            const data = snap.data() || {};
+            if (typeof data.generationCount === 'number') {
+              usedThisMonth = Math.max(0, Math.floor(data.generationCount));
+            }
+            lastEditionId = typeof data.lastEditionId === 'string' ? data.lastEditionId : undefined;
+            lastBrandName = typeof data.lastBrandName === 'string' ? data.lastBrandName : undefined;
+            lastGeneratedAt = typeof data.lastGeneratedAt === 'string' ? data.lastGeneratedAt : undefined;
+          }
+        } catch {
+          // Non-fatal fallback
+        }
+
+        const remaining = caller.isPlatformAdmin
+          ? null
+          : Math.max(0, monthlyExtraLimit - usedThisMonth);
+        const canGenerate =
+          caller.isPlatformAdmin ||
+          (entitlement.hasPaidAccess && usedThisMonth < monthlyExtraLimit);
+
         return res.status(200).json({
-          quotaId: `${caller.uid}_${dateKey}`,
+          quotaId,
           userId: caller.uid,
-          dateKey,
-          usedToday: 0,
-          dailyLimit: 3,
-          remaining: caller.isPlatformAdmin ? null : withinEditionAllowance ? 3 : 0,
+          monthKey: rawMonthOrDate,
+          dateKey: bucketDateKey,
+          daysInMonth,
+          usedThisMonth,
+          monthlyExtraLimit,
+          totalMonthlyAllowance: daysInMonth + monthlyExtraLimit,
+          usedToday: usedThisMonth,
+          dailyLimit: monthlyExtraLimit,
+          remaining,
           isUnlimitedAdmin: caller.isPlatformAdmin,
-          canGenerate: caller.isPlatformAdmin || withinEditionAllowance,
+          canGenerate,
           hasPaidAccess: entitlement.hasPaidAccess,
+          lastEditionId,
+          lastBrandName,
+          lastGeneratedAt,
           entitlement,
         });
       }
@@ -3556,6 +3597,7 @@ module.exports = {
   verifyPaidCloudFunctionRequest,
   recordCloudFunctionConsumption,
   resolveEntitlementForCaller,
+  checkCapabilityQuota,
   calculateAuthoritativeCheckoutAmount,
   verifyCallerIdentity,
   getBillingDb,

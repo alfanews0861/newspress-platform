@@ -4,9 +4,9 @@
  *
  * Print Edition Workspace (Server-Rendered PDF Only)
  * Composes and compiles the full multi-page newspaper strictly on the server,
- * displays a determinate progress bar during generation, renders only the finished PDF,
- * provides one-click Download PDF, and enforces a 3-per-day generation quota for regular users
- * (unlimited for Platform Admins and Super Admins).
+ * provides one-click Download PDF, opens the prepared overnight edition from cloud archive first
+ * (for both users and admins), and enforces 3 extra regenerations per calendar month for regular users
+ * (daily overnight editions + 3 extra; unlimited regenerations for Platform Admins and Super Admins).
  */
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   Clock,
   Settings,
+  Send,
 } from 'lucide-react';
 import { useTenant } from '../../hooks/useTenant';
 import { useAuth } from '../../hooks/useAuth';
@@ -34,6 +35,7 @@ import { MarketplaceListing } from '../../types/marketplace';
 import { brandManagementService } from '../../services/brandManagementService';
 import { navigateTo } from '../../utils/navigation';
 import { authFetch } from '../../utils/authFetch';
+import { EditionDeliveryService } from '../../services/editionDeliveryService';
 import { GridCalculationService } from '../../services/gridCalculationService';
 import {
   extractHeadlineTopicTokens,
@@ -52,17 +54,52 @@ import { marketplaceContentWorkspaceService } from '../../services/marketplaceCo
 import { wireFeedService } from '../../services/wireFeedService';
 import { UserPortalService } from '../../services/userPortalService';
 import {
-  DAILY_PDF_GENERATION_LIMIT,
+  MONTHLY_EXTRA_REGENERATION_LIMIT,
   EditionPdfQuotaService,
   EditionPdfQuotaStatus,
+  formatNextMonthResetLabel,
+  getCurrentMonthKey,
+  getDaysInMonth,
+  getMonthlyQuotaDateKey,
   getTodayDateKey,
   isUnlimitedPdfAdmin,
 } from '../../services/editionPdfQuotaService';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
 import { UsageMeteringService } from '../../services/usageMeteringService';
-import { readLocalString, writeLocalString } from '../../utils/localStore';
+import { readLocalString, writeLocalString, removeLocalKey } from '../../utils/localStore';
+import { loadMediaBlob, saveMediaBlob } from '../../utils/mediaBlobStore';
 import { enrichPagePlacementTypography } from '../../utils/newspaperTypographyEngine';
 import { formatIndianDate, formatIndianTime } from '../../utils/formatters';
+
+const PENDING_ARCHIVE_HANDOFF_KEY = 'newspress_open_archive_paper_v1';
+
+interface PendingArchivePaper {
+  id?: string;
+  editionId?: string;
+  brandId?: string;
+  editionDate?: string;
+  editionTitle?: string;
+  pdfDownloadUrl?: string;
+  pdfBlobKey?: string;
+  pageCount?: number;
+  storyCount?: number;
+  sizeKb?: number;
+  generatedAt?: string;
+  source?: 'nightly_auto' | 'manual';
+  autoDownload?: boolean;
+}
+
+function readPendingArchiveHandoff(): PendingArchivePaper | null {
+  try {
+    const raw = readLocalString(PENDING_ARCHIVE_HANDOFF_KEY, '');
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingArchivePaper;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 interface GeneratedPdfDocument {
   cacheKey: string;
@@ -71,11 +108,13 @@ interface GeneratedPdfDocument {
   brandName: string;
   editionDate: string;
   blobUrl: string;
+  pdfUrl?: string;
   fileName: string;
   pageCount: number;
   storyCount: number;
   sizeKb: number;
   generatedAt: string;
+  source?: 'nightly_auto' | 'manual';
 }
 
 interface ProgressState {
@@ -200,26 +239,67 @@ export const PrintEditionPage: React.FC = () => {
   const { currentTenant } = useTenant();
   const { user, refreshEntitlement } = useAuth();
 
+  const pendingArchiveRef = useRef<PendingArchivePaper | null>(readPendingArchiveHandoff());
+
   const [brandsList, setBrandsList] = useState<NewspaperBrand[]>(() => {
     return brandManagementService.getBrands();
   });
 
   const [selectedBrand, setSelectedBrand] = useState<NewspaperBrand | null>(() => {
+    const list = brandManagementService.getBrands();
+    const handoffBrandId = pendingArchiveRef.current?.brandId;
+    if (handoffBrandId) {
+      const matched = list.find((b) => b.brandId === handoffBrandId);
+      if (matched) return matched;
+    }
     return brandManagementService.getActiveBrand();
   });
 
-  const [editionDate, setEditionDate] = useState<string>(() => resolveInitialPrintEditionDate());
+  const [editionDate, setEditionDate] = useState<string>(() => {
+    const handoffDate = pendingArchiveRef.current?.editionDate;
+    if (handoffDate && /^\d{4}-\d{2}-\d{2}$/.test(handoffDate)) {
+      return handoffDate;
+    }
+    return resolveInitialPrintEditionDate();
+  });
   const mountedDayKeyRef = useRef<string>(getTodayDateKey());
+  const archiveHandoffKeyRef = useRef<string>(
+    pendingArchiveRef.current?.editionDate && /^\d{4}-\d{2}-\d{2}$/.test(pendingArchiveRef.current.editionDate)
+      ? `${pendingArchiveRef.current.brandId || selectedBrand?.brandId || ''}__${pendingArchiveRef.current.editionDate}`
+      : ''
+  );
+
+  // Consume one-shot archive handoff once mounted so later normal sidebar clicks open today's edition
+  useEffect(() => {
+    if (pendingArchiveRef.current) {
+      removeLocalKey(PENDING_ARCHIVE_HANDOFF_KEY);
+    }
+  }, []);
+
+  // Ensure existing locally configured brands are synced to cloud for midnight auto-generation
+  useEffect(() => {
+    if (user?.uid) {
+      void brandManagementService.syncAllBrandsToCloud(currentTenant?.tenantId);
+    }
+  }, [user?.uid, currentTenant?.tenantId]);
 
   const [quota, setQuota] = useState<EditionPdfQuotaStatus>(() => {
     const unlimited = isUnlimitedPdfAdmin(user);
+    const monthKey = getCurrentMonthKey();
+    const bucketDateKey = getMonthlyQuotaDateKey(monthKey);
+    const daysInMonth = getDaysInMonth(monthKey);
     return {
-      quotaId: `${user?.uid || 'guest'}_${getTodayDateKey()}`,
+      quotaId: `${user?.uid || 'guest'}_${bucketDateKey}`,
       userId: user?.uid || 'guest',
-      dateKey: getTodayDateKey(),
+      monthKey,
+      dateKey: bucketDateKey,
+      daysInMonth,
+      usedThisMonth: 0,
+      monthlyExtraLimit: MONTHLY_EXTRA_REGENERATION_LIMIT,
+      totalMonthlyAllowance: daysInMonth + MONTHLY_EXTRA_REGENERATION_LIMIT,
       usedToday: 0,
-      dailyLimit: DAILY_PDF_GENERATION_LIMIT,
-      remaining: unlimited ? null : DAILY_PDF_GENERATION_LIMIT,
+      dailyLimit: MONTHLY_EXTRA_REGENERATION_LIMIT,
+      remaining: unlimited ? null : MONTHLY_EXTRA_REGENERATION_LIMIT,
       isUnlimitedAdmin: unlimited,
       canGenerate: true,
     };
@@ -240,11 +320,15 @@ export const PrintEditionPage: React.FC = () => {
     percent: 0,
     stage: '',
   });
+  const [isRegeneratingActive, setIsRegeneratingActive] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [isSendingDelivery, setIsSendingDelivery] = useState(false);
+  const [missingArchiveDate, setMissingArchiveDate] = useState<string | null>(null);
 
   const activeRunIdRef = useRef<number>(0);
   const autoTriggeredKeyRef = useRef<string>('');
+  const restoreRunIdRef = useRef<number>(0);
 
   // Keep brand list synced with Settings / Brand management
   useEffect(() => {
@@ -701,16 +785,24 @@ export const PrintEditionPage: React.FC = () => {
    * Always forces a fresh build (bypassing stale caches) so breaking news and typo corrections appear immediately.
    */
   const generateFreshPdfOnServer = useCallback(
-    async (brand: NewspaperBrand, dateIso: string) => {
+    async (
+      brand: NewspaperBrand,
+      dateIso: string,
+      options?: { isRegeneration?: boolean }
+    ) => {
+      const isRegeneration = options?.isRegeneration === true;
       const runId = ++activeRunIdRef.current;
       setErrorMessage(null);
       setStatusNotice(null);
+      setIsRegeneratingActive(isRegeneration);
 
-      // Step 1: Verify plan edition allowance (strict 2-edition Free Trial cap) & daily quota before invoking server
+      // Step 1: Verify plan allowance (initial daily edition) or monthly 3-extra regeneration cap
       setProgress({
         active: true,
         percent: 12,
-        stage: "Checking today's edition desk record...",
+        stage: isRegeneration
+          ? 'Checking monthly regeneration allowance...'
+          : "Checking today's edition desk record...",
       });
 
       const activeTenantId = currentTenant?.tenantId || 'tenant-default';
@@ -718,9 +810,10 @@ export const PrintEditionPage: React.FC = () => {
       const activePlanId = activeSubInfo.subscription.planId;
       const isAdminUser = isUnlimitedPdfAdmin(user);
 
-      if (!isAdminUser) {
+      if (!isAdminUser && !isRegeneration) {
         const planEditionCheck = SubscriptionEntitlementService.canCreateEdition(activeTenantId);
         if (!planEditionCheck.allowed) {
+          setIsRegeneratingActive(false);
           setProgress({ active: false, percent: 0, stage: '' });
           setStatusNotice(
             planEditionCheck.reason ||
@@ -734,10 +827,12 @@ export const PrintEditionPage: React.FC = () => {
       if (runId !== activeRunIdRef.current) return;
       setQuota(currentQuota);
 
-      if (!currentQuota.canGenerate) {
+      if (isRegeneration && !currentQuota.isUnlimitedAdmin && !currentQuota.canGenerate) {
+        setIsRegeneratingActive(false);
         setProgress({ active: false, percent: 0, stage: '' });
+        const resetLabel = formatNextMonthResetLabel(currentQuota.monthKey);
         setStatusNotice(
-          `Daily limit of ${DAILY_PDF_GENERATION_LIMIT} generations reached. Your allowance resets tomorrow; you can still view and download your latest PDF.`
+          `Monthly extra regeneration limit reached (${currentQuota.monthlyExtraLimit} of ${currentQuota.monthlyExtraLimit} used this month). Your plan includes ${currentQuota.daysInMonth} daily overnight editions + ${currentQuota.monthlyExtraLimit} extra regenerations (${currentQuota.totalMonthlyAllowance} total) and resets on ${resetLabel}. You can still view and download your prepared PDF.`
         );
         return;
       }
@@ -747,7 +842,9 @@ export const PrintEditionPage: React.FC = () => {
         setProgress({
           active: true,
           percent: 30,
-          stage: 'Locating the prepared edition from the editorial desk...',
+          stage: isRegeneration
+            ? 'Gathering the latest breaking stories from the newsroom...'
+            : 'Locating the prepared edition from the editorial desk...',
         });
 
         const targetEdition = buildEditionForBrandAndDate(brand, dateIso, activeTenantId);
@@ -757,6 +854,7 @@ export const PrintEditionPage: React.FC = () => {
         if (runId !== activeRunIdRef.current) return;
 
         if (stories.length === 0) {
+          setIsRegeneratingActive(false);
           setProgress({ active: false, percent: 0, stage: '' });
           setStatusNotice(
             'No approved stories or live wire dispatches are available yet. Publish a story or open Marketplace Wire Feeds first.'
@@ -1017,8 +1115,12 @@ export const PrintEditionPage: React.FC = () => {
           platformRole: user?.platformRole || 'none',
           planId: activePlanId,
           dateKey: getTodayDateKey(),
-          forceFresh: false,
+          monthKey: getCurrentMonthKey(),
+          isRegeneration,
+          forceFresh: isRegeneration,
           editionId: targetEdition.editionId,
+          brandId: brand.brandId,
+          frequency: brand.frequency || 'daily',
           brandName: brand.name || 'Daily Press Dispatch',
           brandLanguage: brand.language || 'en',
           brandMasthead: safeMasthead,
@@ -1160,18 +1262,21 @@ export const PrintEditionPage: React.FC = () => {
 
         if (
           resp.status === 429 ||
+          data?.code === 'MONTHLY_REGEN_LIMIT_REACHED' ||
           data?.code === 'DAILY_LIMIT_REACHED' ||
           data?.code === 'TRIAL_EDITION_LIMIT_REACHED'
         ) {
           if (data?.quota) {
             setQuota(data.quota);
           }
+          setIsRegeneratingActive(false);
           setProgress({ active: false, percent: 0, stage: '' });
+          const resetLabel = formatNextMonthResetLabel(data?.quota?.monthKey);
           setStatusNotice(
             data?.error ||
               (data?.code === 'TRIAL_EDITION_LIMIT_REACHED'
                 ? 'Free Trial limit reached (2 of 2 newspaper editions used). Upgrade to Newsroom Pro (₹2,999/mo) or recharge Pay As You Go (₹499) in Billing.'
-                : `Daily generation limit reached (${DAILY_PDF_GENERATION_LIMIT}/${DAILY_PDF_GENERATION_LIMIT}). Your allowance resets tomorrow.`)
+                : `Monthly extra regeneration limit reached (${MONTHLY_EXTRA_REGENERATION_LIMIT}/${MONTHLY_EXTRA_REGENERATION_LIMIT} used). Resets on ${resetLabel}.`)
           );
           return;
         }
@@ -1246,33 +1351,53 @@ export const PrintEditionPage: React.FC = () => {
           storyCount: Number(data.storyCount) || compiledStoryCount || stories.length,
           sizeKb: Math.max(1, Math.round(byteLength / 1024)),
           generatedAt: data.generatedAt || new Date().toISOString(),
+          source: 'manual',
         };
 
+        const savedBlobKey = `edition_pdf_${brand.brandId}__${dateIso}`;
+        void saveMediaBlob(savedBlobKey, blob);
+        const savedPdfUrl =
+          typeof data.pdfUrl === 'string' && /^https?:\/\//i.test(data.pdfUrl)
+            ? data.pdfUrl
+            : undefined;
+        const savedThumbUrl =
+          typeof data.thumbnailUrl === 'string' && /^https:\/\//i.test(data.thumbnailUrl)
+            ? data.thumbnailUrl
+            : undefined;
+        if (savedPdfUrl) {
+          nextDoc.pdfUrl = savedPdfUrl;
+        }
+
         SESSION_PDF_STORE.set(key, nextDoc);
+        setMissingArchiveDate(null);
         setPdfDoc(nextDoc);
 
-        // Record quota increment in Firestore & billing usage meter strictly AFTER valid PDF compilation
-        const updatedQuota = await EditionPdfQuotaService.recordSuccessfulGeneration(user, {
-          editionId: nextDoc.editionId,
-          brandName: nextDoc.brandName,
-          serverUsedToday: data?.quota?.usedToday,
-          generatedAt: nextDoc.generatedAt,
-        });
-        UsageMeteringService.recordUsage({
-          tenantId: activeTenantId,
-          subscriptionId: activeSubInfo.subscription.subscriptionId,
-          planId: activePlanId,
-          metric: 'EDITION_CREATED',
-          quantity: 1,
-          unit: 'EDITIONS',
-          sourceEntityType: 'NewspaperEdition',
-          sourceEntityId: nextDoc.editionId,
-        });
-        if (runId !== activeRunIdRef.current) return;
-        setQuota(updatedQuota);
+        // Charge the 3-per-month extra regeneration cap strictly AFTER an explicit regeneration succeeds.
+        // Initial daily editions (when no overnight edition existed yet) do not consume extra regenerations.
+        if (isRegeneration) {
+          const updatedQuota = await EditionPdfQuotaService.recordSuccessfulGeneration(user, {
+            editionId: nextDoc.editionId,
+            brandName: nextDoc.brandName,
+            serverUsedThisMonth: data?.quota?.usedThisMonth ?? data?.quota?.usedToday,
+            generatedAt: nextDoc.generatedAt,
+          });
+          if (runId !== activeRunIdRef.current) return;
+          setQuota(updatedQuota);
+        } else {
+          UsageMeteringService.recordUsage({
+            tenantId: activeTenantId,
+            subscriptionId: activeSubInfo.subscription.subscriptionId,
+            planId: activePlanId,
+            metric: 'EDITION_CREATED',
+            quantity: 1,
+            unit: 'EDITIONS',
+            sourceEntityType: 'NewspaperEdition',
+            sourceEntityId: nextDoc.editionId,
+          });
+        }
         void refreshEntitlement();
 
-        // Log edition in User Portal archive
+        // Log edition in User Portal archive with real persistent PDF URL & local IndexedDB key
         UserPortalService.recordGeneratedPaper({
           editionId: nextDoc.editionId,
           brandId: brand.brandId,
@@ -1282,12 +1407,19 @@ export const PrintEditionPage: React.FC = () => {
           language: (brand.language || 'en').toUpperCase(),
           pageCount: nextDoc.pageCount,
           storyCount: nextDoc.storyCount,
+          pdfDownloadUrl: savedPdfUrl,
+          pdfBlobKey: savedBlobKey,
+          thumbnailUrl: savedThumbUrl,
+          sizeKb: nextDoc.sizeKb,
+          source: 'manual',
           isNightPressLocked: true,
+          generatedAt: nextDoc.generatedAt,
         });
 
         setProgress({ active: true, percent: 100, stage: 'Edition ready to read' });
         window.setTimeout(() => {
           if (runId === activeRunIdRef.current) {
+            setIsRegeneratingActive(false);
             setProgress({ active: false, percent: 100, stage: '' });
           }
         }, 180);
@@ -1306,6 +1438,7 @@ export const PrintEditionPage: React.FC = () => {
             errorMessage: msg,
           }),
         }).catch(() => {});
+        setIsRegeneratingActive(false);
         setProgress({ active: false, percent: 0, stage: '' });
         setErrorMessage(msg);
       }
@@ -1313,26 +1446,167 @@ export const PrintEditionPage: React.FC = () => {
     [user, collectFreshStoriesForServer, collectAdvertisementsForServer]
   );
 
-  // On page open or Brand/Date switch: display existing session PDF if present,
-  // otherwise immediately trigger fresh server generation (without showing any layout editor).
+  // On page open or Brand/Date switch:
+  // 1. Show existing in-memory session PDF if present.
+  // 2. Otherwise check persisted archive PDF (IndexedDB blob or saved Firebase Storage URL).
+  // 3. Only auto-generate a fresh PDF when opening today's edition with no saved PDF yet.
+  //    Past dates & archive clicks NEVER silently regenerate a fresh paper.
   useEffect(() => {
     if (!quotaLoaded || !selectedBrand || !cacheKey) return;
 
     const existing = SESSION_PDF_STORE.get(cacheKey) || null;
-    setPdfDoc(existing);
     setErrorMessage(null);
+    setMissingArchiveDate(null);
 
     if (existing) {
+      setPdfDoc(existing);
       autoTriggeredKeyRef.current = cacheKey;
       setStatusNotice(null);
       return;
     }
 
+    setPdfDoc(null);
+
     if (autoTriggeredKeyRef.current === cacheKey) return;
     autoTriggeredKeyRef.current = cacheKey;
 
-    void generateFreshPdfOnServer(selectedBrand, editionDate);
-  }, [cacheKey, quotaLoaded, selectedBrand, editionDate, generateFreshPdfOnServer]);
+    const restoreRunId = ++restoreRunIdRef.current;
+    const isPastDate = editionDate < getTodayDateKey();
+    const handoff = pendingArchiveRef.current;
+    const matchesHandoff = Boolean(
+      handoff &&
+        handoff.editionDate === editionDate &&
+        (!handoff.brandId || handoff.brandId === selectedBrand.brandId)
+    );
+    const isArchiveMode = isPastDate || matchesHandoff || archiveHandoffKeyRef.current === cacheKey;
+
+    const savedMeta =
+      (matchesHandoff ? handoff : null) ||
+      UserPortalService.findSavedPaper({
+        editionId: matchesHandoff ? handoff?.editionId : undefined,
+        brandId: selectedBrand.brandId,
+        editionDate,
+      });
+
+    const tryRestoreSavedAndProceed = async () => {
+      setIsRegeneratingActive(false);
+      setProgress({
+        active: true,
+        percent: 20,
+        stage: isArchiveMode
+          ? `Checking saved PDF archive for ${formatIndianDate(editionDate)}...`
+          : `Checking today's prepared overnight edition (${formatIndianDate(editionDate)})...`,
+      });
+
+      let resolvedSavedMeta = savedMeta;
+
+      // Always check cloud archive (Firestore userEpaperArchives) when we don't have a valid saved URL/blob locally,
+      // so both users and admins opening in the morning immediately get the PDF generated after midnight.
+      if (!resolvedSavedMeta?.pdfBlobKey && !UserPortalService.isValidSavedPdfUrl(resolvedSavedMeta?.pdfDownloadUrl)) {
+        try {
+          await Promise.race([
+            UserPortalService.syncArchivesFromCloud(user?.uid),
+            new Promise((resolve) => window.setTimeout(resolve, 6000)),
+          ]);
+        } catch {
+          // Proceed gracefully to local IndexedDB / server fallback
+        }
+        if (restoreRunId !== restoreRunIdRef.current) return;
+        resolvedSavedMeta =
+          (matchesHandoff ? handoff : null) ||
+          UserPortalService.findSavedPaper({
+            editionId: matchesHandoff ? handoff?.editionId : undefined,
+            brandId: selectedBrand.brandId,
+            editionDate,
+          });
+      }
+
+      let restoredBlob: Blob | null = null;
+      const candidateKeys = [
+        resolvedSavedMeta?.pdfBlobKey,
+        `edition_pdf_${selectedBrand.brandId}__${editionDate}`,
+        resolvedSavedMeta?.editionId ? `edition_pdf_${resolvedSavedMeta.editionId}` : '',
+      ].filter(Boolean) as string[];
+
+      for (const blobKey of candidateKeys) {
+        const loaded = await loadMediaBlob(blobKey);
+        if (restoreRunId !== restoreRunIdRef.current) return;
+        if (loaded && loaded.size > 0) {
+          restoredBlob = loaded;
+          break;
+        }
+      }
+
+      if (!restoredBlob && UserPortalService.isValidSavedPdfUrl(resolvedSavedMeta?.pdfDownloadUrl)) {
+        try {
+          const resp = await fetch(resolvedSavedMeta!.pdfDownloadUrl!.trim());
+          if (restoreRunId !== restoreRunIdRef.current) return;
+          if (resp.ok) {
+            const downloaded = await resp.blob();
+            if (downloaded && downloaded.size > 0) {
+              restoredBlob = downloaded;
+              void saveMediaBlob(`edition_pdf_${selectedBrand.brandId}__${editionDate}`, downloaded);
+            }
+          }
+        } catch {
+          // Remote fetch blocked or unavailable
+        }
+      }
+
+      if (restoreRunId !== restoreRunIdRef.current) return;
+
+      if (restoredBlob) {
+        const blobUrl = URL.createObjectURL(restoredBlob);
+        const restoredDoc: GeneratedPdfDocument = {
+          cacheKey,
+          editionId: resolvedSavedMeta?.editionId || `ed-${selectedBrand.brandId}-${editionDate}`,
+          brandId: selectedBrand.brandId,
+          brandName: selectedBrand.name || 'Daily Press Dispatch',
+          editionDate,
+          blobUrl,
+          pdfUrl: UserPortalService.isValidSavedPdfUrl(resolvedSavedMeta?.pdfDownloadUrl)
+            ? resolvedSavedMeta!.pdfDownloadUrl!.trim()
+            : undefined,
+          fileName: buildSafeFileName(selectedBrand.name || 'Print-Edition', editionDate),
+          pageCount: resolvedSavedMeta?.pageCount || selectedBrand.pageCount || 4,
+          storyCount: resolvedSavedMeta?.storyCount || 0,
+          sizeKb: resolvedSavedMeta?.sizeKb || Math.max(1, Math.round(restoredBlob.size / 1024)),
+          generatedAt: resolvedSavedMeta?.generatedAt || '',
+          source: resolvedSavedMeta?.source,
+        };
+        SESSION_PDF_STORE.set(cacheKey, restoredDoc);
+        setPdfDoc(restoredDoc);
+        setStatusNotice(null);
+        setMissingArchiveDate(null);
+        setProgress({ active: false, percent: 100, stage: '' });
+
+        if (matchesHandoff && handoff?.autoDownload) {
+          pendingArchiveRef.current = { ...handoff, autoDownload: false };
+          const link = document.createElement('a');
+          link.href = blobUrl;
+          link.download = restoredDoc.fileName;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }
+        return;
+      }
+
+      // No saved PDF found
+      if (isArchiveMode) {
+        setProgress({ active: false, percent: 0, stage: '' });
+        setMissingArchiveDate(editionDate);
+        setStatusNotice(null);
+        return;
+      }
+
+      // Today's edition has not been prepared overnight yet — compile initial daily edition
+      // without consuming any of the 3 monthly extra regenerations.
+      void generateFreshPdfOnServer(selectedBrand, editionDate, { isRegeneration: false });
+    };
+
+    void tryRestoreSavedAndProceed();
+  }, [cacheKey, quotaLoaded, selectedBrand, editionDate, user?.uid, generateFreshPdfOnServer]);
 
   const handleBrandChange = (brandId: string) => {
     const found = brandsList.find((b) => b.brandId === brandId);
@@ -1352,8 +1626,9 @@ export const PrintEditionPage: React.FC = () => {
 
   const handleRegenerateFresh = () => {
     if (progress.active || !selectedBrand) return;
+    setMissingArchiveDate(null);
     autoTriggeredKeyRef.current = cacheKey;
-    void generateFreshPdfOnServer(selectedBrand, editionDate);
+    void generateFreshPdfOnServer(selectedBrand, editionDate, { isRegeneration: true });
   };
 
   const handleDownloadPdf = () => {
@@ -1366,13 +1641,55 @@ export const PrintEditionPage: React.FC = () => {
     link.remove();
   };
 
+  const handleSendEditionNow = async () => {
+    if (!pdfDoc || isSendingDelivery) return;
+    if (!pdfDoc.pdfUrl) {
+      setStatusNotice('Configure WhatsApp or Telegram delivery in Settings → Delivery, then regenerate this edition to send the cloud PDF.');
+      return;
+    }
+    setIsSendingDelivery(true);
+    setStatusNotice(null);
+    try {
+      const res = await EditionDeliveryService.sendEditionNow({
+        pdfUrl: pdfDoc.pdfUrl,
+        brandId: pdfDoc.brandId,
+        brandName: pdfDoc.brandName,
+        editionDate: pdfDoc.editionDate,
+        pageCount: pdfDoc.pageCount,
+        storyCount: pdfDoc.storyCount,
+      });
+      const parts: string[] = [];
+      if (res.summary.whatsapp.attempted) {
+        parts.push(`WhatsApp: ${res.summary.whatsapp.status}`);
+      }
+      if (res.summary.telegram.attempted) {
+        parts.push(
+          `Telegram: ${res.summary.telegram.sent} sent` +
+            (res.summary.telegram.failed ? `, ${res.summary.telegram.failed} failed` : '') +
+            (res.summary.telegram.skipped ? `, ${res.summary.telegram.skipped} pending setup` : '')
+        );
+      }
+      setStatusNotice(
+        parts.length > 0
+          ? `Edition dispatch completed (${parts.join(' · ')}).`
+          : 'No active WhatsApp or Telegram destination is enabled. Visit Settings → Delivery to activate.'
+      );
+    } catch (err: any) {
+      setStatusNotice(err?.message || 'Could not dispatch edition PDF. Check Settings → Delivery.');
+    } finally {
+      setIsSendingDelivery(false);
+    }
+  };
+
   // List of other PDFs already generated in this session so quota-capped users can still view/download them
   const sessionGeneratedList = useMemo(
     () => Array.from(SESSION_PDF_STORE.values()),
     [pdfDoc, progress.active]
   );
 
-  const isLimitReached = !quota.isUnlimitedAdmin && quota.usedToday >= quota.dailyLimit;
+  const isLimitReached =
+    !quota.isUnlimitedAdmin && quota.usedThisMonth >= quota.monthlyExtraLimit;
+  const nextMonthResetLabel = formatNextMonthResetLabel(quota.monthKey);
 
   if (!selectedBrand) {
     return (
@@ -1463,6 +1780,12 @@ export const PrintEditionPage: React.FC = () => {
                   {pdfDoc.sizeKb} KB
                 </strong>
               </span>
+              {pdfDoc.source === 'nightly_auto' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>Overnight edition</span>
+                </>
+              )}
               {pdfDoc.generatedAt && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -1480,6 +1803,7 @@ export const PrintEditionPage: React.FC = () => {
             </span>
           ) : (
             <span
+              title={`Includes ${quota.daysInMonth} daily overnight editions + ${quota.monthlyExtraLimit} extra regenerations for urgent news (${quota.totalMonthlyAllowance} total this month).`}
               className={
                 isLimitReached
                   ? 'font-semibold text-[#dc2626] dark:text-[#f87171]'
@@ -1489,8 +1813,8 @@ export const PrintEditionPage: React.FC = () => {
               }
             >
               {isLimitReached
-                ? `0 of ${quota.dailyLimit} generations left today · Resets tomorrow`
-                : `${quota.remaining} of ${quota.dailyLimit} generations left today`}
+                ? `0 of ${quota.monthlyExtraLimit} extra left · Resets ${nextMonthResetLabel}`
+                : `${quota.remaining} of ${quota.monthlyExtraLimit} extra regenerations left this month`}
             </span>
           )}
         </div>
@@ -1503,13 +1827,30 @@ export const PrintEditionPage: React.FC = () => {
             disabled={progress.active || isLimitReached}
             title={
               isLimitReached
-                ? `Daily limit of ${quota.dailyLimit} edition pulls reached. Resets tomorrow.`
-                : 'Fetch the latest edition prepared by the editorial desk'
+                ? `All ${quota.monthlyExtraLimit} extra regenerations used this month (${quota.daysInMonth}+${quota.monthlyExtraLimit} limit). Resets on ${nextMonthResetLabel}.`
+                : quota.isUnlimitedAdmin
+                  ? 'Regenerate a fresh edition with the latest news stories (unlimited for admins)'
+                  : `Regenerate with urgent/breaking news (${quota.remaining} of ${quota.monthlyExtraLimit} extra regenerations left this month)`
             }
             className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#282a2d] hover:bg-[#f1f3f4] dark:hover:bg-[#333639] text-xs font-semibold text-[#202124] dark:text-[#f8f9fa] transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${progress.active ? 'animate-spin' : ''}`} />
-            <span>Reload Edition</span>
+            <span>Regenerate Edition</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSendEditionNow}
+            disabled={!pdfDoc?.pdfUrl || isSendingDelivery || progress.active}
+            title={
+              pdfDoc?.pdfUrl
+                ? 'Send this PDF to your configured WhatsApp number and Telegram channels/groups'
+                : 'Cloud PDF link is required to dispatch via WhatsApp or Telegram'
+            }
+            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg border border-emerald-600/40 bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 text-xs font-semibold text-emerald-800 dark:text-emerald-300 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            <Send className={`w-3.5 h-3.5 shrink-0 ${isSendingDelivery ? 'animate-pulse' : ''}`} />
+            <span className="hidden sm:inline">{isSendingDelivery ? 'Sending...' : 'Send PDF'}</span>
           </button>
 
           <button
@@ -1547,11 +1888,11 @@ export const PrintEditionPage: React.FC = () => {
             <span className="text-[#1e40af] dark:text-[#93c5fd]">Unlimited · Admin</span>
           ) : isLimitReached ? (
             <span className="text-[#dc2626] dark:text-[#f87171]">
-              0 / {quota.dailyLimit} left today
+              0 / {quota.monthlyExtraLimit} extra left · Resets {nextMonthResetLabel}
             </span>
           ) : (
             <span className="text-[#202124] dark:text-[#e8eaed]">
-              {quota.remaining} / {quota.dailyLimit} left today
+              {quota.remaining} / {quota.monthlyExtraLimit} extra left this month
             </span>
           )}
         </div>
@@ -1582,7 +1923,7 @@ export const PrintEditionPage: React.FC = () => {
             <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#1e2023] border border-[#dadce0] dark:border-[#3c4043] p-6 shadow-sm">
               <div className="flex items-baseline justify-between gap-3 mb-2">
                 <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa]">
-                  Opening Prepared Print Edition
+                  {isRegeneratingActive ? 'Regenerating Print Edition' : 'Opening Prepared Print Edition'}
                 </h2>
                 <span className="text-xs font-mono font-semibold text-[#1a73e8] dark:text-[#8ab4f8] tabular-nums">
                   {progress.percent}%
@@ -1636,23 +1977,49 @@ export const PrintEditionPage: React.FC = () => {
           </div>
         )}
 
-        {/* Quota Exhausted Empty State (when user switches to an ungenerated date after 3/3 used) */}
-        {!progress.active && !errorMessage && !pdfDoc && isLimitReached && (
+        {/* Missing Saved Archive PDF State (prevents silently regenerating past dates) */}
+        {!progress.active && !errorMessage && !pdfDoc && missingArchiveDate && (
+          <div className="w-full h-full flex items-center justify-center p-4">
+            <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#1e2023] border border-[#dadce0] dark:border-[#3c4043] p-6 text-center">
+              <div className="w-10 h-10 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] flex items-center justify-center mx-auto mb-3">
+                <FileText className="w-5 h-5" />
+              </div>
+              <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa] mb-1.5">
+                No Saved PDF Found for {formatIndianDate(missingArchiveDate)}
+              </h2>
+              <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mb-4 leading-relaxed">
+                This archive record does not have a saved PDF file attached. To avoid overwriting past editions or using your monthly extra regenerations automatically, nothing was regenerated.
+              </p>
+              <button
+                type="button"
+                onClick={handleRegenerateFresh}
+                disabled={isLimitReached}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Compile Edition for This Date</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Monthly Extra Regeneration Exhausted State */}
+        {!progress.active && !errorMessage && !pdfDoc && !missingArchiveDate && isLimitReached && (
           <div className="w-full h-full flex items-center justify-center p-4">
             <div className="w-full max-w-md rounded-xl bg-white dark:bg-[#1e2023] border border-[#dadce0] dark:border-[#3c4043] p-6 text-center">
               <div className="w-10 h-10 rounded-lg bg-[#fffbeb] dark:bg-[#2a2112] text-[#d97706] dark:text-[#fbbf24] flex items-center justify-center mx-auto mb-3">
                 <Clock className="w-5 h-5" />
               </div>
               <h2 className="text-sm font-semibold text-[#202124] dark:text-[#f8f9fa] mb-1.5">
-                Daily Edition Limit Reached
+                Monthly Extra Regeneration Limit Reached
               </h2>
               <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] leading-relaxed mb-4">
-                You have opened all {quota.dailyLimit} print editions allowed for today ({formatIndianDate(quota.dateKey)}). Your daily allowance resets tomorrow.
+                You have used all {quota.monthlyExtraLimit} extra regenerations for this month ({quota.daysInMonth} daily overnight editions + {quota.monthlyExtraLimit} extra = {quota.totalMonthlyAllowance} total). Your extra regeneration allowance resets on {nextMonthResetLabel}.
               </p>
               {sessionGeneratedList.length > 0 && (
                 <div className="border-t border-[#e8eaed] dark:border-[#3c4043] pt-4 text-left">
                   <div className="text-[11px] font-semibold text-[#5f6368] dark:text-[#9aa0a6] mb-2">
-                    Open a previously opened edition from today:
+                    Open a previously viewed edition:
                   </div>
                   <div className="space-y-1.5">
                     {sessionGeneratedList.map((item) => (

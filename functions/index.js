@@ -15,6 +15,7 @@
 const { onRequest } = require('firebase-functions/v2/https');
 const { onDocumentCreated, onDocumentUpdated } = require('firebase-functions/v2/firestore');
 const { onTaskDispatched } = require('firebase-functions/v2/tasks');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const admin = require('firebase-admin');
 const { getFunctions } = require('firebase-admin/functions');
 const ffmpeg = require('fluent-ffmpeg');
@@ -97,10 +98,23 @@ const {
   billingApi,
   verifyPaidCloudFunctionRequest,
   recordCloudFunctionConsumption,
+  resolveEntitlementForCaller,
+  checkCapabilityQuota,
   verifyCallerIdentity,
   getBillingDb,
 } = require('./billingApi');
 exports.billingApi = billingApi;
+
+// Automated WhatsApp Cloud API + Telegram Bot API Edition PDF Delivery
+const {
+  dispatchEditionDeliveries,
+  dispatchMorningEditionsBatch,
+  createEditionDeliveryApi,
+} = require('./editionDelivery');
+exports.editionDeliveryApi = createEditionDeliveryApi({
+  verifyCallerIdentity,
+  getDb: getBillingDb,
+});
 
 // Global Default OAuth Credentials for YouTube Publishing
 const DEFAULT_CLIENT_ID = process.env.VITE_YOUTUBE_CLIENT_ID || process.env.YOUTUBE_CLIENT_ID || '';
@@ -11580,6 +11594,76 @@ exports.renderEditionPdf = onRequest(
           console.log(
             `[renderEditionPdf] Exact-fit gap desk injected ${injectSummary?.injectedCount || 0}/${injectedBriefs.length} briefs onto ${injectSummary?.sheetsCount || 0} sheets`
           );
+
+          // Auto-map exact article clip bounding boxes from live DOM before PDF capture
+          let extractedPageClipMap = [];
+          try {
+            extractedPageClipMap = await page.evaluate(() => {
+              const sheetEls = Array.from(document.querySelectorAll('.sheet[data-page-num]'));
+              return sheetEls.map((sheetEl, sIdx) => {
+                const pageNum = Number(sheetEl.getAttribute('data-page-num')) || sIdx + 1;
+                const sRect = sheetEl.getBoundingClientRect();
+                const sw = Math.max(1, sRect.width);
+                const sh = Math.max(1, sRect.height);
+                const blocks = Array.from(sheetEl.querySelectorAll('[data-server-block-root="true"]'));
+                const clips = blocks
+                  .map((blk, bIdx) => {
+                    const r = blk.getBoundingClientRect();
+                    const x = r.left - sRect.left;
+                    const y = r.top - sRect.top;
+                    if (r.width < 32 || r.height < 32) return null;
+                    const hlSpans = Array.from(blk.querySelectorAll('[data-server-headline-line="true"]'))
+                      .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim())
+                      .filter(Boolean);
+                    const rawHeadline =
+                      blk.getAttribute('data-headline') ||
+                      (hlSpans.length > 0 ? hlSpans.join(' ') : '') ||
+                      (blk.querySelector('[data-server-headline="true"], [data-cont-headline="true"], h1, h2, h3')?.textContent || '').trim() ||
+                      (blk.textContent || '').trim().split(/\n+/)[0] ||
+                      `Story ${bIdx + 1}`;
+                    const cleanHeadline = rawHeadline.replace(/\s+/g, ' ').trim().slice(0, 200);
+                    const rawNewsId = String(blk.getAttribute('data-news-id') || '').trim();
+                    const summaryText = (
+                      blk.querySelector('[data-server-subhead="true"]')?.textContent ||
+                      blk.querySelector('[data-server-story-body="true"]')?.textContent ||
+                      ''
+                    )
+                      .replace(/\s+/g, ' ')
+                      .trim()
+                      .slice(0, 280);
+                    const xPct = Math.max(0, Math.min(99, (x / sw) * 100));
+                    const yPct = Math.max(0, Math.min(99, (y / sh) * 100));
+                    const wPct = Math.max(1, Math.min(100 - xPct, (r.width / sw) * 100));
+                    const hPct = Math.max(1, Math.min(100 - yPct, (r.height / sh) * 100));
+                    return {
+                      clipId: `p${pageNum}-s${bIdx + 1}`,
+                      pageNum,
+                      newsId: rawNewsId || undefined,
+                      headline: cleanHeadline,
+                      summary: summaryText || undefined,
+                      layoutRole: blk.getAttribute('data-role') || 'STANDARD',
+                      isContinuation: blk.getAttribute('data-is-continuation') === 'true',
+                      bbox: {
+                        xPct: Number(xPct.toFixed(3)),
+                        yPct: Number(yPct.toFixed(3)),
+                        wPct: Number(wPct.toFixed(3)),
+                        hPct: Number(hPct.toFixed(3)),
+                      },
+                    };
+                  })
+                  .filter(Boolean);
+                return {
+                  pageNum,
+                  width: Math.round(sw),
+                  height: Math.round(sh),
+                  clips,
+                };
+              });
+            });
+          } catch (mapErr) {
+            console.warn('[renderEditionPdf] Auto clip map extraction skipped:', mapErr?.message || mapErr);
+          }
+
           const pdfUint8 = await page.pdf({
             printBackground: true,
             preferCSSPageSize: true,
@@ -11603,6 +11687,237 @@ exports.renderEditionPdf = onRequest(
             // Non-fatal if bucket write fails
           }
 
+          let thumbnailUrl = '';
+          try {
+            const thumbBuffer = await page.screenshot({
+              type: 'jpeg',
+              quality: 74,
+              clip: {
+                x: 0,
+                y: 0,
+                width: safePageW,
+                height: Math.min(safePageH, Math.round(safePageW * 1.15)),
+              },
+            });
+            const thumbPath = `edition_pdfs/thumbs/${safeEditionId}_${hash}.jpg`;
+            const thumbFile = bucket.file(thumbPath);
+            const thumbToken = crypto.randomUUID();
+            await thumbFile.save(Buffer.from(thumbBuffer), {
+              contentType: 'image/jpeg',
+              metadata: {
+                cacheControl: 'public, max-age=604800, immutable',
+                metadata: {
+                  firebaseStorageDownloadTokens: thumbToken,
+                },
+              },
+            });
+            thumbnailUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(thumbPath)}?alt=media&token=${thumbToken}`;
+          } catch (thumbErr) {
+            console.warn('[renderEditionPdf] Front-page thumbnail capture skipped:', thumbErr?.message || thumbErr);
+          }
+
+          if (pdfUrl && pdfGuard.caller?.uid) {
+            try {
+              const safeUidForArch = String(pdfGuard.caller.uid).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+              const safeDateForArch = String(editionDate || '').replace(/[^0-9-]/g, '').slice(0, 16) || new Date().toISOString().slice(0, 10);
+              const safeBrandForArch = String(req.body?.brandId || safeEditionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+              const archiveDocId = `${safeUidForArch}_${safeBrandForArch}_${safeDateForArch}`.slice(0, 128);
+              const formattedArchDate = (() => {
+                const m = safeDateForArch.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                return m ? `${m[3]}/${m[2]}/${m[1]}` : safeDateForArch;
+              })();
+              await admin.firestore().collection('userEpaperArchives').doc(archiveDocId).set(
+                {
+                  id: archiveDocId,
+                  uid: pdfGuard.caller.uid,
+                  tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
+                  editionId: safeEditionId,
+                  brandId: String(req.body?.brandId || safeBrandForArch).slice(0, 128),
+                  brandName: String(brandName || 'Newspaper').slice(0, 200),
+                  editionTitle: `${String(brandName || 'Newspaper').slice(0, 160)} — ${formattedArchDate}`,
+                  editionDate: safeDateForArch,
+                  language: String(brandLanguage || 'en').toUpperCase().slice(0, 16),
+                  frequency: String(req.body?.frequency || 'daily').slice(0, 24),
+                  pageCount: pages.length,
+                  storyCount,
+                  sizeKb: Math.max(1, Math.round(pdfBuffer.byteLength / 1024)),
+                  pdfDownloadUrl: pdfUrl,
+                  ...(thumbnailUrl ? { thumbnailUrl } : {}),
+                  source: 'manual',
+                  isNightPressLocked: true,
+                  generatedAt,
+                  updatedAt: generatedAt,
+                },
+                { merge: true }
+              );
+            } catch (archErr) {
+              console.warn('[renderEditionPdf] Archive record write skipped:', archErr?.message || archErr);
+            }
+
+            // Auto-publish mapped page rasters & clickable story regions if publisher has an active e-Paper portal
+            let portalPublishedMeta = null;
+            try {
+              const fsDb = admin.firestore();
+              const pubSnap = await fsDb
+                .collection('epaperPublications')
+                .where('ownerUid', '==', pdfGuard.caller.uid)
+                .limit(1)
+                .get();
+              if (!pubSnap.empty && extractedPageClipMap.length > 0) {
+                const pubDoc = pubSnap.docs[0];
+                const pub = pubDoc.data() || {};
+                const slug = String(pub.slug || pubDoc.id).toLowerCase().replace(/[^a-z0-9-]/g, '');
+                if (slug && pub.published !== false) {
+                  const safeDateForPortal =
+                    String(editionDate || '').replace(/[^0-9-]/g, '').slice(0, 10) ||
+                    new Date().toISOString().slice(0, 10);
+                  const portalEditionId = `${slug}_${safeDateForPortal}_${safeEditionId}`
+                    .replace(/[^a-zA-Z0-9_-]/g, '_')
+                    .slice(0, 120);
+
+                  const sheetHandles = await page.$$('.sheet[data-page-num]');
+                  const renderedPages = [];
+                  const allClips = [];
+
+                  for (let i = 0; i < extractedPageClipMap.length; i++) {
+                    const pInfo = extractedPageClipMap[i];
+                    let pageImgUrl = thumbnailUrl && i === 0 ? thumbnailUrl : '';
+                    const handle = sheetHandles[i];
+                    if (handle) {
+                      try {
+                        const pageBuf = await handle.screenshot({ type: 'jpeg', quality: 82 });
+                        const pageStoragePath = `public_epapers/${slug}/${safeDateForPortal}/${portalEditionId}/pages/p${pInfo.pageNum}.jpg`;
+                        const pageFile = bucket.file(pageStoragePath);
+                        const pageToken = crypto.randomUUID();
+                        await pageFile.save(Buffer.from(pageBuf), {
+                          contentType: 'image/jpeg',
+                          metadata: {
+                            cacheControl: 'public, max-age=604800, immutable',
+                            metadata: { firebaseStorageDownloadTokens: pageToken },
+                          },
+                        });
+                        pageImgUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(pageStoragePath)}?alt=media&token=${pageToken}`;
+                      } catch (shotErr) {
+                        console.warn(`[renderEditionPdf] Page ${pInfo.pageNum} raster capture skipped:`, shotErr?.message || shotErr);
+                      }
+                    }
+
+                    renderedPages.push({
+                      pageNum: pInfo.pageNum,
+                      label: pInfo.pageNum === 1 ? 'Front Page' : `Page ${pInfo.pageNum}`,
+                      imageUrl: pageImgUrl,
+                      width: pInfo.width,
+                      height: pInfo.height,
+                      clipCount: (pInfo.clips || []).length,
+                    });
+
+                    for (const c of pInfo.clips || []) {
+                      const clipDocId = `${portalEditionId}__${c.clipId}`.slice(0, 128);
+                      allClips.push({
+                        id: clipDocId,
+                        clipId: c.clipId,
+                        publicationId: slug,
+                        slug,
+                        editionId: portalEditionId,
+                        editionDate: safeDateForPortal,
+                        pageNum: c.pageNum,
+                        ...(c.newsId ? { newsId: c.newsId } : {}),
+                        headline: c.headline,
+                        ...(c.summary ? { summary: c.summary } : {}),
+                        layoutRole: c.layoutRole || 'STANDARD',
+                        isContinuation: Boolean(c.isContinuation),
+                        bbox: c.bbox,
+                        createdAt: generatedAt,
+                      });
+                    }
+                  }
+
+                  const retentionDays = Number(pub.retentionDays) === 365 ? 365 : Number(pub.retentionDays) === 90 ? 90 : 30;
+                  const expiresAt = new Date(Date.now() + retentionDays * 86400 * 1000).toISOString();
+
+                  await fsDb.collection('epaperEditions').doc(portalEditionId).set(
+                    {
+                      id: portalEditionId,
+                      publicationId: slug,
+                      slug,
+                      tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
+                      ownerUid: pdfGuard.caller.uid,
+                      editionDate: safeDateForPortal,
+                      editionLabel: String(pub.defaultEditionLabel || 'Main Edition').slice(0, 60),
+                      editionTitle: `${String(pub.brandName || brandName || 'Newspaper').slice(0, 120)} — ${safeDateForPortal}`,
+                      language: String(brandLanguage || pub.language || 'en').slice(0, 16),
+                      status: 'published',
+                      pdfUrl,
+                      thumbnailUrl: renderedPages[0]?.imageUrl || thumbnailUrl || '',
+                      sizeKb: Math.max(1, Math.round(pdfBuffer.byteLength / 1024)),
+                      pages: renderedPages,
+                      pageCount: renderedPages.length,
+                      clipCount: allClips.length,
+                      source: 'manual',
+                      publishedAt: generatedAt,
+                      expiresAt,
+                      createdAt: generatedAt,
+                      updatedAt: generatedAt,
+                    },
+                    { merge: true }
+                  );
+
+                  // Batch-write mapped clip hotspot documents (chunks of 400)
+                  for (let offset = 0; offset < allClips.length; offset += 400) {
+                    const chunk = allClips.slice(offset, offset + 400);
+                    const batch = fsDb.batch();
+                    for (const clipObj of chunk) {
+                      batch.set(fsDb.collection('epaperClips').doc(clipObj.id), clipObj, { merge: true });
+                    }
+                    await batch.commit();
+                  }
+
+                  const nextLatestDate =
+                    !pub.latestEditionDate || safeDateForPortal > pub.latestEditionDate
+                      ? safeDateForPortal
+                      : pub.latestEditionDate;
+                  await pubDoc.ref.set(
+                    {
+                      latestEditionDate: nextLatestDate,
+                      updatedAt: generatedAt,
+                    },
+                    { merge: true }
+                  );
+
+                  const portalHost =
+                    pub.customDomain && pub.domainStatus === 'verified'
+                      ? pub.customDomain
+                      : `${slug}.youpress.in`;
+                  portalPublishedMeta = {
+                    epaperPortalPublished: true,
+                    mappedClipCount: allClips.length,
+                    portalUrl: `https://${portalHost}/${safeDateForPortal}`,
+                  };
+                }
+              }
+            } catch (portalErr) {
+              console.warn('[renderEditionPdf] Auto portal publish skipped:', portalErr?.message || portalErr);
+            }
+
+            // Automatically dispatch generated PDF via WhatsApp Cloud API / Telegram Bot API (non-blocking)
+            try {
+              await dispatchEditionDeliveries({
+                db: getBillingDb(),
+                uid: pdfGuard.caller.uid,
+                tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
+                brandId: String(req.body?.brandId || safeEditionId).slice(0, 128),
+                brandName: String(brandName || 'Newspaper').slice(0, 200),
+                editionDate: String(editionDate || '').slice(0, 16) || new Date().toISOString().slice(0, 10),
+                pdfUrl,
+                pageCount: pages.length,
+                storyCount,
+                source: 'manual',
+              });
+            } catch (dlvErr) {
+              console.warn('[renderEditionPdf] Edition delivery dispatch skipped:', dlvErr?.message || dlvErr);
+            }
+          }
+
           if (!pdfGuard.caller.isPlatformAdmin) {
             await recordCloudFunctionConsumption(
               pdfGuard.caller.uid,
@@ -11621,6 +11936,8 @@ exports.renderEditionPdf = onRequest(
             sizeBytes: pdfBuffer.byteLength,
             pageCount: pages.length,
             pdfUrl,
+            ...(thumbnailUrl ? { thumbnailUrl } : {}),
+            ...(portalPublishedMeta || {}),
             ...(shouldOmitBase64 ? {} : { pdfBase64: pdfBuffer.toString('base64') }),
           });
         } finally {
@@ -12004,3 +12321,1227 @@ exports.helpTts = onRequest(
     });
   }
 );
+
+// =========================================================================
+// MIDNIGHT AUTO-EDITION ADAPTIVE QUEUE ENGINE (IST 12:05 AM -> BEFORE 5:00 AM)
+// Automatically computes how many parallel Cloud Tasks workers are needed
+// so every eligible account (10, 100, 1,000+) finishes before 5:00 AM IST.
+// =========================================================================
+
+const NIGHTLY_EPAPER_REGION = 'asia-south1';
+const NIGHTLY_EPAPER_WORKER_NAME = 'nightlyEpaperTaskWorker';
+const NIGHTLY_EPAPER_DEADLINE_HOUR_IST = 4; // 4:45 AM IST target (15-min buffer before 5:00 AM)
+const NIGHTLY_EPAPER_DEADLINE_MIN_IST = 45;
+const EVENING_EPAPER_DEADLINE_HOUR_IST = 17; // 5:45 PM IST target (15-min buffer before 6:00 PM)
+const EVENING_EPAPER_DEADLINE_MIN_IST = 45;
+const NIGHTLY_EPAPER_EST_RENDER_SEC = 45;
+const NIGHTLY_EPAPER_SAFETY_MULTIPLIER = 1.6;
+const NIGHTLY_EPAPER_MAX_CONCURRENCY = 25;
+const NIGHTLY_STORY_CACHE_TTL_MS = 5 * 60 * 1000;
+const nightlyPublicStoriesCache = new Map();
+
+function computeSecondsUntilTargetIstDeadline(nowDate = new Date(), editionSlot = 'morning') {
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  const parts = formatter.formatToParts(nowDate);
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = Number(p.value) || 0;
+  }
+  const currentSec = map.hour * 3600 + map.minute * 60 + map.second;
+  const deadlineHour =
+    editionSlot === 'evening' ? EVENING_EPAPER_DEADLINE_HOUR_IST : NIGHTLY_EPAPER_DEADLINE_HOUR_IST;
+  const deadlineMin =
+    editionSlot === 'evening' ? EVENING_EPAPER_DEADLINE_MIN_IST : NIGHTLY_EPAPER_DEADLINE_MIN_IST;
+  const targetSec = deadlineHour * 3600 + deadlineMin * 60;
+  const remaining = targetSec - currentSec;
+  // Morning: 12:00 AM to 4:45 AM IST. Evening: 3:05 PM to 5:45 PM IST (min 20 min window).
+  // If triggered manually outside the scheduled window: default to a 60-minute target window.
+  if (remaining > 0) {
+    return Math.max(1200, remaining);
+  }
+  return 3600;
+}
+
+function computeAdaptiveConcurrencyPlan(jobCount, windowSeconds) {
+  if (jobCount <= 0) {
+    return {
+      targetConcurrency: 1,
+      waveSpacingSeconds: NIGHTLY_EPAPER_EST_RENDER_SEC,
+      estimatedTotalSeconds: 0,
+      estimatedFinishIst: '',
+    };
+  }
+  const rawRequired = Math.ceil(
+    (jobCount * NIGHTLY_EPAPER_EST_RENDER_SEC * NIGHTLY_EPAPER_SAFETY_MULTIPLIER) / Math.max(600, windowSeconds)
+  );
+  const targetConcurrency = Math.max(1, Math.min(NIGHTLY_EPAPER_MAX_CONCURRENCY, rawRequired));
+  const totalWaves = Math.ceil(jobCount / targetConcurrency);
+  const estimatedTotalSeconds = totalWaves * NIGHTLY_EPAPER_EST_RENDER_SEC;
+  const finishDate = new Date(Date.now() + estimatedTotalSeconds * 1000);
+  const estimatedFinishIst = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  }).format(finishDate);
+  return {
+    targetConcurrency,
+    waveSpacingSeconds: NIGHTLY_EPAPER_EST_RENDER_SEC,
+    estimatedTotalSeconds,
+    estimatedFinishIst,
+  };
+}
+
+function sanitizeArchiveKeyPart(val, maxLen = 48) {
+  return String(val || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, maxLen) || 'default';
+}
+
+function getIstDateInfo(dateObj = new Date()) {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    weekday: 'short',
+  });
+  const parts = formatter.formatToParts(dateObj);
+  const map = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  const dateKey = `${map.year}-${map.month}-${map.day}`;
+  const dayOfMonth = Number(map.day) || 1;
+  const isSunday = String(map.weekday || '').toLowerCase().startsWith('sun');
+  return { dateKey, dayOfMonth, isSunday };
+}
+
+function formatIndianShortDate(dateIso) {
+  const m = String(dateIso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(dateIso || '');
+}
+
+function shouldRunPublicationToday(frequency, istInfo, editionSlot = 'morning') {
+  const freq = String(frequency || 'daily').toLowerCase();
+  if (editionSlot === 'evening') {
+    return freq === 'evening';
+  }
+  if (freq === 'evening') return false; // Evening editions run strictly in the 3:05 PM -> 6:00 PM IST batch
+  if (freq === 'weekly') return istInfo.isSunday;
+  if (freq === 'biweekly' || freq === 'fortnightly') {
+    return istInfo.dayOfMonth === 1 || istInfo.dayOfMonth === 15;
+  }
+  if (freq === 'monthly') return istInfo.dayOfMonth === 1;
+  return true; // daily
+}
+
+function isPlatformAdminEmail(email) {
+  const lower = String(email || '').trim().toLowerCase();
+  return lower === 'alfanewsservice@gmail.com' || lower === 'alfanews0861@gmail.com';
+}
+
+function normalizeNightlyStoryLanguage(raw) {
+  const v = String(raw || '').trim().toLowerCase();
+  if (!v) return 'en';
+  if (v === 'te' || v.includes('telugu')) return 'te';
+  if (v === 'hi' || v.includes('hindi')) return 'hi';
+  if (v === 'ta' || v.includes('tamil')) return 'ta';
+  if (v === 'kn' || v.includes('kannada')) return 'kn';
+  if (v === 'ml' || v.includes('malayalam')) return 'ml';
+  if (v === 'mr' || v.includes('marathi')) return 'mr';
+  if (v === 'bn' || v.includes('bengali')) return 'bn';
+  return v.slice(0, 8);
+}
+
+async function getCachedPublicStoriesForLanguage(db, targetLang) {
+  const now = Date.now();
+  const cached = nightlyPublicStoriesCache.get(targetLang);
+  if (cached && now - cached.fetchedAt < NIGHTLY_STORY_CACHE_TTL_MS) {
+    return cached.items;
+  }
+
+  const pool = [];
+  const seenKeys = new Set();
+  const pushPublic = (docSnap) => {
+    const d = docSnap.data();
+    if (!d) return;
+    const headline = String(d.headline || d.title || '').trim();
+    const body = String(d.bodyContent || d.content || d.leadParagraph || '').trim();
+    if (!headline || body.length < 40) return;
+    const storyLang = normalizeNightlyStoryLanguage(d.language || targetLang);
+    if (targetLang !== 'mixed' && storyLang && storyLang !== targetLang) return;
+    const status = String(d.editorialStatus || d.status || '').toLowerCase();
+    if (status === 'rejected' || status === 'deleted' || status === 'archived') return;
+
+    const dedupeKey = headline.toLowerCase().replace(/\s+/g, ' ').slice(0, 80);
+    if (seenKeys.has(dedupeKey)) return;
+    seenKeys.add(dedupeKey);
+
+    const rawImg = String(d.featuredImageUrl || d.imageUrl || (Array.isArray(d.mediaUrls) ? d.mediaUrls[0] : '') || '').trim();
+    const safeImg = /^https:\/\//i.test(rawImg) ? rawImg : '';
+
+    pool.push({
+      id: docSnap.id,
+      headline,
+      subheadline: String(d.subheadline || '').trim(),
+      leadParagraph: String(d.leadParagraph || d.shortDescription || '').trim(),
+      bodyContent: body,
+      byline: String(d.byline || d.authorName || d.sourceFeedName || 'Staff Reporter').trim(),
+      category: String(d.category || 'General').trim(),
+      district: String(d.district || d.state || '').trim(),
+      imageUrl: safeImg,
+      imageCaption: String(d.imageCaption || '').trim(),
+      newsScore: Number(d.newsScore) || (d.sourceType === 'WIRE_FEED' ? 60 : 80),
+      publishedAt: String(d.publishedAt || d.updatedAt || d.createdAt || ''),
+      isTenantOwn: false,
+    });
+  };
+
+  try {
+    const pubSnap = await db
+      .collection('news')
+      .where('editorialStatus', '==', 'published')
+      .limit(200)
+      .get();
+    pubSnap.forEach(pushPublic);
+  } catch (err) {
+    console.warn('[nightlyEpaper] Published news query warning:', err?.message || err);
+  }
+
+  if (pool.length < 16) {
+    try {
+      const mpSnap = await db
+        .collection('marketplaceListings')
+        .where('availability', '==', 'AVAILABLE')
+        .limit(120)
+        .get();
+      mpSnap.forEach(pushPublic);
+    } catch (err) {
+      console.warn('[nightlyEpaper] Marketplace fallback warning:', err?.message || err);
+    }
+  }
+
+  pool.sort((a, b) => {
+    const tDiff = String(b.publishedAt || '').localeCompare(String(a.publishedAt || ''));
+    if (tDiff !== 0) return tDiff;
+    return (b.newsScore || 0) - (a.newsScore || 0);
+  });
+
+  nightlyPublicStoriesCache.set(targetLang, { fetchedAt: now, items: pool });
+  return pool;
+}
+
+async function fetchStoriesForNightlyPublication(db, pub) {
+  const targetLang = normalizeNightlyStoryLanguage(pub.language || 'en');
+  const tenantId = String(pub.tenantId || '').trim();
+  const collected = [];
+  const seenKeys = new Set();
+
+  // Priority 1: Publisher's own tenant stories
+  if (tenantId) {
+    try {
+      const ownSnap = await db
+        .collection('news')
+        .where('tenantId', '==', tenantId)
+        .limit(60)
+        .get();
+      ownSnap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (!d) return;
+        const headline = String(d.headline || d.title || '').trim();
+        const body = String(d.bodyContent || d.content || d.leadParagraph || '').trim();
+        if (!headline || body.length < 40) return;
+        const storyLang = normalizeNightlyStoryLanguage(d.language || targetLang);
+        if (targetLang !== 'mixed' && storyLang && storyLang !== targetLang) return;
+        const status = String(d.editorialStatus || d.status || '').toLowerCase();
+        if (status === 'rejected' || status === 'deleted' || status === 'archived') return;
+
+        const dedupeKey = headline.toLowerCase().replace(/\s+/g, ' ').slice(0, 80);
+        if (seenKeys.has(dedupeKey)) return;
+        seenKeys.add(dedupeKey);
+
+        const rawImg = String(d.featuredImageUrl || d.imageUrl || (Array.isArray(d.mediaUrls) ? d.mediaUrls[0] : '') || '').trim();
+        collected.push({
+          id: docSnap.id,
+          headline,
+          subheadline: String(d.subheadline || '').trim(),
+          leadParagraph: String(d.leadParagraph || d.shortDescription || '').trim(),
+          bodyContent: body,
+          byline: String(d.byline || d.authorName || d.sourceFeedName || pub.brandName || 'Staff Reporter').trim(),
+          category: String(d.category || 'General').trim(),
+          district: String(d.district || d.state || '').trim(),
+          imageUrl: /^https:\/\//i.test(rawImg) ? rawImg : '',
+          imageCaption: String(d.imageCaption || '').trim(),
+          newsScore: Number(d.newsScore) || 85,
+          publishedAt: String(d.publishedAt || d.updatedAt || d.createdAt || ''),
+          isTenantOwn: true,
+        });
+      });
+    } catch (err) {
+      console.warn('[nightlyEpaper] Tenant story query warning:', err?.message || err);
+    }
+  }
+
+  // Priority 2: Cached public/wire published pool for this language (slashes Firestore reads at 1,000+ scale)
+  const publicPool = await getCachedPublicStoriesForLanguage(db, targetLang);
+  for (const item of publicPool) {
+    const dedupeKey = item.headline.toLowerCase().replace(/\s+/g, ' ').slice(0, 80);
+    if (seenKeys.has(dedupeKey)) continue;
+    seenKeys.add(dedupeKey);
+    collected.push({ ...item });
+  }
+
+  collected.sort((a, b) => {
+    if (a.isTenantOwn !== b.isTenantOwn) return a.isTenantOwn ? -1 : 1;
+    const tDiff = String(b.publishedAt || '').localeCompare(String(a.publishedAt || ''));
+    if (tDiff !== 0) return tDiff;
+    return (b.newsScore || 0) - (a.newsScore || 0);
+  });
+
+  return collected.slice(0, 64);
+}
+
+function buildNightlyEditionPages(stories, pub) {
+  const isTabloid = String(pub.paperSize || 'broadsheet').toLowerCase() === 'tabloid';
+  const pageWidthPx = isTabloid ? 1058 : 1323;
+  const pageHeightPx = isTabloid ? 1587 : 2041;
+  const widthMm = isTabloid ? 280 : 350;
+  const heightMm = isTabloid ? 420 : 540;
+  const colCount = isTabloid ? 5 : 8;
+  const margin = { top: 28, right: 28, bottom: 28, left: 28 };
+  const gutter = 10;
+  const contentW = pageWidthPx - margin.left - margin.right;
+  const colW = (contentW - (colCount - 1) * gutter) / colCount;
+  const targetPages = Math.max(2, Math.min(12, Number(pub.pageCount) || 4));
+  const scriptCode = normalizeNightlyStoryLanguage(pub.language || 'en');
+  const scriptBucket = scriptCode === 'te' ? 'te' : scriptCode === 'hi' ? 'hi' : 'en';
+
+  const pages = [];
+  let cursor = 0;
+
+  for (let pNum = 1; pNum <= targetPages; pNum++) {
+    if (cursor >= stories.length) break;
+    const isFront = pNum === 1;
+    const topY = isFront ? 195 : 86;
+    const footerReserve = 42;
+    const usableH = pageHeightPx - topY - margin.bottom - footerReserve;
+
+    // Balanced multi-row broadsheet/tabloid layout slots per page
+    const slots = isFront
+      ? [
+          { colStart: 1, colSpan: Math.min(colCount, isTabloid ? 5 : 5), yRatio: 0, hRatio: 0.44, role: 'main_lead', hasPhoto: true },
+          { colStart: isTabloid ? 1 : 6, colSpan: isTabloid ? 5 : 3, yRatio: isTabloid ? 0.44 : 0, hRatio: isTabloid ? 0.28 : 0.44, role: 'secondary_lead', hasPhoto: true },
+          { colStart: 1, colSpan: isTabloid ? 2 : 3, yRatio: isTabloid ? 0.72 : 0.45, hRatio: isTabloid ? 0.28 : 0.28, role: 'feature', hasPhoto: true },
+          { colStart: isTabloid ? 3 : 4, colSpan: isTabloid ? 3 : 3, yRatio: isTabloid ? 0.72 : 0.45, hRatio: isTabloid ? 0.28 : 0.28, role: 'standard', hasPhoto: false },
+          { colStart: isTabloid ? 1 : 7, colSpan: isTabloid ? 5 : 2, yRatio: isTabloid ? 1.0 : 0.45, hRatio: isTabloid ? 0 : 0.28, role: 'brief', hasPhoto: false },
+          { colStart: 1, colSpan: isTabloid ? 3 : 4, yRatio: 0.74, hRatio: 0.26, role: 'standard', hasPhoto: true },
+          { colStart: isTabloid ? 4 : 5, colSpan: isTabloid ? 2 : 4, yRatio: 0.74, hRatio: 0.26, role: 'standard', hasPhoto: false },
+        ]
+      : [
+          { colStart: 1, colSpan: Math.min(colCount, isTabloid ? 5 : 4), yRatio: 0, hRatio: 0.36, role: 'secondary_lead', hasPhoto: true },
+          { colStart: isTabloid ? 1 : 5, colSpan: isTabloid ? 5 : 4, yRatio: isTabloid ? 0.36 : 0, hRatio: isTabloid ? 0.32 : 0.36, role: 'feature', hasPhoto: true },
+          { colStart: 1, colSpan: isTabloid ? 2 : 3, yRatio: 0.37, hRatio: 0.32, role: 'standard', hasPhoto: false },
+          { colStart: isTabloid ? 3 : 4, colSpan: isTabloid ? 3 : 3, yRatio: 0.37, hRatio: 0.32, role: 'standard', hasPhoto: true },
+          { colStart: isTabloid ? 1 : 7, colSpan: isTabloid ? 5 : 2, yRatio: isTabloid ? 0.69 : 0.37, hRatio: 0.32, role: 'brief', hasPhoto: false },
+          { colStart: 1, colSpan: isTabloid ? 3 : 4, yRatio: 0.7, hRatio: 0.3, role: 'standard', hasPhoto: false },
+          { colStart: isTabloid ? 4 : 5, colSpan: isTabloid ? 2 : 4, yRatio: 0.7, hRatio: 0.3, role: 'standard', hasPhoto: true },
+        ];
+
+    const blocks = [];
+    for (let sIdx = 0; sIdx < slots.length; sIdx++) {
+      const slot = slots[sIdx];
+      if (slot.hRatio <= 0 || cursor >= stories.length) continue;
+      if (isTabloid && sIdx >= 4 && !isFront) continue;
+      if (isTabloid && isFront && sIdx >= 4) continue;
+      const st = stories[cursor++];
+      const x = margin.left + (slot.colStart - 1) * (colW + gutter);
+      const w = slot.colSpan * colW + (slot.colSpan - 1) * gutter;
+      const y = topY + Math.round(slot.yRatio * usableH);
+      const h = Math.max(180, Math.round(slot.hRatio * usableH) - 10);
+      const hasPhoto = Boolean(slot.hasPhoto && st.imageUrl);
+      const photoH = hasPhoto ? Math.round(Math.min(h * 0.42, 260)) : 0;
+
+      blocks.push({
+        placementId: `nightly-p${pNum}-b${sIdx}`,
+        newsId: st.id,
+        articleTitle: st.headline,
+        subheadline: st.subheadline || undefined,
+        leadParagraph: st.leadParagraph || undefined,
+        bodyContent: st.bodyContent,
+        datelineText: st.district || undefined,
+        imageUrl: hasPhoto ? st.imageUrl : undefined,
+        imageCaption: hasPhoto ? st.imageCaption || undefined : undefined,
+        imageHeight: photoH,
+        imagePlacement: hasPhoto ? 'top' : 'none',
+        effectivePhotoPlacement: hasPhoto ? 'top' : 'none',
+        photoColumnSpan: slot.colSpan,
+        columnStart: slot.colStart,
+        columnSpan: slot.colSpan,
+        x,
+        y,
+        width: w,
+        height: h,
+        layoutRole: slot.role,
+        headlineSize:
+          slot.role === 'main_lead' ? 34 : slot.role === 'secondary_lead' ? 24 : slot.role === 'feature' ? 20 : slot.role === 'brief' ? 15 : 17,
+        isLocked: false,
+      });
+    }
+
+    if (blocks.length > 0) {
+      pages.push({
+        pageNumber: pNum,
+        scriptCode: scriptBucket,
+        sectionName: isFront ? 'Front Page' : pNum === targetPages ? 'Back Page' : `Page ${pNum}`,
+        blocks,
+        adPlacements: [],
+      });
+    }
+  }
+
+  return {
+    pages,
+    widthMm,
+    heightMm,
+    pageWidthPx,
+    pageHeightPx,
+    gridMargins: margin,
+    gridColumnCount: colCount,
+    gridGutterWidth: gutter,
+    storyCount: pages.reduce((sum, pg) => sum + pg.blocks.length, 0),
+  };
+}
+
+async function runSingleNightlyEditionJob(jobId) {
+  const db = admin.firestore();
+  const jobRef = db.collection('nightlyEpaperQueue').doc(jobId);
+
+  // Atomic transaction claim so duplicate retries never compile twice
+  const claimed = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(jobRef);
+    if (!snap.exists) return null;
+    const data = snap.data();
+    if (!data || data.status === 'COMPLETED' || data.status === 'SKIPPED' || data.status === 'PROCESSING') {
+      return null;
+    }
+    tx.update(jobRef, {
+      status: 'PROCESSING',
+      attempts: (Number(data.attempts) || 0) + 1,
+      startedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    return data;
+  });
+
+  if (!claimed) {
+    console.log(`[nightlyEpaper] Job ${jobId} already handled or missing; skipping.`);
+    return;
+  }
+
+  const uid = String(claimed.uid || '');
+  const brandId = String(claimed.brandId || 'default');
+  const editionDate = String(claimed.editionDate || getIstDateInfo().dateKey);
+  const safeUid = sanitizeArchiveKeyPart(uid, 60);
+  const safeBrand = sanitizeArchiveKeyPart(brandId, 60);
+  const archiveDocId = `${safeUid}_${safeBrand}_${editionDate}`.slice(0, 128);
+  const editionId = `ed-nightly-${safeBrand}-${editionDate}`.slice(0, 120);
+
+  try {
+    // Idempotency guard: if this account already has a saved PDF for this date, reuse it
+    const existingArch = await db.collection('userEpaperArchives').doc(archiveDocId).get();
+    if (existingArch.exists && /^https:\/\//i.test(String(existingArch.data()?.pdfDownloadUrl || ''))) {
+      const archData = existingArch.data() || {};
+      await jobRef.update({
+        status: 'COMPLETED',
+        pdfUrl: archData.pdfDownloadUrl,
+        ...(archData.pageCount ? { pageCount: archData.pageCount } : {}),
+        ...(archData.storyCount ? { storyCount: archData.storyCount } : {}),
+        ...(claimed.deliveryStatus ? {} : { deliveryStatus: 'PENDING' }),
+        completedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        note: 'Already archived for this date.',
+      });
+      return;
+    }
+
+    const stories = await fetchStoriesForNightlyPublication(db, claimed);
+    if (stories.length === 0) {
+      await jobRef.update({
+        status: 'SKIPPED',
+        errorMessage: 'No eligible published stories found for this publication language.',
+        completedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const layout = buildNightlyEditionPages(stories, claimed);
+    if (!layout.pages.length) {
+      await jobRef.update({
+        status: 'SKIPPED',
+        errorMessage: 'Unable to compose edition pages from available stories.',
+        completedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const imageDataUriMap = await prefetchPublicImagesAsDataUris(layout.pages, true, []);
+    const chromiumMod = await import('@sparticuz/chromium');
+    const chromium =
+      typeof chromiumMod?.executablePath === 'function'
+        ? chromiumMod
+        : typeof chromiumMod?.default?.executablePath === 'function'
+          ? chromiumMod.default
+          : chromiumMod?.default?.default || chromiumMod?.default || chromiumMod;
+    const puppeteerRaw = require('puppeteer-core');
+    const puppeteer = typeof puppeteerRaw?.launch === 'function' ? puppeteerRaw : puppeteerRaw?.default || puppeteerRaw;
+    const executablePath =
+      typeof chromium?.executablePath === 'function' ? await chromium.executablePath() : chromium?.executablePath;
+
+    const browser = await puppeteer.launch({
+      args: chromium.args,
+      defaultViewport: { width: layout.pageWidthPx, height: layout.pageHeightPx },
+      executablePath,
+      headless: chromium.headless !== undefined ? chromium.headless : 'shell',
+    });
+
+    let pdfBuffer;
+    let thumbBuffer = null;
+    try {
+      const page = await browser.newPage();
+      await page.setRequestInterception(true);
+      const allowedTypes = new Set(['document', 'stylesheet', 'font', 'image']);
+      page.on('request', (intercepted) => {
+        if (!allowedTypes.has(intercepted.resourceType())) return intercepted.abort();
+        const url = intercepted.url();
+        if (url === 'about:blank' || url.startsWith('data:')) return intercepted.continue();
+        try {
+          const parsed = new URL(url);
+          if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !isPrivateOrLocalHostname(parsed.hostname)) {
+            return intercepted.continue();
+          }
+        } catch {
+          // block malformed URL
+        }
+        return intercepted.abort();
+      });
+
+      const publisherLabel = String(claimed.publisherName || claimed.brandName || 'YouPress Media Network');
+      const rniClean = String(claimed.rniNumber || '').trim();
+      const imprintText = rniClean
+        ? `${claimed.brandName} • Printed & Published by ${publisherLabel} • RNI No: ${rniClean}`
+        : `${claimed.brandName} • Printed & Published by ${publisherLabel}`;
+
+      const html = buildServerPrintHtml({
+        brandName: claimed.brandName || 'Daily Press Dispatch',
+        brandLanguage: claimed.language || 'en',
+        brandMasthead: claimed.masthead || null,
+        brandColors: claimed.colors || null,
+        editionsList: claimed.editionsList || null,
+        rniNumber: rniClean,
+        editionDate,
+        widthMm: layout.widthMm,
+        heightMm: layout.heightMm,
+        pageWidthPx: layout.pageWidthPx,
+        pageHeightPx: layout.pageHeightPx,
+        gridMargins: layout.gridMargins,
+        gridColumnCount: layout.gridColumnCount,
+        gridGutterWidth: layout.gridGutterWidth,
+        pages: layout.pages,
+        reserveStories: [],
+        fillerCatalog: [],
+        smartCropFocusMap: {},
+        imprintText,
+        imageDataUriMap,
+      });
+
+      await page.setContent(html, { waitUntil: ['domcontentloaded', 'networkidle2'], timeout: 35000 }).catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      try {
+        const shot = await page.screenshot({
+          type: 'jpeg',
+          quality: 74,
+          clip: {
+            x: 0,
+            y: 0,
+            width: layout.pageWidthPx,
+            height: Math.min(layout.pageHeightPx, Math.round(layout.pageWidthPx * 1.15)),
+          },
+        });
+        thumbBuffer = Buffer.from(shot);
+      } catch {
+        thumbBuffer = null;
+      }
+      const pdfUint8 = await page.pdf({
+        printBackground: true,
+        preferCSSPageSize: true,
+      });
+      pdfBuffer = Buffer.from(pdfUint8);
+    } finally {
+      await browser.close();
+    }
+
+    const storagePath = `edition_pdfs/${safeUid}/${safeBrand}/${editionDate}.pdf`;
+    const bucket = admin.storage().bucket('alfa-news-service-test-project.firebasestorage.app');
+    const file = bucket.file(storagePath);
+    const downloadToken = crypto.randomUUID();
+    await file.save(pdfBuffer, {
+      contentType: 'application/pdf',
+      metadata: {
+        cacheControl: 'public, max-age=604800, immutable',
+        metadata: {
+          firebaseStorageDownloadTokens: downloadToken,
+        },
+      },
+    });
+    const pdfUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${downloadToken}`;
+    let thumbnailUrl = '';
+    if (thumbBuffer && thumbBuffer.byteLength > 0) {
+      try {
+        const thumbPath = `edition_pdfs/${safeUid}/${safeBrand}/${editionDate}-thumb.jpg`;
+        const thumbFile = bucket.file(thumbPath);
+        const thumbToken = crypto.randomUUID();
+        await thumbFile.save(thumbBuffer, {
+          contentType: 'image/jpeg',
+          metadata: {
+            cacheControl: 'public, max-age=604800, immutable',
+            metadata: {
+              firebaseStorageDownloadTokens: thumbToken,
+            },
+          },
+        });
+        thumbnailUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(thumbPath)}?alt=media&token=${thumbToken}`;
+      } catch {
+        thumbnailUrl = '';
+      }
+    }
+    const sizeKb = Math.max(1, Math.round(pdfBuffer.byteLength / 1024));
+    const generatedAt = new Date().toISOString();
+
+    const jobSlot = String(
+      claimed.editionSlot || (String(claimed.frequency || '').toLowerCase() === 'evening' ? 'evening' : 'morning')
+    );
+
+    await db.collection('userEpaperArchives').doc(archiveDocId).set(
+      {
+        id: archiveDocId,
+        uid,
+        tenantId: claimed.tenantId || `tenant_${uid}`,
+        editionId,
+        brandId,
+        brandName: claimed.brandName || 'Newspaper',
+        editionTitle: `${claimed.brandName || 'Newspaper'} — ${formatIndianShortDate(editionDate)}`,
+        editionDate,
+        language: String(claimed.language || 'en').toUpperCase(),
+        frequency: String(claimed.frequency || 'daily'),
+        editionSlot: jobSlot,
+        pageCount: layout.pages.length,
+        storyCount: layout.storyCount,
+        sizeKb,
+        pdfDownloadUrl: pdfUrl,
+        ...(thumbnailUrl ? { thumbnailUrl } : {}),
+        source: 'nightly_auto',
+        isNightPressLocked: true,
+        generatedAt,
+        updatedAt: generatedAt,
+      },
+      { merge: true }
+    );
+
+    await jobRef.update({
+      status: 'COMPLETED',
+      editionSlot: jobSlot,
+      pdfUrl,
+      sizeKb,
+      storyCount: layout.storyCount,
+      pageCount: layout.pages.length,
+      deliveryStatus: 'PENDING',
+      completedAt: generatedAt,
+      updatedAt: generatedAt,
+    });
+
+    const deliveryWindowLog = jobSlot === 'evening' ? '6:00 PM IST' : '5:00 AM IST';
+    console.log(`[nightlyEpaper] Completed ${jobId} [${jobSlot}] (${sizeKb} KB, ${layout.pages.length} pages, ${layout.storyCount} stories); queued for ${deliveryWindowLog} delivery.`);
+  } catch (err) {
+    const errMsg = String(err?.message || err || 'Unknown nightly render error').slice(0, 500);
+    console.error(`[nightlyEpaper] Failed ${jobId}:`, errMsg);
+    await jobRef.update({
+      status: 'FAILED',
+      errorMessage: errMsg,
+      updatedAt: new Date().toISOString(),
+    });
+    throw err;
+  }
+}
+
+async function listAllSyncedPublications(db, maxDocs = 10000) {
+  const allDocs = [];
+  let lastDoc = null;
+  const pageSize = 500;
+
+  while (allDocs.length < maxDocs) {
+    let q = db
+      .collection('userPublications')
+      .orderBy(admin.firestore.FieldPath.documentId())
+      .limit(pageSize);
+    if (lastDoc) {
+      q = q.startAfter(lastDoc);
+    }
+    const snap = await q.get();
+    if (snap.empty) break;
+    for (const d of snap.docs) {
+      allDocs.push(d);
+    }
+    lastDoc = snap.docs[snap.docs.length - 1];
+    if (snap.size < pageSize) break;
+  }
+  return allDocs;
+}
+
+async function enqueueNightlyEpaperBatch(triggerSource = 'scheduler', editionSlot = 'morning') {
+  const targetSlot = editionSlot === 'evening' ? 'evening' : 'morning';
+  const db = admin.firestore();
+  const now = new Date();
+  const istInfo = getIstDateInfo(now);
+  const windowSeconds = computeSecondsUntilTargetIstDeadline(now, targetSlot);
+  const runDocId = targetSlot === 'evening' ? `${istInfo.dateKey}_evening` : istInfo.dateKey;
+  const deadlineTargetIst =
+    targetSlot === 'evening'
+      ? `${String(EVENING_EPAPER_DEADLINE_HOUR_IST - 12).padStart(2, '0')}:${String(EVENING_EPAPER_DEADLINE_MIN_IST).padStart(2, '0')} PM IST`
+      : `${String(NIGHTLY_EPAPER_DEADLINE_HOUR_IST).padStart(2, '0')}:${String(NIGHTLY_EPAPER_DEADLINE_MIN_IST).padStart(2, '0')} AM IST`;
+  const pubDocs = await listAllSyncedPublications(db, 10000);
+
+  if (pubDocs.length === 0) {
+    console.log(`[${targetSlot}Epaper] No synced publications found for ${istInfo.dateKey}.`);
+    return {
+      dateKey: istInfo.dateKey,
+      editionSlot: targetSlot,
+      enqueued: 0,
+      skipped: 0,
+      alreadyDone: 0,
+      targetConcurrency: 1,
+      windowMinutes: Math.round(windowSeconds / 60),
+      estimatedFinishIst: '',
+    };
+  }
+
+  let skipped = 0;
+  let alreadyDone = 0;
+  const eligibleCandidates = [];
+
+  // Pass 1: Determine all eligible accounts for this slot before choosing adaptive parallelism
+  for (const pubDoc of pubDocs) {
+    const pub = pubDoc.data();
+    if (!pub || !pub.uid || pub.autoGenerateEnabled === false) {
+      skipped++;
+      continue;
+    }
+    if (!shouldRunPublicationToday(pub.frequency, istInfo, targetSlot)) {
+      skipped++;
+      continue;
+    }
+
+    const safeUid = sanitizeArchiveKeyPart(pub.uid, 60);
+    const safeBrand = sanitizeArchiveKeyPart(pub.brandId || pubDoc.id, 60);
+    const jobId = `${istInfo.dateKey}_${safeUid}_${safeBrand}`.slice(0, 128);
+    const jobRef = db.collection('nightlyEpaperQueue').doc(jobId);
+
+    const existingJob = await jobRef.get();
+    if (existingJob.exists && existingJob.data()?.status === 'COMPLETED') {
+      alreadyDone++;
+      continue;
+    }
+
+    // Verify active entitlement (nightly edition delivery never consumes daily manual quota)
+    let isEligible = false;
+    let userEmail = '';
+    try {
+      const userSnap = await db.collection('users').doc(safeUid).get();
+      userEmail = String(userSnap.data()?.email || '');
+      if (isPlatformAdminEmail(userEmail)) {
+        isEligible = true;
+      } else {
+        const caller = { uid: pub.uid, email: userEmail, isPlatformAdmin: false };
+        const ent = await resolveEntitlementForCaller(caller, pub.tenantId);
+        const cap = checkCapabilityQuota(ent, 'edition');
+        isEligible = Boolean(cap?.allowed);
+      }
+    } catch (entErr) {
+      console.warn(`[nightlyEpaper] Entitlement check warning for ${pub.uid}:`, entErr?.message || entErr);
+    }
+
+    if (!isEligible) {
+      await jobRef.set(
+        {
+          jobId,
+          uid: pub.uid,
+          tenantId: pub.tenantId || `tenant_${pub.uid}`,
+          brandId: pub.brandId || safeBrand,
+          brandName: pub.brandName || 'Newspaper',
+          editionDate: istInfo.dateKey,
+          status: 'SKIPPED',
+          errorMessage: 'No active subscription or trial entitlement.',
+          triggerSource,
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      skipped++;
+      continue;
+    }
+
+    eligibleCandidates.push({ pub, safeBrand, jobId, jobRef });
+  }
+
+  // Pass 2: Compute optimal parallel worker count to guarantee completion before 5:00 AM IST
+  const plan = computeAdaptiveConcurrencyPlan(eligibleCandidates.length, windowSeconds);
+  const queuePath = `locations/${NIGHTLY_EPAPER_REGION}/functions/${NIGHTLY_EPAPER_WORKER_NAME}`;
+  let taskQueue = null;
+  try {
+    taskQueue = getFunctions().taskQueue(queuePath);
+  } catch (err) {
+    console.warn('[nightlyEpaper] TaskQueue init warning:', err?.message || err);
+  }
+
+  const nowIso = new Date().toISOString();
+  let enqueued = 0;
+  const DISPATCH_CHUNK_SIZE = 20;
+
+  for (let start = 0; start < eligibleCandidates.length; start += DISPATCH_CHUNK_SIZE) {
+    const chunk = eligibleCandidates.slice(start, start + DISPATCH_CHUNK_SIZE);
+    const results = await Promise.allSettled(
+      chunk.map(async (item, offset) => {
+        const slotIndex = start + offset;
+        const queuePosition = slotIndex + 1;
+        const wave = Math.floor(slotIndex / plan.targetConcurrency);
+        const lane = slotIndex % plan.targetConcurrency;
+        const scheduleDelaySeconds = Math.min(
+          15600,
+          wave * plan.waveSpacingSeconds + lane * 2
+        );
+
+        await item.jobRef.set(
+          {
+            jobId: item.jobId,
+            uid: item.pub.uid,
+            tenantId: item.pub.tenantId || `tenant_${item.pub.uid}`,
+            brandId: item.pub.brandId || item.safeBrand,
+            brandName: item.pub.brandName || 'Newspaper',
+            language: item.pub.language || 'en',
+            frequency: item.pub.frequency || 'daily',
+            editionSlot: targetSlot,
+            paperSize: item.pub.paperSize || 'broadsheet',
+            pageCount: Number(item.pub.pageCount) || 4,
+            editionsList: item.pub.editionsList || ['Main Edition'],
+            masthead: item.pub.masthead || null,
+            colors: item.pub.colors || null,
+            publisherName: item.pub.publisherName || '',
+            rniNumber: item.pub.rniNumber || '',
+            editionDate: istInfo.dateKey,
+            status: 'QUEUED',
+            queuePosition,
+            targetConcurrency: plan.targetConcurrency,
+            scheduledDelaySec: scheduleDelaySeconds,
+            attempts: 0,
+            triggerSource,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+
+        if (taskQueue) {
+          await taskQueue.enqueue(
+            { jobId: item.jobId },
+            {
+              dispatchDeadlineSeconds: 300,
+              scheduleDelaySeconds,
+            }
+          );
+          return true;
+        }
+        return false;
+      })
+    );
+    for (const r of results) {
+      if (r.status === 'fulfilled' && r.value) {
+        enqueued++;
+      } else if (r.status === 'rejected') {
+        console.warn(`[${targetSlot}Epaper] Chunk enqueue failure:`, r.reason?.message || r.reason);
+      }
+    }
+  }
+
+  // Record this run's capacity & concurrency plan for admin visibility
+  await db.collection('nightlyEpaperRuns').doc(runDocId).set(
+    {
+      dateKey: istInfo.dateKey,
+      editionSlot: targetSlot,
+      triggerSource,
+      totalPublicationsScanned: pubDocs.length,
+      totalEligible: eligibleCandidates.length,
+      enqueued,
+      alreadyDone,
+      skipped,
+      targetConcurrency: plan.targetConcurrency,
+      maxConcurrencyCap: NIGHTLY_EPAPER_MAX_CONCURRENCY,
+      deadlineTargetIst,
+      windowMinutes: Math.round(windowSeconds / 60),
+      estimatedDurationMinutes: Math.round(plan.estimatedTotalSeconds / 60),
+      estimatedFinishIst: plan.estimatedFinishIst,
+      updatedAt: nowIso,
+    },
+    { merge: true }
+  );
+
+  console.log(
+    `[${targetSlot}Epaper] Adaptive plan for ${istInfo.dateKey}: eligible=${eligibleCandidates.length}, enqueued=${enqueued}, concurrency=${plan.targetConcurrency}, deadline=${deadlineTargetIst}, estFinish=${plan.estimatedFinishIst} IST, alreadyDone=${alreadyDone}, skipped=${skipped}`
+  );
+  return {
+    dateKey: istInfo.dateKey,
+    editionSlot: targetSlot,
+    enqueued,
+    alreadyDone,
+    skipped,
+    targetConcurrency: plan.targetConcurrency,
+    windowMinutes: Math.round(windowSeconds / 60),
+    estimatedFinishIst: plan.estimatedFinishIst,
+  };
+}
+
+/**
+ * Adaptive Cloud Tasks worker: scales up to 25 concurrent Chromium instances
+ * based on wave pacing computed by enqueueNightlyEpaperBatch so all accounts
+ * (even 1,000+) finish before 5:00 AM IST.
+ */
+exports.nightlyEpaperTaskWorker = onTaskDispatched(
+  {
+    region: NIGHTLY_EPAPER_REGION,
+    memory: '4GiB',
+    cpu: 2,
+    timeoutSeconds: 300,
+    maxInstances: NIGHTLY_EPAPER_MAX_CONCURRENCY,
+    retryConfig: {
+      maxAttempts: 2,
+      minBackoffSeconds: 60,
+      maxBackoffSeconds: 180,
+      maxDoublings: 1,
+    },
+    rateLimits: {
+      maxConcurrentDispatches: NIGHTLY_EPAPER_MAX_CONCURRENCY,
+      maxDispatchesPerSecond: 2,
+    },
+  },
+  async (req) => {
+    const jobId = String(req.data?.jobId || '').trim();
+    if (!jobId) {
+      console.warn('[nightlyEpaperTaskWorker] Received task without jobId; skipping.');
+      return;
+    }
+    await runSingleNightlyEditionJob(jobId);
+  }
+);
+
+/**
+ * Daily Midnight IST Scheduler (12:05 AM Asia/Kolkata).
+ * Sizes concurrency dynamically against the 4:45 AM IST target (5:00 AM hard deadline).
+ */
+exports.scheduleNightlyEpaperQueue = onSchedule(
+  {
+    schedule: '5 0 * * *',
+    timeZone: 'Asia/Kolkata',
+    region: NIGHTLY_EPAPER_REGION,
+    memory: '1GiB',
+    timeoutSeconds: 540,
+  },
+  async () => {
+    await enqueueNightlyEpaperBatch('midnight_ist_scheduler');
+  }
+);
+
+/**
+ * Authenticated Platform Admin trigger endpoint to run the adaptive nightly queue immediately.
+ */
+exports.triggerNightlyEpaperQueue = onRequest(
+  {
+    region: NIGHTLY_EPAPER_REGION,
+    timeoutSeconds: 540,
+    memory: '1GiB',
+    cors: true,
+    invoker: 'public',
+  },
+  (req, res) => {
+    cors(req, res, async () => {
+      if (req.method !== 'POST') {
+        return res.status(405).json({ error: 'Method Not Allowed' });
+      }
+      try {
+        const caller = await verifyCallerIdentity(req);
+        if (!caller) {
+          return res.status(401).json({ error: 'Authentication required.' });
+        }
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform administrator access required.' });
+        }
+        const summary = await enqueueNightlyEpaperBatch('admin_manual_trigger');
+        return res.status(200).json({ success: true, ...summary });
+      } catch (err) {
+        console.error('[triggerNightlyEpaperQueue] Error:', err?.message || err);
+        return res.status(500).json({ error: err?.message || 'Failed to enqueue nightly editions.' });
+      }
+    });
+  }
+);
+
+/**
+ * Daily 5:00 AM IST Lightweight Morning Edition Delivery Batch (256MiB RAM).
+ * Sends all completed overnight PDFs via WhatsApp Cloud API & Telegram Bot API
+ * in parallel batches of 12 with idempotent claim locks (zero duplicate charges,
+ * zero 4GiB Chromium idle wait cost, no middle-of-the-night phone pings).
+ */
+exports.scheduleMorningEditionDelivery = onSchedule(
+  {
+    schedule: '0 5 * * *',
+    timeZone: 'Asia/Kolkata',
+    region: NIGHTLY_EPAPER_REGION,
+    memory: '256MiB',
+    timeoutSeconds: 540,
+  },
+  async () => {
+    const db = getBillingDb();
+    const { dateKey } = getIstDateInfo();
+    await dispatchMorningEditionsBatch({
+      db,
+      editionDate: dateKey,
+      batchSize: 12,
+      triggeredBy: 'morning_5am_ist_scheduler',
+      isRetry: false,
+    });
+  }
+);
+
+/**
+ * Daily 5:10 AM IST Safety Retry Pass (256MiB RAM).
+ * Only picks up any leftover PENDING or RETRY_PENDING editions; exits immediately
+ * if everything was already delivered at 5:00 AM.
+ */
+exports.retryMorningEditionDelivery = onSchedule(
+  {
+    schedule: '10 5 * * *',
+    timeZone: 'Asia/Kolkata',
+    region: NIGHTLY_EPAPER_REGION,
+    memory: '256MiB',
+    timeoutSeconds: 540,
+  },
+  async () => {
+    const db = getBillingDb();
+    const { dateKey } = getIstDateInfo();
+    await dispatchMorningEditionsBatch({
+      db,
+      editionDate: dateKey,
+      batchSize: 12,
+      triggeredBy: 'morning_510am_ist_retry',
+      isRetry: true,
+    });
+  }
+);
+
+/**
+ * Authenticated Platform Admin trigger endpoint to dispatch the morning edition batch immediately.
+ */
+exports.triggerMorningEditionDelivery = onRequest(
+  {
+    region: NIGHTLY_EPAPER_REGION,
+    timeoutSeconds: 540,
+    memory: '256MiB',
+    cors: true,
+    invoker: 'public',
+  },
+  (req, res) => {
+    cors(req, res, async () => {
+      if (req.method !== 'POST') {
+        return res.status(405).json({ error: 'Method Not Allowed' });
+      }
+      try {
+        const caller = await verifyCallerIdentity(req);
+        if (!caller) {
+          return res.status(401).json({ error: 'Authentication required.' });
+        }
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform administrator access required.' });
+        }
+        const requestedDate = String(req.body?.editionDate || '').replace(/[^0-9-]/g, '').slice(0, 12);
+        const editionDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : getIstDateInfo().dateKey;
+        const summary = await dispatchMorningEditionsBatch({
+          db: getBillingDb(),
+          editionDate,
+          batchSize: 12,
+          triggeredBy: 'admin_manual_trigger',
+          isRetry: Boolean(req.body?.isRetry),
+          editionSlot: 'morning',
+        });
+        return res.status(200).json({ success: true, ...summary });
+      } catch (err) {
+        console.error('[triggerMorningEditionDelivery] Error:', err?.message || err);
+        return res.status(500).json({ error: err?.message || 'Failed to dispatch morning delivery batch.' });
+      }
+    });
+  }
+);
+
+// =========================================================================
+// EVENING EDITION ADAPTIVE QUEUE & DELIVERY (IST 3:05 PM -> READY BY 6:00 PM)
+// Mirrors the morning edition pipeline identically for frequency === 'evening'.
+// =========================================================================
+
+/**
+ * Daily Evening IST Scheduler (3:05 PM Asia/Kolkata).
+ * Sizes concurrency dynamically against the 5:45 PM IST target (6:00 PM hard deadline).
+ */
+exports.scheduleEveningEpaperQueue = onSchedule(
+  {
+    schedule: '5 15 * * *',
+    timeZone: 'Asia/Kolkata',
+    region: NIGHTLY_EPAPER_REGION,
+    memory: '1GiB',
+    timeoutSeconds: 540,
+  },
+  async () => {
+    await enqueueNightlyEpaperBatch('evening_ist_scheduler', 'evening');
+  }
+);
+
+/**
+ * Authenticated Platform Admin trigger endpoint to run the adaptive evening queue immediately.
+ */
+exports.triggerEveningEpaperQueue = onRequest(
+  {
+    region: NIGHTLY_EPAPER_REGION,
+    timeoutSeconds: 540,
+    memory: '1GiB',
+    cors: true,
+    invoker: 'public',
+  },
+  (req, res) => {
+    cors(req, res, async () => {
+      if (req.method !== 'POST') {
+        return res.status(405).json({ error: 'Method Not Allowed' });
+      }
+      try {
+        const caller = await verifyCallerIdentity(req);
+        if (!caller) {
+          return res.status(401).json({ error: 'Authentication required.' });
+        }
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform administrator access required.' });
+        }
+        const summary = await enqueueNightlyEpaperBatch('admin_evening_manual_trigger', 'evening');
+        return res.status(200).json({ success: true, ...summary });
+      } catch (err) {
+        console.error('[triggerEveningEpaperQueue] Error:', err?.message || err);
+        return res.status(500).json({ error: err?.message || 'Failed to enqueue evening editions.' });
+      }
+    });
+  }
+);
+
+/**
+ * Daily 6:00 PM IST Lightweight Evening Edition Delivery Batch (256MiB RAM).
+ * Sends all completed evening edition PDFs via WhatsApp Cloud API & Telegram Bot API.
+ */
+exports.scheduleEveningEditionDelivery = onSchedule(
+  {
+    schedule: '0 18 * * *',
+    timeZone: 'Asia/Kolkata',
+    region: NIGHTLY_EPAPER_REGION,
+    memory: '256MiB',
+    timeoutSeconds: 540,
+  },
+  async () => {
+    const db = getBillingDb();
+    const { dateKey } = getIstDateInfo();
+    await dispatchMorningEditionsBatch({
+      db,
+      editionDate: dateKey,
+      batchSize: 12,
+      triggeredBy: 'evening_6pm_ist_scheduler',
+      isRetry: false,
+      editionSlot: 'evening',
+    });
+  }
+);
+
+/**
+ * Daily 6:10 PM IST Evening Edition Delivery Safety Retry Pass (256MiB RAM).
+ */
+exports.retryEveningEditionDelivery = onSchedule(
+  {
+    schedule: '10 18 * * *',
+    timeZone: 'Asia/Kolkata',
+    region: NIGHTLY_EPAPER_REGION,
+    memory: '256MiB',
+    timeoutSeconds: 540,
+  },
+  async () => {
+    const db = getBillingDb();
+    const { dateKey } = getIstDateInfo();
+    await dispatchMorningEditionsBatch({
+      db,
+      editionDate: dateKey,
+      batchSize: 12,
+      triggeredBy: 'evening_610pm_ist_retry',
+      isRetry: true,
+      editionSlot: 'evening',
+    });
+  }
+);
+
+/**
+ * Authenticated Platform Admin trigger endpoint to dispatch the evening edition batch immediately.
+ */
+exports.triggerEveningEditionDelivery = onRequest(
+  {
+    region: NIGHTLY_EPAPER_REGION,
+    timeoutSeconds: 540,
+    memory: '256MiB',
+    cors: true,
+    invoker: 'public',
+  },
+  (req, res) => {
+    cors(req, res, async () => {
+      if (req.method !== 'POST') {
+        return res.status(405).json({ error: 'Method Not Allowed' });
+      }
+      try {
+        const caller = await verifyCallerIdentity(req);
+        if (!caller) {
+          return res.status(401).json({ error: 'Authentication required.' });
+        }
+        if (!caller.isPlatformAdmin) {
+          return res.status(403).json({ error: 'Platform administrator access required.' });
+        }
+        const requestedDate = String(req.body?.editionDate || '').replace(/[^0-9-]/g, '').slice(0, 12);
+        const editionDate = /^\d{4}-\d{2}-\d{2}$/.test(requestedDate) ? requestedDate : getIstDateInfo().dateKey;
+        const summary = await dispatchMorningEditionsBatch({
+          db: getBillingDb(),
+          editionDate,
+          batchSize: 12,
+          triggeredBy: 'admin_evening_manual_trigger',
+          isRetry: Boolean(req.body?.isRetry),
+          editionSlot: 'evening',
+        });
+        return res.status(200).json({ success: true, ...summary });
+      } catch (err) {
+        console.error('[triggerEveningEditionDelivery] Error:', err?.message || err);
+        return res.status(500).json({ error: err?.message || 'Failed to dispatch evening delivery batch.' });
+      }
+    });
+  }
+);
+

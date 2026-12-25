@@ -28,6 +28,8 @@ const UNLOCKED_EXACT_ROUTES = new Set<string>([
   '/notifications',
   '/invite',
   '/account-deletion',
+  '/newspaper/epaper-portal',
+  '/epaper-settings',
 ]);
 
 const UNLOCKED_PREFIXES = ['/user/', '/user'];

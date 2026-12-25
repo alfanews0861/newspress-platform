@@ -15,6 +15,7 @@ import { updateSEO } from '../utils/seo';
 import { AffiliateService } from '../services/affiliateService';
 import { isRouteUnlockedWithoutPayment } from '../config/entitlementRoutes';
 import { SubscriptionGate } from '../components/billing/SubscriptionGate';
+import { resolveEpaperHostContext } from '../types/epaperPortal';
 
 // Retry wrapper for lazy-loaded chunks so transient network errors or stale deployment manifests recover cleanly
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -268,6 +269,16 @@ const InternalMessagesPage = lazyWithRetry(() =>
     default: m.InternalMessagesPage,
   }))
 );
+const PublicEPaperPortalPage = lazyWithRetry(() =>
+  import('../pages/public/PublicEPaperPortalPage').then((m) => ({
+    default: m.PublicEPaperPortalPage,
+  }))
+);
+const EPaperPortalSettingsPage = lazyWithRetry(() =>
+  import('../pages/newspaper/EPaperPortalSettingsPage').then((m) => ({
+    default: m.EPaperPortalSettingsPage,
+  }))
+);
 
 const WorkspaceLoadingFallback = () => (
   <div className="min-h-screen bg-[#f8fafd] dark:bg-[#202124] flex items-center justify-center">
@@ -379,6 +390,19 @@ export const AppContent: React.FC = () => {
     }
   }, [user?.uid]);
 
+  // 0. Hostname-driven & path-preview public e-Paper reader portals (zero login required)
+  const epaperHostContext = resolveEpaperHostContext(
+    typeof window !== 'undefined' ? window.location.hostname : '',
+    basePath
+  );
+  if (epaperHostContext.isPortalHost) {
+    return (
+      <Suspense fallback={<WorkspaceLoadingFallback />}>
+        <PublicEPaperPortalPage hostContext={epaperHostContext} onNavigate={navigateTo} />
+      </Suspense>
+    );
+  }
+
   // 1. Public routes MUST render immediately without waiting on Firebase Auth hydration
   if (basePath === '/' || basePath === '/landing' || basePath.startsWith('/r/')) {
     return <LandingPage onNavigate={navigateTo} />;
@@ -445,9 +469,13 @@ export const AppContent: React.FC = () => {
 
   // Require authenticated session for workspace, newsroom, marketplace, and admin routes
   if (!user && basePath !== '/invite') {
+    const postLoginTarget =
+      basePath === '/login' || basePath === '/finance/billing' || basePath === '/user/plan'
+        ? '/dashboard'
+        : currentPath;
     return (
       <Suspense fallback={<WorkspaceLoadingFallback />}>
-        <LoginPage onSuccess={() => navigateTo(currentPath === '/login' ? '/dashboard' : currentPath)} />
+        <LoginPage onSuccess={() => navigateTo(postLoginTarget)} />
       </Suspense>
     );
   }
@@ -598,6 +626,9 @@ export const AppContent: React.FC = () => {
         return <PrintEditionPage />;
       case '/newspaper/templates':
         return <TemplatesPage />;
+      case '/newspaper/epaper-portal':
+      case '/epaper-settings':
+        return <EPaperPortalSettingsPage onNavigate={navigateTo} />;
       case '/newspaper/brands':
         return <SettingsPage initialTab="paper" />;
       case '/marketplace':

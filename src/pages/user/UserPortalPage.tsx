@@ -24,14 +24,17 @@ import {
   QrCode,
   Clock,
   Play,
-  Video,
   Wallet,
   Mail,
 } from 'lucide-react';
 import { BroadcastHistoryPanel } from '../../components/editorial/BroadcastHistoryPanel';
 import { openBroadcastGuide } from '../../services/broadcastGuideService';
 import { UserPortalService } from '../../services/userPortalService';
+import { brandManagementService } from '../../services/brandManagementService';
+import { authFetch } from '../../utils/authFetch';
 import { MarketingConsentService } from '../../services/marketingConsentService';
+import { EPaperCardPreview } from '../../components/editorial/EPaperCardPreview';
+import { loadMediaBlob } from '../../utils/mediaBlobStore';
 import { GoogleProfileOnboardingModal } from '../../components/auth/GoogleProfileOnboardingModal';
 import { PublisherBillingPage } from '../finance/PublisherBillingPage';
 import { useAuth } from '../../hooks/useAuth';
@@ -54,6 +57,7 @@ import type {
   ReporterDispatchItem,
   YouTubeAutomationConfig,
 } from '../../types/userPortal';
+import { VOICE_ACTORS } from '../../types/youtube';
 
 export type { UserPortalTabKey };
 
@@ -69,17 +73,19 @@ const VALID_PORTAL_TABS: UserPortalTabKey[] = [
 ];
 
 function resolvePortalTabFromUrl(fallback: UserPortalTabKey): UserPortalTabKey {
-  if (typeof window === 'undefined') return fallback;
+  const normalize = (tab: UserPortalTabKey): UserPortalTabKey =>
+    tab === 'broadcasts' ? 'youtube' : tab;
+  if (typeof window === 'undefined') return normalize(fallback);
   try {
     const params = new URLSearchParams(window.location.search);
     const tabParam = params.get('tab') as UserPortalTabKey | null;
     if (tabParam && VALID_PORTAL_TABS.includes(tabParam)) {
-      return tabParam;
+      return normalize(tabParam);
     }
   } catch {
     // Ignore malformed search query
   }
-  return fallback;
+  return normalize(fallback);
 }
 
 interface UserPortalPageProps {
@@ -95,7 +101,13 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
   const [activeTab, setActiveTab] = useState<UserPortalTabKey>(() => resolvePortalTabFromUrl(initialTab));
 
   useEffect(() => {
-    setActiveTab(initialTab);
+    const normalized = initialTab === 'broadcasts' ? 'youtube' : initialTab;
+    setActiveTab(normalized);
+    if (initialTab === 'broadcasts' && typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        document.getElementById('broadcast-video-logs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    }
   }, [initialTab]);
 
   // Master State
@@ -121,6 +133,8 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
   const [walletCouponQuote, setWalletCouponQuote] = useState<CouponQuote | null>(null);
   const [walletCheckoutLoading, setWalletCheckoutLoading] = useState(false);
   const [walletCheckoutError, setWalletCheckoutError] = useState<string | null>(null);
+  const [downloadingPaperId, setDownloadingPaperId] = useState<string | null>(null);
+  const [runningNightlyQueue, setRunningNightlyQueue] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
 
   const activePlanRecord = entitlement?.planId
@@ -160,13 +174,19 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
     };
   }, []);
 
-  // Reload user-scoped portal state whenever the authenticated user changes
+  // Reload user-scoped portal state & sync publication metadata + cloud archive whenever the user changes
   useEffect(() => {
     setProfile(UserPortalService.getProfile());
     setPapers(UserPortalService.getDigitalEPapers());
     setDispatches(UserPortalService.getReporterDispatches());
     setYoutubeConfig(UserPortalService.getYouTubeSettings());
-  }, [user?.uid]);
+    if (user?.uid) {
+      void brandManagementService.syncAllBrandsToCloud(currentTenant?.tenantId);
+      void UserPortalService.syncArchivesFromCloud(user.uid).then((synced) => {
+        setPapers(synced);
+      });
+    }
+  }, [user?.uid, currentTenant?.tenantId]);
 
   useEffect(() => {
     if (currentTenant?.tenantId) {
@@ -316,6 +336,168 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
     setTimeout(() => setActionSuccessMsg(null), 4000);
   };
 
+  const formatArchiveDateLabel = (dateStr?: string) => {
+    const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : dateStr || '';
+  };
+
+  const formatArchiveSavedTime = (iso?: string) => {
+    if (!iso) return '';
+    try {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return '';
+      return dt.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+    } catch {
+      return '';
+    }
+  };
+
+  const buildArchiveFileName = (p: DigitalEPaperItem) => {
+    const base = (p.editionTitle || 'saved-edition')
+      .replace(/[\\/:*?"<>|]+/g, '')
+      .replace(/\s+/g, '-')
+      .trim();
+    return `${base || 'saved-edition'}.pdf`;
+  };
+
+  const triggerBlobDownload = (blob: Blob, fileName: string) => {
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10000);
+  };
+
+  const openArchivedPaper = (p: DigitalEPaperItem, autoDownload = false) => {
+    if (typeof window !== 'undefined') {
+      if (p.editionId) {
+        window.localStorage.setItem('newspress_active_edition_id_v1', p.editionId);
+      }
+      window.localStorage.setItem(
+        'newspress_open_archive_paper_v1',
+        JSON.stringify({
+          id: p.id,
+          editionId: p.editionId || '',
+          brandId: p.brandId || '',
+          editionDate: p.editionDate || '',
+          editionTitle: p.editionTitle || '',
+          pdfDownloadUrl: UserPortalService.isValidSavedPdfUrl(p.pdfDownloadUrl) ? p.pdfDownloadUrl : '',
+          pdfBlobKey: p.pdfBlobKey || '',
+          pageCount: p.pageCount || 4,
+          storyCount: p.storyCount || 0,
+          sizeKb: p.sizeKb || 0,
+          generatedAt: p.generatedAt || '',
+          autoDownload,
+        })
+      );
+    }
+    if (onNavigate) {
+      onNavigate('/newspaper/print-edition');
+    } else if (typeof window !== 'undefined') {
+      window.location.assign('/newspaper/print-edition');
+    }
+  };
+
+  const downloadArchivedPaperPdf = async (p: DigitalEPaperItem) => {
+    if (downloadingPaperId) return;
+    setDownloadingPaperId(p.id);
+    const fileName = buildArchiveFileName(p);
+    try {
+      // 1. Check local IndexedDB backup for the exact saved PDF first (instant, zero network)
+      const candidateKeys = [
+        p.pdfBlobKey,
+        p.brandId && p.editionDate ? `edition_pdf_${p.brandId}__${p.editionDate}` : '',
+        p.editionId ? `edition_pdf_${p.editionId}` : '',
+      ].filter(Boolean) as string[];
+
+      for (const key of candidateKeys) {
+        const blob = await loadMediaBlob(key);
+        if (blob && blob.size > 0) {
+          triggerBlobDownload(blob, fileName);
+          showNotification(`Downloaded saved ${formatArchiveDateLabel(p.editionDate)} PDF.`);
+          return;
+        }
+      }
+
+      // 2. Download directly from the saved Firebase Storage PDF URL
+      if (UserPortalService.isValidSavedPdfUrl(p.pdfDownloadUrl)) {
+        const remoteUrl = p.pdfDownloadUrl!.trim();
+        try {
+          const resp = await fetch(remoteUrl);
+          if (resp.ok) {
+            const blob = await resp.blob();
+            if (blob.size > 0) {
+              triggerBlobDownload(blob, fileName);
+              showNotification(`Downloaded saved ${formatArchiveDateLabel(p.editionDate)} PDF.`);
+              return;
+            }
+          }
+        } catch {
+          // CORS fallback: open direct saved PDF link in a new tab/download anchor
+          const link = document.createElement('a');
+          link.href = remoteUrl;
+          link.download = fileName;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          showNotification(`Opening saved ${formatArchiveDateLabel(p.editionDate)} PDF file.`);
+          return;
+        }
+      }
+
+      // 3. No saved PDF file exists for this legacy archive record — open its date view without silently regenerating
+      showNotification(
+        `No saved PDF file attached for ${formatArchiveDateLabel(p.editionDate)}. Opening archive view for that date.`
+      );
+      openArchivedPaper(p, false);
+    } finally {
+      setDownloadingPaperId(null);
+    }
+  };
+
+  const handleRunNightlyQueue = async () => {
+    if (runningNightlyQueue || !isPlatformAdmin) return;
+    setRunningNightlyQueue(true);
+    try {
+      const resp = await authFetch('/api/admin/nightly-epaper-queue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data?.success) {
+        showNotification(data?.error || 'Unable to start the nightly queue right now.');
+        return;
+      }
+      const workerInfo = data.targetConcurrency
+        ? ` · ${data.targetConcurrency} parallel worker${data.targetConcurrency > 1 ? 's' : ''}`
+        : '';
+      const etaInfo = data.estimatedFinishIst ? ` · Est. finish ${data.estimatedFinishIst} IST` : '';
+      showNotification(
+        `Nightly queue started for ${data.dateKey || 'today'}: ${data.enqueued ?? 0} queued${workerInfo}${etaInfo}.`
+      );
+      if (user?.uid) {
+        const refreshed = await UserPortalService.syncArchivesFromCloud(user.uid);
+        setPapers(refreshed);
+      }
+    } catch {
+      showNotification('Unable to connect to the nightly queue service.');
+    } finally {
+      setRunningNightlyQueue(false);
+    }
+  };
+
   const tabs = [
     { id: 'profile', label: 'Profile', icon: <User className="w-4 h-4" /> },
     { id: 'plan', label: 'Plan', icon: <CreditCard className="w-4 h-4" /> },
@@ -323,7 +505,6 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
     { id: 'paper', label: 'ePaper', icon: <BookOpen className="w-4 h-4" /> },
     { id: 'reporter', label: 'Reporter', icon: <Send className="w-4 h-4" /> },
     { id: 'youtube', label: 'Broadcast', icon: <Youtube className="w-4 h-4" /> },
-    { id: 'broadcasts', label: 'Video Logs', icon: <Video className="w-4 h-4" /> },
     { id: 'legal', label: 'Legal', icon: <Scale className="w-4 h-4" /> },
   ];
 
@@ -811,83 +992,99 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                 Generated ePaper &amp; PDF Archive (Last 30 Days)
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Date-wise archive of your last {papers.length} generated newspaper PDFs (up to 30 most recent).
+                Date-wise archive of your last {papers.length} generated newspaper PDFs (up to 30 most recent). Scheduled editions are queued sequentially after 12:05 AM IST.
               </p>
             </div>
-            <button
-              onClick={() => onNavigate ? onNavigate('/newspaper/print-edition') : window.location.assign('/newspaper/print-edition')}
-              className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 self-start sm:self-auto"
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span>Open Print Edition</span>
-            </button>
+            <div className="flex items-center gap-2 self-start sm:self-auto">
+              {isPlatformAdmin && (
+                <button
+                  type="button"
+                  onClick={() => { void handleRunNightlyQueue(); }}
+                  disabled={runningNightlyQueue}
+                  className="px-3.5 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  <span>{runningNightlyQueue ? 'Queueing...' : 'Run Nightly Queue'}</span>
+                </button>
+              )}
+              <button
+                onClick={() => onNavigate ? onNavigate('/newspaper/print-edition') : window.location.assign('/newspaper/print-edition')}
+                className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold cursor-pointer transition-colors flex items-center gap-1.5"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Open Print Edition</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {papers.map((p) => (
-              <div
-                key={p.id}
-                className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm flex flex-col justify-between"
-              >
-                <div>
-                  <div className="h-44 overflow-hidden relative group">
-                    <img src={p.thumbnailUrl} alt={p.editionTitle} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                    <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-slate-900/80 backdrop-blur-md text-white text-[10px] font-bold">
-                      {(() => { const m = String(p.editionDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : p.editionDate; })()}
-                    </div>
-                    {p.isNightPressLocked && (
-                      <div className="absolute top-3 right-3 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" /> Saved
+            {papers.map((p) => {
+              const hasSavedFile = Boolean(
+                UserPortalService.isValidSavedPdfUrl(p.pdfDownloadUrl) || p.pdfBlobKey
+              );
+              const savedTimestamp = formatArchiveSavedTime(p.generatedAt);
+              const isDownloading = downloadingPaperId === p.id;
+
+              return (
+                <div
+                  key={p.id}
+                  className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="h-52 overflow-hidden relative group bg-[#f7f4ec] dark:bg-[#1e1f23] border-b border-slate-100 dark:border-slate-800">
+                      <EPaperCardPreview paper={p} />
+                      <div className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-slate-900/85 backdrop-blur-md text-white text-[10px] font-bold shadow-sm">
+                        {formatArchiveDateLabel(p.editionDate)}
                       </div>
-                    )}
+                      {hasSavedFile ? (
+                        <div className="absolute top-3 right-3 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> Saved PDF
+                        </div>
+                      ) : (
+                        <div className="absolute top-3 right-3 px-2 py-0.5 rounded-full bg-slate-700/90 text-white text-[10px] font-semibold flex items-center gap-1">
+                          <Clock className="w-3 h-3" /> No PDF File
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-5 space-y-2">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-blue-600 dark:text-blue-400 uppercase tracking-wide">
+                        <span>{p.source === 'nightly_auto' ? 'Nightly Edition' : (p.frequency || 'Daily')}</span>
+                        <span>{formatArchiveDateLabel(p.editionDate)}</span>
+                      </div>
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white line-clamp-2">{p.editionTitle}</h4>
+                      <div className="flex items-center justify-between text-xs text-slate-500">
+                        <span>Language: <strong>{p.language.toUpperCase()}</strong></span>
+                        <span>Pages: <strong>{p.pageCount} Pages</strong></span>
+                      </div>
+                      {savedTimestamp && (
+                        <div className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                          {hasSavedFile ? `Saved: ${savedTimestamp}` : `Logged: ${savedTimestamp}`}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="p-5 space-y-2">
-                    <div className="flex items-center justify-between text-[11px] font-semibold text-blue-600 dark:text-blue-400 uppercase tracking-wide">
-                      <span>{p.frequency || 'Daily'}</span>
-                      <span>{(() => { const m = String(p.editionDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : p.editionDate; })()}</span>
-                    </div>
-                    <h4 className="text-sm font-bold text-slate-900 dark:text-white line-clamp-2">{p.editionTitle}</h4>
-                    <div className="flex items-center justify-between text-xs text-slate-500">
-                      <span>Language: <strong>{p.language.toUpperCase()}</strong></span>
-                      <span>Pages: <strong>{p.pageCount} Pages</strong></span>
-                    </div>
+                  <div className="p-5 pt-0 border-t border-slate-100 dark:border-slate-800/80 flex gap-2">
+                    <button
+                      onClick={() => openArchivedPaper(p, false)}
+                      className="flex-1 py-2 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold hover:bg-blue-100 cursor-pointer text-center"
+                    >
+                      Open Edition
+                    </button>
+                    <button
+                      onClick={() => { void downloadArchivedPaperPdf(p); }}
+                      disabled={isDownloading}
+                      className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1 disabled:opacity-50"
+                      title={hasSavedFile ? 'Download saved PDF for this date' : 'Open archive view for this date'}
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>{isDownloading ? 'Saving...' : 'PDF'}</span>
+                    </button>
                   </div>
                 </div>
-
-                <div className="p-5 pt-0 border-t border-slate-100 dark:border-slate-800/80 flex gap-2">
-                  <button
-                    onClick={() => {
-                      if (p.editionId && typeof window !== 'undefined') {
-                        window.localStorage.setItem('newspress_active_edition_id_v1', p.editionId);
-                      }
-                      if (onNavigate) onNavigate('/newspaper/print-edition');
-                    }}
-                    className="flex-1 py-2 bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold hover:bg-blue-100 cursor-pointer text-center"
-                  >
-                    Open Edition
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (p.editionId && typeof window !== 'undefined') {
-                        window.localStorage.setItem('newspress_active_edition_id_v1', p.editionId);
-                        window.localStorage.setItem('newspress_autopdf_on_open_v1', '1');
-                      }
-                      if (onNavigate) {
-                        onNavigate('/newspaper/print-edition');
-                      } else {
-                        showNotification(`Opening ${(() => { const m = String(p.editionDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : p.editionDate; })()} PDF export...`);
-                      }
-                    }}
-                    className="px-3 py-2 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 text-slate-700 dark:text-slate-300 rounded-xl text-xs font-semibold cursor-pointer flex items-center gap-1"
-                    title="Export Print PDF for this date"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>PDF</span>
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1019,10 +1216,10 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
             </div>
           </div>
 
-          {/* Automated Video Generation Preferences */}
+          {/* Broadcast Studio Preferences */}
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-6 sm:p-7 shadow-sm space-y-5">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
-              Automated Video Preferences
+              Broadcast Studio Preferences
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
@@ -1039,9 +1236,14 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                   }}
                   className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
                 >
-                  <option value="Fenrir">Fenrir (Authoritative Prime-Time Anchor)</option>
-                  <option value="Aoede">Aoede (Clear Broadcast Bulletin Voice)</option>
-                  <option value="Puck">Puck (Fast-Paced Breaking News Alert)</option>
+                  {VOICE_ACTORS.map((actor) => (
+                    <option key={actor.id} value={actor.googleOriginalVoice}>
+                      {actor.name} ({actor.roleTitle})
+                    </option>
+                  ))}
+                  {youtubeConfig.preferredVoice === 'Aoede' && (
+                    <option value="Aoede">Meera Nair (Broadcast Bulletin Anchor)</option>
+                  )}
                 </select>
               </div>
 
@@ -1110,36 +1312,41 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
               </label>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* =========================================================================
-         TAB 7: BROADCAST VIDEO LOGS & HISTORY
-         ========================================================================= */}
-      {activeTab === 'broadcasts' && (
-        <div className="space-y-4">
-          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="space-y-0.5 min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-white">
-                How to publish news in Broadcast Studio
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                16:9 Full Walkthrough &amp; 9:16 Short · Telugu narration · English captions · Indian language audio
+          {/* Broadcast Video Logs & History (integrated directly under Broadcast) */}
+          <div id="broadcast-video-logs" className="space-y-4 pt-2 scroll-mt-20">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Video Logs
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Recent broadcasts published from your Television News Studio.
+                </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => openBroadcastGuide({ format: '16:9', language: 'te' })}
-              className="min-h-[38px] px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
-            >
-              <Play className="w-3.5 h-3.5 shrink-0" />
-              <span>Watch Guide</span>
-            </button>
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 sm:px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-xs font-bold text-slate-900 dark:text-white">
+                  How to publish news in Broadcast Studio
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  16:9 Full Walkthrough &amp; 9:16 Short · Telugu narration · English captions · Indian language audio
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => openBroadcastGuide({ format: '16:9', language: 'te' })}
+                className="min-h-[38px] px-4 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 self-start sm:self-auto"
+              >
+                <Play className="w-3.5 h-3.5 shrink-0" />
+                <span>Watch Guide</span>
+              </button>
+            </div>
+            <BroadcastHistoryPanel
+              tenantId={currentTenant?.tenantId}
+              onCreateNew={() => onNavigate?.('/newsroom/youtube-studio')}
+            />
           </div>
-          <BroadcastHistoryPanel
-            tenantId={currentTenant?.tenantId}
-            onCreateNew={() => onNavigate?.('/newsroom/youtube-studio')}
-          />
         </div>
       )}
 

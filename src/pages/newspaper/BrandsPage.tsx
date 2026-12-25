@@ -46,7 +46,13 @@ import { Badge } from '../../components/ui/Badge';
 import { Modal } from '../../components/ui/Modal';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { useTenant } from '../../hooks/useTenant';
+import { useAuth } from '../../hooks/useAuth';
 import { usePermission } from '../../hooks/usePermission';
+import {
+  dispatchOnboardingCelebration,
+  hasSeenPaperFirstSave,
+  markPaperFirstSaveSeen,
+} from '../../services/onboardingCelebrationService';
 import {
   NewspaperBrand,
   PublicationFrequency,
@@ -68,7 +74,7 @@ const PAPER_SIZES: { id: PaperSizeFormat; name: string; dims: string; cols: numb
 
 const FREQUENCIES: { id: PublicationFrequency; name: string; desc: string; defaultSize: PaperSizeFormat; defaultCols: number; defaultPages: number }[] = [
   { id: 'daily', name: 'Daily Morning', desc: '7 days a week morning edition (Broadsheet 8-Cols, 8 Pages)', defaultSize: 'broadsheet', defaultCols: 8, defaultPages: 8 },
-  { id: 'evening', name: 'Evening Daily', desc: '6 days a week afternoon/evening edition (Broadsheet 8-Cols, 8 Pages)', defaultSize: 'broadsheet', defaultCols: 8, defaultPages: 8 },
+  { id: 'evening', name: 'Evening Daily', desc: 'Prepared at 3:05 PM & ready by 6:00 PM IST (Broadsheet 8-Cols, 8 Pages)', defaultSize: 'broadsheet', defaultCols: 8, defaultPages: 8 },
   { id: 'weekly', name: 'Weekly Magazine / Tabloid', desc: 'Once a week weekend edition (Tabloid 5-Cols, 12 Pages)', defaultSize: 'tabloid', defaultCols: 5, defaultPages: 12 },
   { id: 'biweekly', name: 'Fortnightly', desc: 'Twice a month publication (Tabloid 5-Cols, 16 Pages)', defaultSize: 'tabloid', defaultCols: 5, defaultPages: 16 },
   { id: 'monthly', name: 'Monthly Journal / Digest', desc: 'Once a month publication (A4 Format 4-Cols, 24 Pages)', defaultSize: 'a4', defaultCols: 4, defaultPages: 24 },
@@ -97,6 +103,7 @@ export interface BrandsPageProps {
 
 export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
   const { currentTenant } = useTenant();
+  const { user } = useAuth();
   const { can } = usePermission();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
@@ -383,12 +390,14 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
       declarationText: imprintData.declarationText || autoDeclaration,
     };
 
+    let savedBrand: NewspaperBrand;
     if (modalMode === 'create') {
       const created = brandManagementService.createBrand({
         ...formData,
         editionsList: processedEditions,
         imprint: mergedImprint,
       });
+      savedBrand = created;
       setSelectedBrand(created);
       setActiveBrandId(created.brandId);
       setSaveSuccessMsg(`Publication brand '${created.name}' was created successfully!`);
@@ -398,12 +407,24 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
         editionsList: processedEditions,
         imprint: mergedImprint,
       });
+      savedBrand = updated;
       setSelectedBrand(updated);
       setSaveSuccessMsg(`Settings for '${updated.name}' have been saved successfully!`);
     }
 
     setIsModalOpen(false);
     setTimeout(() => setSaveSuccessMsg(null), 4000);
+
+    if (user?.uid && !hasSeenPaperFirstSave(user.uid)) {
+      markPaperFirstSaveSeen(user.uid);
+      dispatchOnboardingCelebration({
+        kind: 'paper_saved',
+        brandName: savedBrand.name,
+        frequency: savedBrand.frequency || currentTenant.publicationFrequency || 'daily',
+        pageCount: savedBrand.pageCount,
+        paperSize: savedBrand.paperSize,
+      });
+    }
   };
 
   // Set as Active

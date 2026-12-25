@@ -13,6 +13,7 @@ import { GoogleProfileOnboardingModal } from '../../components/auth/GoogleProfil
 import { UserPortalService } from '../../services/userPortalService';
 import { INDIAN_MEDIA } from '../../data/indianMediaAssets';
 import { BrandLogo } from '../../components/common/BrandLogo';
+import { EditionDeliveryService } from '../../services/editionDeliveryService';
 
 export interface LoginPageProps {
   onSuccess: () => void;
@@ -26,6 +27,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [whatsappNumber, setWhatsappNumber] = useState('');
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
+  const [telegramHandle, setTelegramHandle] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
@@ -64,6 +68,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
         await loginWithEmail(email, password);
       } else {
         await registerWithEmail(email, password, displayName, marketingOptIn);
+        if (whatsappNumber.trim() || telegramHandle.trim()) {
+          await EditionDeliveryService.saveOnboardingPreferences({
+            whatsappNumber,
+            whatsappConsent,
+            telegramHandle,
+          }).catch(() => {});
+        }
       }
       onSuccess();
     } catch (err: unknown) {
@@ -216,17 +227,51 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                   />
 
                   {mode === 'register' && (
-                    <label className="flex items-start gap-2.5 text-xs text-[#5f6368] dark:text-[#bdc1c6] cursor-pointer select-none pt-0.5">
-                      <input
-                        type="checkbox"
-                        checked={marketingOptIn}
-                        onChange={(e) => setMarketingOptIn(e.target.checked)}
-                        className="mt-0.5 rounded border-[#dadce0] text-[#1a73e8] focus:ring-[#1a73e8]"
-                      />
-                      <span className="leading-relaxed">
-                        Optional: Send me product updates, special offers, and news (unsubscribe anytime).
-                      </span>
-                    </label>
+                    <>
+                      <div className="p-3.5 rounded-xl bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#e0e3e7] dark:border-[#3c4043] space-y-2.5">
+                        <div className="text-xs font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                          Edition Delivery (Optional)
+                        </div>
+                        <Input
+                          label="WhatsApp Number"
+                          type="tel"
+                          placeholder="+91 98765 43210"
+                          value={whatsappNumber}
+                          onChange={(e) => setWhatsappNumber(e.target.value)}
+                        />
+                        {whatsappNumber.trim() && (
+                          <label className="flex items-start gap-2 text-[11px] text-[#5f6368] dark:text-[#bdc1c6] cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={whatsappConsent}
+                              onChange={(e) => setWhatsappConsent(e.target.checked)}
+                              className="mt-0.5 rounded border-[#dadce0] text-emerald-600 focus:ring-emerald-500"
+                            />
+                            <span className="leading-snug">
+                              Send my finished newspaper PDFs to this WhatsApp number automatically.
+                            </span>
+                          </label>
+                        )}
+                        <Input
+                          label="Telegram Channel or Group ID"
+                          placeholder="@yourchannel or -100..."
+                          value={telegramHandle}
+                          onChange={(e) => setTelegramHandle(e.target.value)}
+                        />
+                      </div>
+
+                      <label className="flex items-start gap-2.5 text-xs text-[#5f6368] dark:text-[#bdc1c6] cursor-pointer select-none pt-0.5">
+                        <input
+                          type="checkbox"
+                          checked={marketingOptIn}
+                          onChange={(e) => setMarketingOptIn(e.target.checked)}
+                          className="mt-0.5 rounded border-[#dadce0] text-[#1a73e8] focus:ring-[#1a73e8]"
+                        />
+                        <span className="leading-relaxed">
+                          Optional: Send me product updates, special offers, and news (unsubscribe anytime).
+                        </span>
+                      </label>
+                    </>
                   )}
 
                   {error && (
@@ -252,6 +297,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                     onClick={() => {
                       setMode(mode === 'signin' ? 'register' : 'signin');
                       setMarketingOptIn(false);
+                      setWhatsappNumber('');
+                      setWhatsappConsent(false);
+                      setTelegramHandle('');
                       setError(null);
                     }}
                     className="text-[#1a73e8] dark:text-[#8ab4f8] hover:underline font-semibold cursor-pointer py-1"

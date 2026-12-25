@@ -31,6 +31,12 @@ service firebase.storage {
       allow write: if false;
     }
 
+    // Public published e-Paper editions, page rasters & cropped article clip PNGs
+    match /public_epapers/{slug}/{allPaths=**} {
+      allow read: if true;
+      allow write: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

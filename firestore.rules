@@ -1700,7 +1700,8 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // PHASE 19: PRINT EDITION SERVER PDF DAILY QUOTA (3/DAY STANDARD, UNLIMITED ADMIN)
+    // PHASE 19: PRINT EDITION MONTHLY EXTRA REGENERATION QUOTA (3/MONTH, UNLIMITED ADMIN)
+    // Uses bucket key {uid}_{YYYY-MM}-00 (never collides with real days 01..31)
     // =========================================================================
 
     function isValidEditionPdfQuota(data) {
@@ -2408,6 +2409,131 @@ service cloud.firestore {
     match /publicGuides/{guideId} {
       allow get, list: if true;
       allow create, update, delete: if isPlatformAdmin() && isValidId(guideId);
+    }
+
+    // --- User Publication Sync (Used by Midnight Auto-Edition Queue) ---
+    match /userPublications/{pubId} {
+      allow get: if isSignedIn() && isValidId(pubId) && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow create: if isSignedIn() && isValidId(pubId) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.brandId is string &&
+        request.resource.data.brandId.size() > 0 &&
+        request.resource.data.brandId.size() <= 128 &&
+        request.resource.data.brandName is string &&
+        request.resource.data.brandName.size() > 0 &&
+        request.resource.data.brandName.size() <= 200;
+      allow update: if isSignedIn() && isValidId(pubId) && (
+        isPlatformAdmin() ||
+        (resource.data.uid == request.auth.uid &&
+         request.resource.data.uid == resource.data.uid &&
+         request.resource.data.brandId == resource.data.brandId &&
+         request.resource.data.brandName is string &&
+         request.resource.data.brandName.size() > 0 &&
+         request.resource.data.brandName.size() <= 200)
+      );
+      allow delete: if isSignedIn() && isValidId(pubId) && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+    }
+
+    // --- Per-Account Cloud ePaper PDF Archive (Admin SDK writes only) ---
+    match /userEpaperArchives/{archiveId} {
+      allow get: if isSignedIn() && isValidId(archiveId) && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow create, update: if false;
+      allow delete: if isSignedIn() && isValidId(archiveId) && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+    }
+
+    // --- Midnight Auto-Edition Sequential Queue (Admin read, Admin SDK writes only) ---
+    match /nightlyEpaperQueue/{jobId} {
+      allow get, list: if isPlatformAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- Nightly Batch Capacity Plans & Summaries (Admin read, Admin SDK writes only) ---
+    match /nightlyEpaperRuns/{runId} {
+      allow get, list: if isPlatformAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- Automated Edition PDF Delivery Settings (WhatsApp + Telegram, strictly owner-isolated) ---
+    match /editionDeliverySettings/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (
+        isPlatformAdmin() ||
+        request.auth.uid == uid
+      );
+      allow list: if isPlatformAdmin();
+      allow create, update: if isSignedIn() && isValidId(uid) && (
+        isPlatformAdmin() ||
+        (request.auth.uid == uid &&
+         request.resource.data.uid == request.auth.uid &&
+         (!('whatsapp' in request.resource.data) ||
+          (request.resource.data.whatsapp.phoneNumber is string &&
+           request.resource.data.whatsapp.phoneNumber.size() <= 20)) &&
+         (!('telegram' in request.resource.data) ||
+          (request.resource.data.telegram.targets is list &&
+           request.resource.data.telegram.targets.size() <= 15)))
+      );
+      allow delete: if isSignedIn() && isValidId(uid) && (
+        isPlatformAdmin() ||
+        request.auth.uid == uid
+      );
+    }
+
+    // --- Automated Edition Delivery Audit Logs (Server Admin SDK writes only) ---
+    match /editionDeliveryLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        isPlatformAdmin() ||
+        resource.data.uid == request.auth.uid
+      );
+      allow create, update, delete: if false;
+    }
+
+    // --- Morning 5:00 AM IST Batch Delivery Summaries (Admin read, Admin SDK writes only) ---
+    match /nightlyDeliveryRuns/{runId} {
+      allow get, list: if isPlatformAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- Public e-Paper Portal Publications (Public read for published portals; Admin SDK writes only) ---
+    match /epaperPublications/{slug} {
+      allow get: if resource == null || resource.data.published == true || isPlatformAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow list: if (resource.data.published == true) || isPlatformAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // --- Public e-Paper Editions Archive (Public read for published editions; Admin SDK writes only) ---
+    match /epaperEditions/{editionId} {
+      allow get: if resource == null || resource.data.status == 'published' || isPlatformAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow list: if (resource.data.status == 'published') || isPlatformAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // --- Public e-Paper Article Clip Hotspots (Public read; Admin SDK writes only) ---
+    match /epaperClips/{clipDocId} {
+      allow get, list: if true;
+      allow create, update, delete: if false;
     }
   }
 }

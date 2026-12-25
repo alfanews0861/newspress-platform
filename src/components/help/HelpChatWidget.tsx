@@ -48,11 +48,11 @@ const VOICE_LANGUAGES = [
 ] as const;
 
 const STUDIO_VOICES = [
-  { id: 'Kore', label: 'Kore (Clear)' },
-  { id: 'Zephyr', label: 'Zephyr (Warm)' },
-  { id: 'Puck', label: 'Puck (Bright)' },
-  { id: 'Fenrir', label: 'Fenrir (Deep)' },
-  { id: 'Charon', label: 'Charon (Calm)' },
+  { id: 'Kore', label: 'Sunitha (Clear)' },
+  { id: 'Zephyr', label: 'Priyanka (Warm)' },
+  { id: 'Puck', label: 'Rajesh (Bright)' },
+  { id: 'Fenrir', label: 'Ravi Shankar (Deep)' },
+  { id: 'Charon', label: 'Krishna Murthy (Calm)' },
 ] as const;
 
 const WELCOME_MESSAGE: HelpChatMessage = {

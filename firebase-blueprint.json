@@ -2140,6 +2140,22 @@
     "/userAccountStates/{uid}": {
       "schema": "UserAccountState",
       "description": "Administrative account suspension and deactivation state records."
+    },
+    "/userPublications/{pubId}": {
+      "schema": "UserPublication",
+      "description": "Cloud-synced publisher publication settings used by the midnight sequential edition queue."
+    },
+    "/userEpaperArchives/{archiveId}": {
+      "schema": "UserEpaperArchive",
+      "description": "Permanent per-account cloud archive of generated edition PDFs (nightly auto and manual renders)."
+    },
+    "/nightlyEpaperQueue/{jobId}": {
+      "schema": "NightlyEpaperQueueJob",
+      "description": "Adaptive queue jobs created after midnight IST to finish all accounts before 5:00 AM IST."
+    },
+    "/nightlyEpaperRuns/{runId}": {
+      "schema": "NightlyEpaperRun",
+      "description": "Per-night capacity planning and dynamic concurrency summaries written by the scheduler."
     }
   }
 }

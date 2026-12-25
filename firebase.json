@@ -191,6 +191,27 @@
         }
       },
       {
+        "source": "/api/admin/nightly-epaper-queue",
+        "function": {
+          "functionId": "triggerNightlyEpaperQueue",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/admin/morning-edition-delivery",
+        "function": {
+          "functionId": "triggerMorningEditionDelivery",
+          "region": "asia-south1"
+        }
+      },
+      {
+        "source": "/api/delivery/**",
+        "function": {
+          "functionId": "editionDeliveryApi",
+          "region": "asia-south1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

@@ -681,3 +681,58 @@ button.inline-flex,
   animation: npLogoPulseGlow 2.5s ease-in-out infinite;
   will-change: transform, filter;
 }
+
+/* ==========================================================================
+   ONBOARDING CELEBRATION ANIMATIONS (Compositor-Only)
+   ========================================================================== */
+@keyframes ypConfettiFall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -18px, 0) rotate(var(--yp-rot, 0deg));
+  }
+  12% {
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(14px, 210px, 0) rotate(calc(var(--yp-rot, 0deg) + 260deg));
+  }
+}
+
+.yp-confetti-piece {
+  position: absolute;
+  top: -10px;
+  border-radius: 2px;
+  animation-name: ypConfettiFall;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+
+@keyframes ypModalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ypModalPopIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.yp-modal-fade {
+  animation: ypModalFadeIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.yp-modal-pop {
+  animation: ypModalPopIn 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+

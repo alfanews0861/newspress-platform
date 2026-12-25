@@ -49,6 +49,11 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
         requiredPermission: 'editions.edit',
       },
       {
+        id: 'epaper_portal',
+        label: 'e-Paper Portal',
+        href: '/newspaper/epaper-portal',
+      },
+      {
         id: 'youtube_studio',
         label: 'Broadcast Studio',
         href: '/newsroom/youtube-studio',
@@ -104,8 +109,8 @@ export const NAVIGATION_SECTIONS: NavigationSection[] = [
       },
       {
         id: 'user_broadcast_logs',
-        label: 'Broadcast Video Logs',
-        href: '/user/portal?tab=broadcasts',
+        label: 'Broadcast & Video Logs',
+        href: '/user/portal?tab=youtube',
       },
     ],
   },

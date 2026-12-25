@@ -430,7 +430,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigate }) => {
                 : isPayg
                 ? 'Recharge ₹499 Wallet'
                 : `Choose ${plan.name}`;
-              const route = '/finance/billing';
+              const route = isTrial ? '/dashboard' : '/finance/billing';
 
               return (
                 <div

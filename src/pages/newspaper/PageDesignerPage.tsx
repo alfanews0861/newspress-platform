@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom';
 import { navigateTo } from '../../utils/navigation';
 import { authFetch } from '../../utils/authFetch';
 import { getWireImageProxyUrl } from '../../utils/urlSafety';
+import { saveMediaBlob } from '../../utils/mediaBlobStore';
 import {
   analyzeImageFaceSafe,
   computeFaceSafeFrame,
@@ -3355,6 +3356,32 @@ export const PageDesignerPage: React.FC = () => {
         URL.revokeObjectURL(serverPdfState.url);
       }
 
+      const savedBlobKey = `edition_pdf_${selectedBrand.brandId}__${editionIsoDateValue}`;
+      void saveMediaBlob(savedBlobKey, blob);
+      const savedPdfUrl =
+        typeof data.pdfUrl === 'string' && /^https?:\/\//i.test(data.pdfUrl)
+          ? data.pdfUrl
+          : undefined;
+      UserPortalService.recordGeneratedPaper({
+        editionId: data.editionId || edition.editionId,
+        brandId: selectedBrand.brandId,
+        frequency: selectedBrand.frequency || 'daily',
+        editionTitle: `${selectedBrand.name || 'Newspaper'} — ${(() => { const m = String(editionIsoDateValue || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[3]}/${m[2]}/${m[1]}` : editionIsoDateValue; })()}`,
+        editionDate: editionIsoDateValue,
+        language: (selectedBrand.language || 'en').toUpperCase(),
+        pageCount: Number(data.pageCount) || pages.length,
+        storyCount: Number(data.storyCount) || pages.reduce((acc, p) => acc + (p.blocks?.length || 0), 0),
+        pdfDownloadUrl: savedPdfUrl,
+        pdfBlobKey: savedBlobKey,
+        thumbnailUrl:
+          typeof data.thumbnailUrl === 'string' && /^https:\/\//i.test(data.thumbnailUrl)
+            ? data.thumbnailUrl
+            : undefined,
+        sizeKb: Math.max(1, Math.round(byteLength / 1024)),
+        isNightPressLocked: true,
+        generatedAt: data.generatedAt || new Date().toISOString(),
+      });
+
       setServerPdfState({
         viewPdf: true,
         url: blobUrl,
@@ -3391,7 +3418,7 @@ export const PageDesignerPage: React.FC = () => {
       language: (activeBrand.language || 'en').toUpperCase(),
       pageCount: pages.length,
       storyCount: pages.reduce((acc, p) => acc + (p.blocks?.length || 0), 0),
-      isNightPressLocked: true,
+      isNightPressLocked: false,
     });
 
     const originalTitle = document.title;
@@ -3426,7 +3453,7 @@ export const PageDesignerPage: React.FC = () => {
         language: (selectedBrand.language || 'en').toUpperCase(),
         pageCount: pages.length,
         storyCount: pages.reduce((acc, p) => acc + (p.blocks?.length || 0), 0),
-        isNightPressLocked: true,
+        isNightPressLocked: false,
       });
       const revs = await EditionPersistenceService.getRevisions(edition.editionId);
       setRevisionsList(revs);

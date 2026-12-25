@@ -8,10 +8,29 @@
  */
 
 import { NewspaperBrand, StatutoryImprintDetails } from '../types/edition';
+import { deleteDoc, doc, setDoc } from 'firebase/firestore';
+import { auth, db } from './firebase';
+import { isFirebaseConfigured } from '../config/firebase';
 
 const BRANDS_STORAGE_KEY = 'youpress_newspaper_brands_v4';
 const ACTIVE_BRAND_KEY = 'youpress_active_brand_id_v4';
 const EVENT_NAME = 'newspress:brands-updated';
+
+function sanitizePubIdPart(val: string, maxLen = 48): string {
+  return String(val || '')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .slice(0, maxLen) || 'default';
+}
+
+function stripOversizedDataUrl(raw?: string): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('data:')) {
+    return trimmed.length <= 60000 ? trimmed : undefined;
+  }
+  return trimmed.slice(0, 1024);
+}
 
 class BrandManagementService {
   private inMemoryBrands: NewspaperBrand[] = [];
@@ -113,7 +132,71 @@ class BrandManagementService {
     }
 
     this.persist();
+    void this.syncSingleBrandToCloud(updatedBrand);
     return updatedBrand;
+  }
+
+  private async syncSingleBrandToCloud(brand: NewspaperBrand, tenantIdOverride?: string): Promise<void> {
+    if (!isFirebaseConfigured || !db || !auth?.currentUser?.uid) return;
+    const uid = auth.currentUser.uid;
+    const safeBrandId = sanitizePubIdPart(brand.brandId, 60);
+    const pubDocId = `${sanitizePubIdPart(uid, 60)}_${safeBrandId}`;
+    const safeLogo = stripOversizedDataUrl(brand.logoUrl);
+    const safeMasthead = brand.masthead
+      ? {
+          title: String(brand.masthead.title || brand.name || '').slice(0, 180),
+          subtitle: String(brand.masthead.subtitle || '').slice(0, 240),
+          fontFamily: String(brand.masthead.fontFamily || '').slice(0, 120),
+          style: String(brand.masthead.style || '').slice(0, 60),
+          showDate: Boolean(brand.masthead.showDate),
+          showEditionNumber: Boolean(brand.masthead.showEditionNumber),
+          showPrice: Boolean(brand.masthead.showPrice),
+          priceText: String(brand.masthead.priceText || brand.price || '').slice(0, 40),
+          borderColor: String(brand.masthead.borderColor || '#1a73e8').slice(0, 32),
+          showLogo: Boolean(brand.masthead.showLogo),
+          logoPlacement: brand.masthead.logoPlacement || 'left',
+          logoHeightPx: Number(brand.masthead.logoHeightPx) || 58,
+          ...(safeLogo ? { logoUrl: safeLogo } : {}),
+        }
+      : null;
+
+    const payload = {
+      pubId: pubDocId,
+      uid,
+      tenantId: String(tenantIdOverride || brand.tenantId || `tenant_${uid}`).slice(0, 128),
+      brandId: String(brand.brandId).slice(0, 128),
+      brandName: String(brand.name || 'Daily Press Dispatch').slice(0, 200),
+      code: String(brand.code || 'PUB').slice(0, 24),
+      language: String(brand.language || 'en').slice(0, 16),
+      frequency: String(brand.frequency || 'daily').slice(0, 24),
+      paperSize: String(brand.paperSize || 'broadsheet').slice(0, 24),
+      pageCount: Math.max(2, Math.min(32, Number(brand.pageCount) || 4)),
+      defaultColumnCount: Math.max(4, Math.min(12, Number(brand.defaultColumnCount) || 8)),
+      editionsList: Array.isArray(brand.editionsList)
+        ? brand.editionsList.map((e) => String(e || '').slice(0, 80)).filter(Boolean).slice(0, 16)
+        : ['Main Edition'],
+      colors: brand.colors || null,
+      masthead: safeMasthead,
+      publisherName: String(brand.imprint?.publisherName || '').slice(0, 160),
+      rniNumber: String(brand.imprint?.rniNumber || '').slice(0, 80),
+      autoGenerateEnabled: true,
+      updatedAt: new Date().toISOString(),
+    };
+
+    try {
+      await setDoc(doc(db, 'userPublications', pubDocId), payload, { merge: true });
+    } catch (err) {
+      console.warn('[brandManagementService] Publication cloud sync skipped:', err);
+    }
+  }
+
+  public async syncAllBrandsToCloud(tenantIdOverride?: string): Promise<void> {
+    if (!isFirebaseConfigured || !db || !auth?.currentUser?.uid) return;
+    const brands = this.getBrands();
+    if (brands.length === 0) return;
+    await Promise.allSettled(
+      brands.slice(0, 10).map((b) => this.syncSingleBrandToCloud(b, tenantIdOverride))
+    );
   }
 
   public createBrand(data: Partial<NewspaperBrand>): NewspaperBrand {
@@ -268,6 +351,10 @@ class BrandManagementService {
         }
       }
       this.persist();
+      if (isFirebaseConfigured && db && auth?.currentUser?.uid) {
+        const pubDocId = `${sanitizePubIdPart(auth.currentUser.uid, 60)}_${sanitizePubIdPart(brandId, 60)}`;
+        void deleteDoc(doc(db, 'userPublications', pubDocId)).catch(() => {});
+      }
       return true;
     }
     return false;

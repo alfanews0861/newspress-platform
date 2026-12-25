@@ -96,6 +96,9 @@ export interface UserPaperBookmark {
   pageCount: number;
   storyCount?: number;
   pdfDownloadUrl?: string;
+  pdfBlobKey?: string;
+  sizeKb?: number;
+  source?: 'nightly_auto' | 'manual';
   thumbnailUrl: string;
   isNightPressLocked: boolean;
   generatedAt?: string;

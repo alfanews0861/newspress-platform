@@ -9,10 +9,12 @@ import {
   Lock,
   ArrowRight,
   Sparkles,
+  Send,
   X,
 } from 'lucide-react';
 import { UserPortalService } from '../../services/userPortalService';
 import { MarketingConsentService } from '../../services/marketingConsentService';
+import { EditionDeliveryService } from '../../services/editionDeliveryService';
 import type { UserRoleType, UserPortalProfile } from '../../types/userPortal';
 
 interface GoogleProfileOnboardingModalProps {
@@ -56,6 +58,9 @@ export const GoogleProfileOnboardingModal: React.FC<GoogleProfileOnboardingModal
   const [acceptedGoogleYouTube, setAcceptedGoogleYouTube] = useState(false);
   const [acceptedPciEthics, setAcceptedPciEthics] = useState(false);
   const [marketingOptIn, setMarketingOptIn] = useState(false);
+  const [whatsappDeliveryOptIn, setWhatsappDeliveryOptIn] = useState(false);
+  const [whatsappNumberOverride, setWhatsappNumberOverride] = useState('');
+  const [telegramHandle, setTelegramHandle] = useState('');
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -132,6 +137,15 @@ export const GoogleProfileOnboardingModal: React.FC<GoogleProfileOnboardingModal
           email,
           consentGranted: true,
           consentSource: 'google_onboarding',
+        }).catch(() => {});
+      }
+
+      const targetWaPhone = whatsappNumberOverride.trim() || phoneNumber.trim();
+      if ((whatsappDeliveryOptIn && targetWaPhone) || telegramHandle.trim()) {
+        await EditionDeliveryService.saveOnboardingPreferences({
+          whatsappNumber: whatsappDeliveryOptIn ? targetWaPhone : '',
+          whatsappConsent: whatsappDeliveryOptIn,
+          telegramHandle,
         }).catch(() => {});
       }
 
@@ -452,6 +466,46 @@ export const GoogleProfileOnboardingModal: React.FC<GoogleProfileOnboardingModal
                   placeholder="name@okaxis or mobile@upi"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-sm text-slate-900 dark:text-white"
                 />
+              </div>
+
+              {/* Automated Edition PDF Delivery (Optional) */}
+              <div className="p-4 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/25 border border-emerald-200 dark:border-emerald-900/50 space-y-3">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-300 uppercase">
+                  <Send className="w-4 h-4 text-emerald-600" />
+                  <span>Edition PDF Delivery (Optional)</span>
+                </div>
+                <label className="flex items-start gap-2.5 text-xs text-slate-800 dark:text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={whatsappDeliveryOptIn}
+                    onChange={(e) => setWhatsappDeliveryOptIn(e.target.checked)}
+                    className="mt-0.5 rounded text-emerald-600 focus:ring-emerald-500"
+                  />
+                  <span>
+                    Send my finished newspaper PDFs automatically on WhatsApp ({phoneNumber || 'enter number below'}).
+                  </span>
+                </label>
+                {whatsappDeliveryOptIn && (
+                  <input
+                    type="tel"
+                    value={whatsappNumberOverride}
+                    onChange={(e) => setWhatsappNumberOverride(e.target.value)}
+                    placeholder={`WhatsApp number (defaults to ${phoneNumber || '+91 98765 43210'})`}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white"
+                  />
+                )}
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    Telegram Channel or Group ID (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={telegramHandle}
+                    onChange={(e) => setTelegramHandle(e.target.value)}
+                    placeholder="@yourdailynews or -1001234567890"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-mono text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
               </div>
 
               {/* Comprehensive Statutory Agreements & Safe Harbor Checkboxes */}

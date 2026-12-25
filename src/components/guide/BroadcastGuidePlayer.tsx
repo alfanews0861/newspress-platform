@@ -93,12 +93,13 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
   const [showCaptions, setShowCaptions] = useState<boolean>(true);
   const [isNarrationLoading, setIsNarrationLoading] = useState<boolean>(false);
   const [narrationEnabled, setNarrationEnabled] = useState<boolean>(true);
-  const [narrationError, setNarrationError] = useState<string | null>(null);
+  const [narrationNotice, setNarrationNotice] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState<boolean>(false);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlCacheRef = useRef<Map<string, string>>(new Map());
   const activeFetchIdRef = useRef<number>(0);
+  const serverTtsUnavailableRef = useRef<boolean>(false);
 
   useEffect(() => {
     let mounted = true;
@@ -162,12 +163,26 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
     }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser speech cancel quirks
+      }
+    }
     setIsNarrationLoading(false);
   }, []);
 
-  // Cleanup object URLs on unmount
+  // Cleanup object URLs on unmount & preload browser voices for instant playback
   useEffect(() => {
     const cache = audioUrlCacheRef.current;
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.getVoices();
+      } catch {
+        // Ignore browser voice enumeration errors
+      }
+    }
     return () => {
       stopNarrationAudio();
       cache.forEach((url) => URL.revokeObjectURL(url));
@@ -175,11 +190,102 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
     };
   }, [stopNarrationAudio]);
 
+  const LANG_TO_BCP47: Record<SupportedIndianLanguage, string> = useMemo(
+    () => ({
+      te: 'te-IN',
+      hi: 'hi-IN',
+      ta: 'ta-IN',
+      kn: 'kn-IN',
+      ml: 'ml-IN',
+      bn: 'bn-IN',
+      mr: 'mr-IN',
+      gu: 'gu-IN',
+      pa: 'pa-IN',
+      or: 'or-IN',
+      en: 'en-IN',
+    }),
+    []
+  );
+
+  const advanceToNextChapter = useCallback(() => {
+    setActiveChapterIdx((prev) => {
+      if (prev + 1 < chapters.length) {
+        setElapsedInChapter(0);
+        return prev + 1;
+      }
+      setIsPlaying(false);
+      return prev;
+    });
+  }, [chapters.length]);
+
+  const speakWithBrowserFallback = useCallback(
+    (
+      chapter: BroadcastGuideChapter,
+      targetLang: SupportedIndianLanguage,
+      fetchId: number,
+      reasonNotice?: string
+    ) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setNarrationNotice(
+          reasonNotice || 'Voice narration is unavailable on this browser. Follow the English captions below.'
+        );
+        return false;
+      }
+      const synth = window.speechSynthesis;
+      const bcp47 = LANG_TO_BCP47[targetLang] || 'te-IN';
+      const voices = synth.getVoices ? synth.getVoices() : [];
+      const exactVoice =
+        voices.find((v) => v.lang?.toLowerCase() === bcp47.toLowerCase()) ||
+        voices.find((v) => v.lang?.toLowerCase().startsWith(targetLang.toLowerCase()));
+      const enVoice =
+        voices.find((v) => v.lang?.toLowerCase() === 'en-in') ||
+        voices.find((v) => v.lang?.toLowerCase().startsWith('en'));
+
+      // Prefer exact Indian language script voice; if device lacks that voice pack, speak clear English caption
+      const textToSpeak = exactVoice
+        ? chapter.narrationScripts[targetLang] || chapter.narrationScripts.te || chapter.captionEn
+        : chapter.captionEn;
+
+      try {
+        synth.cancel();
+        const utterance = new SpeechSynthesisUtterance(textToSpeak);
+        utterance.lang = exactVoice ? exactVoice.lang : enVoice?.lang || 'en-IN';
+        if (exactVoice) utterance.voice = exactVoice;
+        else if (enVoice) utterance.voice = enVoice;
+        utterance.rate = 0.98;
+        utterance.pitch = 1.0;
+
+        utterance.onend = () => {
+          if (fetchId !== activeFetchIdRef.current) return;
+          advanceToNextChapter();
+        };
+        utterance.onerror = () => {
+          if (fetchId !== activeFetchIdRef.current) return;
+          setNarrationNotice('Device voice playback stopped. You can follow every step with English captions.');
+        };
+
+        setNarrationNotice(
+          exactVoice
+            ? `Playing device voice narration (${getLanguageMeta(targetLang).name}).`
+            : `Playing English device voice readout (no ${getLanguageMeta(targetLang).name} voice pack installed on this device).`
+        );
+        synth.speak(utterance);
+        return true;
+      } catch {
+        setNarrationNotice(
+          reasonNotice || 'Voice narration is unavailable on this browser. Follow the English captions below.'
+        );
+        return false;
+      }
+    },
+    [LANG_TO_BCP47, advanceToNextChapter]
+  );
+
   const playChapterNarration = useCallback(
     async (chapter: BroadcastGuideChapter, targetLang: SupportedIndianLanguage) => {
       if (!narrationEnabled) return;
       stopNarrationAudio();
-      setNarrationError(null);
+      setNarrationNotice(null);
       const fetchId = ++activeFetchIdRef.current;
       const script =
         chapter.narrationScripts[targetLang] ||
@@ -187,6 +293,11 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
         chapter.narrationScripts.en;
       const cacheKey = `${targetLang}:${chapter.id}:${script.slice(0, 60)}`;
       let url = audioUrlCacheRef.current.get(cacheKey);
+
+      if (!url && serverTtsUnavailableRef.current) {
+        speakWithBrowserFallback(chapter, targetLang, fetchId);
+        return;
+      }
 
       try {
         if (!url) {
@@ -202,23 +313,23 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
         audioRef.current = audio;
         audio.src = url;
         audio.onended = () => {
-          setActiveChapterIdx((prev) => {
-            if (prev + 1 < chapters.length) {
-              setElapsedInChapter(0);
-              return prev + 1;
-            }
-            setIsPlaying(false);
-            return prev;
-          });
+          if (fetchId !== activeFetchIdRef.current) return;
+          advanceToNextChapter();
         };
         await audio.play();
       } catch (err: any) {
         if (fetchId !== activeFetchIdRef.current) return;
         setIsNarrationLoading(false);
-        setNarrationError(err?.message || 'Voice narration is temporarily unavailable.');
+        serverTtsUnavailableRef.current = true;
+        speakWithBrowserFallback(
+          chapter,
+          targetLang,
+          fetchId,
+          err?.message || 'Voice narration is temporarily unavailable.'
+        );
       }
     },
-    [narrationEnabled, stopNarrationAudio, chapters.length]
+    [narrationEnabled, stopNarrationAudio, advanceToNextChapter, speakWithBrowserFallback]
   );
 
   // Trigger narration playback whenever playing state, chapter, or language changes in walkthrough mode
@@ -252,7 +363,7 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
     const interval = window.setInterval(() => {
       setElapsedInChapter((prev) => {
         const next = prev + 0.25;
-        if (next >= chapterDuration && (!narrationEnabled || narrationError)) {
+        if (next >= chapterDuration && !narrationEnabled) {
           if (activeChapterIdx + 1 < chapters.length) {
             setActiveChapterIdx(activeChapterIdx + 1);
             return 0;
@@ -271,7 +382,6 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
     activeChapterIdx,
     chapters.length,
     narrationEnabled,
-    narrationError,
   ]);
 
   const handleSelectFormat = (next: BroadcastGuideFormatKey) => {
@@ -286,7 +396,7 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
 
   const handleSelectLanguage = (next: SupportedIndianLanguage) => {
     stopNarrationAudio();
-    setNarrationError(null);
+    setNarrationNotice(null);
     setLanguage(next);
     setIframeKey((k) => k + 1);
   };
@@ -296,7 +406,7 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
     if (!target) return;
     setActiveChapterIdx(idx);
     setElapsedInChapter(0);
-    setNarrationError(null);
+    setNarrationNotice(null);
     if (resolvedYoutube.videoId) {
       setYoutubeStartSec(target.startSec);
       setIframeKey((k) => k + 1);
@@ -419,7 +529,13 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
           <div className={`w-full flex items-center justify-center ${isVertical ? 'py-5 px-4' : ''}`}>
             <div
               className={`relative w-full overflow-hidden bg-[#0b1120] ${
-                isVertical ? 'max-w-[300px] sm:max-w-[320px] aspect-[9/16] rounded-xl border border-white/10' : 'aspect-video'
+                isVertical
+                  ? resolvedYoutube.videoId
+                    ? 'max-w-[300px] sm:max-w-[320px] aspect-[9/16] rounded-xl border border-white/10'
+                    : 'max-w-[340px] min-h-[480px] rounded-xl border border-white/10 flex'
+                  : resolvedYoutube.videoId
+                  ? 'aspect-video'
+                  : 'min-h-[390px] sm:min-h-[420px] flex'
               }`}
             >
               {resolvedYoutube.videoId ? (
@@ -434,9 +550,9 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
                 />
               ) : (
                 /* Interactive Studio Walkthrough Fallback (plays live narration + English captions) */
-                <div className="w-full h-full flex flex-col justify-between p-4 sm:p-6 text-white select-none">
+                <div className="w-full flex flex-col justify-between gap-4 p-4 sm:p-6 text-white select-none">
                   {/* Top Frame Metadata */}
-                  <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-300">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-300">
                     <span className="font-semibold text-[#f87171] whitespace-nowrap">
                       Chapter {activeChapter.index} of {chapters.length} · {activeChapter.studioStepLabel}
                     </span>
@@ -446,7 +562,7 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
                   </div>
 
                   {/* Center Visual Stage */}
-                  <div className="my-auto py-3 sm:py-4 space-y-3 sm:space-y-4">
+                  <div className="space-y-3 sm:space-y-3.5">
                     <div className="space-y-1">
                       <h4 className="text-lg sm:text-2xl font-bold tracking-tight text-white leading-snug text-balance">
                         {activeChapter.titleEn}
@@ -494,7 +610,7 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
                         type="button"
                         onClick={() => {
                           if (!isPlaying) {
-                            setNarrationError(null);
+                            setNarrationNotice(null);
                             setIsPlaying(true);
                           } else {
                             setIsPlaying(false);
@@ -524,6 +640,7 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
                           stopNarrationAudio();
                           setActiveChapterIdx(0);
                           setElapsedInChapter(0);
+                          setNarrationNotice(null);
                           setIsPlaying(true);
                         }}
                         className="min-h-[42px] px-3 rounded-lg bg-white/10 hover:bg-white/15 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
@@ -533,9 +650,9 @@ export const BroadcastGuidePlayer: React.FC<BroadcastGuidePlayerProps> = ({
                       </button>
                     </div>
 
-                    {narrationError && (
-                      <p className="text-[11px] text-amber-300 leading-snug">
-                        {narrationError} You can still follow every step below with English captions.
+                    {narrationNotice && (
+                      <p className="text-[11px] text-slate-300 leading-snug">
+                        {narrationNotice}
                       </p>
                     )}
                   </div>

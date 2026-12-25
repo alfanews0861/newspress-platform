@@ -267,6 +267,45 @@ export class UserPortalService {
     return DEFAULT_PAPERS;
   }
 
+  static isValidSavedPdfUrl(url?: string): boolean {
+    if (!url || typeof url !== 'string') return false;
+    const trimmed = url.trim();
+    return Boolean(trimmed && trimmed !== '#' && /^https?:\/\//i.test(trimmed));
+  }
+
+  static sanitizePaperThumbnail(url?: string): string {
+    if (!url || typeof url !== 'string') return '';
+    const trimmed = url.trim();
+    if (!trimmed || trimmed === '#' || trimmed.includes('photo-1585829365295-ab7cd400c167')) {
+      return '';
+    }
+    return /^(https:\/\/|data:image\/)/i.test(trimmed) ? trimmed : '';
+  }
+
+  static findSavedPaper(params: {
+    editionId?: string;
+    brandId?: string;
+    editionDate?: string;
+  }): UserPaperBookmark | null {
+    const papers = this.getPapers();
+    const { editionId, brandId, editionDate } = params;
+    if (editionId) {
+      const exact = papers.find((p) => p.editionId === editionId);
+      if (exact) return exact;
+    }
+    if (brandId && editionDate) {
+      const byBrandDate = papers.find(
+        (p) => p.brandId === brandId && p.editionDate === editionDate
+      );
+      if (byBrandDate) return byBrandDate;
+    }
+    if (editionDate && !brandId) {
+      const byDate = papers.find((p) => p.editionDate === editionDate);
+      if (byDate) return byDate;
+    }
+    return null;
+  }
+
   /**
    * Records a generated daily/weekly/monthly paper PDF into the user's account archive,
    * sorted date-wise newest first and retaining the last 30 PDFs.
@@ -283,29 +322,51 @@ export class UserPortalService {
   ): UserPaperBookmark[] {
     const existing = this.getPapers();
     const nowIso = new Date().toISOString();
+
+    const prevMatch = existing.find(
+      (p) =>
+        (entry.editionId && p.editionId === entry.editionId) ||
+        (entry.brandId && p.brandId === entry.brandId && p.editionDate === entry.editionDate) ||
+        (p.editionDate === entry.editionDate && p.editionTitle === entry.editionTitle)
+    );
+
+    const incomingPdfUrl = this.isValidSavedPdfUrl(entry.pdfDownloadUrl)
+      ? entry.pdfDownloadUrl!.trim()
+      : undefined;
+    const resolvedPdfUrl =
+      incomingPdfUrl ||
+      (this.isValidSavedPdfUrl(prevMatch?.pdfDownloadUrl) ? prevMatch?.pdfDownloadUrl : '#');
+    const resolvedBlobKey = entry.pdfBlobKey || prevMatch?.pdfBlobKey;
+    const hasRealPdf = Boolean(this.isValidSavedPdfUrl(resolvedPdfUrl) || resolvedBlobKey);
+
     const item: UserPaperBookmark = {
-      id: entry.id || `paper-${entry.brandId || 'default'}-${entry.editionDate}`,
-      editionId: entry.editionId,
-      brandId: entry.brandId,
-      frequency: entry.frequency || 'daily',
+      id: entry.id || prevMatch?.id || `paper-${entry.brandId || 'default'}-${entry.editionDate}`,
+      editionId: entry.editionId || prevMatch?.editionId,
+      brandId: entry.brandId || prevMatch?.brandId,
+      frequency: entry.frequency || prevMatch?.frequency || 'daily',
       editionTitle: entry.editionTitle,
       editionDate: entry.editionDate,
-      district: entry.district || 'National Edition',
-      language: entry.language || 'English',
-      pageCount: entry.pageCount || 4,
-      storyCount: entry.storyCount,
-      pdfDownloadUrl: entry.pdfDownloadUrl || '#',
+      district: entry.district || prevMatch?.district || 'National Edition',
+      language: entry.language || prevMatch?.language || 'English',
+      pageCount: entry.pageCount || prevMatch?.pageCount || 4,
+      storyCount: entry.storyCount ?? prevMatch?.storyCount,
+      pdfDownloadUrl: resolvedPdfUrl,
+      pdfBlobKey: resolvedBlobKey,
+      sizeKb: entry.sizeKb ?? prevMatch?.sizeKb,
+      source: entry.source || prevMatch?.source,
       thumbnailUrl:
-        entry.thumbnailUrl ||
-        'https://images.unsplash.com/photo-1585829365295-ab7cd400c167?w=600&auto=format&fit=crop&q=80',
-      isNightPressLocked: entry.isNightPressLocked ?? false,
-      generatedAt: entry.generatedAt || nowIso,
+        this.sanitizePaperThumbnail(entry.thumbnailUrl) ||
+        this.sanitizePaperThumbnail(prevMatch?.thumbnailUrl),
+      isNightPressLocked:
+        hasRealPdf && (entry.isNightPressLocked ?? prevMatch?.isNightPressLocked ?? true),
+      generatedAt: entry.generatedAt || (incomingPdfUrl || entry.pdfBlobKey ? nowIso : prevMatch?.generatedAt || nowIso),
     };
 
     const filtered = existing.filter(
       (p) =>
         !(
           (item.editionId && p.editionId === item.editionId) ||
+          (item.brandId && p.brandId === item.brandId && p.editionDate === item.editionDate) ||
           (p.editionDate === item.editionDate && p.editionTitle === item.editionTitle)
         )
     );
@@ -327,6 +388,97 @@ export class UserPortalService {
       }
     }
     return updated;
+  }
+
+  /**
+   * Pulls the authenticated user's latest 30 server-saved editions (nightly auto-generated & manual)
+   * from Firestore `userEpaperArchives` and merges them into the local portal archive.
+   */
+  static async syncArchivesFromCloud(uidOverride?: string): Promise<UserPaperBookmark[]> {
+    const uid = (uidOverride || auth?.currentUser?.uid || '').trim();
+    if (!uid || !isFirebaseConfigured || !db || !auth?.currentUser) {
+      return this.getPapers();
+    }
+    try {
+      const q = query(
+        collection(db, 'userEpaperArchives'),
+        where('uid', '==', uid),
+        limit(30)
+      );
+      const snap = await getDocs(q);
+      if (snap.empty) {
+        return this.getPapers();
+      }
+      const existing = this.getPapers();
+      const mergedByKey = new Map<string, UserPaperBookmark>();
+
+      for (const local of existing) {
+        const key = `${local.brandId || 'default'}__${local.editionDate || local.id}`;
+        mergedByKey.set(key, local);
+      }
+
+      snap.forEach((docSnap) => {
+        const data = docSnap.data() as Record<string, any>;
+        const editionDate = String(data.editionDate || '');
+        const brandId = String(data.brandId || 'default');
+        const key = `${brandId}__${editionDate || docSnap.id}`;
+        const prev = mergedByKey.get(key);
+        const cloudUrl = this.isValidSavedPdfUrl(data.pdfDownloadUrl)
+          ? String(data.pdfDownloadUrl).trim()
+          : undefined;
+        const resolvedUrl =
+          cloudUrl ||
+          (this.isValidSavedPdfUrl(prev?.pdfDownloadUrl) ? prev?.pdfDownloadUrl : '#');
+        const hasRealPdf = Boolean(this.isValidSavedPdfUrl(resolvedUrl) || prev?.pdfBlobKey);
+
+        mergedByKey.set(key, {
+          id: docSnap.id,
+          editionId: String(data.editionId || prev?.editionId || `ed-${brandId}-${editionDate}`),
+          brandId,
+          frequency: String(data.frequency || prev?.frequency || 'daily'),
+          editionTitle: String(data.editionTitle || prev?.editionTitle || `${data.brandName || 'Newspaper'} — ${editionDate}`),
+          editionDate,
+          district: String(data.district || prev?.district || 'National Edition'),
+          language: String(data.language || prev?.language || 'EN').toUpperCase(),
+          pageCount: Number(data.pageCount) || prev?.pageCount || 4,
+          storyCount: Number(data.storyCount) || prev?.storyCount,
+          pdfDownloadUrl: resolvedUrl,
+          pdfBlobKey: prev?.pdfBlobKey,
+          sizeKb: Number(data.sizeKb) || prev?.sizeKb,
+          source: data.source === 'nightly_auto' ? 'nightly_auto' : prev?.source || 'manual',
+          thumbnailUrl:
+            this.sanitizePaperThumbnail(data.thumbnailUrl) ||
+            this.sanitizePaperThumbnail(prev?.thumbnailUrl),
+          isNightPressLocked: hasRealPdf,
+          generatedAt: String(data.generatedAt || prev?.generatedAt || ''),
+        });
+      });
+
+      const sorted = Array.from(mergedByKey.values())
+        .sort((a, b) => {
+          const dateDiff = (b.editionDate || '').localeCompare(a.editionDate || '');
+          if (dateDiff !== 0) return dateDiff;
+          return (b.generatedAt || '').localeCompare(a.generatedAt || '');
+        })
+        .slice(0, 30);
+
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(getScopedPortalKey(STORAGE_KEYS.PAPERS), JSON.stringify(sorted));
+          window.dispatchEvent(new CustomEvent('alfanewgen_papers_updated'));
+        } catch (e) {
+          console.warn('Error persisting synced paper archive:', e);
+        }
+      }
+      return sorted;
+    } catch (err: any) {
+      const msg = err?.message || String(err);
+      if (msg.includes('Missing or insufficient permissions') || err?.code === 'permission-denied') {
+        handleFirestoreError(err, OperationType.LIST, 'userEpaperArchives');
+      }
+      console.warn('Cloud archive sync skipped:', err);
+      return this.getPapers();
+    }
   }
 
   /**
@@ -431,6 +583,7 @@ export class UserPortalService {
         'newspress_direct_thread_msgs_v2',
         'newspress_active_edition_id_v1',
         'newspress_autopdf_on_open_v1',
+        'newspress_open_archive_paper_v1',
       ];
       staticKeysToRemove.forEach((k) => localStorage.removeItem(k));
 
@@ -554,6 +707,8 @@ export class UserPortalService {
       await deleteByQuery('youtube_video_queue', 'userId', uid);
       await deleteByQuery('tenantMembers', 'userId', uid);
       await deleteByQuery('editionPdfQuotas', 'userId', uid);
+      await deleteByQuery('userPublications', 'uid', uid);
+      await deleteByQuery('userEpaperArchives', 'uid', uid);
 
       await deleteDirectIfExists('userAccountStates', uid);
       await deleteDirectDoc('tenants', `tenant_${uid}`);

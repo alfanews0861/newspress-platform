@@ -11,6 +11,7 @@ import {
   Save,
   Youtube,
   BookOpen,
+  Send,
 } from 'lucide-react';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { getInitialsAvatarDataUrl } from '../../utils/avatarFallback';
@@ -27,9 +28,10 @@ import { NewsroomStaffService } from '../../services/newsroomStaffService';
 
 import { PublishingPlanSection } from './PublishingPlanSection';
 import { YouTubeChannelSettingsSection } from './YouTubeChannelSettingsSection';
+import { EditionDeliverySettingsSection } from './EditionDeliverySettingsSection';
 import { BrandsPage } from '../newspaper/BrandsPage';
 
-export type SettingsTabId = 'general' | 'paper' | 'youtube' | 'team_plan';
+export type SettingsTabId = 'general' | 'paper' | 'delivery' | 'youtube' | 'team_plan';
 
 export interface SettingsPageProps {
   initialTab?: SettingsTabId;
@@ -40,6 +42,9 @@ function resolveTabFromUrl(fallback: SettingsTabId = 'general'): SettingsTabId {
   const searchParams = new URLSearchParams(window.location.search);
   const tabParam = searchParams.get('tab');
   if (tabParam === 'paper' || tabParam === 'brands' || tabParam === 'newspaper') return 'paper';
+  if (tabParam === 'delivery' || tabParam === 'whatsapp' || tabParam === 'telegram' || tabParam === 'distribution') {
+    return 'delivery';
+  }
   if (tabParam === 'youtube' || tabParam === 'broadcast') return 'youtube';
   if (tabParam === 'billing' || tabParam === 'rbac' || tabParam === 'team' || tabParam === 'team_plan' || tabParam === 'plan') {
     return 'team_plan';
@@ -119,6 +124,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
   const tabs = [
     { id: 'general', label: 'Organization', icon: <Building2 className="w-4 h-4" /> },
     { id: 'paper', label: 'Paper & Brand', icon: <BookOpen className="w-4 h-4 text-[#1e8e3e]" /> },
+    { id: 'delivery', label: 'Delivery', icon: <Send className="w-4 h-4 text-emerald-600" /> },
     { id: 'youtube', label: 'YouTube & Broadcast', icon: <Youtube className="w-4 h-4 text-[#ea4335]" /> },
     { id: 'team_plan', label: 'Team & Plan', icon: <CreditCard className="w-4 h-4 text-[#1a73e8]" /> },
   ];
@@ -154,7 +160,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
     <div className="space-y-5 max-w-6xl mx-auto">
       <PageHeader
         title="Settings"
-        subtitle={`${currentTenant.organizationName} · Organization, Paper & Brand, Broadcast Channel, and Team & Plan`}
+        subtitle={`${currentTenant.organizationName} · Organization, Paper & Brand, Delivery, Broadcast Channel, and Team & Plan`}
       />
 
       <Tabs tabs={tabs} activeTab={activeTab} onChange={handleTabChange} />
@@ -239,7 +245,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
       {/* Tab 2: Paper & Brand */}
       {activeTab === 'paper' && <BrandsPage embedded />}
 
-      {/* Tab 3: YouTube & Broadcast */}
+      {/* Tab 3: Edition Delivery (WhatsApp + Telegram) */}
+      {activeTab === 'delivery' && <EditionDeliverySettingsSection />}
+
+      {/* Tab 4: YouTube & Broadcast */}
       {activeTab === 'youtube' && <YouTubeChannelSettingsSection />}
 
       {/* Tab 4: Team & Plan */}

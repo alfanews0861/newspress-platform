@@ -47,6 +47,11 @@ import { saveMediaBlob, loadMediaBlob, deleteMediaBlob } from '../../utils/media
 import { getInitialsAvatarDataUrl } from '../../utils/avatarFallback';
 import { useAuth } from '../../hooks/useAuth';
 import {
+  dispatchOnboardingCelebration,
+  hasSeenYouTubeFirstSave,
+  markYouTubeFirstSaveSeen,
+} from '../../services/onboardingCelebrationService';
+import {
   YouTubeChannelBrandingSettings,
   YouTubeConnectedAccount,
   YouTubeConnectDiscoveryResult,
@@ -648,6 +653,13 @@ export const YouTubeChannelSettingsSection: React.FC = () => {
       await YouTubeService.saveSettingsToCloud(settingsRef.current);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
+      if (user?.uid && !hasSeenYouTubeFirstSave(user.uid)) {
+        markYouTubeFirstSaveSeen(user.uid);
+        dispatchOnboardingCelebration({
+          kind: 'youtube_saved',
+          channelTitle: account.channelTitle || undefined,
+        });
+      }
     } catch (err: any) {
       setUploadError(err?.message || 'Could not save settings to cloud.');
     } finally {

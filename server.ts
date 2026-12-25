@@ -39,6 +39,27 @@ import {
   injectSeoIntoHtml,
   isPrivateWorkspacePath,
 } from './src/config/seoCatalog';
+import {
+  handleGetDeliverySettings,
+  handleSaveDeliverySettings,
+  handleTestDelivery,
+  handleManualDispatch,
+} from './src/services/editionDeliveryServer';
+import {
+  handleGetPublicPublication,
+  handleListPublicEditions,
+  handleListPublicClips,
+  handleCacheClipImage,
+  handleServeCachedClipImage,
+  handleGetMyPortalSettings,
+  handleCheckSlugAvailability,
+  handleSaveMyPortalSettings,
+  handleVerifyCustomDomain,
+  handleRemoveCustomDomain,
+  handlePublishEdition,
+  handleDeleteEdition,
+  injectEpaperOpenGraphHtml,
+} from './src/services/epaperPortalServer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2258,8 +2279,9 @@ ${newsText.slice(0, 10000)}`;
     }
   });
 
-  // 5B-2. Server-Side Print Edition Daily Quota, Strict Lifetime Free Trial Cap (2 Editions + 2 Videos), & PDF Generation
-  const DAILY_USER_PDF_LIMIT = 3;
+  // 5B-2. Server-Side Print Edition Monthly Extra Regeneration Quota (daily overnight editions + 3 extra/month), Strict Lifetime Free Trial Cap (2 Editions + 2 Videos), & PDF Generation
+  const MONTHLY_EXTRA_REGEN_LIMIT = 3;
+  const DAILY_USER_PDF_LIMIT = MONTHLY_EXTRA_REGEN_LIMIT;
   const TRIAL_MAX_EDITIONS = 2;
   const TRIAL_MAX_VIDEOS = 2;
   const PLATFORM_ADMIN_EMAILS = new Set(['alfanews0861@gmail.com', 'alfanewsservice@gmail.com']);
@@ -2267,6 +2289,7 @@ ${newsText.slice(0, 10000)}`;
   const TRIAL_QUOTA_FILE_PATH = path.resolve(__dirname, 'data', 'trial_quotas.json');
 
   interface ServerQuotaEntry {
+    usedThisMonth?: number;
     usedToday: number;
     lastEditionId?: string;
     lastBrandName?: string;
@@ -2287,7 +2310,7 @@ ${newsText.slice(0, 10000)}`;
       const parsed = JSON.parse(fs.readFileSync(QUOTA_FILE_PATH, 'utf8'));
       if (parsed && typeof parsed === 'object') {
         for (const [k, v] of Object.entries(parsed)) {
-          if (v && typeof (v as any).usedToday === 'number') {
+          if (v && (typeof (v as any).usedThisMonth === 'number' || typeof (v as any).usedToday === 'number')) {
             serverQuotaMap.set(k, v as ServerQuotaEntry);
           }
         }
@@ -2371,24 +2394,49 @@ ${newsText.slice(0, 10000)}`;
     };
   };
 
+  const getServerMonthKey = (requested?: unknown): string => {
+    if (typeof requested === 'string' && /^\d{4}-\d{2}/.test(requested.trim())) {
+      return requested.trim().slice(0, 7);
+    }
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  };
+
+  const getServerDaysInMonth = (monthKey: string): number => {
+    const match = /^(\d{4})-(\d{2})$/.exec(monthKey);
+    if (!match) return 30;
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    if (!year || month < 1 || month > 12) return 30;
+    return new Date(year, month, 0).getDate();
+  };
+
   const buildServerQuotaPayload = (
     userId: string,
-    dateKey: string,
+    monthKeyInput: string,
     isUnlimitedAdmin: boolean
   ) => {
-    const key = `${userId}_${dateKey}`;
+    const monthKey = getServerMonthKey(monthKeyInput);
+    const bucketDateKey = `${monthKey}-00`;
+    const daysInMonth = getServerDaysInMonth(monthKey);
+    const key = `${userId}_${bucketDateKey}`;
     const entry = serverQuotaMap.get(key);
-    const usedToday = entry?.usedToday || 0;
+    const usedThisMonth = Math.max(0, Number(entry?.usedThisMonth ?? entry?.usedToday ?? 0));
     const trial = buildServerTrialPayload(userId, isUnlimitedAdmin);
     return {
       quotaId: key,
       userId,
-      dateKey,
-      usedToday,
+      monthKey,
+      dateKey: bucketDateKey,
+      daysInMonth,
+      usedThisMonth,
+      monthlyExtraLimit: MONTHLY_EXTRA_REGEN_LIMIT,
+      totalMonthlyAllowance: daysInMonth + MONTHLY_EXTRA_REGEN_LIMIT,
+      usedToday: usedThisMonth,
       dailyLimit: DAILY_USER_PDF_LIMIT,
-      remaining: isUnlimitedAdmin ? null : Math.max(0, DAILY_USER_PDF_LIMIT - usedToday),
+      remaining: isUnlimitedAdmin ? null : Math.max(0, MONTHLY_EXTRA_REGEN_LIMIT - usedThisMonth),
       isUnlimitedAdmin,
-      canGenerate: isUnlimitedAdmin || usedToday < DAILY_USER_PDF_LIMIT,
+      canGenerate: isUnlimitedAdmin || usedThisMonth < MONTHLY_EXTRA_REGEN_LIMIT,
       lastEditionId: entry?.lastEditionId,
       lastBrandName: entry?.lastBrandName,
       lastGeneratedAt: entry?.lastGeneratedAt,
@@ -2402,20 +2450,16 @@ ${newsText.slice(0, 10000)}`;
     async (req: AuthenticatedRequest, res: Response) => {
       const caller = req.verifiedCaller!;
       const userId = sanitizeQuotaUser(caller.uid);
-      const dateKey = getServerDateKey(req.query?.dateKey);
+      const monthKey = getServerMonthKey(req.query?.monthKey || req.query?.dateKey);
       const isUnlimited = caller.isPlatformAdmin;
       const entitlement = await serverEntitlementGate.resolveEntitlement(
         caller,
         typeof req.query?.tenantId === 'string' ? req.query.tenantId : undefined
       );
-      const baseQuota = buildServerQuotaPayload(userId, dateKey, isUnlimited);
-      const withinEditionAllowance =
-        entitlement.hasPaidAccess &&
-        (entitlement.usage.editionsLimit === -1 ||
-          entitlement.usage.editionsUsed < entitlement.usage.editionsLimit);
+      const baseQuota = buildServerQuotaPayload(userId, monthKey, isUnlimited);
       return res.json({
         ...baseQuota,
-        canGenerate: isUnlimited || (baseQuota.canGenerate && withinEditionAllowance),
+        canGenerate: isUnlimited || (entitlement.hasPaidAccess && baseQuota.canGenerate),
         hasPaidAccess: entitlement.hasPaidAccess,
         entitlement,
       });
@@ -2540,15 +2584,18 @@ ${newsText.slice(0, 10000)}`;
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const userId = sanitizeQuotaUser(caller.uid);
       const dateKey = getServerDateKey(body.dateKey);
+      const monthKey = getServerMonthKey(body.monthKey || body.dateKey);
       const isUnlimited = caller.isPlatformAdmin;
       const forceFresh = body.forceFresh !== false;
-      const quotaBefore = buildServerQuotaPayload(userId, dateKey, isUnlimited);
+      const isRegeneration = body.isRegeneration === true;
+      const quotaBefore = buildServerQuotaPayload(userId, monthKey, isUnlimited);
 
-      // Enforce 3-per-day generation cap for non-admin paid subscribers before composing
-      if (!isUnlimited && quotaBefore.usedToday >= DAILY_USER_PDF_LIMIT) {
+      // Enforce 3 extra regenerations per calendar month for non-admin subscribers
+      // (1 daily overnight edition per day is included; extra regenerations cover urgent breaking news).
+      if (!isUnlimited && isRegeneration && quotaBefore.usedThisMonth >= MONTHLY_EXTRA_REGEN_LIMIT) {
         return res.status(429).json({
-          error: `Daily generation limit reached (${DAILY_USER_PDF_LIMIT} of ${DAILY_USER_PDF_LIMIT} used today). Your allowance resets tomorrow.`,
-          code: 'DAILY_LIMIT_REACHED',
+          error: `Monthly extra regeneration limit reached (${MONTHLY_EXTRA_REGEN_LIMIT} of ${MONTHLY_EXTRA_REGEN_LIMIT} extra regenerations used this month). Your monthly allowance includes ${quotaBefore.daysInMonth} daily editions + ${MONTHLY_EXTRA_REGEN_LIMIT} extra regenerations (${quotaBefore.totalMonthlyAllowance} total) and resets on the 1st of next month.`,
+          code: 'MONTHLY_REGEN_LIMIT_REACHED',
           quota: quotaBefore,
         });
       }
@@ -2715,25 +2762,29 @@ ${newsText.slice(0, 10000)}`;
         pageCount = compiled.pageCount;
       }
 
-      // Increment daily & lifetime Free Trial quotas ONLY after a valid binary PDF has been compiled
+      // Increment monthly extra regeneration quota ONLY on explicit regeneration after a valid PDF is compiled.
+      // Initial daily editions (isRegeneration: false) do not consume the 3 extra monthly regenerations.
       const generatedAt = new Date().toISOString();
-      const quotaKey = `${userId}_${dateKey}`;
-      const prevEntry = serverQuotaMap.get(quotaKey);
-      const nextUsed = (prevEntry?.usedToday || 0) + 1;
-      serverQuotaMap.set(quotaKey, {
-        usedToday: nextUsed,
-        lastEditionId: editionId,
-        lastBrandName: brandName,
-        lastGeneratedAt: generatedAt,
-        updatedAt: generatedAt,
-      });
-      persistServerQuotaMap();
+      if (isRegeneration) {
+        const quotaKey = `${userId}_${monthKey}-00`;
+        const prevEntry = serverQuotaMap.get(quotaKey);
+        const nextUsed = Math.max(0, Number(prevEntry?.usedThisMonth ?? prevEntry?.usedToday ?? 0)) + 1;
+        serverQuotaMap.set(quotaKey, {
+          usedThisMonth: nextUsed,
+          usedToday: nextUsed,
+          lastEditionId: editionId,
+          lastBrandName: brandName,
+          lastGeneratedAt: generatedAt,
+          updatedAt: generatedAt,
+        });
+        persistServerQuotaMap();
+      }
 
-      if (!isUnlimited) {
+      if (!isUnlimited && !isRegeneration) {
         serverEntitlementGate.recordBillableConsumption(caller.uid, entitlement.tenantId, 'edition');
       }
 
-      const updatedQuota = buildServerQuotaPayload(userId, dateKey, isUnlimited);
+      const updatedQuota = buildServerQuotaPayload(userId, monthKey, isUnlimited);
 
       return res.json({
         success: true,
@@ -3224,65 +3275,79 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
 
       const stylePrompt =
         'Warm, clear, confident Indian television broadcast presenter guiding a publisher step by step through a studio tutorial.';
+      const ttsModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
+      let authFailed = false;
 
       for (const { client, label } of clients) {
-        try {
-          const timeoutPromise = new Promise<never>((_, reject) =>
-            setTimeout(() => reject(new Error('Guide narration timeout (28s)')), 28000)
-          );
-          const callPromise = client.interactions.create({
-            model: 'gemini-3.8-flash-lite-tts',
-            input: [
-              {
-                type: 'text',
-                text: cleanText,
-                annotations: [
+        for (const model of ttsModels) {
+          try {
+            const timeoutPromise = new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('Guide narration timeout (28s)')), 28000)
+            );
+            const callPromise = client.interactions.create({
+              model,
+              input: [
+                {
+                  type: 'text',
+                  text: cleanText,
+                  annotations: [
+                    {
+                      type: 'speech_metadata',
+                      style: stylePrompt,
+                    },
+                  ],
+                },
+              ],
+              response_format: { type: 'audio' },
+              generation_config: {
+                speech_config: [
                   {
-                    type: 'speech_metadata',
-                    style: stylePrompt,
+                    language: bcp47,
+                    voice: voiceName,
                   },
                 ],
               },
-            ],
-            response_format: { type: 'audio' },
-            generation_config: {
-              speech_config: [
-                {
-                  language: bcp47,
-                  voice: voiceName,
-                },
-              ],
-            },
-            store: false,
-          } as any);
+              store: false,
+            } as any);
 
-          const interaction: any = await Promise.race([callPromise, timeoutPromise]);
-          const audioOut = interaction?.output_audio;
-          if (audioOut?.data) {
-            const audioBase64 = String(audioOut.data);
-            const mimeType = typeof audioOut.mime_type === 'string' ? audioOut.mime_type : 'audio/wav';
-            if (guideNarrationCache.size >= MAX_GUIDE_NARRATION_CACHE) {
-              const oldest = guideNarrationCache.keys().next().value;
-              if (oldest) guideNarrationCache.delete(oldest);
+            const interaction: any = await Promise.race([callPromise, timeoutPromise]);
+            const audioOut = interaction?.output_audio;
+            if (audioOut?.data) {
+              const audioBase64 = String(audioOut.data);
+              const mimeType = typeof audioOut.mime_type === 'string' ? audioOut.mime_type : 'audio/wav';
+              if (guideNarrationCache.size >= MAX_GUIDE_NARRATION_CACHE) {
+                const oldest = guideNarrationCache.keys().next().value;
+                if (oldest) guideNarrationCache.delete(oldest);
+              }
+              guideNarrationCache.set(cacheKey, { audioBase64, mimeType });
+              return res.json({ audioBase64, mimeType, language: langCode, model, cached: false });
             }
-            guideNarrationCache.set(cacheKey, { audioBase64, mimeType });
-            return res.json({ audioBase64, mimeType, language: langCode, cached: false });
-          }
-        } catch (err: any) {
-          const msg = err?.message || String(err);
-          console.warn(`[Guide Narration TTS] ${label}: ${msg.slice(0, 180)}`);
-          if (
-            msg.includes('PERMISSION_DENIED') ||
-            msg.includes('API_KEY_INVALID') ||
-            msg.includes('RESOURCE_EXHAUSTED')
-          ) {
-            continue;
+          } catch (err: any) {
+            const msg = err?.message || String(err);
+            const status = err?.status;
+            console.warn(`[Guide Narration TTS] ${label} on ${model}: ${msg.slice(0, 180)}`);
+            if (
+              status === 401 ||
+              status === 403 ||
+              msg.includes('401') ||
+              msg.includes('PERMISSION_DENIED') ||
+              msg.includes('API_KEY_INVALID') ||
+              msg.includes('RESOURCE_EXHAUSTED')
+            ) {
+              if (status === 401 || status === 403 || msg.includes('401') || msg.includes('API_KEY_INVALID')) {
+                authFailed = true;
+              }
+              break;
+            }
           }
         }
       }
 
       return res.status(503).json({
-        error: 'Unable to synthesize studio narration right now. Please try again shortly.',
+        code: authFailed ? 'KEY_INVALID' : 'TTS_UNAVAILABLE',
+        error: authFailed
+          ? 'Server narration key needs attention in Settings > Secrets.'
+          : 'Studio narration is temporarily unavailable.',
       });
     } catch (err: any) {
       console.error('[Guide Narration TTS] Error:', err);
@@ -3554,6 +3619,99 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
     return res.json({ ok: true, item: items[idx] });
   });
 
+  // Automated Edition PDF Delivery Endpoints (WhatsApp Cloud API + Telegram Bot API)
+  app.get(
+    '/api/delivery/settings',
+    serverEntitlementGate.requireAuthenticatedUser({ allowSuspendedReadOnly: true }),
+    (req: AuthenticatedRequest, res: Response) => handleGetDeliverySettings(req, res)
+  );
+  app.post(
+    '/api/delivery/settings',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => handleSaveDeliverySettings(req, res)
+  );
+  app.post(
+    '/api/delivery/test',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handleTestDelivery(req, res);
+    }
+  );
+  app.post(
+    '/api/delivery/send-now',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handleManualDispatch(req, res);
+    }
+  );
+
+  // 5b. Public e-Paper Portal, Custom Domain & Article Clipping Endpoints
+  app.get('/api/epaper/public/publication', (req: Request, res: Response) => {
+    void handleGetPublicPublication(req, res);
+  });
+  app.get('/api/epaper/public/editions', (req: Request, res: Response) => {
+    void handleListPublicEditions(req, res);
+  });
+  app.get('/api/epaper/public/clips', (req: Request, res: Response) => {
+    void handleListPublicClips(req, res);
+  });
+  app.post('/api/epaper/public/clip-image', (req: Request, res: Response) => {
+    void handleCacheClipImage(req, res);
+  });
+  app.get('/api/epaper/public/clip-file/:slug/:editionDate/:filename', (req: Request, res: Response) => {
+    handleServeCachedClipImage(req, res);
+  });
+
+  app.get(
+    '/api/epaper/settings',
+    serverEntitlementGate.requireAuthenticatedUser({ allowSuspendedReadOnly: true }),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handleGetMyPortalSettings(req, res);
+    }
+  );
+  app.get(
+    '/api/epaper/check-slug',
+    serverEntitlementGate.requireAuthenticatedUser({ allowSuspendedReadOnly: true }),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handleCheckSlugAvailability(req, res);
+    }
+  );
+  app.put(
+    '/api/epaper/settings',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handleSaveMyPortalSettings(req, res);
+    }
+  );
+  app.post(
+    '/api/epaper/verify-domain',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handleVerifyCustomDomain(req, res);
+    }
+  );
+  app.delete(
+    '/api/epaper/custom-domain',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handleRemoveCustomDomain(req, res);
+    }
+  );
+  app.post(
+    '/api/epaper/publish-edition',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handlePublishEdition(req, res);
+    }
+  );
+  app.delete(
+    '/api/epaper/editions/:editionId',
+    serverEntitlementGate.requireAuthenticatedUser(),
+    (req: AuthenticatedRequest, res: Response) => {
+      void handleDeleteEdition(req, res);
+    }
+  );
+
   // Ensure API middleware errors (e.g. PayloadTooLargeError or SyntaxError) always return JSON, never HTML
   app.use('/api', (err: any, _req: Request, res: Response, _next: express.NextFunction) => {
     const status = Number(err?.status || err?.statusCode) || 500;
@@ -3625,8 +3783,16 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
         const templatePath = path.resolve(__dirname, 'index.html');
         const rawTemplate = fs.readFileSync(templatePath, 'utf-8');
         const transformed = await vite.transformIndexHtml(req.originalUrl, rawTemplate);
-        const seoHtml = applyServerSeo(transformed, reqPath);
-        if (isPrivateWorkspacePath(reqPath)) {
+        const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+        const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https');
+        const epaperOgHtml = await injectEpaperOpenGraphHtml(
+          transformed,
+          forwardedHost,
+          reqPath,
+          `${proto}://${forwardedHost}${req.originalUrl}`
+        );
+        const seoHtml = epaperOgHtml || applyServerSeo(transformed, reqPath);
+        if (isPrivateWorkspacePath(reqPath) && !epaperOgHtml) {
           res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
         }
         res.status(200).set({ 'Content-Type': 'text/html; charset=utf-8' }).end(seoHtml);
@@ -3640,7 +3806,7 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir, { index: false }));
-    app.get('*', (req: Request, res: Response) => {
+    app.get('*', async (req: Request, res: Response) => {
       const reqPath = req.path || '/';
       const cleanRel = reqPath.replace(/^\/+|\/+$/g, '');
       const candidateFiles = [
@@ -3652,8 +3818,16 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
         return res.status(404).send('Build output not found. Run npm run build first.');
       }
       const rawHtml = fs.readFileSync(targetHtmlFile, 'utf-8');
-      const seoHtml = applyServerSeo(rawHtml, reqPath);
-      if (isPrivateWorkspacePath(reqPath)) {
+      const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https');
+      const epaperOgHtml = await injectEpaperOpenGraphHtml(
+        rawHtml,
+        forwardedHost,
+        reqPath,
+        `${proto}://${forwardedHost}${req.originalUrl}`
+      );
+      const seoHtml = epaperOgHtml || applyServerSeo(rawHtml, reqPath);
+      if (isPrivateWorkspacePath(reqPath) && !epaperOgHtml) {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
       }
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
