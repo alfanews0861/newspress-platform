@@ -8,7 +8,7 @@
  */
 
 import { NewspaperBrand, StatutoryImprintDetails } from '../types/edition';
-import { deleteDoc, doc, setDoc } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDocs, limit, query, setDoc, where } from 'firebase/firestore';
 import { auth, db } from './firebase';
 import { isFirebaseConfigured } from '../config/firebase';
 
@@ -197,6 +197,194 @@ class BrandManagementService {
     await Promise.allSettled(
       brands.slice(0, 10).map((b) => this.syncSingleBrandToCloud(b, tenantIdOverride))
     );
+  }
+
+  /**
+   * Pulls userPublications updated remotely (e.g. by platform admin or office support staff)
+   * and merges newer configurations into local storage without overwriting newer local edits.
+   */
+  public async syncBrandsFromCloud(overrideUid?: string): Promise<NewspaperBrand[]> {
+    const uid = (overrideUid || auth?.currentUser?.uid || '').trim();
+    if (!isFirebaseConfigured || !db || !uid) return this.getBrands();
+
+    try {
+      const q = query(
+        collection(db, 'userPublications'),
+        where('uid', '==', uid),
+        limit(20)
+      );
+      const snap = await getDocs(q);
+      if (snap.empty) return this.getBrands();
+
+      let changed = false;
+      const nextBrands = [...this.inMemoryBrands];
+
+      snap.docs.forEach((docSnap) => {
+        const remote = docSnap.data() as Record<string, any>;
+        const remoteBrandId = String(remote.brandId || '').trim();
+        if (!remoteBrandId) return;
+
+        const remoteUpdatedAt = String(remote.updatedAt || '');
+        const existingIdx = nextBrands.findIndex((b) => b.brandId === remoteBrandId);
+
+        if (existingIdx >= 0) {
+          const existing = nextBrands[existingIdx];
+          const localUpdatedAt = String(existing.updatedAt || '');
+          const isRemoteNewer =
+            remoteUpdatedAt && (!localUpdatedAt || remoteUpdatedAt.localeCompare(localUpdatedAt) > 0);
+          if (!isRemoteNewer) return;
+
+          const remoteMasthead = remote.masthead || {};
+          nextBrands[existingIdx] = {
+            ...existing,
+            tenantId: String(remote.tenantId || existing.tenantId || `tenant_${uid}`),
+            name: String(remote.brandName || existing.name),
+            code: String(remote.code || existing.code),
+            language: (remote.language || existing.language) as NewspaperBrand['language'],
+            frequency: (remote.frequency || existing.frequency) as NewspaperBrand['frequency'],
+            paperSize: (remote.paperSize || existing.paperSize) as NewspaperBrand['paperSize'],
+            pageCount: Number(remote.pageCount) || existing.pageCount,
+            defaultColumnCount: Number(remote.defaultColumnCount) || existing.defaultColumnCount,
+            editionsList: Array.isArray(remote.editionsList) && remote.editionsList.length > 0
+              ? remote.editionsList.map((e: any) => String(e))
+              : existing.editionsList,
+            colors: remote.colors || existing.colors,
+            logoUrl: remoteMasthead.logoUrl || existing.logoUrl,
+            masthead: {
+              ...existing.masthead,
+              ...remoteMasthead,
+              title: String(remoteMasthead.title || remote.brandName || existing.masthead?.title || ''),
+              subtitle: String(remoteMasthead.subtitle ?? existing.masthead?.subtitle ?? ''),
+            },
+            imprint: {
+              ...(existing.imprint || {}),
+              editorName: existing.imprint?.editorName || '',
+              ownerName: existing.imprint?.ownerName || '',
+              printingPressName: existing.imprint?.printingPressName || '',
+              printingPressAddress: existing.imprint?.printingPressAddress || '',
+              publishedAtAddress: existing.imprint?.publishedAtAddress || '',
+              placeOfPublication: existing.imprint?.placeOfPublication || '',
+              publisherName:
+                remote.publisherName !== undefined
+                  ? String(remote.publisherName)
+                  : existing.imprint?.publisherName || '',
+              rniNumber:
+                remote.rniNumber !== undefined
+                  ? String(remote.rniNumber)
+                  : existing.imprint?.rniNumber || '',
+            },
+            updatedAt: remoteUpdatedAt || new Date().toISOString(),
+          };
+          changed = true;
+        } else {
+          const remoteMasthead = remote.masthead || {};
+          const brandName = String(remote.brandName || 'Untitled Publication');
+          const brandCode = String(remote.code || 'PUB');
+          const created: NewspaperBrand = {
+            brandId: remoteBrandId,
+            tenantId: String(remote.tenantId || `tenant_${uid}`),
+            name: brandName,
+            code: brandCode,
+            tagline: String(remoteMasthead.subtitle || ''),
+            logoUrl: remoteMasthead.logoUrl || '',
+            frequency: (remote.frequency || 'daily') as NewspaperBrand['frequency'],
+            volumeNumber: 1,
+            issueNumber: 1,
+            autoIncrementIssue: true,
+            paperSize: (remote.paperSize || 'broadsheet') as NewspaperBrand['paperSize'],
+            defaultColumnCount: Number(remote.defaultColumnCount) || 8,
+            pageCount: Number(remote.pageCount) || 8,
+            price: String(remoteMasthead.priceText || '₹5.00'),
+            editionsList: Array.isArray(remote.editionsList) && remote.editionsList.length > 0
+              ? remote.editionsList.map((e: any) => String(e))
+              : ['Main Edition'],
+            imprint: {
+              rniNumber: String(remote.rniNumber || ''),
+              titleCode: '',
+              editorName: '',
+              publisherName: String(remote.publisherName || ''),
+              ownerName: '',
+              printingPressName: '',
+              printingPressAddress: '',
+              publishedAtAddress: '',
+              placeOfPublication: '',
+              contactPhone: '',
+              contactEmail: '',
+              legalJurisdiction: '',
+              declarationText: '',
+            },
+            masthead: {
+              title: String(remoteMasthead.title || brandName),
+              subtitle: String(remoteMasthead.subtitle || ''),
+              fontFamily: String(remoteMasthead.fontFamily || 'Cinzel, serif'),
+              fontSizePt: 52,
+              style: String(remoteMasthead.style || 'classic_blackletter') as NewspaperBrand['masthead']['style'],
+              showDate: remoteMasthead.showDate !== false,
+              showEditionNumber: remoteMasthead.showEditionNumber !== false,
+              showPrice: remoteMasthead.showPrice !== false,
+              priceText: String(remoteMasthead.priceText || '₹5.00'),
+              borderColor: String(remoteMasthead.borderColor || '#1a73e8'),
+              showLogo: remoteMasthead.showLogo !== false,
+              logoPlacement: remoteMasthead.logoPlacement || 'left',
+              logoHeightPx: Number(remoteMasthead.logoHeightPx) || 58,
+              ...(remoteMasthead.logoUrl ? { logoUrl: remoteMasthead.logoUrl } : {}),
+            },
+            language: (remote.language || 'en') as NewspaperBrand['language'],
+            defaultFonts: {
+              headlineFont: 'Newsreader, serif',
+              bodyFont: 'Inter, sans-serif',
+              accentFont: 'Cinzel, serif',
+              mastheadFont: 'Cinzel, serif',
+            },
+            colors: remote.colors || {
+              primary: '#1a73e8',
+              secondary: '#174ea6',
+              defaultText: '#0f172a',
+              pageBackground: '#ffffff',
+              accent: '#d93025',
+            },
+            defaultMargins: { top: 20, bottom: 20, left: 20, right: 20 },
+            defaultGutters: 4,
+            defaultTypographyScale: {
+              leadHeadline: 32,
+              secondaryLeadHeadline: 24,
+              featureHeadline: 20,
+              standardHeadline: 18,
+              briefHeadline: 14,
+              subheadline: 12,
+              body: 10.5,
+              briefBody: 9,
+              caption: 8,
+              byline: 9,
+            },
+            headerFooterRules: {
+              showHeader: true,
+              showFooter: true,
+              headerRuleStyle: 'solid',
+              footerRuleStyle: 'thin',
+              pageNumberFormat: 'PAGE {n} OF {total}',
+            },
+            sectionStyles: {},
+            createdAt: remoteUpdatedAt || new Date().toISOString(),
+            updatedAt: remoteUpdatedAt || new Date().toISOString(),
+          };
+          nextBrands.push(created);
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        this.inMemoryBrands = nextBrands;
+        if (typeof window !== 'undefined' && !localStorage.getItem(ACTIVE_BRAND_KEY) && nextBrands[0]) {
+          localStorage.setItem(ACTIVE_BRAND_KEY, nextBrands[0].brandId);
+        }
+        this.persist();
+      }
+    } catch (err) {
+      console.warn('[brandManagementService] Cloud brand pull skipped:', err);
+    }
+
+    return this.getBrands();
   }
 
   public createBrand(data: Partial<NewspaperBrand>): NewspaperBrand {

@@ -296,6 +296,7 @@ export const AppContent: React.FC = () => {
     isLoading,
     user,
     isPlatformAdmin,
+    isSupportStaff,
     hasPaidAccess,
     isAccountBlocked,
     accountBlockedStatus,
@@ -529,7 +530,9 @@ export const AppContent: React.FC = () => {
   }
 
   const renderCurrentPage = () => {
-    if ((basePath === '/admin' || basePath.startsWith('/admin/')) && !isPlatformAdmin) {
+    const isSupportRoute = basePath === '/admin/support';
+    const isAdminRoute = basePath === '/admin' || basePath.startsWith('/admin/');
+    if (isAdminRoute && !isPlatformAdmin && !(isSupportRoute && isSupportStaff)) {
       return (
         <div className="min-h-[60vh] flex items-center justify-center p-6">
           <div className="max-w-md w-full rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] p-8 text-center">
@@ -772,7 +775,9 @@ export const AppContent: React.FC = () => {
     }
   };
 
-  const requiresPaidPlan = !isPlatformAdmin && !isRouteUnlockedWithoutPayment(basePath);
+  const isSupportDeskExempt = basePath === '/admin/support' && isSupportStaff;
+  const requiresPaidPlan =
+    !isPlatformAdmin && !isSupportDeskExempt && !isRouteUnlockedWithoutPayment(basePath);
 
   const renderGatedContent = () => {
     if (requiresPaidPlan) {

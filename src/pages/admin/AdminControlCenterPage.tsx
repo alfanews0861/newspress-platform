@@ -35,6 +35,8 @@ import {
   Copy,
   Plus,
   Mail,
+  Settings,
+  UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { isPlatformAdminEmail } from '../../services/authService';
@@ -48,12 +50,17 @@ import {
   type MarketingContactRecord,
 } from '../../services/adminPanelService';
 import {
+  UserSettingsAssistService,
+  type SupportStaffMember,
+} from '../../services/userSettingsAssistService';
+import {
   AccountStatusModal,
   ManualCreditModal,
   PlanUpgradeModal,
 } from '../../components/admin/AdminModals';
 import { CouponCreateModal, type CouponCreatePrefill } from '../../components/admin/CouponCreateModal';
 import { UserInspectorDrawer } from '../../components/admin/UserInspectorDrawer';
+import { UserSettingsEditorModal } from '../../components/admin/UserSettingsEditorModal';
 import { navigateTo } from '../../utils/navigation';
 
 type AdminTab =
@@ -64,6 +71,7 @@ type AdminTab =
   | 'credits'
   | 'coupons'
   | 'marketing'
+  | 'support_team'
   | 'tools';
 type AccountCohortFilter =
   | 'all'
@@ -148,21 +156,32 @@ export const AdminControlCenterPage: React.FC = () => {
     user: AdminUserSummary;
     action: 'suspend' | 'activate' | 'delete';
   } | null>(null);
+  const [settingsModalUser, setSettingsModalUser] = useState<AdminUserSummary | null>(null);
+
+  // Office Support Team state
+  const [supportStaff, setSupportStaff] = useState<SupportStaffMember[]>([]);
+  const [staffSaving, setStaffSaving] = useState<boolean>(false);
+  const [staffSelectedUid, setStaffSelectedUid] = useState<string>('');
+  const [staffEmailInput, setStaffEmailInput] = useState<string>('');
+  const [staffNameInput, setStaffNameInput] = useState<string>('');
+  const [staffNotesInput, setStaffNotesInput] = useState<string>('');
 
   const loadData = useCallback(async () => {
     if (!hasStrictAdminAccess) return;
     setLoading(true);
     setErrorMsg(null);
     try {
-      const [next, couponData, contactsData] = await Promise.all([
+      const [next, couponData, contactsData, staffData] = await Promise.all([
         AdminPanelService.loadDashboardSnapshot(inactiveThresholdDays),
         AdminPanelService.loadCoupons().catch(() => ({ coupons: [], redemptions: [] })),
         AdminPanelService.loadMarketingContacts().catch(() => []),
+        UserSettingsAssistService.listSupportStaff().catch(() => []),
       ]);
       setSnapshot(next);
       setCoupons(couponData.coupons);
       setCouponRedemptions(couponData.redemptions);
       setMarketingContacts(contactsData);
+      setSupportStaff(staffData);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load platform administration telemetry.');
     } finally {
@@ -572,6 +591,7 @@ export const AdminControlCenterPage: React.FC = () => {
           { id: 'credits', label: 'Dispute Credits & Audit' },
           { id: 'coupons', label: `Promo & Coupons (${activeCouponCount})` },
           { id: 'marketing', label: `Marketing Contacts (${subscribedMarketingCount})` },
+          { id: 'support_team', label: `Support Team (${supportStaff.length})` },
           { id: 'tools', label: 'Operations Suite' },
         ].map((t) => {
           const active = activeTab === t.id;
@@ -947,6 +967,14 @@ export const AdminControlCenterPage: React.FC = () => {
                               className="p-1.5 rounded-md border border-[#dadce0] dark:border-[#3c4043] text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer"
                             >
                               <Eye className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setSettingsModalUser(u)}
+                              title="Edit User Settings"
+                              className="p-1.5 rounded-md border border-[#dadce0] dark:border-[#3c4043] text-[#1a73e8] hover:bg-[#e8f0fe] dark:hover:bg-[#1e293b] cursor-pointer"
+                            >
+                              <Settings className="w-3.5 h-3.5" />
                             </button>
                             {!u.isAdminAccount && (
                               <>
@@ -1987,7 +2015,275 @@ export const AdminControlCenterPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 8: OPERATIONS SUITE LAUNCHPAD */}
+      {/* TAB 8: OFFICE SUPPORT TEAM */}
+      {activeTab === 'support_team' && (
+        <div className="space-y-5">
+          <div className="rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-[#202124] dark:text-[#f8f9fa]">
+                  Add Office Support Team Member
+                </h2>
+                <p className="text-xs text-[#5f6368] dark:text-[#9aa0a6] mt-0.5">
+                  Support staff can configure user settings and resolve support tickets from{' '}
+                  <span className="font-mono">/admin/support</span>. They cannot access billing,
+                  plans, credits, coupons, or suspend/delete accounts.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo('/admin/support')}
+                className="h-8 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-xs font-semibold text-[#1a73e8] hover:bg-[#e8f0fe] dark:hover:bg-[#1e293b] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LifeBuoy className="w-3.5 h-3.5" />
+                <span>Open Support Desk</span>
+              </button>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!user) return;
+                setStaffSaving(true);
+                setErrorMsg(null);
+                try {
+                  await UserSettingsAssistService.addOrUpdateSupportStaff({
+                    uid: staffSelectedUid || undefined,
+                    email: staffEmailInput,
+                    displayName: staffNameInput,
+                    notes: staffNotesInput,
+                    actor: {
+                      uid: user.uid,
+                      email: user.email || '',
+                      displayName: user.displayName || 'Platform Admin',
+                      role: 'platform_admin',
+                    },
+                  });
+                  setStaffSelectedUid('');
+                  setStaffEmailInput('');
+                  setStaffNameInput('');
+                  setStaffNotesInput('');
+                  const refreshed = await UserSettingsAssistService.listSupportStaff();
+                  setSupportStaff(refreshed);
+                  showToast('Office Support Team access granted.');
+                } catch (err: any) {
+                  setErrorMsg(err?.message || 'Unable to add support team member.');
+                } finally {
+                  setStaffSaving(false);
+                }
+              }}
+              className="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs"
+            >
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-semibold text-[#5f6368] mb-1">
+                  Pick Existing User (Optional)
+                </label>
+                <select
+                  value={staffSelectedUid}
+                  onChange={(e) => {
+                    const uid = e.target.value;
+                    setStaffSelectedUid(uid);
+                    const matched = snapshot?.users.find((u) => u.uid === uid);
+                    if (matched) {
+                      setStaffEmailInput(matched.email || '');
+                      setStaffNameInput(matched.displayName || '');
+                    }
+                  }}
+                  className="w-full h-9 px-2.5 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1a1c1e] text-[#202124] dark:text-[#f8f9fa]"
+                >
+                  <option value="">Select user account...</option>
+                  {(snapshot?.users || [])
+                    .filter((u) => !u.isAdminAccount && u.email)
+                    .map((u) => (
+                      <option key={u.uid} value={u.uid}>
+                        {u.displayName} ({u.email})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="md:col-span-3">
+                <label className="block text-[11px] font-semibold text-[#5f6368] mb-1">
+                  Staff Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={staffEmailInput}
+                  onChange={(e) => setStaffEmailInput(e.target.value)}
+                  placeholder="staff@organization.com"
+                  className="w-full h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1a1c1e] text-[#202124] dark:text-[#f8f9fa]"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-semibold text-[#5f6368] mb-1">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={staffNameInput}
+                  onChange={(e) => setStaffNameInput(e.target.value)}
+                  placeholder="Staff name"
+                  className="w-full h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1a1c1e] text-[#202124] dark:text-[#f8f9fa]"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-[11px] font-semibold text-[#5f6368] mb-1">
+                  Desk Note
+                </label>
+                <input
+                  type="text"
+                  value={staffNotesInput}
+                  onChange={(e) => setStaffNotesInput(e.target.value)}
+                  placeholder="e.g. Onboarding Desk"
+                  className="w-full h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#1a1c1e] text-[#202124] dark:text-[#f8f9fa]"
+                />
+              </div>
+              <div className="md:col-span-2 flex items-end">
+                <button
+                  type="submit"
+                  disabled={staffSaving}
+                  className="w-full h-9 px-3 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>{staffSaving ? 'Saving...' : 'Grant Access'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+
+          <div className="rounded-xl bg-white dark:bg-[#242629] border border-[#e0e3e7] dark:border-[#3c4043] overflow-hidden">
+            <div className="px-5 py-3 border-b border-[#e0e3e7] dark:border-[#3c4043] bg-[#f8fafd] dark:bg-[#1a1c1e] text-xs font-bold text-[#202124] dark:text-[#f8f9fa]">
+              Active & Paused Support Staff ({supportStaff.length})
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-[#e0e3e7] dark:border-[#3c4043] text-[11px] font-semibold uppercase tracking-wider text-[#5f6368] dark:text-[#9aa0a6]">
+                    <th className="py-2.5 px-4">Staff Member</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3">Desk Note</th>
+                    <th className="py-2.5 px-3">Added By</th>
+                    <th className="py-2.5 px-3">Updated</th>
+                    <th className="py-2.5 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043]">
+                  {supportStaff.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-8 text-center text-[#5f6368] dark:text-[#9aa0a6]">
+                        No Office Support Team accounts added yet. Use the form above to authorize staff.
+                      </td>
+                    </tr>
+                  ) : (
+                    supportStaff.map((member) => (
+                      <tr key={member.uid} className="hover:bg-[#f8fafd] dark:hover:bg-[#2a2d31]">
+                        <td className="py-3 px-4">
+                          <div className="font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                            {member.displayName}
+                          </div>
+                          <div className="text-[11px] text-[#5f6368] font-mono">
+                            {member.email} · {member.uid}
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 font-semibold ${
+                              member.status === 'active'
+                                ? 'text-[#137333] dark:text-[#81c995]'
+                                : 'text-[#d97706] dark:text-[#fbbf24]'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                member.status === 'active' ? 'bg-[#137333]' : 'bg-[#d97706]'
+                              }`}
+                            />
+                            {member.status === 'active' ? 'Active' : 'Paused'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-[#5f6368] dark:text-[#9aa0a6]">
+                          {member.notes || '—'}
+                        </td>
+                        <td className="py-3 px-3 text-[11px] font-mono text-[#5f6368]">
+                          {member.addedByEmail || '—'}
+                        </td>
+                        <td className="py-3 px-3 text-[11px] font-mono text-[#5f6368]">
+                          {fmtShortDate(member.updatedAt || member.createdAt)}
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!user) return;
+                                const nextStatus =
+                                  member.status === 'active' ? 'inactive' : 'active';
+                                try {
+                                  await UserSettingsAssistService.setSupportStaffStatus(
+                                    member,
+                                    nextStatus,
+                                    {
+                                      uid: user.uid,
+                                      email: user.email || '',
+                                      displayName: user.displayName || 'Platform Admin',
+                                      role: 'platform_admin',
+                                    }
+                                  );
+                                  setSupportStaff((prev) =>
+                                    prev.map((m) =>
+                                      m.uid === member.uid ? { ...m, status: nextStatus } : m
+                                    )
+                                  );
+                                  showToast(
+                                    `${member.displayName} marked ${
+                                      nextStatus === 'active' ? 'Active' : 'Paused'
+                                    }.`
+                                  );
+                                } catch (err: any) {
+                                  setErrorMsg(err?.message || 'Failed to update staff status.');
+                                }
+                              }}
+                              className="text-xs font-semibold text-[#1a73e8] hover:underline cursor-pointer"
+                            >
+                              {member.status === 'active' ? 'Pause' : 'Activate'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                if (!user) return;
+                                try {
+                                  await UserSettingsAssistService.removeSupportStaff(member, {
+                                    uid: user.uid,
+                                    email: user.email || '',
+                                    displayName: user.displayName || 'Platform Admin',
+                                    role: 'platform_admin',
+                                  });
+                                  setSupportStaff((prev) =>
+                                    prev.filter((m) => m.uid !== member.uid)
+                                  );
+                                  showToast(`Removed support access for ${member.displayName}.`);
+                                } catch (err: any) {
+                                  setErrorMsg(err?.message || 'Failed to remove staff access.');
+                                }
+                              }}
+                              className="text-xs font-semibold text-[#d93025] hover:underline cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 9: OPERATIONS SUITE LAUNCHPAD */}
       {activeTab === 'tools' && (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {[
@@ -2069,6 +2365,7 @@ export const AdminControlCenterPage: React.FC = () => {
             description: `Special exclusive discount for ${u.displayName}`,
           })
         }
+        onOpenSettingsModal={(u) => setSettingsModalUser(u)}
         onOpenStatusModal={(u, action) => setStatusModalState({ user: u, action })}
         onResolveFailure={handleResolveFailure}
       />
@@ -2103,6 +2400,30 @@ export const AdminControlCenterPage: React.FC = () => {
         onClose={() => setCouponModalOpen(false)}
         prefill={couponModalPrefill}
         onSubmit={handleCouponCreate}
+      />
+
+      <UserSettingsEditorModal
+        isOpen={Boolean(settingsModalUser)}
+        targetUser={
+          settingsModalUser
+            ? {
+                uid: settingsModalUser.uid,
+                tenantId: settingsModalUser.tenantId,
+                email: settingsModalUser.email,
+                displayName: settingsModalUser.displayName,
+              }
+            : null
+        }
+        actor={{
+          uid: user?.uid || '',
+          email: user?.email || '',
+          displayName: user?.displayName || 'Platform Admin',
+          role: 'platform_admin',
+        }}
+        onClose={() => setSettingsModalUser(null)}
+        onSaved={(sectionLabel) => {
+          showToast(`${sectionLabel} updated successfully.`);
+        }}
       />
     </div>
   );

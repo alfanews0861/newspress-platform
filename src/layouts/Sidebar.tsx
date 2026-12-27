@@ -87,19 +87,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleCollapse,
 }) => {
   const { can } = usePermission();
-  const { isPlatformAdmin, hasPaidAccess } = useAuth();
+  const { isPlatformAdmin, isSupportStaff, hasPaidAccess } = useAuth();
 
   const visibleSections = useMemo(() => {
     return NAVIGATION_SECTIONS.map((section) => ({
       ...section,
       visibleItems: section.items.filter((item) => {
+        if (item.id === 'admin_support') {
+          return isPlatformAdmin || isSupportStaff;
+        }
         if (item.requiredPermission === 'platform.admin') {
           return isPlatformAdmin;
         }
         return !item.requiredPermission || can(item.requiredPermission);
       }),
     })).filter((s) => s.visibleItems.length > 0);
-  }, [can, isPlatformAdmin]);
+  }, [can, isPlatformAdmin, isSupportStaff]);
 
   return (
     <>
@@ -193,7 +196,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                   const icon = ICON_MAP[item.id] || <FileText className="w-4 h-4" />;
                   const isLockedForUser =
-                    !isPlatformAdmin && !hasPaidAccess && !isRouteUnlockedWithoutPayment(item.href);
+                    !isPlatformAdmin &&
+                    !(item.id === 'admin_support' && isSupportStaff) &&
+                    !hasPaidAccess &&
+                    !isRouteUnlockedWithoutPayment(item.href);
 
                   return (
                     <button

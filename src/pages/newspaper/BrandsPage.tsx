@@ -149,6 +149,28 @@ export const BrandsPage: React.FC<BrandsPageProps> = ({ embedded = false }) => {
     return () => window.removeEventListener('newspress:brands-updated', handleUpdate);
   }, [selectedBrand]);
 
+  // Pull remotely updated publications (e.g. configured by admin or support staff)
+  useEffect(() => {
+    if (!user?.uid) return;
+    let active = true;
+    brandManagementService
+      .syncBrandsFromCloud(user.uid)
+      .then((synced) => {
+        if (!active) return;
+        setBrands(synced);
+        const currentActive = brandManagementService.getActiveBrand();
+        setActiveBrandId(currentActive?.brandId || '');
+        setSelectedBrand((prev) => {
+          if (!prev) return currentActive;
+          return synced.find((b) => b.brandId === prev.brandId) || currentActive;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
+
   // Open Create Modal
   const handleOpenCreate = () => {
     setModalMode('create');

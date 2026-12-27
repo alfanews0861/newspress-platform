@@ -21,6 +21,7 @@ import {
   Video,
   FileText,
   Ticket,
+  Settings,
 } from 'lucide-react';
 import type { AdminFailureRecord, AdminUserSummary } from '../../services/adminPanelService';
 
@@ -30,6 +31,7 @@ interface UserInspectorDrawerProps {
   onOpenPlanModal: (u: AdminUserSummary) => void;
   onOpenCreditModal: (u: AdminUserSummary, prefill?: { disputeRef?: string; reason?: string }) => void;
   onOpenCouponModal?: (u: AdminUserSummary) => void;
+  onOpenSettingsModal?: (u: AdminUserSummary) => void;
   onOpenStatusModal: (u: AdminUserSummary, action: 'suspend' | 'activate' | 'delete') => void;
   onResolveFailure: (failure: AdminFailureRecord) => Promise<void>;
 }
@@ -51,6 +53,7 @@ export const UserInspectorDrawer: React.FC<UserInspectorDrawerProps> = ({
   onOpenPlanModal,
   onOpenCreditModal,
   onOpenCouponModal,
+  onOpenSettingsModal,
   onOpenStatusModal,
   onResolveFailure,
 }) => {
@@ -126,6 +129,16 @@ export const UserInspectorDrawer: React.FC<UserInspectorDrawerProps> = ({
               >
                 <Ticket className="w-3.5 h-3.5" />
                 <span>Issue Coupon</span>
+              </button>
+            )}
+            {onOpenSettingsModal && (
+              <button
+                type="button"
+                onClick={() => onOpenSettingsModal(user)}
+                className="h-8 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-[#202124] dark:text-[#f8f9fa] hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>Edit Settings</span>
               </button>
             )}
             {user.accountStatus === 'active' ? (

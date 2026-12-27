@@ -36,13 +36,32 @@ import {
   RefreshCw,
   Search,
   Filter,
+  Settings,
+  Users,
+  Loader2,
 } from 'lucide-react';
+import {
+  UserSettingsAssistService,
+  type AssistedUserDirectoryItem,
+} from '../../services/userSettingsAssistService';
+import { UserSettingsEditorModal } from '../../components/admin/UserSettingsEditorModal';
+
+type DeskTab = 'tickets' | 'assisted_settings';
+type SetupFilter = 'ALL' | 'INCOMPLETE' | 'NO_WHATSAPP' | 'NO_BRAND';
 
 export const SupportOperationsPage: React.FC = () => {
-  const { user, isPlatformAdmin } = useAuth();
+  const { user, isPlatformAdmin, isSupportStaff } = useAuth();
   const { currentTenant } = useTenant();
+  const [activeDeskTab, setActiveDeskTab] = useState<DeskTab>('tickets');
   const [cases, setCases] = useState<SupportCase[]>([]);
   const [selectedCase, setSelectedCase] = useState<SupportCase | null>(null);
+
+  // Assisted User Settings directory state
+  const [directoryUsers, setDirectoryUsers] = useState<AssistedUserDirectoryItem[]>([]);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [directorySearch, setDirectorySearch] = useState('');
+  const [setupFilter, setSetupFilter] = useState<SetupFilter>('ALL');
+  const [editingUser, setEditingUser] = useState<AssistedUserDirectoryItem | null>(null);
 
   // Filters
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
@@ -71,11 +90,30 @@ export const SupportOperationsPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const isSupportOrPlatformAdmin = Boolean(isPlatformAdmin);
+  const isSupportOrPlatformAdmin = Boolean(isPlatformAdmin || isSupportStaff);
+
+  const loadDirectory = async () => {
+    if (!isSupportOrPlatformAdmin) return;
+    setDirectoryLoading(true);
+    try {
+      const items = await UserSettingsAssistService.loadAssistedUsersDirectory();
+      setDirectoryUsers(items);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Unable to load user directory.');
+    } finally {
+      setDirectoryLoading(false);
+    }
+  };
 
   useEffect(() => {
     loadCases();
   }, [user, currentTenant]);
+
+  useEffect(() => {
+    if (isSupportOrPlatformAdmin && activeDeskTab === 'assisted_settings' && directoryUsers.length === 0) {
+      void loadDirectory();
+    }
+  }, [isSupportOrPlatformAdmin, activeDeskTab]);
 
   const loadCases = () => {
     if (!user) return;
@@ -209,25 +247,66 @@ export const SupportOperationsPage: React.FC = () => {
             </Badge>
             {isSupportOrPlatformAdmin && (
               <Badge variant="emerald" size="sm">
-                SUPPORT_ADMIN (Cross-Tenant View)
+                {isPlatformAdmin ? 'Platform Admin' : 'Office Support Staff'}
               </Badge>
             )}
           </div>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Tenant-aware operational support, SLA escalation tracking, and confidential internal note isolation.
+            Support tickets, escalation tracking, and assisted user settings configuration.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="secondary" size="sm" onClick={loadCases}>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              loadCases();
+              if (isSupportOrPlatformAdmin && activeDeskTab === 'assisted_settings') {
+                void loadDirectory();
+              }
+            }}
+          >
             <RefreshCw className="w-4 h-4 mr-1.5" />
             Refresh
           </Button>
-          <Button variant="primary" size="sm" onClick={() => setIsNewCaseModalOpen(true)}>
-            <Plus className="w-4 h-4 mr-1.5" />
-            New Ticket
-          </Button>
+          {activeDeskTab === 'tickets' && (
+            <Button variant="primary" size="sm" onClick={() => setIsNewCaseModalOpen(true)}>
+              <Plus className="w-4 h-4 mr-1.5" />
+              New Ticket
+            </Button>
+          )}
         </div>
       </div>
+
+      {/* Top Desk Tabs */}
+      {isSupportOrPlatformAdmin && (
+        <div className="flex items-center gap-1 border-b border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setActiveDeskTab('tickets')}
+            className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+              activeDeskTab === 'tickets'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <LifeBuoy className="w-3.5 h-3.5" />
+            <span>Support Tickets ({cases.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveDeskTab('assisted_settings')}
+            className={`px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+              activeDeskTab === 'assisted_settings'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Assisted User Settings</span>
+          </button>
+        </div>
+      )}
 
       {successMsg && (
         <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 rounded-lg text-sm text-emerald-800 dark:text-emerald-300 flex items-center justify-between">
@@ -243,7 +322,173 @@ export const SupportOperationsPage: React.FC = () => {
         </div>
       )}
 
+      {/* TAB: ASSISTED USER SETTINGS */}
+      {isSupportOrPlatformAdmin && activeDeskTab === 'assisted_settings' && (
+        <div className="space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'ALL', label: `All Users (${directoryUsers.length})` },
+                  {
+                    id: 'INCOMPLETE',
+                    label: `Incomplete Setup (${directoryUsers.filter((u) => u.completionScore < 5).length})`,
+                  },
+                  {
+                    id: 'NO_WHATSAPP',
+                    label: `Missing WhatsApp (${directoryUsers.filter((u) => !u.hasWhatsapp).length})`,
+                  },
+                  {
+                    id: 'NO_BRAND',
+                    label: `Missing Paper Brand (${directoryUsers.filter((u) => !u.hasPublication).length})`,
+                  },
+                ] as Array<{ id: SetupFilter; label: string }>
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setSetupFilter(f.id)}
+                  className={`h-8 px-3 rounded-lg text-xs font-medium border cursor-pointer whitespace-nowrap ${
+                    setupFilter === f.id
+                      ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-600 text-blue-700 dark:text-blue-300 font-semibold'
+                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full lg:w-72">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Search name, email, phone, org..."
+                value={directorySearch}
+                onChange={(e) => setDirectorySearch(e.target.value)}
+                className="w-full h-9 pl-8 pr-3 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </div>
+          </div>
+
+          <Card className="p-0 overflow-hidden">
+            {directoryLoading ? (
+              <div className="py-16 flex flex-col items-center justify-center gap-2 text-xs text-slate-500">
+                <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+                <span>Loading user directory...</span>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                      <th className="py-3 px-4">User / Account</th>
+                      <th className="py-3 px-3">Organization</th>
+                      <th className="py-3 px-3">Setup Checklist</th>
+                      <th className="py-3 px-3 text-right">Complete</th>
+                      <th className="py-3 px-4 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {directoryUsers
+                      .filter((u) => {
+                        if (setupFilter === 'INCOMPLETE' && u.completionScore >= 5) return false;
+                        if (setupFilter === 'NO_WHATSAPP' && u.hasWhatsapp) return false;
+                        if (setupFilter === 'NO_BRAND' && u.hasPublication) return false;
+                        if (directorySearch.trim()) {
+                          const q = directorySearch.trim().toLowerCase();
+                          const hay = `${u.displayName} ${u.email} ${u.phoneNumber} ${u.organizationName} ${u.primaryBrandName} ${u.uid}`.toLowerCase();
+                          return hay.includes(q);
+                        }
+                        return true;
+                      })
+                      .map((u) => (
+                        <tr key={u.uid} className="hover:bg-slate-50 dark:hover:bg-slate-900/40">
+                          <td className="py-3 px-4 max-w-[240px]">
+                            <div className="font-semibold text-slate-900 dark:text-white truncate">
+                              {u.displayName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {u.email || u.uid}
+                            </div>
+                            {u.phoneNumber && (
+                              <div className="text-[11px] text-slate-400 font-mono">
+                                {u.phoneNumber}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="font-medium text-slate-800 dark:text-slate-200">
+                              {u.organizationName}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {u.primaryBrandName || 'No publication yet'}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3">
+                            <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                              {[
+                                { label: 'Phone', ok: u.hasPhone },
+                                { label: 'Org', ok: u.hasOrganization },
+                                { label: 'Brand', ok: u.hasPublication },
+                                { label: 'WhatsApp', ok: u.hasWhatsapp },
+                                { label: 'Telegram', ok: u.hasTelegram },
+                                { label: 'Broadcast', ok: u.hasBroadcastSettings },
+                              ].map((flag) => (
+                                <span
+                                  key={flag.label}
+                                  className={`px-1.5 py-0.5 rounded border ${
+                                    flag.ok
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                                      : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-400'
+                                  }`}
+                                >
+                                  {flag.label}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="py-3 px-3 text-right font-mono font-semibold whitespace-nowrap">
+                            <span
+                              className={
+                                u.completionScore >= 5
+                                  ? 'text-emerald-600 dark:text-emerald-400'
+                                  : 'text-amber-600 dark:text-amber-400'
+                              }
+                            >
+                              {u.completionScore}/6
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <Button
+                              variant="primary"
+                              size="sm"
+                              onClick={() => setEditingUser(u)}
+                            >
+                              <Settings className="w-3.5 h-3.5 mr-1" />
+                              Configure Settings
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    {directoryUsers.length === 0 && (
+                      <tr>
+                        <td colSpan={5} className="py-12 text-center text-slate-500">
+                          <Users className="w-6 h-6 mx-auto mb-2 text-slate-400" />
+                          No user accounts found.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
       {/* Main Split Layout: Ticket List & Detail */}
+      {activeDeskTab === 'tickets' && (
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[600px]">
         {/* Ticket List Panel (5 cols) */}
         <div className="lg:col-span-5 space-y-4">
@@ -498,6 +743,7 @@ export const SupportOperationsPage: React.FC = () => {
           )}
         </div>
       </div>
+      )}
 
       {/* MODAL: New Support Case */}
       <Modal
@@ -634,6 +880,32 @@ export const SupportOperationsPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      {/* Assisted User Settings Editor Modal */}
+      <UserSettingsEditorModal
+        isOpen={Boolean(editingUser)}
+        targetUser={
+          editingUser
+            ? {
+                uid: editingUser.uid,
+                tenantId: editingUser.tenantId,
+                email: editingUser.email,
+                displayName: editingUser.displayName,
+              }
+            : null
+        }
+        actor={{
+          uid: user?.uid || '',
+          email: user?.email || '',
+          displayName: user?.displayName || (isPlatformAdmin ? 'Platform Admin' : 'Support Staff'),
+          role: isPlatformAdmin ? 'platform_admin' : 'support_staff',
+        }}
+        onClose={() => setEditingUser(null)}
+        onSaved={(sectionLabel) => {
+          setSuccessMsg(`${sectionLabel} updated successfully.`);
+          void loadDirectory();
+        }}
+      />
     </div>
   );
 };

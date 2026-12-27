@@ -15,6 +15,7 @@ import { MarketingConsentService } from '../../services/marketingConsentService'
 import { EditionDeliveryService } from '../../services/editionDeliveryService';
 import { RBACService } from '../../services/rbacService';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
+import { UserSettingsAssistService } from '../../services/userSettingsAssistService';
 import { writeLocalString } from '../../utils/localStore';
 import { authFetch } from '../../utils/authFetch';
 
@@ -53,6 +54,7 @@ export interface AuthContextValue {
   allMemberships: TenantMember[];
   permissions: Set<AppPermission>;
   isPlatformAdmin: boolean;
+  isSupportStaff: boolean;
   isLoading: boolean;
   simulatedUserId: string;
   entitlement: ClientEntitlementState | null;
@@ -96,6 +98,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [entitlement, setEntitlement] = useState<ClientEntitlementState | null>(null);
   const [isEntitlementLoading, setIsEntitlementLoading] = useState<boolean>(false);
+  const [isSupportStaff, setIsSupportStaff] = useState<boolean>(false);
   const isDeletingAccountRef = useRef<boolean>(false);
 
   // Sync auth state on initial mount
@@ -158,6 +161,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
       isPlatformAdminEmail(firebaseUser?.email || session?.user?.email) &&
       firebaseUser?.emailVerified !== false
   );
+
+  // Check least-privilege Office Support Team membership for non-admin verified accounts
+  useEffect(() => {
+    if (!firebaseUser || isAdminSession || firebaseUser.emailVerified === false) {
+      setIsSupportStaff(false);
+      return;
+    }
+    let active = true;
+    UserSettingsAssistService.checkIsActiveSupportStaff(firebaseUser.uid)
+      .then((allowed) => {
+        if (active) setIsSupportStaff(allowed);
+      })
+      .catch(() => {
+        if (active) setIsSupportStaff(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [firebaseUser?.uid, firebaseUser?.emailVerified, isAdminSession]);
 
   useEffect(() => {
     SubscriptionEntitlementService.setPlatformAdminContext(isAdminSession);
@@ -453,19 +475,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     writeLocalString(AUTH_SIMULATED_USER_KEY, userId);
   };
 
+  const resolvedPermissionsWithSupport = React.useMemo(() => {
+    const base = new Set<AppPermission>(session?.resolvedPermissions || []);
+    if (isSupportStaff && !isAdminSession) {
+      base.add('platform.support.view');
+      base.add('platform.support.manage');
+      base.add('platform.onboarding.view');
+      base.add('users.read');
+      base.add('tenant.read');
+    }
+    return base;
+  }, [session?.resolvedPermissions, isSupportStaff, isAdminSession]);
+
   const hasPermission = (permission: AppPermission) => {
     if (!session) return false;
-    return RBACService.hasPermission(session.resolvedPermissions, permission);
+    return RBACService.hasPermission(resolvedPermissionsWithSupport, permission);
   };
 
   const hasAnyPermission = (permissions: AppPermission[]) => {
     if (!session) return false;
-    return RBACService.hasAnyPermission(session.resolvedPermissions, permissions);
+    return RBACService.hasAnyPermission(resolvedPermissionsWithSupport, permissions);
   };
 
   const hasAllPermissions = (permissions: AppPermission[]) => {
     if (!session) return false;
-    return RBACService.hasAllPermissions(session.resolvedPermissions, permissions);
+    return RBACService.hasAllPermissions(resolvedPermissionsWithSupport, permissions);
   };
 
   const hasPaidAccess = Boolean(isAdminSession || entitlement?.hasPaidAccess);
@@ -487,8 +521,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     person: session?.person || null,
     currentMembership: session?.currentMembership || null,
     allMemberships: session?.allMemberships || [],
-    permissions: session?.resolvedPermissions || new Set(),
+    permissions: resolvedPermissionsWithSupport,
     isPlatformAdmin: isAdminSession,
+    isSupportStaff: Boolean(isSupportStaff && !isAdminSession),
     isLoading,
     simulatedUserId,
     entitlement,

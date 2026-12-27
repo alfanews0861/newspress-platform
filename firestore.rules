@@ -18,6 +18,17 @@ service cloud.firestore {
         request.auth.token.email in ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
     }
 
+    function isSupportStaff() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        exists(/databases/$(database)/documents/supportStaff/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/supportStaff/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isAdminOrSupport() {
+      return isPlatformAdmin() || isSupportStaff();
+    }
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -47,8 +58,8 @@ service cloud.firestore {
 
     // --- Users Collection ---
     match /users/{userId} {
-      allow get: if isSignedIn() && (request.auth.uid == userId || isPlatformAdmin());
-      allow list: if isPlatformAdmin();
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdminOrSupport());
+      allow list: if isAdminOrSupport();
       allow create: if isSignedIn() && request.auth.uid == userId &&
         isValidId(userId) &&
         request.resource.data.uid == userId &&
@@ -59,28 +70,45 @@ service cloud.firestore {
         (request.auth.uid == userId &&
          request.resource.data.uid == userId &&
          request.resource.data.email == resource.data.email &&
-         request.resource.data.platformRole == resource.data.platformRole)
+         request.resource.data.platformRole == resource.data.platformRole) ||
+        (isSupportStaff() &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           'displayName',
+           'phoneNumber',
+           'onboardingCompleted',
+           'youtubeChannelSettings',
+           'updatedAt'
+         ]))
       );
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isPlatformAdmin());
     }
 
-    // --- Persons Collection (Strict Owner/Admin PII Isolation) ---
+    // --- Office Support Team Staff Access (Strictly Managed by Platform Admins) ---
+    match /supportStaff/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isPlatformAdmin() || request.auth.uid == uid);
+      allow list: if isPlatformAdmin();
+      allow create, update, delete: if isPlatformAdmin() && isValidId(uid);
+    }
+
+    // --- Persons Collection (Strict Owner/Admin/Support PII Isolation) ---
     match /persons/{personId} {
       allow get: if isSignedIn() && isValidId(personId) && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         personId == ('person_' + request.auth.uid) ||
         (resource != null && resource.data.email == request.auth.token.email)
       );
       allow list: if isSignedIn() && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         resource.data.email == request.auth.token.email
       );
       allow create: if isSignedIn() && isValidId(personId) && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         request.resource.data.email == request.auth.token.email
       );
       allow update: if isSignedIn() && isValidId(personId) && (
         isPlatformAdmin() ||
+        (isSupportStaff() &&
+         request.resource.data.get('email', '') == resource.data.get('email', '')) ||
         (resource.data.email == request.auth.token.email &&
          request.resource.data.email == resource.data.email)
       );
@@ -93,10 +121,21 @@ service cloud.firestore {
 
     // --- Tenants Collection ---
     match /tenants/{tenantId} {
-      allow get: if isSignedIn() && (isTenantMember(tenantId) || isPlatformAdmin());
-      allow list: if isSignedIn() && isPlatformAdmin();
+      allow get: if isSignedIn() && (isTenantMember(tenantId) || isAdminOrSupport());
+      allow list: if isSignedIn() && isAdminOrSupport();
       allow create: if isSignedIn() && isValidId(tenantId);
-      allow update: if isTenantAdmin(tenantId);
+      allow update: if isTenantAdmin(tenantId) || (
+        isSupportStaff() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'organizationName',
+          'legalName',
+          'tagline',
+          'contact',
+          'primaryTimezone',
+          'publicationFrequency',
+          'updatedAt'
+        ])
+      );
       allow delete: if isSignedIn() && isValidId(tenantId) && (
         isPlatformAdmin() ||
         tenantId == ('tenant_' + request.auth.uid) ||
@@ -414,11 +453,19 @@ service cloud.firestore {
     match /auditLogs/{auditId} {
       allow get: if isSignedIn() && (
         isPlatformAdmin() ||
-        isTenantMember(resource.data.tenantId)
+        isTenantMember(resource.data.tenantId) ||
+        (isSupportStaff() && (
+          resource.data.actorId == request.auth.uid ||
+          resource.data.action == 'UPDATE_USER_SETTINGS'
+        ))
       );
       allow list: if isSignedIn() && (
         isPlatformAdmin() ||
-        isTenantMember(resource.data.tenantId)
+        isTenantMember(resource.data.tenantId) ||
+        (isSupportStaff() && (
+          resource.data.actorId == request.auth.uid ||
+          resource.data.action == 'UPDATE_USER_SETTINGS'
+        ))
       );
       allow create: if isSignedIn() && isValidId(auditId) &&
         request.resource.data.actorId == request.auth.uid;
@@ -1343,9 +1390,9 @@ service cloud.firestore {
 
     // --- Phase 17: Support & Customer Operations ---
     match /supportCases/{caseId} {
-      allow get, list: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
-      allow create: if isSignedIn() && (isPlatformAdmin() || isTenantMember(request.resource.data.tenantId));
-      allow update: if isSignedIn() && (isPlatformAdmin() || isTenantMember(resource.data.tenantId));
+      allow get, list: if isSignedIn() && (isAdminOrSupport() || isTenantMember(resource.data.tenantId));
+      allow create: if isSignedIn() && (isAdminOrSupport() || isTenantMember(request.resource.data.tenantId));
+      allow update: if isSignedIn() && (isAdminOrSupport() || isTenantMember(resource.data.tenantId));
       allow delete: if isPlatformAdmin();
     }
 
@@ -2411,18 +2458,20 @@ service cloud.firestore {
       allow create, update, delete: if isPlatformAdmin() && isValidId(guideId);
     }
 
-    // --- User Publication Sync (Used by Midnight Auto-Edition Queue) ---
+    // --- User Publication Sync (Used by Midnight Auto-Edition Queue & Assisted Support Setup) ---
     match /userPublications/{pubId} {
       allow get: if isSignedIn() && isValidId(pubId) && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         resource.data.uid == request.auth.uid
       );
       allow list: if isSignedIn() && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         resource.data.uid == request.auth.uid
       );
       allow create: if isSignedIn() && isValidId(pubId) &&
-        request.resource.data.uid == request.auth.uid &&
+        (isAdminOrSupport() || request.resource.data.uid == request.auth.uid) &&
+        request.resource.data.uid is string &&
+        request.resource.data.uid.size() > 0 &&
         request.resource.data.brandId is string &&
         request.resource.data.brandId.size() > 0 &&
         request.resource.data.brandId.size() <= 128 &&
@@ -2430,7 +2479,11 @@ service cloud.firestore {
         request.resource.data.brandName.size() > 0 &&
         request.resource.data.brandName.size() <= 200;
       allow update: if isSignedIn() && isValidId(pubId) && (
-        isPlatformAdmin() ||
+        (isAdminOrSupport() &&
+         request.resource.data.brandId == resource.data.brandId &&
+         request.resource.data.brandName is string &&
+         request.resource.data.brandName.size() > 0 &&
+         request.resource.data.brandName.size() <= 200) ||
         (resource.data.uid == request.auth.uid &&
          request.resource.data.uid == resource.data.uid &&
          request.resource.data.brandId == resource.data.brandId &&
@@ -2439,7 +2492,7 @@ service cloud.firestore {
          request.resource.data.brandName.size() <= 200)
       );
       allow delete: if isSignedIn() && isValidId(pubId) && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         resource.data.uid == request.auth.uid
       );
     }
@@ -2473,17 +2526,17 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // --- Automated Edition PDF Delivery Settings (WhatsApp + Telegram, strictly owner-isolated) ---
+    // --- Automated Edition PDF Delivery Settings (WhatsApp + Telegram, Owner / Admin / Support) ---
     match /editionDeliverySettings/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         request.auth.uid == uid
       );
-      allow list: if isPlatformAdmin();
+      allow list: if isAdminOrSupport();
       allow create, update: if isSignedIn() && isValidId(uid) && (
         isPlatformAdmin() ||
-        (request.auth.uid == uid &&
-         request.resource.data.uid == request.auth.uid &&
+        ((request.auth.uid == uid || isSupportStaff()) &&
+         request.resource.data.uid == uid &&
          (!('whatsapp' in request.resource.data) ||
           (request.resource.data.whatsapp.phoneNumber is string &&
            request.resource.data.whatsapp.phoneNumber.size() <= 20)) &&
@@ -2500,11 +2553,11 @@ service cloud.firestore {
     // --- Automated Edition Delivery Audit Logs (Server Admin SDK writes only) ---
     match /editionDeliveryLogs/{logId} {
       allow get: if isSignedIn() && isValidId(logId) && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         resource.data.uid == request.auth.uid
       );
       allow list: if isSignedIn() && (
-        isPlatformAdmin() ||
+        isAdminOrSupport() ||
         resource.data.uid == request.auth.uid
       );
       allow create, update, delete: if false;
