@@ -4,38 +4,44 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Mail, Lock, CheckCircle2 } from 'lucide-react';
+import { Mail, Lock, Phone, CheckCircle2 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { Input } from '../../components/ui/Input';
 import { useAuth } from '../../hooks/useAuth';
 import { auth } from '../../services/firebase';
-import { GoogleProfileOnboardingModal } from '../../components/auth/GoogleProfileOnboardingModal';
+import {
+  GoogleProfileOnboardingModal,
+  validateContactPhone,
+} from '../../components/auth/GoogleProfileOnboardingModal';
 import { UserPortalService } from '../../services/userPortalService';
 import { INDIAN_MEDIA } from '../../data/indianMediaAssets';
 import { BrandLogo } from '../../components/common/BrandLogo';
-import { EditionDeliveryService } from '../../services/editionDeliveryService';
+import { navigateTo } from '../../utils/navigation';
 
 export interface LoginPageProps {
   onSuccess: () => void;
 }
 
 export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
-  const { user, firebaseUser, loginWithEmail, registerWithEmail, loginWithGoogle } = useAuth();
+  const { user, person, firebaseUser, loginWithEmail, registerWithEmail, loginWithGoogle, logout } = useAuth();
 
   const [mode, setMode] = useState<'signin' | 'register'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
   const [marketingOptIn, setMarketingOptIn] = useState(false);
-  const [whatsappNumber, setWhatsappNumber] = useState('');
-  const [whatsappConsent, setWhatsappConsent] = useState(false);
-  const [telegramHandle, setTelegramHandle] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOnboardingOpen, setIsOnboardingOpen] = useState(false);
-  const [pendingGoogleUser, setPendingGoogleUser] = useState<{ name: string; email: string }>({
+  const [pendingGoogleUser, setPendingGoogleUser] = useState<{
+    name: string;
+    email: string;
+    phone: string;
+  }>({
     name: '',
     email: '',
+    phone: '',
   });
   const isSubmittingRef = useRef(false);
 
@@ -47,35 +53,59 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
     const isGoogleProvider = Boolean(
       firebaseUser?.providerData?.some((p) => p.providerId === 'google.com')
     );
-    if (isGoogleProvider && (!userProfile.onboardingCompleted || !userProfile.phoneNumber)) {
+    const existingPhone = (
+      user.phoneNumber ||
+      person?.phone ||
+      firebaseUser?.phoneNumber ||
+      userProfile.phoneNumber ||
+      ''
+    ).trim();
+
+    if (isGoogleProvider && !existingPhone) {
       setPendingGoogleUser({
-        name: firebaseUser?.displayName || userProfile.displayName || user.displayName || 'NewsPress User',
-        email: firebaseUser?.email || userProfile.email || user.email || '',
+        name: firebaseUser?.displayName || user.displayName || userProfile.displayName || '',
+        email: firebaseUser?.email || user.email || userProfile.email || '',
+        phone: existingPhone,
       });
       setIsOnboardingOpen(true);
     } else {
       onSuccess();
     }
-  }, [user, firebaseUser, isOnboardingOpen, onSuccess]);
+  }, [user, person, firebaseUser, isOnboardingOpen, onSuccess]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    if (mode === 'register') {
+      if (!displayName.trim()) {
+        setError('Please enter your full name.');
+        return;
+      }
+      const phoneCheck = validateContactPhone(phoneNumber);
+      if (!phoneCheck.valid) {
+        setError(phoneCheck.error || 'Please enter a valid mobile number.');
+        return;
+      }
+      setIsSubmitting(true);
+      isSubmittingRef.current = true;
+      try {
+        await registerWithEmail(email, password, displayName.trim(), marketingOptIn, phoneCheck.formatted);
+        onSuccess();
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Sign-up failed';
+        setError(msg);
+      } finally {
+        isSubmittingRef.current = false;
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     setIsSubmitting(true);
     isSubmittingRef.current = true;
     try {
-      if (mode === 'signin') {
-        await loginWithEmail(email, password);
-      } else {
-        await registerWithEmail(email, password, displayName, marketingOptIn);
-        if (whatsappNumber.trim() || telegramHandle.trim()) {
-          await EditionDeliveryService.saveOnboardingPreferences({
-            whatsappNumber,
-            whatsappConsent,
-            telegramHandle,
-          }).catch(() => {});
-        }
-      }
+      await loginWithEmail(email, password);
       onSuccess();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Sign-in failed';
@@ -92,19 +122,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
     isSubmittingRef.current = true;
     try {
       await loginWithGoogle();
+      // The useEffect above inspects both cloud Firestore (user/person) and local profile
+      // once AuthContext finishes hydrating the signed-in session.
       const fbUser = auth?.currentUser;
       if (!fbUser) {
         return;
-      }
-      const userProfile = UserPortalService.getProfile();
-      if (!userProfile.onboardingCompleted || !userProfile.phoneNumber) {
-        setPendingGoogleUser({
-          name: fbUser.displayName || userProfile.displayName || 'NewsPress User',
-          email: fbUser.email || userProfile.email || '',
-        });
-        setIsOnboardingOpen(true);
-      } else {
-        onSuccess();
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Google sign-in failed. Please try again.';
@@ -199,13 +221,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                 {/* Email Form */}
                 <form onSubmit={handleSubmit} className="space-y-3.5">
                   {mode === 'register' && (
-                    <Input
-                      label="Full Name"
-                      placeholder="Your name"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      required
-                    />
+                    <>
+                      <Input
+                        label="Full Name"
+                        placeholder="Your name"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        required
+                      />
+                      <Input
+                        label="Mobile Number"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        placeholder="+91 98765 43210"
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        helperText="Used for account support and default WhatsApp & Telegram edition updates (manage anytime in Settings)."
+                        required
+                        leftIcon={<Phone className="w-4 h-4" />}
+                      />
+                    </>
                   )}
 
                   <Input
@@ -227,51 +263,17 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                   />
 
                   {mode === 'register' && (
-                    <>
-                      <div className="p-3.5 rounded-xl bg-[#f8fafd] dark:bg-[#1a1c1e] border border-[#e0e3e7] dark:border-[#3c4043] space-y-2.5">
-                        <div className="text-xs font-semibold text-[#202124] dark:text-[#f8f9fa]">
-                          Edition Delivery (Optional)
-                        </div>
-                        <Input
-                          label="WhatsApp Number"
-                          type="tel"
-                          placeholder="+91 98765 43210"
-                          value={whatsappNumber}
-                          onChange={(e) => setWhatsappNumber(e.target.value)}
-                        />
-                        {whatsappNumber.trim() && (
-                          <label className="flex items-start gap-2 text-[11px] text-[#5f6368] dark:text-[#bdc1c6] cursor-pointer select-none">
-                            <input
-                              type="checkbox"
-                              checked={whatsappConsent}
-                              onChange={(e) => setWhatsappConsent(e.target.checked)}
-                              className="mt-0.5 rounded border-[#dadce0] text-emerald-600 focus:ring-emerald-500"
-                            />
-                            <span className="leading-snug">
-                              Send my finished newspaper PDFs to this WhatsApp number automatically.
-                            </span>
-                          </label>
-                        )}
-                        <Input
-                          label="Telegram Channel or Group ID"
-                          placeholder="@yourchannel or -100..."
-                          value={telegramHandle}
-                          onChange={(e) => setTelegramHandle(e.target.value)}
-                        />
-                      </div>
-
-                      <label className="flex items-start gap-2.5 text-xs text-[#5f6368] dark:text-[#bdc1c6] cursor-pointer select-none pt-0.5">
-                        <input
-                          type="checkbox"
-                          checked={marketingOptIn}
-                          onChange={(e) => setMarketingOptIn(e.target.checked)}
-                          className="mt-0.5 rounded border-[#dadce0] text-[#1a73e8] focus:ring-[#1a73e8]"
-                        />
-                        <span className="leading-relaxed">
-                          Optional: Send me product updates, special offers, and news (unsubscribe anytime).
-                        </span>
-                      </label>
-                    </>
+                    <label className="flex items-start gap-2.5 text-xs text-[#5f6368] dark:text-[#bdc1c6] cursor-pointer select-none pt-0.5">
+                      <input
+                        type="checkbox"
+                        checked={marketingOptIn}
+                        onChange={(e) => setMarketingOptIn(e.target.checked)}
+                        className="mt-0.5 rounded border-[#dadce0] text-[#1a73e8] focus:ring-[#1a73e8]"
+                      />
+                      <span className="leading-relaxed">
+                        Optional: Send me product updates and offers by email.
+                      </span>
+                    </label>
                   )}
 
                   {error && (
@@ -297,9 +299,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
                     onClick={() => {
                       setMode(mode === 'signin' ? 'register' : 'signin');
                       setMarketingOptIn(false);
-                      setWhatsappNumber('');
-                      setWhatsappConsent(false);
-                      setTelegramHandle('');
+                      setPhoneNumber('');
                       setError(null);
                     }}
                     className="text-[#1a73e8] dark:text-[#8ab4f8] hover:underline font-semibold cursor-pointer py-1"
@@ -311,11 +311,38 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
             </div>
 
             <div className="mt-4 text-center text-xs text-[#5f6368] dark:text-[#9aa0a6] space-x-3">
-              <a href="/terms" className="hover:text-[#1a73e8]">Terms</a>
+              <a
+                href="/terms"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/terms');
+                }}
+                className="hover:text-[#1a73e8]"
+              >
+                Terms
+              </a>
               <span aria-hidden="true">·</span>
-              <a href="/privacy" className="hover:text-[#1a73e8]">Privacy</a>
+              <a
+                href="/privacy"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/privacy');
+                }}
+                className="hover:text-[#1a73e8]"
+              >
+                Privacy
+              </a>
               <span aria-hidden="true">·</span>
-              <a href="/legal" className="hover:text-[#1a73e8]">Legal</a>
+              <a
+                href="/legal"
+                onClick={(e) => {
+                  e.preventDefault();
+                  navigateTo('/legal');
+                }}
+                className="hover:text-[#1a73e8]"
+              >
+                Legal
+              </a>
             </div>
           </div>
         </div>
@@ -323,9 +350,15 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onSuccess }) => {
 
       <GoogleProfileOnboardingModal
         isOpen={isOnboardingOpen}
+        mode="onboarding"
         onClose={() => setIsOnboardingOpen(false)}
         initialName={pendingGoogleUser.name}
+        initialPhone={pendingGoogleUser.phone}
         email={pendingGoogleUser.email}
+        onSignOut={() => {
+          setIsOnboardingOpen(false);
+          logout().catch(() => {});
+        }}
         onSuccess={() => {
           setIsOnboardingOpen(false);
           onSuccess();

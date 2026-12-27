@@ -13,5 +13,6 @@ export const GCP_FIREBASE_CONFIG = {
   firestoreDatabaseId: '(default)',
   storageBucket: 'alfa-news-service-test-project.firebasestorage.app',
   messagingSenderId: '970306052942',
+  measurementId: 'G-534J8MHTSJ',
   oAuthClientId: '970306052942-v8nui4keia6k8kvvntgh02hset1qcqi8.apps.googleusercontent.com',
 } as const;

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Newspaper,
   ShoppingBag,
@@ -51,12 +51,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [expandedStoryId, setExpandedStoryId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'queue' | 'dispatches'>('queue');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [refreshTick, setRefreshTick] = useState(0);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3200);
-  };
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const reloadData = useCallback(() => {
     const tenantId = currentTenant.tenantId;
@@ -80,7 +94,6 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         .getPurchasedNewsForTenant(tenantId)
         .filter((item) => item.license.status === 'ACTIVE').length
     );
-    setRefreshTick((t) => t + 1);
   }, [currentTenant.tenantId]);
 
   useEffect(() => {
@@ -168,7 +181,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     0;
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto" key={refreshTick}>
+    <div className="space-y-5 max-w-7xl mx-auto">
       {toastMessage && (
         <div className="fixed bottom-20 lg:bottom-6 right-4 left-4 sm:left-auto sm:right-6 z-50 bg-[#202124] text-white px-4 py-3 rounded-xl shadow-xl flex items-center gap-2 text-xs font-medium border border-[#3c4043]">
           <CheckCircle2 className="w-4 h-4 text-[#34a853] shrink-0" />

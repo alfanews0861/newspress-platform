@@ -64,7 +64,13 @@ export const MarketplaceStoryDetailPage: React.FC = () => {
       ? window.location.hash
       : window.location.pathname;
     const parts = raw.split('/marketplace/story/');
-    return parts[1] ? parts[1].split('?')[0].split('/')[0] : '';
+    const segment = parts[1] ? parts[1].split('?')[0].split('/')[0] : '';
+    if (!segment) return '';
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
   };
 
   const listingId = getListingIdFromUrl();
@@ -94,7 +100,7 @@ export const MarketplaceStoryDetailPage: React.FC = () => {
     const applyListing = (item: MarketplaceListing | undefined) => {
       if (!active) return;
       setListing(item);
-      if (item && item.licenseOptions.length > 0) {
+      if (item && Array.isArray(item.licenseOptions) && item.licenseOptions.length > 0) {
         setSelectedLicense(item.licenseOptions[0]);
       }
       if (item) {

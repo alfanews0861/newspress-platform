@@ -288,6 +288,47 @@ export const EditionDeliveryService = {
     });
   },
 
+  /**
+   * Automatically subscribes new users to WhatsApp (using their contact mobile number)
+   * and Telegram delivery by default when they have not configured delivery settings yet.
+   * Respects existing preferences so users who later opt out are never re-subscribed.
+   */
+  async ensureDefaultSubscription(phoneNumber: string, tenantId?: string): Promise<void> {
+    const uid = auth?.currentUser?.uid || '';
+    if (!uid) return;
+    const waPhone = normalizeIndianPhoneClient(phoneNumber || '');
+    if (!waPhone || waPhone.length < 10) return;
+
+    if (isFirebaseConfigured && db) {
+      try {
+        const snap = await getDoc(doc(db, 'editionDeliverySettings', uid));
+        if (snap.exists()) {
+          return;
+        }
+      } catch {
+        // Avoid overwriting existing opt-outs if preference check fails
+        return;
+      }
+    }
+
+    await this.saveSettings({
+      tenantId: tenantId || `tenant_${uid}`,
+      whatsapp: {
+        enabled: true,
+        phoneNumber: waPhone,
+        consentGranted: true,
+      },
+      telegram: {
+        enabled: true,
+        targets: [],
+      },
+      triggers: {
+        onNightlyEdition: true,
+        onManualRegeneration: true,
+      },
+    });
+  },
+
   async sendTest(params: {
     channel: 'whatsapp' | 'telegram';
     phoneNumber?: string;

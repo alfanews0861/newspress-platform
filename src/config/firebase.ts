@@ -12,6 +12,7 @@ export interface FirebaseClientConfig {
   storageBucket: string;
   messagingSenderId: string;
   appId: string;
+  measurementId?: string;
   firestoreDatabaseId?: string;
 }
 
@@ -58,6 +59,7 @@ export const firebaseConfig: FirebaseClientConfig = {
   storageBucket: getEnvVar('VITE_FIREBASE_STORAGE_BUCKET') || GCP_FIREBASE_CONFIG.storageBucket,
   messagingSenderId: getEnvVar('VITE_FIREBASE_MESSAGING_SENDER_ID') || GCP_FIREBASE_CONFIG.messagingSenderId,
   appId: getEnvVar('VITE_FIREBASE_APP_ID') || GCP_FIREBASE_CONFIG.appId,
+  measurementId: getEnvVar('VITE_FIREBASE_MEASUREMENT_ID') || GCP_FIREBASE_CONFIG.measurementId,
   firestoreDatabaseId: resolveFirestoreDatabaseId(),
 };
 

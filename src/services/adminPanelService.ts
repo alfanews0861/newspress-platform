@@ -305,6 +305,20 @@ function maxIsoDate(...dates: Array<string | undefined | null>): string | undefi
   return bestIso;
 }
 
+const GENERIC_SHARED_TENANT_IDS = new Set([
+  'tenant-primary',
+  'tenant-default',
+  'tenant_default',
+  'default',
+  'primary',
+  'tenant-metro-chronicle',
+]);
+
+function isGenericSharedTenantId(id?: string | null): boolean {
+  if (!id) return true;
+  return GENERIC_SHARED_TENANT_IDS.has(String(id).trim().toLowerCase());
+}
+
 async function fetchBoundedCollection(collectionName: string, maxRows = 500): Promise<any[]> {
   if (!isFirebaseConfigured || !db) return [];
   try {
@@ -422,19 +436,70 @@ export const AdminPanelService = {
         .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
     }
 
-    // Lookup maps by uid and tenantId
+    // Collect every known UID across Firestore users, server subscriptions, and server states
+    const fsUserByUid = new Map<string, any>();
+    const uidByEmail = new Map<string, string>();
+    const tenantOwners = new Map<string, Set<string>>();
+    for (const u of fsUsers) {
+      const uid = String(u.uid || u.__docId || '');
+      if (!uid) continue;
+      fsUserByUid.set(uid, u);
+      if (typeof u.email === 'string' && u.email) {
+        uidByEmail.set(u.email.trim().toLowerCase(), uid);
+      }
+      const rawTid = typeof u.activeTenantId === 'string' ? u.activeTenantId.trim() : '';
+      if (rawTid && !isGenericSharedTenantId(rawTid)) {
+        const owners = tenantOwners.get(rawTid) || new Set<string>();
+        owners.add(uid);
+        tenantOwners.set(rawTid, owners);
+      }
+      const canonicalTid = `tenant_${uid}`;
+      const canonicalOwners = tenantOwners.get(canonicalTid) || new Set<string>();
+      canonicalOwners.add(uid);
+      tenantOwners.set(canonicalTid, canonicalOwners);
+    }
+
+    // Only map tenantId -> uid when strictly unique (1 owner) and never a generic fallback ID
+    const uidByTenant = new Map<string, string>();
+    for (const [tid, owners] of tenantOwners.entries()) {
+      if (owners.size === 1) {
+        uidByTenant.set(tid, Array.from(owners)[0]);
+      }
+    }
+
+    // Lookup maps strictly isolated by uid (and unique non-generic tenantId only)
+    const isBetterSub = (candidate: any, existing: any): boolean => {
+      if (!existing) return true;
+      const candDocId = String(candidate.subscriptionId || candidate.__docId || '');
+      const existDocId = String(existing.subscriptionId || existing.__docId || '');
+      const candCanonical = Boolean(candidate.uid && candDocId === `sub_${candidate.uid}`);
+      const existCanonical = Boolean(existing.uid && existDocId === `sub_${existing.uid}`);
+      if (candCanonical !== existCanonical) return candCanonical;
+      return String(candidate.updatedAt || '').localeCompare(String(existing.updatedAt || '')) >= 0;
+    };
+
     const serverSubByUid = new Map<string, ServerSubscriptionSnapshot>();
     const serverSubByTenant = new Map<string, ServerSubscriptionSnapshot>();
     for (const s of serverSubs) {
-      if (s.uid) serverSubByUid.set(s.uid, s);
-      if (s.tenantId) serverSubByTenant.set(s.tenantId, s);
+      if (s.uid && isBetterSub(s, serverSubByUid.get(s.uid))) {
+        serverSubByUid.set(s.uid, s);
+      }
+      if (s.tenantId && !isGenericSharedTenantId(s.tenantId) && isBetterSub(s, serverSubByTenant.get(s.tenantId))) {
+        serverSubByTenant.set(s.tenantId, s);
+      }
     }
 
     const fsSubByUid = new Map<string, any>();
     const fsSubByTenant = new Map<string, any>();
     for (const fsSub of fsSubs) {
-      if (fsSub.uid) fsSubByUid.set(String(fsSub.uid), fsSub);
-      if (fsSub.tenantId) fsSubByTenant.set(String(fsSub.tenantId), fsSub);
+      const subUid = fsSub.uid ? String(fsSub.uid).trim() : '';
+      const subTid = fsSub.tenantId ? String(fsSub.tenantId).trim() : '';
+      if (subUid && isBetterSub(fsSub, fsSubByUid.get(subUid))) {
+        fsSubByUid.set(subUid, fsSub);
+      }
+      if (subTid && !isGenericSharedTenantId(subTid) && isBetterSub(fsSub, fsSubByTenant.get(subTid))) {
+        fsSubByTenant.set(subTid, fsSub);
+      }
     }
 
     const stateByUid = new Map<string, ServerUserStateSnapshot>();
@@ -445,52 +510,40 @@ export const AdminPanelService = {
     const tenantById = new Map<string, any>();
     for (const t of fsTenants) {
       const tid = String(t.tenantId || t.__docId || '');
-      if (tid) tenantById.set(tid, t);
+      if (tid && !isGenericSharedTenantId(tid)) tenantById.set(tid, t);
     }
 
-    const fsUserByUid = new Map<string, any>();
-    const uidByEmail = new Map<string, string>();
-    const uidByTenant = new Map<string, string>();
-    for (const u of fsUsers) {
-      const uid = String(u.uid || u.__docId || '');
-      if (!uid) continue;
-      fsUserByUid.set(uid, u);
-      if (typeof u.email === 'string' && u.email) {
-        uidByEmail.set(u.email.trim().toLowerCase(), uid);
-      }
-      const tid = String(u.activeTenantId || `tenant_${uid}`);
-      uidByTenant.set(tid, uid);
-    }
-
-    // Collect every known UID across Firestore users, server subscriptions, and server states
     const allUids = new Set<string>();
     for (const uid of fsUserByUid.keys()) allUids.add(uid);
     for (const s of serverSubs) {
-      if (s.uid) allUids.add(s.uid);
+      if (s.uid && !isGenericSharedTenantId(s.uid)) allUids.add(s.uid);
     }
     for (const st of serverStates) {
       if (st.uid) allUids.add(st.uid);
     }
     for (const fSub of fsSubs) {
-      if (fSub.uid) allUids.add(String(fSub.uid));
+      const subUid = fSub.uid ? String(fSub.uid).trim() : '';
+      if (subUid && !isGenericSharedTenantId(subUid)) allUids.add(subUid);
     }
 
-    // Map helper to resolve a record to a uid
+    // Map helper to resolve a record to a uid (never collapses onto shared fallback tenants)
     const resolveUid = (uid?: string, tenantId?: string, email?: string): string => {
       if (uid && allUids.has(uid)) return uid;
       if (uid && uid.startsWith('tenant_')) {
         const stripped = uid.slice(7);
         if (allUids.has(stripped)) return stripped;
       }
-      if (tenantId && uidByTenant.has(tenantId)) return uidByTenant.get(tenantId)!;
-      if (tenantId && tenantId.startsWith('tenant_')) {
-        const stripped = tenantId.slice(7);
-        if (allUids.has(stripped)) return stripped;
+      if (tenantId && !isGenericSharedTenantId(tenantId)) {
+        if (uidByTenant.has(tenantId)) return uidByTenant.get(tenantId)!;
+        if (tenantId.startsWith('tenant_')) {
+          const stripped = tenantId.slice(7);
+          if (allUids.has(stripped)) return stripped;
+        }
       }
       if (email && uidByEmail.has(email.trim().toLowerCase())) {
         return uidByEmail.get(email.trim().toLowerCase())!;
       }
-      return uid || tenantId || 'unknown';
+      return uid || (tenantId && !isGenericSharedTenantId(tenantId) ? tenantId : 'unknown');
     };
 
     // Index broadcasts, video queue, editions, quotas, prodJobs, payments, supportCases by resolved UID
@@ -512,6 +565,9 @@ export const AdminPanelService = {
       videoItemsByUid.set(uid, list);
     };
 
+    const seenFailedVideoKeys = new Set<string>();
+    const seenFailedEditionKeys = new Set<string>();
+
     for (const b of fsBroadcasts) {
       const uid = resolveUid(b.createdBy, b.tenantId);
       const vidId = String(b.videoId || b.__docId || '');
@@ -519,7 +575,11 @@ export const AdminPanelService = {
       const status = String(b.status || 'published');
       const isFailed = status.toLowerCase() === 'failed';
       if (isFailed) {
-        videoFailedCountByUid.set(uid, (videoFailedCountByUid.get(uid) || 0) + 1);
+        const key = `${uid}::${vidId}`;
+        if (!seenFailedVideoKeys.has(key)) {
+          seenFailedVideoKeys.add(key);
+          videoFailedCountByUid.set(uid, (videoFailedCountByUid.get(uid) || 0) + 1);
+        }
       }
       pushVideo(uid, {
         id: vidId,
@@ -537,7 +597,11 @@ export const AdminPanelService = {
       const status = String(qItem.status || 'QUEUED').toUpperCase();
       const isFailed = status === 'FAILED' || status === 'CANCELLED';
       if (isFailed) {
-        videoFailedCountByUid.set(uid, (videoFailedCountByUid.get(uid) || 0) + 1);
+        const key = `${uid}::${jobId}`;
+        if (!seenFailedVideoKeys.has(key)) {
+          seenFailedVideoKeys.add(key);
+          videoFailedCountByUid.set(uid, (videoFailedCountByUid.get(uid) || 0) + 1);
+        }
         const failKey = `${uid}::VIDEO_QUEUE_JOB::${jobId}`;
         if (!seenFailureKeys.has(failKey)) {
           seenFailureKeys.add(failKey);
@@ -583,7 +647,11 @@ export const AdminPanelService = {
       const status = String(ed.status || 'draft');
       const isFailed = status.toLowerCase().includes('fail');
       if (isFailed) {
-        editionFailedCountByUid.set(uid, (editionFailedCountByUid.get(uid) || 0) + 1);
+        const key = `${uid}::${edId}`;
+        if (!seenFailedEditionKeys.has(key)) {
+          seenFailedEditionKeys.add(key);
+          editionFailedCountByUid.set(uid, (editionFailedCountByUid.get(uid) || 0) + 1);
+        }
       }
       const ts = String(ed.updatedAt || ed.createdAt || ed.editionDate || '');
       editionLatestActivityByUid.set(uid, maxIsoDate(editionLatestActivityByUid.get(uid), ts) || ts);
@@ -686,28 +754,57 @@ export const AdminPanelService = {
     for (const f of allFailures) {
       const uid = resolveUid(f.uid, f.tenantId, f.email);
       if (f.category === 'EDITION' && f.source === 'server') {
-        editionFailedCountByUid.set(uid, (editionFailedCountByUid.get(uid) || 0) + 1);
+        const key = `${uid}::${f.entityId || f.failureId}`;
+        if (!seenFailedEditionKeys.has(key)) {
+          seenFailedEditionKeys.add(key);
+          editionFailedCountByUid.set(uid, (editionFailedCountByUid.get(uid) || 0) + 1);
+        }
       }
       if (f.category === 'VIDEO' && f.source === 'server') {
-        videoFailedCountByUid.set(uid, (videoFailedCountByUid.get(uid) || 0) + 1);
+        const key = `${uid}::${f.entityId || f.failureId}`;
+        if (!seenFailedVideoKeys.has(key)) {
+          seenFailedVideoKeys.add(key);
+          videoFailedCountByUid.set(uid, (videoFailedCountByUid.get(uid) || 0) + 1);
+        }
       }
       const list = failuresByUid.get(uid) || [];
       list.push(f);
       failuresByUid.set(uid, list);
     }
 
-    // Assemble unified per-user records
+    // Assemble unified per-user records (strictly isolated — zero cross-tenant bleed)
     const users: AdminUserSummary[] = [];
+    const pickOwnedSub = (uid: string, sub?: any): any | undefined => {
+      if (!sub) return undefined;
+      const subUid = sub.uid ? String(sub.uid).trim() : '';
+      if (subUid && subUid !== uid) return undefined;
+      return sub;
+    };
+
     for (const uid of allUids) {
       if (!uid || uid === 'unknown') continue;
       const fsUser = fsUserByUid.get(uid);
       const state = stateByUid.get(uid);
-      const sSub = serverSubByUid.get(uid) || (fsUser?.activeTenantId ? serverSubByTenant.get(fsUser.activeTenantId) : undefined);
-      const fSub = fsSubByUid.get(uid) || (fsUser?.activeTenantId ? fsSubByTenant.get(fsUser.activeTenantId) : undefined);
+      const rawUserTenantId = typeof fsUser?.activeTenantId === 'string' ? fsUser.activeTenantId.trim() : '';
+      const safeUserTenantId =
+        rawUserTenantId && !isGenericSharedTenantId(rawUserTenantId) && uidByTenant.get(rawUserTenantId) === uid
+          ? rawUserTenantId
+          : '';
 
-      const tenantId = String(
-        fsUser?.activeTenantId || sSub?.tenantId || fSub?.tenantId || state?.tenantId || `tenant_${uid}`
-      );
+      const sSub =
+        pickOwnedSub(uid, serverSubByUid.get(uid)) ||
+        (safeUserTenantId ? pickOwnedSub(uid, serverSubByTenant.get(safeUserTenantId)) : undefined);
+      const fSub =
+        pickOwnedSub(uid, fsSubByUid.get(uid)) ||
+        (safeUserTenantId ? pickOwnedSub(uid, fsSubByTenant.get(safeUserTenantId)) : undefined);
+
+      const candidateTenant =
+        safeUserTenantId ||
+        (sSub?.tenantId && !isGenericSharedTenantId(sSub.tenantId) ? String(sSub.tenantId) : '') ||
+        (fSub?.tenantId && !isGenericSharedTenantId(fSub.tenantId) ? String(fSub.tenantId) : '') ||
+        (state?.tenantId && !isGenericSharedTenantId(state.tenantId) ? String(state.tenantId) : '') ||
+        `tenant_${uid}`;
+      const tenantId = candidateTenant;
       const tenantDoc = tenantById.get(tenantId);
 
       const email = String(fsUser?.email || sSub?.email || fSub?.email || state?.email || '').trim();
@@ -727,8 +824,8 @@ export const AdminPanelService = {
       const accountStatusReason =
         state?.reason || fsUser?.suspendedReason || fsUser?.deletedReason || undefined;
 
-      // Subscription & Plan reconciliation
-      const effectiveSub = sSub || fSub;
+      // Subscription & Plan reconciliation (Platform Admins never inherit regular subscriber billing)
+      const effectiveSub = isAdminAccount ? undefined : sSub || fSub;
       const planId = (String(effectiveSub?.planId || (isAdminAccount ? 'PREMIUM' : 'BASIC')).toUpperCase() as PublishingPlanId);
       const catalogPlan = PlanCatalogService.getPlan(planId);
       const planName = isAdminAccount
@@ -738,7 +835,11 @@ export const AdminPanelService = {
       const rawPlanStatus = String(
         effectiveSub?.status || (isAdminAccount ? 'ACTIVE' : planId === 'BASIC' ? 'TRIALING' : 'UNPAID')
       ).toUpperCase();
-      const currentPeriodEnd = effectiveSub?.currentPeriodEnd ? String(effectiveSub.currentPeriodEnd) : undefined;
+      const currentPeriodEnd = isAdminAccount
+        ? undefined
+        : effectiveSub?.currentPeriodEnd
+        ? String(effectiveSub.currentPeriodEnd)
+        : undefined;
       const isPeriodExpired = Boolean(
         currentPeriodEnd && Number.isFinite(new Date(currentPeriodEnd).getTime()) && new Date(currentPeriodEnd).getTime() <= Date.now()
       );
@@ -754,7 +855,9 @@ export const AdminPanelService = {
           : (rawPlanStatus as AdminUserSummary['planStatus']);
 
       const billingInterval: BillingInterval =
-        String(effectiveSub?.billingInterval || 'MONTHLY').toUpperCase() === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
+        String(effectiveSub?.billingInterval || (isAdminAccount ? 'ANNUAL' : 'MONTHLY')).toUpperCase() === 'ANNUAL'
+          ? 'ANNUAL'
+          : 'MONTHLY';
 
       const baseEditions = catalogPlan?.limits.editionLimit ?? (planId === 'BASIC' ? 2 : 30);
       const baseVideos = catalogPlan?.limits.youtubeVideoLimit ?? (planId === 'BASIC' ? 2 : 20);
@@ -794,9 +897,9 @@ export const AdminPanelService = {
       );
       const unresolvedFailuresCount = userFailures.filter((f) => !f.resolved).length;
 
-      const walletBalanceInr = Number(effectiveSub?.walletBalanceInr || 0);
-      const amountPaidInr = Number(effectiveSub?.amountPaidInr || 0);
-      const manualCreditsInr = Number(effectiveSub?.manualCreditsInr || 0);
+      const walletBalanceInr = isAdminAccount ? 0 : Number(effectiveSub?.walletBalanceInr || 0);
+      const amountPaidInr = isAdminAccount ? 0 : Number(effectiveSub?.amountPaidInr || 0);
+      const manualCreditsInr = isAdminAccount ? 0 : Number(effectiveSub?.manualCreditsInr || 0);
 
       const createdAt = fsUser?.createdAt || effectiveSub?.currentPeriodStart || undefined;
       const lastLoginAt = maxIsoDate(fsUser?.lastLoginAt, state?.lastLoginAt, effectiveSub?.lastLoginAt);
@@ -814,6 +917,7 @@ export const AdminPanelService = {
 
       const isPaidAccount =
         !isAdminAccount &&
+        accountStatus !== 'deleted' &&
         ((planId !== 'BASIC' && (planStatus === 'ACTIVE' || amountPaidInr > 0)) || walletBalanceInr > 0);
       const isInactive =
         !isAdminAccount &&
@@ -837,6 +941,7 @@ export const AdminPanelService = {
         videosCreatedCount > 0;
       const isTrialUsedUnpaid =
         !isAdminAccount &&
+        accountStatus === 'active' &&
         planId === 'BASIC' &&
         amountPaidInr === 0 &&
         walletBalanceInr === 0 &&
@@ -910,7 +1015,7 @@ export const AdminPanelService = {
       suspendedUsers: users.filter((u) => u.accountStatus === 'suspended').length,
       deletedUsers: users.filter((u) => u.accountStatus === 'deleted').length,
       paidSubscribers: users.filter((u) => u.isPaidAccount && u.planStatus === 'ACTIVE').length,
-      trialUsers: users.filter((u) => !u.isAdminAccount && u.planId === 'BASIC').length,
+      trialUsers: users.filter((u) => !u.isAdminAccount && u.accountStatus !== 'deleted' && u.planId === 'BASIC').length,
       inactiveUsers: users.filter((u) => u.isInactive).length,
       paidButInactiveUsers: users.filter((u) => u.isPaidButInactive).length,
       trialUsedUnpaidUsers: users.filter((u) => u.isTrialUsedUnpaid).length,
@@ -921,7 +1026,9 @@ export const AdminPanelService = {
       unresolvedFailures: allFailures.filter((f) => !f.resolved).length,
       totalFailures: allFailures.length,
       totalGatewayRevenueInr: users.reduce((s, u) => s + u.amountPaidInr, 0),
-      totalWalletLiabilityInr: users.reduce((s, u) => s + u.walletBalanceInr, 0),
+      totalWalletLiabilityInr: users
+        .filter((u) => u.accountStatus !== 'deleted')
+        .reduce((s, u) => s + u.walletBalanceInr, 0),
       totalManualCreditsInr: users.reduce((s, u) => s + u.manualCreditsInr, 0),
       openSupportCases: totalOpenSupportCases,
     };

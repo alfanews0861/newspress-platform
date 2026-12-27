@@ -62,11 +62,16 @@ function escapeDomText(str: string): string {
     .replace(/>/g, '&gt;');
 }
 
-function formatParagraphsForMeasurement(rawText: string, hasDateline: boolean): string {
+function formatParagraphsForMeasurement(
+  rawText: string,
+  hasDateline: boolean,
+  script = 'en'
+): string {
   const normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
   if (!normalized) return '';
+  const datelineLabel = script === 'te' ? 'న్యూస్ డెస్క్:' : 'News Desk:';
   const datelinePrefix = hasDateline
-    ? '<span style="font-weight:600;margin-right:4px;">న్యూస్ డెస్క్:</span>'
+    ? `<span style="font-weight:600;margin-right:4px;">${datelineLabel}</span>`
     : '';
   const explicit = normalized
     .split(/\n{2,}/)
@@ -325,7 +330,7 @@ export async function measureStoriesInBrowserDom(
       const merged = mergeLeadAndBodyWithoutDuplication(story.leadParagraph, story.bodyContent, script);
       const fullBody = merged.mergedText;
       const hasInlineDateline = /^[^:]{2,34}:/.test(fullBody);
-      const bodyHtml = formatParagraphsForMeasurement(fullBody, !hasInlineDateline);
+      const bodyHtml = formatParagraphsForMeasurement(fullBody, !hasInlineDateline, script);
       const bulletList = Array.isArray((story as any).bulletPoints) ? (story as any).bulletPoints : [];
       const bulletsHeightPx = bulletList.length > 0 ? Math.min(62, bulletList.length * 16 + 10) : 0;
 

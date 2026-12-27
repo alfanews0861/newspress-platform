@@ -3712,6 +3712,14 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
     }
   );
 
+  // Return JSON 404 for unmatched /api/* endpoints instead of falling through to SPA HTML
+  app.all('/api/*', (_req: Request, res: Response) => {
+    return res.status(404).json({
+      error: 'API endpoint not found.',
+      code: 'NOT_FOUND',
+    });
+  });
+
   // Ensure API middleware errors (e.g. PayloadTooLargeError or SyntaxError) always return JSON, never HTML
   app.use('/api', (err: any, _req: Request, res: Response, _next: express.NextFunction) => {
     const status = Number(err?.status || err?.statusCode) || 500;
@@ -3807,31 +3815,46 @@ Include at most 2 relevant suggestedLinks (must start with /) and at most 2 foll
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir, { index: false }));
     app.get('*', async (req: Request, res: Response) => {
-      const reqPath = req.path || '/';
-      const cleanRel = reqPath.replace(/^\/+|\/+$/g, '');
-      const candidateFiles = [
-        ...(cleanRel ? [path.join(distDir, cleanRel, 'index.html'), path.join(distDir, `${cleanRel}.html`)] : []),
-        path.join(distDir, 'index.html'),
-      ];
-      const targetHtmlFile = candidateFiles.find((f) => fs.existsSync(f));
-      if (!targetHtmlFile) {
-        return res.status(404).send('Build output not found. Run npm run build first.');
+      try {
+        const reqPath = req.path || '/';
+        const cleanRel = reqPath.replace(/^\/+|\/+$/g, '');
+        const resolvedDist = path.resolve(distDir);
+        const safeJoinDist = (rel: string): string | null => {
+          const candidate = path.resolve(resolvedDist, rel);
+          return candidate.startsWith(resolvedDist + path.sep) ? candidate : null;
+        };
+        const candidateFiles = [
+          ...(cleanRel
+            ? [
+                safeJoinDist(path.join(cleanRel, 'index.html')),
+                safeJoinDist(`${cleanRel}.html`),
+              ].filter((f): f is string => Boolean(f))
+            : []),
+          path.join(resolvedDist, 'index.html'),
+        ];
+        const targetHtmlFile = candidateFiles.find((f) => fs.existsSync(f));
+        if (!targetHtmlFile) {
+          return res.status(404).send('Build output not found. Run npm run build first.');
+        }
+        const rawHtml = fs.readFileSync(targetHtmlFile, 'utf-8');
+        const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+        const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https');
+        const epaperOgHtml = await injectEpaperOpenGraphHtml(
+          rawHtml,
+          forwardedHost,
+          reqPath,
+          `${proto}://${forwardedHost}${req.originalUrl}`
+        );
+        const seoHtml = epaperOgHtml || applyServerSeo(rawHtml, reqPath);
+        if (isPrivateWorkspacePath(reqPath) && !epaperOgHtml) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        return res.status(200).send(seoHtml);
+      } catch (err) {
+        console.error('[NewsPress Server] Production page render error:', err);
+        return res.status(500).send('Unable to render page right now. Please retry.');
       }
-      const rawHtml = fs.readFileSync(targetHtmlFile, 'utf-8');
-      const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '');
-      const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https');
-      const epaperOgHtml = await injectEpaperOpenGraphHtml(
-        rawHtml,
-        forwardedHost,
-        reqPath,
-        `${proto}://${forwardedHost}${req.originalUrl}`
-      );
-      const seoHtml = epaperOgHtml || applyServerSeo(rawHtml, reqPath);
-      if (isPrivateWorkspacePath(reqPath) && !epaperOgHtml) {
-        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-      }
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      return res.status(200).send(seoHtml);
     });
   }
 

@@ -62,13 +62,19 @@ export class AuthService {
   /**
    * Sign up with email and password.
    */
-  static async signUpWithEmail(email: string, pass: string, displayName: string): Promise<FirebaseUser | null> {
+  static async signUpWithEmail(
+    email: string,
+    pass: string,
+    displayName: string,
+    phoneNumber?: string
+  ): Promise<FirebaseUser | null> {
     if (!isFirebaseConfigured || !auth) {
       throw new AuthError('Authentication service is not configured for registration.');
     }
     try {
       const cred = await createUserWithEmailAndPassword(auth, email, pass);
       const user = cred.user;
+      const cleanedPhone = (phoneNumber || '').trim();
 
       // Create base Person and User records in Firestore
       if (db) {
@@ -79,6 +85,7 @@ export class AuthService {
           personId,
           legalName: displayName,
           email,
+          ...(cleanedPhone ? { phone: cleanedPhone } : {}),
           createdAt: now,
           updatedAt: now,
         };
@@ -88,6 +95,7 @@ export class AuthService {
           personId,
           email,
           displayName,
+          ...(cleanedPhone ? { phoneNumber: cleanedPhone, onboardingCompleted: true } : {}),
           platformRole: isPlatformAdminEmail(email) ? 'super_admin' : 'none',
           activeTenantId: `tenant_${user.uid}`,
           status: 'active',
@@ -104,6 +112,76 @@ export class AuthService {
       const message = err instanceof Error ? err.message : 'Registration failed';
       throw new AuthError(message, 'SIGN_UP_FAILED', { email }, err);
     }
+  }
+
+  /**
+   * Persist user's display name and contact mobile number to Firestore (default DB)
+   * so the team can reach them and onboarding is not repeated across devices.
+   */
+  static async saveContactPhone(params: {
+    uid: string;
+    personId?: string;
+    email?: string;
+    displayName: string;
+    phoneNumber: string;
+  }): Promise<void> {
+    if (!isFirebaseConfigured || !db || !params.uid) {
+      return;
+    }
+    const now = new Date().toISOString();
+    const cleanedName = params.displayName.trim();
+    const cleanedPhone = params.phoneNumber.trim();
+    const personId = params.personId || `person_${params.uid}`;
+    const userRef = doc(db, 'users', params.uid);
+    const personRef = doc(db, 'persons', personId);
+
+    const existingUserSnap = await getDoc(userRef);
+    if (existingUserSnap.exists()) {
+      const existing = existingUserSnap.data() as Partial<User>;
+      await setDoc(
+        userRef,
+        {
+          uid: params.uid,
+          email: existing.email || params.email || '',
+          platformRole: existing.platformRole || 'none',
+          ...(cleanedName ? { displayName: cleanedName } : {}),
+          phoneNumber: cleanedPhone,
+          onboardingCompleted: true,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    } else {
+      await setDoc(
+        userRef,
+        {
+          uid: params.uid,
+          personId,
+          email: params.email || '',
+          displayName: cleanedName || 'Publisher',
+          phoneNumber: cleanedPhone,
+          onboardingCompleted: true,
+          platformRole: isPlatformAdminEmail(params.email) ? 'super_admin' : 'none',
+          activeTenantId: `tenant_${params.uid}`,
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+    }
+
+    await setDoc(
+      personRef,
+      {
+        personId,
+        ...(params.email ? { email: params.email } : {}),
+        ...(cleanedName ? { legalName: cleanedName } : {}),
+        phone: cleanedPhone,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
   }
 
   /**
@@ -294,7 +372,23 @@ export class AuthService {
     }
 
     const now = new Date().toISOString();
-    const resolvedTenantId = activeTenantId || user?.activeTenantId || `tenant_${firebaseUser.uid}`;
+    const isGenericTenantId = (tid?: string | null): boolean => {
+      if (!tid) return true;
+      const norm = tid.trim().toLowerCase();
+      return (
+        norm === 'tenant-primary' ||
+        norm === 'tenant-default' ||
+        norm === 'tenant_default' ||
+        norm === 'default' ||
+        norm === 'primary' ||
+        norm === 'tenant-metro-chronicle'
+      );
+    };
+    const resolvedTenantId = !isGenericTenantId(user?.activeTenantId)
+      ? user!.activeTenantId!
+      : !isGenericTenantId(activeTenantId)
+      ? activeTenantId
+      : `tenant_${firebaseUser.uid}`;
     const verifiedEmail = firebaseUser.email || user?.email || '';
     const isStrictAdmin = isPlatformAdminEmail(verifiedEmail) && firebaseUser.emailVerified !== false;
 
@@ -335,10 +429,20 @@ export class AuthService {
         }
       }
     } else if (isFirebaseConfigured && db) {
+      const needsTenantRepair = isGenericTenantId(user.activeTenantId);
       const lastLoginMs = user.lastLoginAt ? new Date(user.lastLoginAt).getTime() : 0;
-      if (!lastLoginMs || Date.now() - lastLoginMs > 3600_000) {
-        user = { ...user, lastLoginAt: now };
-        setDoc(doc(db, 'users', firebaseUser.uid), { lastLoginAt: now, updatedAt: now }, { merge: true }).catch(() => {});
+      const needsLoginTouch = !lastLoginMs || Date.now() - lastLoginMs > 3600_000;
+      if (needsTenantRepair || needsLoginTouch) {
+        const patch: Record<string, unknown> = { updatedAt: now };
+        if (needsTenantRepair) {
+          patch.activeTenantId = resolvedTenantId;
+          user = { ...user, activeTenantId: resolvedTenantId };
+        }
+        if (needsLoginTouch) {
+          patch.lastLoginAt = now;
+          user = { ...user, lastLoginAt: now };
+        }
+        setDoc(doc(db, 'users', firebaseUser.uid), patch, { merge: true }).catch(() => {});
       }
     }
 

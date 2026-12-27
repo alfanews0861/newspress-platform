@@ -12,6 +12,7 @@ import { useAuth } from '../hooks/useAuth';
 import { LoadingState } from '../components/ui/LoadingState';
 import { getCurrentPath, navigateTo } from '../utils/navigation';
 import { updateSEO } from '../utils/seo';
+import { trackPageView } from '../services/firebase';
 import { AffiliateService } from '../services/affiliateService';
 import { isRouteUnlockedWithoutPayment } from '../config/entitlementRoutes';
 import { SubscriptionGate } from '../components/billing/SubscriptionGate';
@@ -324,6 +325,7 @@ export const AppContent: React.FC = () => {
           // Ignore sandboxed history errors
         }
         updateSEO(nextPath);
+        trackPageView(nextPath);
       }
     };
 
@@ -332,6 +334,7 @@ export const AppContent: React.FC = () => {
       const nextPath = getCurrentPath();
       setCurrentPath(nextPath);
       updateSEO(nextPath);
+      trackPageView(nextPath);
     };
 
     window.addEventListener('navigate', handleNavigate);
@@ -750,7 +753,13 @@ export const AppContent: React.FC = () => {
           return <MarketplaceStoryDetailPage />;
         }
         if (basePath.startsWith('/marketplace/reporter/')) {
-          const targetId = decodeURIComponent(basePath.replace('/marketplace/reporter/', '').split('/')[0] || '');
+          const rawId = basePath.replace('/marketplace/reporter/', '').split('/')[0] || '';
+          let targetId = rawId;
+          try {
+            targetId = decodeURIComponent(rawId);
+          } catch {
+            // Keep raw segment if URL encoding is malformed
+          }
           return <ReporterProfilePage reporterId={targetId || undefined} />;
         }
         if (basePath.startsWith('/marketplace/purchase-confirmation/')) {
@@ -787,7 +796,7 @@ export const AppContent: React.FC = () => {
 
   return (
     <Suspense fallback={<WorkspaceLoadingFallback />}>
-      <DashboardLayout currentPath={basePath} onNavigate={navigateTo}>
+      <DashboardLayout currentPath={currentPath} onNavigate={navigateTo}>
         {renderGatedContent()}
       </DashboardLayout>
     </Suspense>

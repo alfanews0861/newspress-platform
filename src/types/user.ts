@@ -33,6 +33,8 @@ export interface User {
   personId: string;
   email: string;
   displayName: string;
+  phoneNumber?: string;
+  onboardingCompleted?: boolean;
   avatarUrl?: string;
   platformRole: PlatformRole;
   role?: string;

@@ -94,7 +94,7 @@ interface UserPortalPageProps {
 }
 
 export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'profile', onNavigate }) => {
-  const { user, firebaseUser, entitlement, hasPaidAccess, isPlatformAdmin, refreshEntitlement, deleteAccount } = useAuth();
+  const { user, person, firebaseUser, entitlement, hasPaidAccess, isPlatformAdmin, refreshEntitlement, deleteAccount } = useAuth();
   const { currentTenant } = useTenant();
 
   // Query param & prop tab sync
@@ -380,26 +380,30 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
 
   const openArchivedPaper = (p: DigitalEPaperItem, autoDownload = false) => {
     if (typeof window !== 'undefined') {
-      if (p.editionId) {
-        window.localStorage.setItem('newspress_active_edition_id_v1', p.editionId);
+      try {
+        if (p.editionId) {
+          window.localStorage.setItem('newspress_active_edition_id_v1', p.editionId);
+        }
+        window.localStorage.setItem(
+          'newspress_open_archive_paper_v1',
+          JSON.stringify({
+            id: p.id,
+            editionId: p.editionId || '',
+            brandId: p.brandId || '',
+            editionDate: p.editionDate || '',
+            editionTitle: p.editionTitle || '',
+            pdfDownloadUrl: UserPortalService.isValidSavedPdfUrl(p.pdfDownloadUrl) ? p.pdfDownloadUrl : '',
+            pdfBlobKey: p.pdfBlobKey || '',
+            pageCount: p.pageCount || 4,
+            storyCount: p.storyCount || 0,
+            sizeKb: p.sizeKb || 0,
+            generatedAt: p.generatedAt || '',
+            autoDownload,
+          })
+        );
+      } catch {
+        // Ignore storage quota or sandbox errors
       }
-      window.localStorage.setItem(
-        'newspress_open_archive_paper_v1',
-        JSON.stringify({
-          id: p.id,
-          editionId: p.editionId || '',
-          brandId: p.brandId || '',
-          editionDate: p.editionDate || '',
-          editionTitle: p.editionTitle || '',
-          pdfDownloadUrl: UserPortalService.isValidSavedPdfUrl(p.pdfDownloadUrl) ? p.pdfDownloadUrl : '',
-          pdfBlobKey: p.pdfBlobKey || '',
-          pageCount: p.pageCount || 4,
-          storyCount: p.storyCount || 0,
-          sizeKb: p.sizeKb || 0,
-          generatedAt: p.generatedAt || '',
-          autoDownload,
-        })
-      );
     }
     if (onNavigate) {
       onNavigate('/newspaper/print-edition');
@@ -719,22 +723,27 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                   <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 font-mono">{profile.email}</div>
                 </div>
                 <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Mobile Number (OTP Verified)</div>
-                  <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 font-mono">{profile.phoneNumber}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Mobile Number</div>
+                  <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5 font-mono">
+                    {user?.phoneNumber || person?.phone || profile.phoneNumber || 'Not added yet'}
+                  </div>
                 </div>
                 <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Role &amp; Permissions</div>
                   <div className="text-sm font-bold text-blue-600 dark:text-blue-400 mt-0.5 capitalize">{profile.role}</div>
                 </div>
                 <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Location &amp; Bureau</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Location &amp; Bureau (Optional)</div>
                   <div className="text-sm font-bold text-slate-900 dark:text-white mt-0.5">
-                    {profile.mandalOrCity}, {profile.district}, {profile.state} - {profile.pincode}
+                    {[profile.mandalOrCity, profile.district, profile.state].filter(Boolean).join(', ') || 'Not added yet'}
+                    {profile.pincode ? ` - ${profile.pincode}` : ''}
                   </div>
                 </div>
                 <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700">
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Settlement UPI VPA</div>
-                  <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 font-mono">{profile.upiId}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">Settlement UPI VPA (Optional)</div>
+                  <div className="text-sm font-bold text-emerald-600 dark:text-emerald-400 mt-0.5 font-mono">
+                    {profile.upiId || 'Not added yet'}
+                  </div>
                 </div>
               </div>
 
@@ -745,8 +754,15 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
                   <span>Legal Consent &amp; Safe Harbor Audit</span>
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
-                  <div>Accepted Version: <strong className="text-slate-900 dark:text-white">{profile.agreementsVersion}</strong></div>
-                  <div>Audit Timestamp: <strong className="text-slate-900 dark:text-white">{new Date(profile.agreementsAcceptedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</strong></div>
+                  <div>Accepted Version: <strong className="text-slate-900 dark:text-white">{profile.agreementsVersion || 'YouPress-v3.0-2026'}</strong></div>
+                  <div>
+                    Audit Timestamp:{' '}
+                    <strong className="text-slate-900 dark:text-white">
+                      {profile.agreementsAcceptedAt && !Number.isNaN(Date.parse(profile.agreementsAcceptedAt))
+                        ? new Date(profile.agreementsAcceptedAt).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })
+                        : 'Pending'}
+                    </strong>
+                  </div>
                   <div className="text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1 pt-1">
                     <CheckCircle2 className="w-3.5 h-3.5" />
                     <span>IT Act Section 79 Safe Harbor, DPDP Act 2023, and Google/YouTube Limited Use terms confirmed.</span>
@@ -1695,12 +1711,14 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
       {/* Profile Onboarding Modal */}
       <GoogleProfileOnboardingModal
         isOpen={isOnboardingModalOpen}
+        mode="edit"
         onClose={() => setIsOnboardingModalOpen(false)}
-        initialName={profile.displayName}
-        email={profile.email}
+        initialName={user?.displayName || profile.displayName}
+        initialPhone={user?.phoneNumber || person?.phone || profile.phoneNumber}
+        email={user?.email || profile.email}
         onSuccess={(updated) => {
           setProfile(updated);
-          showNotification('Profile details updated.');
+          showNotification('Contact details updated.');
         }}
       />
     </div>

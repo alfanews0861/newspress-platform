@@ -724,7 +724,9 @@ export const AdminControlCenterPage: React.FC = () => {
               </div>
               <div className="divide-y divide-[#e0e3e7] dark:divide-[#3c4043] text-xs">
                 {(['BASIC', 'PAY_AS_YOU_GO', 'STANDARD', 'BROADCAST_PRO', 'PREMIUM'] as const).map((pid) => {
-                  const group = snapshot.users.filter((u) => !u.isAdminAccount && u.planId === pid);
+                  const group = snapshot.users.filter(
+                    (u) => !u.isAdminAccount && u.accountStatus !== 'deleted' && u.planId === pid
+                  );
                   const activeCount = group.filter((u) => u.planStatus === 'ACTIVE' || u.planStatus === 'TRIALING').length;
                   return (
                     <div key={pid} className="px-4 py-2.5 flex items-center justify-between">

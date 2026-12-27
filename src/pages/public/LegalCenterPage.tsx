@@ -56,8 +56,12 @@ export const LegalCenterPage: React.FC<LegalCenterPageProps> = ({
   const [activeTab, setActiveTab] = useState<LegalTabKey>(initialTab);
   const [lang, setLang] = useState<'en' | 'te' | 'hi'>(() => {
     if (typeof window !== 'undefined') {
-      const saved = localStorage.getItem('newspress_lang');
-      if (saved === 'te' || saved === 'hi') return saved;
+      try {
+        const saved = localStorage.getItem('newspress_lang');
+        if (saved === 'te' || saved === 'hi') return saved;
+      } catch {
+        // Ignore storage restrictions
+      }
     }
     return 'en';
   });

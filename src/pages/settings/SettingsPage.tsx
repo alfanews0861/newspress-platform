@@ -61,6 +61,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() => resolveTabFromUrl(initialTab));
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const syncTabFromUrl = useCallback(() => {
     setActiveTab(resolveTabFromUrl(initialTab));
@@ -99,9 +100,29 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
   const [city, setCity] = useState(currentTenant.contact.city || '');
   const [timezone, setTimezone] = useState(currentTenant.primaryTimezone);
 
+  useEffect(() => {
+    setOrgName(currentTenant.organizationName);
+    setLegalName(currentTenant.legalName);
+    setTagline(currentTenant.tagline || '');
+    setContactEmail(currentTenant.contact.email);
+    setCity(currentTenant.contact.city || '');
+    setTimezone(currentTenant.primaryTimezone);
+    setSaveError(null);
+    setSaveSuccess(false);
+  }, [
+    currentTenant.tenantId,
+    currentTenant.organizationName,
+    currentTenant.legalName,
+    currentTenant.tagline,
+    currentTenant.contact.email,
+    currentTenant.contact.city,
+    currentTenant.primaryTimezone,
+  ]);
+
   const handleSaveGeneral = async () => {
     setIsSaving(true);
     setSaveSuccess(false);
+    setSaveError(null);
     try {
       await updateCurrentTenant({
         organizationName: orgName,
@@ -116,6 +137,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
       });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to save organization details. Please try again.';
+      setSaveError(msg);
     } finally {
       setIsSaving(false);
     }
@@ -171,7 +196,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'genera
           title="Organization Details"
           footer={
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              {saveSuccess ? (
+              {saveError ? (
+                <span className="text-[#c5221f] text-xs font-medium">{saveError}</span>
+              ) : saveSuccess ? (
                 <span className="text-[#1e8e3e] flex items-center gap-1.5 text-xs font-semibold">
                   <CheckCircle2 className="w-4 h-4" /> Saved
                 </span>

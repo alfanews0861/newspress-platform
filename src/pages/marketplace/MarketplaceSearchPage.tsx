@@ -32,10 +32,17 @@ export const MarketplaceSearchPage: React.FC = () => {
 
   // Parse initial query params from URL search or hash
   const getInitialQuery = (): string => {
+    const safeDecode = (value: string): string => {
+      try {
+        return decodeURIComponent(value.replace(/\+/g, ' '));
+      } catch {
+        return value;
+      }
+    };
     const searchMatch = window.location.search.match(/[?&]q=([^&]+)/);
-    if (searchMatch) return decodeURIComponent(searchMatch[1]);
+    if (searchMatch) return safeDecode(searchMatch[1]);
     const hashMatch = window.location.hash.match(/[?&]q=([^&]+)/);
-    return hashMatch ? decodeURIComponent(hashMatch[1]) : '';
+    return hashMatch ? safeDecode(hashMatch[1]) : '';
   };
 
   const [keywords, setKeywords] = useState<string>(getInitialQuery());

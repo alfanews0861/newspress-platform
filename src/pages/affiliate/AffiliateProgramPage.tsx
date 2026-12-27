@@ -223,7 +223,7 @@ export const AffiliateProgramPage: React.FC = () => {
 
   const handleShareWhatsApp = (asset: AffiliateMarketingAsset) => {
     const encoded = encodeURIComponent(asset.content);
-    window.open(`https://api.whatsapp.com/send?text=${encoded}`, '_blank');
+    window.open(`https://api.whatsapp.com/send?text=${encoded}`, '_blank', 'noopener,noreferrer');
   };
 
   const handleRequestPayoutSubmit = async (e: React.FormEvent) => {

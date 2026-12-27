@@ -28,6 +28,11 @@ import {
   ShieldCheck,
   CreditCard,
   LifeBuoy,
+  Globe,
+  Wallet,
+  BadgeCheck,
+  Share2,
+  Video,
 } from 'lucide-react';
 import { NAVIGATION_SECTIONS } from '../config/navigation';
 import { usePermission } from '../hooks/usePermission';
@@ -41,16 +46,23 @@ const ICON_MAP: Record<string, React.ReactNode> = {
   youtube_studio: <Youtube className="w-4 h-4" />,
   editions: <BookOpen className="w-4 h-4" />,
   print_edition: <Printer className="w-4 h-4" />,
+  epaper_portal: <Globe className="w-4 h-4" />,
   paper_settings: <Sliders className="w-4 h-4" />,
   marketplace_home: <ShoppingBag className="w-4 h-4" />,
   reporters: <Users className="w-4 h-4" />,
   user_portal: <User className="w-4 h-4" />,
+  user_plan: <CreditCard className="w-4 h-4" />,
+  user_credits: <Wallet className="w-4 h-4" />,
+  user_paper: <BookOpen className="w-4 h-4" />,
+  user_reporter: <BadgeCheck className="w-4 h-4" />,
+  user_broadcast_logs: <Video className="w-4 h-4" />,
   admin_console: <ShieldCheck className="w-4 h-4" />,
   admin_billing: <CreditCard className="w-4 h-4" />,
   admin_platform: <Sliders className="w-4 h-4" />,
   admin_support: <LifeBuoy className="w-4 h-4" />,
   wire_feeds: <Rss className="w-4 h-4" />,
   settings: <Settings className="w-4 h-4" />,
+  affiliate: <Share2 className="w-4 h-4" />,
   help_center: <HelpCircle className="w-4 h-4" />,
   contact_us: <Mail className="w-4 h-4" />,
   messages: <MessageSquare className="w-4 h-4" />,
@@ -99,7 +111,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed top-0 lg:top-[70px] bottom-0 left-0 z-50 bg-white dark:bg-[#1a1c1e] border-r border-[#e0e3e7] dark:border-[#3c4043] flex flex-col transition-transform duration-200 shadow-2xl lg:shadow-none ${
+        className={`fixed top-0 lg:top-[67px] bottom-0 left-0 z-50 bg-white dark:bg-[#1a1c1e] border-r border-[#e0e3e7] dark:border-[#3c4043] flex flex-col transition-transform duration-200 shadow-2xl lg:shadow-none ${
           isCollapsed ? 'lg:w-20 w-72' : 'w-72 lg:w-60'
         } ${isOpenMobile ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
       >
@@ -173,10 +185,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         (itemTab === 'plan' && (currentBase === '/user/plan' || currentBase === '/finance/billing')) ||
                         (itemTab === 'credits' && (currentBase === '/user/credits' || currentBase === '/user/wallet')) ||
                         (itemTab === 'paper' && (currentBase === '/user/paper' || currentBase === '/user/epaper')) ||
-                        (itemTab === 'reporter' && currentBase === '/user/reporter')
+                        (itemTab === 'reporter' && currentBase === '/user/reporter') ||
+                        (itemTab === 'youtube' && currentBase === '/user/youtube')
                       : item.href === '/admin'
                       ? currentBase === '/admin' || currentBase === '/admin/accounts' || currentBase === '/admin/console'
-                      : currentPath.startsWith(item.href);
+                      : currentBase === item.href || currentBase.startsWith(`${item.href}/`);
 
                   const icon = ICON_MAP[item.id] || <FileText className="w-4 h-4" />;
                   const isLockedForUser =

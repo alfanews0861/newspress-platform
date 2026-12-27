@@ -28,7 +28,8 @@ export function getCurrentPath(): string {
     return routeParam;
   }
   const pathname = window.location.pathname;
-  return pathname && pathname !== '' ? pathname : '/';
+  const search = window.location.search || '';
+  return pathname && pathname !== '' ? `${pathname}${search}` : `/${search}`;
 }
 
 /**

@@ -450,13 +450,28 @@ function buildTrialUsedEntitlement({ tenantId, caller, sub }) {
   };
 }
 
+const GENERIC_SHARED_TENANT_IDS = new Set([
+  'tenant-primary',
+  'tenant-default',
+  'tenant_default',
+  'default',
+  'primary',
+  'tenant-metro-chronicle',
+]);
+
+function isGenericSharedTenantId(id) {
+  if (!id) return true;
+  return GENERIC_SHARED_TENANT_IDS.has(String(id).trim().toLowerCase());
+}
+
 async function fetchSubscriptionDoc(uid, tenantId) {
   const db = getBillingDb();
+  const safeTenantId = tenantId && !isGenericSharedTenantId(tenantId) ? tenantId : '';
   const candidates = Array.from(
     new Set([
       uid ? `sub_${sanitizeDocId(uid)}` : '',
-      tenantId ? `sub_${sanitizeDocId(tenantId)}` : '',
-      tenantId ? sanitizeDocId(tenantId) : '',
+      safeTenantId ? `sub_${sanitizeDocId(safeTenantId)}` : '',
+      safeTenantId ? sanitizeDocId(safeTenantId) : '',
       uid ? sanitizeDocId(uid) : '',
     ].filter(Boolean))
   );
@@ -464,16 +479,22 @@ async function fetchSubscriptionDoc(uid, tenantId) {
   for (const docId of candidates) {
     const snap = await db.collection('publisherSubscriptions').doc(docId).get();
     if (snap.exists) {
-      return { docId, data: snap.data() };
+      const data = snap.data() || {};
+      const docUid = typeof data.uid === 'string' ? data.uid.trim() : '';
+      if (uid && docUid && docUid !== uid) {
+        continue;
+      }
+      return { docId, data };
     }
   }
   return null;
 }
 
 async function resolveEntitlementForCaller(caller, requestedTenantId) {
+  const rawReqTenant = typeof requestedTenantId === 'string' ? requestedTenantId.trim().slice(0, 128) : '';
   const tenantId =
-    typeof requestedTenantId === 'string' && requestedTenantId.trim()
-      ? requestedTenantId.trim().slice(0, 128)
+    rawReqTenant && !isGenericSharedTenantId(rawReqTenant)
+      ? rawReqTenant
       : `tenant_${caller.uid}`;
 
   if (caller.isPlatformAdmin) {
@@ -869,7 +890,13 @@ async function activateSubscriptionFromVerifiedPayment({
   const pending = orderSnap.exists ? orderSnap.data() : null;
 
   const targetUid = pending?.uid || uid || '';
-  const targetTenantId = pending?.tenantId || tenantId || (targetUid ? `tenant_${targetUid}` : '');
+  const rawCandidateTenant = pending?.tenantId || tenantId || '';
+  const targetTenantId =
+    rawCandidateTenant && !isGenericSharedTenantId(rawCandidateTenant)
+      ? rawCandidateTenant
+      : targetUid
+      ? `tenant_${targetUid}`
+      : '';
   const targetEmail = pending?.email || email || '';
   if (!targetUid && !targetTenantId) return null;
 
@@ -963,7 +990,9 @@ async function activateSubscriptionFromVerifiedPayment({
     paymentId,
     orderId,
     price: Number(pending?.subtotalInr || COMMERCIAL_PLAN_CATALOG[planId]?.price || 0),
-    amountPaidInr: Number(pending?.totalInr || Math.round((paidAmountPaise || 0) / 100)),
+    amountPaidInr:
+      Number(existing?.amountPaidInr || 0) +
+      Number(pending?.totalInr || Math.round((paidAmountPaise || 0) / 100)),
     walletBalanceInr: Number(existing?.walletBalanceInr || 0) + addedWalletCredit,
     currentPeriodStart: nowIso,
     currentPeriodEnd: periodEnd.toISOString(),
@@ -2266,12 +2295,25 @@ const billingApi = onRequest(
           })
           .sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
 
+        const dedupedSubs = new Map();
+        for (const s of subscriptions) {
+          const key = s.uid && !isGenericSharedTenantId(s.uid) ? s.uid : s.subscriptionId;
+          if (!key) continue;
+          const prev = dedupedSubs.get(key);
+          const isCanonical = Boolean(s.uid && s.subscriptionId === `sub_${s.uid}`);
+          const prevCanonical = Boolean(prev?.uid && prev.subscriptionId === `sub_${prev.uid}`);
+          if (!prev || (isCanonical && !prevCanonical)) {
+            dedupedSubs.set(key, s);
+          }
+        }
+        const uniqueSubs = Array.from(dedupedSubs.values());
+
         let totalManualCreditsInr = 0;
         let totalWalletLiabilityInr = 0;
         let totalGatewayPaidInr = 0;
         let totalVideosRecorded = 0;
         let totalEditionsRecorded = 0;
-        for (const s of subscriptions) {
+        for (const s of uniqueSubs) {
           totalManualCreditsInr += Number(s.manualCreditsInr || 0);
           totalWalletLiabilityInr += Number(s.walletBalanceInr || 0);
           totalGatewayPaidInr += Number(s.amountPaidInr || 0);
@@ -2281,7 +2323,7 @@ const billingApi = onRequest(
 
         return res.status(200).json({
           totals: {
-            subscriptionsCount: subscriptions.length,
+            subscriptionsCount: uniqueSubs.length,
             suspendedCount: userStates.filter((u) => u.status === 'suspended').length,
             deletedCount: userStates.filter((u) => u.status === 'deleted').length,
             unresolvedFailuresCount: failures.filter((f) => !f.resolved).length,
@@ -2496,9 +2538,10 @@ const billingApi = onRequest(
         const now = new Date();
         const nowIso = now.toISOString();
         const periodEnd = new Date(now.getTime() + durationDays * 86400 * 1000);
+        const rawBodyTenant = typeof body.tenantId === 'string' ? body.tenantId.trim() : '';
         const targetTenantId =
-          (typeof body.tenantId === 'string' && body.tenantId.trim()) ||
-          existing?.tenantId ||
+          (rawBodyTenant && !isGenericSharedTenantId(rawBodyTenant) ? rawBodyTenant : '') ||
+          (existing?.tenantId && !isGenericSharedTenantId(existing.tenantId) ? existing.tenantId : '') ||
           `tenant_${targetUid}`;
         const targetEmail =
           (typeof body.email === 'string' && body.email.trim().toLowerCase()) ||
@@ -2612,9 +2655,10 @@ const billingApi = onRequest(
           nextPeriodEnd = end30d.toISOString();
         }
 
+        const rawBodyTenant = typeof body.tenantId === 'string' ? body.tenantId.trim() : '';
         const targetTenantId =
-          (typeof body.tenantId === 'string' && body.tenantId.trim()) ||
-          existing?.tenantId ||
+          (rawBodyTenant && !isGenericSharedTenantId(rawBodyTenant) ? rawBodyTenant : '') ||
+          (existing?.tenantId && !isGenericSharedTenantId(existing.tenantId) ? existing.tenantId : '') ||
           `tenant_${targetUid}`;
         const targetEmail =
           (typeof body.email === 'string' && body.email.trim().toLowerCase()) ||

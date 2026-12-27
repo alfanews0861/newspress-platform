@@ -12,6 +12,7 @@ import { auth } from '../../services/firebase';
 import { AuthService, isPlatformAdminEmail } from '../../services/authService';
 import { UserPortalService } from '../../services/userPortalService';
 import { MarketingConsentService } from '../../services/marketingConsentService';
+import { EditionDeliveryService } from '../../services/editionDeliveryService';
 import { RBACService } from '../../services/rbacService';
 import { SubscriptionEntitlementService } from '../../services/subscriptionEntitlementService';
 import { writeLocalString } from '../../utils/localStore';
@@ -66,8 +67,10 @@ export interface AuthContextValue {
     email: string,
     pass: string,
     displayName: string,
-    marketingOptIn?: boolean
+    marketingOptIn?: boolean,
+    phoneNumber?: string
   ) => Promise<void>;
+  updateContactProfile: (displayName: string, phoneNumber: string) => Promise<void>;
   loginWithGoogle: () => Promise<void>;
   logout: () => Promise<void>;
   deleteAccount: (options?: {
@@ -279,15 +282,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     email: string,
     pass: string,
     displayName: string,
-    marketingOptIn = false
+    marketingOptIn = false,
+    phoneNumber?: string
   ) => {
-    const fbUser = await AuthService.signUpWithEmail(email, pass, displayName);
+    const cleanedPhone = (phoneNumber || '').trim();
+    const fbUser = await AuthService.signUpWithEmail(email, pass, displayName, cleanedPhone);
     setSimulatedUserId('');
     writeLocalString(AUTH_SIMULATED_USER_KEY, '');
     setFirebaseUser(fbUser);
     if (fbUser) {
       const hyd = await AuthService.hydrateSession(fbUser, activeTenantId, '');
       setSession(hyd);
+      if (cleanedPhone) {
+        UserPortalService.completeOnboarding({
+          displayName: displayName.trim(),
+          email: fbUser.email || email,
+          phoneNumber: cleanedPhone,
+          isPhoneVerified: false,
+          hasAcceptedLegalAgreements: true,
+          agreementsAcceptedAt: new Date().toISOString(),
+          agreementsVersion: 'YouPress-v3.0-2026',
+        });
+        void EditionDeliveryService.ensureDefaultSubscription(
+          cleanedPhone,
+          hyd?.user?.activeTenantId || `tenant_${fbUser.uid}`
+        ).catch(() => {});
+      }
       if (marketingOptIn) {
         await MarketingConsentService.saveMarketingPreference({
           email: fbUser.email || email,
@@ -296,6 +316,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
         }).catch(() => {});
       }
     }
+  };
+
+  const updateContactProfile = async (displayName: string, phoneNumber: string) => {
+    const currentUser = auth?.currentUser || firebaseUser;
+    const cleanedName = displayName.trim();
+    const cleanedPhone = phoneNumber.trim();
+    if (!currentUser) return;
+
+    await AuthService.saveContactPhone({
+      uid: currentUser.uid,
+      personId: session?.person?.personId || `person_${currentUser.uid}`,
+      email: currentUser.email || session?.user?.email || '',
+      displayName: cleanedName,
+      phoneNumber: cleanedPhone,
+    });
+
+    void EditionDeliveryService.ensureDefaultSubscription(
+      cleanedPhone,
+      session?.user?.activeTenantId || `tenant_${currentUser.uid}`
+    ).catch(() => {});
+
+    setSession((prev) => {
+      if (!prev) return prev;
+      const now = new Date().toISOString();
+      return {
+        ...prev,
+        user: {
+          ...prev.user,
+          displayName: cleanedName || prev.user.displayName,
+          phoneNumber: cleanedPhone,
+          onboardingCompleted: true,
+          updatedAt: now,
+        },
+        person: {
+          ...prev.person,
+          legalName: cleanedName || prev.person.legalName,
+          phone: cleanedPhone,
+          updatedAt: now,
+        },
+      };
+    });
   };
 
   const loginWithGoogle = async () => {
@@ -439,6 +500,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode; activeTenantId:
     refreshEntitlement,
     loginWithEmail,
     registerWithEmail,
+    updateContactProfile,
     loginWithGoogle,
     logout,
     deleteAccount,

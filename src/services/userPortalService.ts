@@ -176,14 +176,15 @@ export class UserPortalService {
    */
   static completeOnboarding(updates: Partial<ExtendedUserProfile>): ExtendedUserProfile {
     const current = this.getProfile();
+    const now = new Date().toISOString();
     const completed: ExtendedUserProfile = {
       ...current,
       ...updates,
       onboardingCompleted: true,
-      hasAcceptedLegalAgreements: true,
-      agreementsAcceptedAt: new Date().toISOString(),
-      agreementsVersion: 'Alfa-v3.0-2026',
-      updatedAt: new Date().toISOString(),
+      hasAcceptedLegalAgreements: updates.hasAcceptedLegalAgreements ?? current.hasAcceptedLegalAgreements,
+      agreementsAcceptedAt: updates.agreementsAcceptedAt || current.agreementsAcceptedAt || now,
+      agreementsVersion: updates.agreementsVersion || current.agreementsVersion || 'YouPress-v3.0-2026',
+      updatedAt: now,
     };
     this.saveProfile(completed);
     return completed;

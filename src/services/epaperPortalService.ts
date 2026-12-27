@@ -348,7 +348,7 @@ export class EpaperPortalService {
       headers,
       body: JSON.stringify(payload),
     });
-    const json = await resp.json();
+    const json = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       throw new Error(json?.error || 'Could not publish edition to portal.');
     }

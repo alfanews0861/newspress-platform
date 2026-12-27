@@ -336,6 +336,33 @@ function getFirebaseAdminAuth() {
 }
 
 // In-memory stores backed by disk persistence
+const GENERIC_SHARED_TENANT_IDS = new Set([
+  'tenant-primary',
+  'tenant-default',
+  'tenant_default',
+  'default',
+  'primary',
+  'tenant-metro-chronicle',
+]);
+
+function isGenericSharedTenantId(id?: string | null): boolean {
+  if (!id) return true;
+  return GENERIC_SHARED_TENANT_IDS.has(String(id).trim().toLowerCase());
+}
+
+function getSubscriptionByTenantSafe(tenantId?: string | null, uid?: string | null): VerifiedServerSubscription | undefined {
+  if (!tenantId || isGenericSharedTenantId(tenantId)) return undefined;
+  const rec = subscriptionByTenant.get(tenantId);
+  if (!rec) return undefined;
+  if (uid && rec.uid && rec.uid !== uid) return undefined;
+  return rec;
+}
+
+function setSubscriptionByTenantSafe(tenantId: string | undefined | null, rec: VerifiedServerSubscription): void {
+  if (!tenantId || isGenericSharedTenantId(tenantId)) return;
+  subscriptionByTenant.set(tenantId, rec);
+}
+
 const subscriptionByUid = new Map<string, VerifiedServerSubscription>();
 const subscriptionByTenant = new Map<string, VerifiedServerSubscription>();
 const pendingOrdersMap = new Map<string, PendingRazorpayOrder>();
@@ -366,7 +393,7 @@ function loadStoresFromDisk(): void {
             subscriptionByUid.set(rec.uid, rec);
           }
           if (rec && typeof rec.tenantId === 'string' && rec.tenantId) {
-            subscriptionByTenant.set(rec.tenantId, rec);
+            setSubscriptionByTenantSafe(rec.tenantId, rec);
           }
         }
       }
@@ -695,11 +722,12 @@ async function fetchAdminGrantedSubscriptionFromFirestore(
     return null;
   }
 
+  const safeTenantId = tenantId && !isGenericSharedTenantId(tenantId) ? tenantId : '';
   const candidateDocIds = Array.from(
     new Set([
       `sub_${uid}`,
-      tenantId ? `sub_${tenantId}` : '',
-      tenantId || '',
+      safeTenantId ? `sub_${safeTenantId}` : '',
+      safeTenantId || '',
       uid,
     ].filter((id) => id && /^[a-zA-Z0-9_-]{1,128}$/.test(id)))
   );
@@ -735,14 +763,16 @@ async function fetchAdminGrantedSubscriptionFromFirestore(
           ? 'ANNUAL'
           : 'MONTHLY';
       const sourceRaw = String(parseFirestoreField(fields.source) || 'ADMIN_GRANT').toUpperCase();
-      const docTenantId = String(parseFirestoreField(fields.tenantId) || tenantId || `tenant_${uid}`);
-      const docUid = String(parseFirestoreField(fields.uid) || uid);
+      const docTenantId = String(parseFirestoreField(fields.tenantId) || safeTenantId || `tenant_${uid}`);
+      const docUid = String(parseFirestoreField(fields.uid) || '').trim();
+      if (docUid && docUid !== uid) continue;
+      const resolvedDocUid = docUid || uid;
 
       const allowedStatuses = new Set(['ACTIVE', 'TRIALING', 'EXPIRED', 'CANCELLED', 'SUSPENDED']);
       if (allowedStatuses.has(statusRaw)) {
         const record: VerifiedServerSubscription = {
-          uid: docUid,
-          tenantId: docTenantId,
+          uid: resolvedDocUid,
+          tenantId: isGenericSharedTenantId(docTenantId) ? `tenant_${resolvedDocUid}` : docTenantId,
           email: parseFirestoreField(fields.email),
           planId: planIdRaw,
           billingInterval,
@@ -755,7 +785,7 @@ async function fetchAdminGrantedSubscriptionFromFirestore(
               : 'ADMIN_GRANT',
           paymentId: parseFirestoreField(fields.paymentId),
           orderId: parseFirestoreField(fields.orderId),
-          amountPaidInr: Number(parseFirestoreField(fields.price) || 0),
+          amountPaidInr: Number(parseFirestoreField(fields.amountPaidInr) ?? parseFirestoreField(fields.price) ?? 0),
           walletBalanceInr,
           currentPeriodStart,
           currentPeriodEnd: currentPeriodEnd || new Date(Date.now() + 30 * 86400 * 1000).toISOString(),
@@ -996,7 +1026,7 @@ export const serverEntitlementGate = {
     const nowIso = now.toISOString();
     const existing =
       (uid ? subscriptionByUid.get(uid) : undefined) ||
-      (tenantId ? subscriptionByTenant.get(tenantId) : undefined);
+      getSubscriptionByTenantSafe(tenantId, uid);
 
     if (pending) {
       pending.verifiedAt = nowIso;
@@ -1038,7 +1068,7 @@ export const serverEntitlementGate = {
           updatedAt: nowIso,
         };
         if (updated.uid) subscriptionByUid.set(updated.uid, updated);
-        if (updated.tenantId) subscriptionByTenant.set(updated.tenantId, updated);
+        if (updated.tenantId) setSubscriptionByTenantSafe(updated.tenantId, updated);
         persistSubscriptions();
         firestoreSubCache.clear();
         return updated;
@@ -1111,7 +1141,7 @@ export const serverEntitlementGate = {
     };
 
     if (record.uid) subscriptionByUid.set(record.uid, record);
-    if (record.tenantId) subscriptionByTenant.set(record.tenantId, record);
+    if (record.tenantId) setSubscriptionByTenantSafe(record.tenantId, record);
     persistSubscriptions();
     firestoreSubCache.clear();
     reactivateDeletedUserStateIfNeeded(record.uid, record.email, record.tenantId, 'RAZORPAY_PAYMENT');
@@ -1244,7 +1274,7 @@ export const serverEntitlementGate = {
         };
     userStatesByUid.set(uid, nextState);
 
-    const sub = subscriptionByUid.get(uid) || (tenantId ? subscriptionByTenant.get(tenantId) : undefined);
+    const sub = subscriptionByUid.get(uid) || getSubscriptionByTenantSafe(tenantId, uid);
     if (sub) {
       sub.lastActivityAt = nowIso;
       if (activityType === 'LOGIN') sub.lastLoginAt = nowIso;
@@ -1278,7 +1308,7 @@ export const serverEntitlementGate = {
     }
     const existingSub =
       subscriptionByUid.get(params.uid) ||
-      (params.tenantId ? subscriptionByTenant.get(params.tenantId) : undefined) ||
+      getSubscriptionByTenantSafe(params.tenantId, params.uid) ||
       null;
     if (existingSub?.email && PLATFORM_ADMIN_EMAILS.has(existingSub.email.toLowerCase()) && params.status !== 'active') {
       throw new Error('Protected platform administrator accounts cannot be suspended or deleted.');
@@ -1326,7 +1356,7 @@ export const serverEntitlementGate = {
         existingSub.grantedBy = params.actorEmail;
         existingSub.updatedAt = nowIso;
         if (existingSub.uid) subscriptionByUid.set(existingSub.uid, existingSub);
-        if (existingSub.tenantId) subscriptionByTenant.set(existingSub.tenantId, existingSub);
+        if (existingSub.tenantId) setSubscriptionByTenantSafe(existingSub.tenantId, existingSub);
         persistSubscriptions();
         firestoreSubCache.clear();
         updatedSub = existingSub;
@@ -1490,7 +1520,7 @@ export const serverEntitlementGate = {
     const nowIso = now.toISOString();
     const periodEnd = new Date(now.getTime() + Math.max(1, params.durationDays) * 86400 * 1000);
     const existing =
-      subscriptionByUid.get(params.uid) || subscriptionByTenant.get(params.tenantId);
+      subscriptionByUid.get(params.uid) || getSubscriptionByTenantSafe(params.tenantId, params.uid);
 
     const interval: BillingInterval =
       params.billingInterval || (params.durationDays >= 360 ? 'ANNUAL' : 'MONTHLY');
@@ -1528,7 +1558,7 @@ export const serverEntitlementGate = {
     };
 
     if (record.uid) subscriptionByUid.set(record.uid, record);
-    if (record.tenantId) subscriptionByTenant.set(record.tenantId, record);
+    if (record.tenantId) setSubscriptionByTenantSafe(record.tenantId, record);
     persistSubscriptions();
     firestoreSubCache.clear();
 
@@ -1597,7 +1627,7 @@ export const serverEntitlementGate = {
     }
 
     const existing =
-      subscriptionByUid.get(params.uid) || subscriptionByTenant.get(params.tenantId);
+      subscriptionByUid.get(params.uid) || getSubscriptionByTenantSafe(params.tenantId, params.uid);
 
     const end1Yr = new Date(now);
     end1Yr.setFullYear(now.getFullYear() + 1);
@@ -1652,7 +1682,7 @@ export const serverEntitlementGate = {
     };
 
     if (record.uid) subscriptionByUid.set(record.uid, record);
-    if (record.tenantId) subscriptionByTenant.set(record.tenantId, record);
+    if (record.tenantId) setSubscriptionByTenantSafe(record.tenantId, record);
     persistSubscriptions();
     firestoreSubCache.clear();
 
@@ -1963,7 +1993,7 @@ export const serverEntitlementGate = {
     tenantId: string,
     thresholdDays = 14
   ): boolean {
-    const sub = subscriptionByUid.get(caller.uid) || subscriptionByTenant.get(tenantId);
+    const sub = subscriptionByUid.get(caller.uid) || getSubscriptionByTenantSafe(tenantId, caller.uid);
     const state = this.getUserAccountState(caller.uid, caller.email);
 
     if (
@@ -2087,7 +2117,7 @@ export const serverEntitlementGate = {
         );
       }
     } else if (coupon.targetAudience === 'FIRST_PAID_ONLY') {
-      const sub = subscriptionByUid.get(params.caller.uid) || subscriptionByTenant.get(tenantId);
+      const sub = subscriptionByUid.get(params.caller.uid) || getSubscriptionByTenantSafe(tenantId, params.caller.uid);
       if (sub && sub.amountPaidInr > 0) {
         throw new Error('This introductory coupon is valid only for your first paid upgrade.');
       }
@@ -2312,7 +2342,7 @@ export const serverEntitlementGate = {
     });
 
     const existing =
-      subscriptionByUid.get(params.caller.uid) || subscriptionByTenant.get(params.tenantId);
+      subscriptionByUid.get(params.caller.uid) || getSubscriptionByTenantSafe(params.tenantId, params.caller.uid);
 
     if (params.purpose === 'ADDON_PACK' && quote.resolvedPackId) {
       const pack = PlanCatalogService.getAddOnPack(quote.resolvedPackId);
@@ -2348,7 +2378,7 @@ export const serverEntitlementGate = {
         updatedAt: nowIso,
       };
       subscriptionByUid.set(updated.uid, updated);
-      subscriptionByTenant.set(updated.tenantId, updated);
+      setSubscriptionByTenantSafe(updated.tenantId, updated);
       persistSubscriptions();
       firestoreSubCache.clear();
       return { quote, subscription: updated, redemption };
@@ -2396,7 +2426,7 @@ export const serverEntitlementGate = {
     };
 
     subscriptionByUid.set(record.uid, record);
-    subscriptionByTenant.set(record.tenantId, record);
+    setSubscriptionByTenantSafe(record.tenantId, record);
     persistSubscriptions();
     firestoreSubCache.clear();
     reactivateDeletedUserStateIfNeeded(record.uid, record.email, record.tenantId, 'COUPON_REDEMPTION');
@@ -2460,9 +2490,10 @@ export const serverEntitlementGate = {
     caller: VerifiedCaller,
     requestedTenantId?: string
   ): Promise<ResolvedEntitlement> {
+    const rawReqTenant = typeof requestedTenantId === 'string' ? requestedTenantId.trim().slice(0, 128) : '';
     const tenantId =
-      typeof requestedTenantId === 'string' && requestedTenantId.trim()
-        ? requestedTenantId.trim().slice(0, 128)
+      rawReqTenant && !isGenericSharedTenantId(rawReqTenant)
+        ? rawReqTenant
         : `tenant_${caller.uid}`;
 
     this.touchUserActivity(caller.uid, caller.email, tenantId, 'ENTITLEMENT_CHECK');
@@ -2494,7 +2525,7 @@ export const serverEntitlementGate = {
     // Check admin suspension / deletion block immediately
     const blockCheck = this.isAccountBlocked(caller.uid, caller.email);
     if (blockCheck.blocked) {
-      const subExisting = subscriptionByUid.get(caller.uid) || subscriptionByTenant.get(tenantId);
+      const subExisting = subscriptionByUid.get(caller.uid) || getSubscriptionByTenantSafe(tenantId, caller.uid);
       return {
         hasPaidAccess: false,
         isPlatformAdmin: false,
@@ -2523,7 +2554,7 @@ export const serverEntitlementGate = {
 
     // 1. Check server-side verified payment / trial store
     let sub: VerifiedServerSubscription | null =
-      subscriptionByUid.get(caller.uid) || subscriptionByTenant.get(tenantId) || null;
+      subscriptionByUid.get(caller.uid) || getSubscriptionByTenantSafe(tenantId, caller.uid) || null;
 
     // If an account was previously deleted and the user signs back in, show normal trial-used state (no fresh trial, no harsh lockout)
     const userState = this.getUserAccountState(caller.uid, caller.email);
@@ -2572,7 +2603,7 @@ export const serverEntitlementGate = {
         if (!sub || fsSub.planId !== 'BASIC' || fsSub.status !== 'TRIALING' || fsSub.updatedAt >= sub.updatedAt) {
           sub = fsSub;
           if (sub.uid) subscriptionByUid.set(sub.uid, sub);
-          if (sub.tenantId) subscriptionByTenant.set(sub.tenantId, sub);
+          if (sub.tenantId) setSubscriptionByTenantSafe(sub.tenantId, sub);
           persistSubscriptions();
         }
       }
@@ -2606,7 +2637,7 @@ export const serverEntitlementGate = {
           updatedAt: nowIso,
         };
         subscriptionByUid.set(caller.uid, expiredTrialRecord);
-        subscriptionByTenant.set(tenantId, expiredTrialRecord);
+        setSubscriptionByTenantSafe(tenantId, expiredTrialRecord);
         persistSubscriptions();
         sub = expiredTrialRecord;
       } else {
@@ -2635,7 +2666,7 @@ export const serverEntitlementGate = {
           updatedAt: nowIso,
         };
         subscriptionByUid.set(caller.uid, trialRecord);
-        subscriptionByTenant.set(tenantId, trialRecord);
+        setSubscriptionByTenantSafe(tenantId, trialRecord);
         persistSubscriptions();
         this.markEmailFreeTrialUsed(caller.email);
         sub = trialRecord;
@@ -2881,7 +2912,7 @@ export const serverEntitlementGate = {
    * Atomically record consumed quota (or deduct PAYG balance) on the server after billable work succeeds.
    */
   recordBillableConsumption(uid: string, tenantId: string, capability: 'edition' | 'video' | 'desk'): void {
-    const rec = subscriptionByUid.get(uid) || subscriptionByTenant.get(tenantId);
+    const rec = subscriptionByUid.get(uid) || getSubscriptionByTenantSafe(tenantId, uid);
     if (!rec) return;
 
     if (capability === 'edition') {
@@ -2903,7 +2934,7 @@ export const serverEntitlementGate = {
 
     rec.updatedAt = new Date().toISOString();
     if (rec.uid) subscriptionByUid.set(rec.uid, rec);
-    if (rec.tenantId) subscriptionByTenant.set(rec.tenantId, rec);
+    if (rec.tenantId) setSubscriptionByTenantSafe(rec.tenantId, rec);
     persistSubscriptions();
   },
 
