@@ -100,6 +100,42 @@ export const YOUTUBE_SETTINGS_UPDATED_EVENT = 'youtube-settings-updated';
 
 export class YouTubeService {
   private static _inFlightTokenRefresh = new Map<string, Promise<string>>();
+  private static _inFlightChannelSync = new Map<string, Promise<YouTubeConnectedAccount[]>>();
+  private static _lastChannelSyncAt = new Map<string, number>();
+  private static _inMemoryTokenCache = new Map<
+    string,
+    { accessToken: string; tokenExpiresAt: number; lastRefreshedAt: string; refreshToken?: string }
+  >();
+  private static _settingsCache = new Map<string, YouTubeChannelBrandingSettings>();
+  private static _lastSettingsLoadAt = new Map<string, number>();
+  private static _inFlightSettingsLoad = new Map<string, Promise<YouTubeChannelBrandingSettings>>();
+  private static _activeAccountCache = new Map<string, YouTubeConnectedAccount>();
+  private static _accountsListCache = new Map<string, YouTubeConnectedAccount[]>();
+  private static _broadcastHistoryCache = new Map<string, YouTubeBroadcastRecord[]>();
+  private static _lastHistoryLoadAt = new Map<string, number>();
+  private static readonly CHANNEL_SYNC_COOLDOWN_MS = 60_000;
+  private static readonly SETTINGS_LOAD_COOLDOWN_MS = 5 * 60_000;
+  private static readonly HISTORY_LOAD_COOLDOWN_MS = 60_000;
+
+  /**
+   * In production (Firebase configured), Firestore + in-memory caches are the single source of truth
+   * and browser localStorage is NOT used for settings, accounts, OAuth tokens, or broadcast history.
+   * Offline/unit-test environments without Firebase keep localStorage strictly as an in-process mock.
+   */
+  private static useBrowserLocalStorageFallback(): boolean {
+    return !isFirebaseConfigured;
+  }
+
+  private static purgeLegacyLocalStorageKeys(keys: string[]): void {
+    try {
+      if (typeof localStorage === 'undefined') return;
+      for (const key of keys) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }
 
   private static notifyAccountUpdated(account: YouTubeConnectedAccount): void {
     try {
@@ -538,41 +574,58 @@ export class YouTubeService {
   }
 
   /**
-   * Retrieves stored branding and production settings.
+   * Retrieves stored branding and production settings from in-memory cache (backed by Firestore).
    */
   static getSettings(): YouTubeChannelBrandingSettings {
-    try {
-      const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
-      let stored = localStorage.getItem(scopedKey);
-      // Migrate legacy unscoped settings into the user-scoped key on first access
-      if (!stored && scopedKey !== SETTINGS_STORAGE_KEY) {
-        const legacy = localStorage.getItem(SETTINGS_STORAGE_KEY);
-        if (legacy) {
-          stored = legacy;
-          try {
-            localStorage.setItem(scopedKey, legacy);
-          } catch {
-            // Non-fatal if storage is tight
+    const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
+    const cached = this._settingsCache.get(scopedKey);
+    if (cached) {
+      return {
+        ...DEFAULT_BRANDING_SETTINGS,
+        ...cached,
+        watermark: {
+          ...DEFAULT_BRANDING_SETTINGS.watermark,
+          ...(cached.watermark || {}),
+        },
+        voiceActorId: cached.voiceActorId || 'ravi_shankar',
+        emotionalStyle: cached.emotionalStyle || 'emotional_breaking',
+        speechRate: cached.speechRate && cached.speechRate !== 1.0 ? cached.speechRate : 1.3,
+      };
+    }
+
+    if (this.useBrowserLocalStorageFallback()) {
+      try {
+        let stored = localStorage.getItem(scopedKey);
+        if (!stored && scopedKey !== SETTINGS_STORAGE_KEY) {
+          const legacy = localStorage.getItem(SETTINGS_STORAGE_KEY);
+          if (legacy) {
+            stored = legacy;
+            try {
+              localStorage.setItem(scopedKey, legacy);
+            } catch {
+              // Non-fatal if storage is tight
+            }
           }
         }
+        if (stored) {
+          const parsed = JSON.parse(stored);
+          return {
+            ...DEFAULT_BRANDING_SETTINGS,
+            ...parsed,
+            watermark: {
+              ...DEFAULT_BRANDING_SETTINGS.watermark,
+              ...(parsed.watermark || {}),
+            },
+            voiceActorId: parsed.voiceActorId || 'ravi_shankar',
+            emotionalStyle: parsed.emotionalStyle || 'emotional_breaking',
+            speechRate: parsed.speechRate && parsed.speechRate !== 1.0 ? parsed.speechRate : 1.3,
+          };
+        }
+      } catch (e) {
+        console.warn('Failed to parse YouTube settings from storage fallback:', e);
       }
-      if (stored) {
-        const parsed = JSON.parse(stored);
-        return {
-          ...DEFAULT_BRANDING_SETTINGS,
-          ...parsed,
-          watermark: {
-            ...DEFAULT_BRANDING_SETTINGS.watermark,
-            ...(parsed.watermark || {}),
-          },
-          voiceActorId: parsed.voiceActorId || 'ravi_shankar',
-          emotionalStyle: parsed.emotionalStyle || 'emotional_breaking',
-          speechRate: parsed.speechRate && parsed.speechRate !== 1.0 ? parsed.speechRate : 1.3,
-        };
-      }
-    } catch (e) {
-      console.warn('Failed to parse YouTube settings from localStorage:', e);
     }
+
     return {
       ...DEFAULT_BRANDING_SETTINGS,
       watermark: { ...DEFAULT_BRANDING_SETTINGS.watermark },
@@ -580,11 +633,11 @@ export class YouTubeService {
   }
 
   /**
-   * Saves branding and production settings.
+   * Saves branding and production settings to in-memory cache and Firestore.
    */
   static saveSettings(
     settings: Partial<YouTubeChannelBrandingSettings>,
-    options?: { skipCloudSync?: boolean }
+    options?: { skipCloudSync?: boolean; skipNotify?: boolean }
   ): YouTubeChannelBrandingSettings {
     const existing = this.getSettings();
     const merged: YouTubeChannelBrandingSettings & { updatedAt?: string } = {
@@ -601,19 +654,26 @@ export class YouTubeService {
 
     const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
     const storable = this.buildStorableSettings(merged);
-    try {
-      localStorage.setItem(scopedKey, JSON.stringify(storable));
-    } catch (e) {
-      // Retry without inline logoDataUrl if localStorage quota is tight (full blob lives in IndexedDB / Firebase Storage)
+
+    if (this.useBrowserLocalStorageFallback()) {
       try {
-        const compact = this.buildStorableSettings(merged, { omitLargeLogoDataUrl: true });
-        localStorage.setItem(scopedKey, JSON.stringify(compact));
-      } catch (retryErr) {
-        console.error('Failed to save YouTube settings:', retryErr || e);
+        localStorage.setItem(scopedKey, JSON.stringify(storable));
+      } catch (e) {
+        try {
+          const compact = this.buildStorableSettings(merged, { omitLargeLogoDataUrl: true });
+          localStorage.setItem(scopedKey, JSON.stringify(compact));
+        } catch (retryErr) {
+          console.error('Failed to save YouTube settings:', retryErr || e);
+        }
       }
+    } else {
+      // Production: keep sanitized copy in memory only (persisted in Firestore)
+      this._settingsCache.set(scopedKey, storable);
     }
 
-    this.notifySettingsUpdated(merged);
+    if (!options?.skipNotify) {
+      this.notifySettingsUpdated(merged);
+    }
 
     if (!options?.skipCloudSync) {
       void this.syncSettingsToCloud(storable);
@@ -702,148 +762,261 @@ export class YouTubeService {
   }
 
   /**
-   * Loads cloud-persisted channel branding settings for the signed-in user and merges with local cache.
+   * Loads cloud-persisted channel branding settings from Firestore with in-memory TTL caching
+   * (5-minute cooldown + in-flight deduplication to keep Firestore read costs minimal).
    */
-  static async loadSettingsFromCloud(): Promise<YouTubeChannelBrandingSettings> {
+  static async loadSettingsFromCloud(
+    options?: { force?: boolean }
+  ): Promise<YouTubeChannelBrandingSettings> {
     const local = this.getSettings();
-    if (!isFirebaseConfigured || !db || !auth?.currentUser?.uid) return local;
-    try {
-      const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
-      const hasLocalStored = Boolean(localStorage.getItem(scopedKey));
-      const snap = await getDoc(doc(db, 'users', auth.currentUser.uid));
-      const cloud = snap.exists() ? (snap.data()?.youtubeChannelSettings as any) : null;
-      if (cloud && typeof cloud === 'object') {
-        const localUpdatedAt = typeof (local as any).updatedAt === 'string' ? (local as any).updatedAt : '';
-        const cloudUpdatedAt = typeof cloud.updatedAt === 'string' ? cloud.updatedAt : '';
-        const preferCloud = !hasLocalStored || (cloudUpdatedAt && (!localUpdatedAt || cloudUpdatedAt >= localUpdatedAt));
+    const uid = auth?.currentUser?.uid;
+    if (!isFirebaseConfigured || !db || !uid) return local;
 
-        const pickHttps = (primary?: string, secondary?: string) =>
-          primary && !primary.startsWith('blob:')
-            ? primary
-            : secondary && !secondary.startsWith('blob:')
-            ? secondary
-            : primary || secondary;
+    const existingPromise = this._inFlightSettingsLoad.get(uid);
+    if (existingPromise) return existingPromise;
 
-        const merged: YouTubeChannelBrandingSettings = preferCloud
-          ? {
-              ...DEFAULT_BRANDING_SETTINGS,
-              ...cloud,
-              introVideoUrl: pickHttps(cloud.introVideoUrl, local.introVideoUrl),
-              outroVideoUrl: pickHttps(cloud.outroVideoUrl, local.outroVideoUrl),
-              lowerThirdBannerUrl: pickHttps(cloud.lowerThirdBannerUrl, local.lowerThirdBannerUrl),
-              watermark: {
-                ...DEFAULT_BRANDING_SETTINGS.watermark,
-                ...(cloud.watermark || {}),
-                logoUrl: pickHttps(cloud.watermark?.logoUrl, local.watermark?.logoUrl),
-                logoVideoUrl: pickHttps(cloud.watermark?.logoVideoUrl, local.watermark?.logoVideoUrl),
-                logoDataUrl: local.watermark?.logoDataUrl || cloud.watermark?.logoDataUrl,
-                logoVideoBlob: local.watermark?.logoVideoBlob,
-              },
-            }
-          : {
-              ...DEFAULT_BRANDING_SETTINGS,
-              ...cloud,
-              ...local,
-              introVideoUrl: pickHttps(local.introVideoUrl, cloud.introVideoUrl),
-              outroVideoUrl: pickHttps(local.outroVideoUrl, cloud.outroVideoUrl),
-              lowerThirdBannerUrl: pickHttps(local.lowerThirdBannerUrl, cloud.lowerThirdBannerUrl),
-              watermark: {
-                ...DEFAULT_BRANDING_SETTINGS.watermark,
-                ...(cloud.watermark || {}),
-                ...(local.watermark || {}),
-                logoUrl: pickHttps(local.watermark?.logoUrl, cloud.watermark?.logoUrl),
-                logoVideoUrl: pickHttps(local.watermark?.logoVideoUrl, cloud.watermark?.logoVideoUrl),
-                logoDataUrl: local.watermark?.logoDataUrl || cloud.watermark?.logoDataUrl,
-                logoVideoBlob: local.watermark?.logoVideoBlob,
-              },
-            };
-        this.saveSettings(merged, { skipCloudSync: true });
-        return merged;
-      }
-    } catch {
-      // Ignore offline/permission errors and keep local cache
+    const scopedKey = getUserScopedKey(SETTINGS_STORAGE_KEY);
+    const lastLoad = this._lastSettingsLoadAt.get(uid) || 0;
+    if (
+      !options?.force &&
+      this._settingsCache.has(scopedKey) &&
+      Date.now() - lastLoad < this.SETTINGS_LOAD_COOLDOWN_MS
+    ) {
+      return local;
     }
-    return local;
+
+    const loadPromise = (async () => {
+      try {
+        const hasCached = this._settingsCache.has(scopedKey);
+        const snap = await getDoc(doc(db, 'users', uid));
+        this._lastSettingsLoadAt.set(uid, Date.now());
+        const cloud = snap.exists() ? (snap.data()?.youtubeChannelSettings as any) : null;
+        if (cloud && typeof cloud === 'object') {
+          const localUpdatedAt = typeof (local as any).updatedAt === 'string' ? (local as any).updatedAt : '';
+          const cloudUpdatedAt = typeof cloud.updatedAt === 'string' ? cloud.updatedAt : '';
+          const preferCloud = !hasCached || (cloudUpdatedAt && (!localUpdatedAt || cloudUpdatedAt >= localUpdatedAt));
+
+          const pickHttps = (primary?: string, secondary?: string) =>
+            primary && !primary.startsWith('blob:')
+              ? primary
+              : secondary && !secondary.startsWith('blob:')
+              ? secondary
+              : primary || secondary;
+
+          const merged: YouTubeChannelBrandingSettings = preferCloud
+            ? {
+                ...DEFAULT_BRANDING_SETTINGS,
+                ...cloud,
+                introVideoUrl: pickHttps(cloud.introVideoUrl, local.introVideoUrl),
+                outroVideoUrl: pickHttps(cloud.outroVideoUrl, local.outroVideoUrl),
+                lowerThirdBannerUrl: pickHttps(cloud.lowerThirdBannerUrl, local.lowerThirdBannerUrl),
+                watermark: {
+                  ...DEFAULT_BRANDING_SETTINGS.watermark,
+                  ...(cloud.watermark || {}),
+                  logoUrl: pickHttps(cloud.watermark?.logoUrl, local.watermark?.logoUrl),
+                  logoVideoUrl: pickHttps(cloud.watermark?.logoVideoUrl, local.watermark?.logoVideoUrl),
+                  logoDataUrl: local.watermark?.logoDataUrl || cloud.watermark?.logoDataUrl,
+                  logoVideoBlob: local.watermark?.logoVideoBlob,
+                },
+              }
+            : {
+                ...DEFAULT_BRANDING_SETTINGS,
+                ...cloud,
+                ...local,
+                introVideoUrl: pickHttps(local.introVideoUrl, cloud.introVideoUrl),
+                outroVideoUrl: pickHttps(local.outroVideoUrl, cloud.outroVideoUrl),
+                lowerThirdBannerUrl: pickHttps(local.lowerThirdBannerUrl, cloud.lowerThirdBannerUrl),
+                watermark: {
+                  ...DEFAULT_BRANDING_SETTINGS.watermark,
+                  ...(cloud.watermark || {}),
+                  ...(local.watermark || {}),
+                  logoUrl: pickHttps(local.watermark?.logoUrl, cloud.watermark?.logoUrl),
+                  logoVideoUrl: pickHttps(local.watermark?.logoVideoUrl, cloud.watermark?.logoVideoUrl),
+                  logoDataUrl: local.watermark?.logoDataUrl || cloud.watermark?.logoDataUrl,
+                  logoVideoBlob: local.watermark?.logoVideoBlob,
+                },
+              };
+          this.saveSettings(merged, { skipCloudSync: true, skipNotify: true });
+          // Clean up any stale legacy localStorage entries from older browser sessions
+          this.purgeLegacyLocalStorageKeys([scopedKey, SETTINGS_STORAGE_KEY]);
+          return merged;
+        }
+      } catch {
+        // Ignore offline/permission errors and keep in-memory cache
+      } finally {
+        this._inFlightSettingsLoad.delete(uid);
+      }
+      return local;
+    })();
+
+    this._inFlightSettingsLoad.set(uid, loadPromise);
+    return loadPromise;
   }
 
   /**
    * Restores connected YouTube channels from the server-side Firestore registry
    * so channel connections work seamlessly across browsers and devices.
    */
-  static async syncConnectedChannelsFromServer(): Promise<YouTubeConnectedAccount[]> {
+  static async syncConnectedChannelsFromServer(
+    options?: { force?: boolean }
+  ): Promise<YouTubeConnectedAccount[]> {
     const localList = this.getConnectedAccountsList();
-    if (!isFirebaseConfigured || !auth?.currentUser?.uid) return localList;
-    try {
-      const resp = await authFetch(`${getComposeVideoBaseUrl()}?action=list_connected_channels`, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-          ? AbortSignal.timeout(8000)
-          : undefined,
-      });
-      if (!resp.ok) return localList;
-      const data = await resp.json().catch(() => null);
-      const serverChannels: any[] = Array.isArray(data?.channels) ? data.channels : [];
-      if (serverChannels.length === 0) return localList;
+    const uid = auth?.currentUser?.uid;
+    if (!isFirebaseConfigured || !uid) return localList;
 
-      const byId = new Map<string, YouTubeConnectedAccount>();
-      for (const acc of localList) {
-        if (acc.channelId) byId.set(acc.channelId, acc);
-      }
-      for (const srv of serverChannels) {
-        if (!srv?.channelId) continue;
-        const existing = byId.get(srv.channelId);
-        byId.set(srv.channelId, {
-          ...(existing || {}),
-          isConnected: true,
-          channelId: srv.channelId,
-          channelTitle: srv.channelTitle || existing?.channelTitle || 'YouTube Channel',
-          channelCustomUrl: srv.channelCustomUrl || existing?.channelCustomUrl,
-          channelAvatar: srv.channelAvatar || existing?.channelAvatar,
-          subscriberCount: typeof srv.subscriberCount === 'number' ? srv.subscriberCount : existing?.subscriberCount,
-          googleEmail: srv.googleEmail || existing?.googleEmail,
-          clientId: srv.clientId || existing?.clientId,
-          poolNodeId: srv.poolNodeId || existing?.poolNodeId,
-          oauthMode: 'platform_pool',
-          hasRefreshToken: Boolean(srv.hasRefreshToken || existing?.hasRefreshToken || existing?.refreshToken),
-          connectedAt: existing?.connectedAt || srv.updatedAt || new Date().toISOString(),
-        });
-      }
-      const mergedList = Array.from(byId.values());
-      const currentActive = this.getConnectedAccount();
-      const activeAccount =
-        (currentActive.isConnected && currentActive.channelId && byId.get(currentActive.channelId)) ||
-        mergedList[0];
+    const existingPromise = this._inFlightChannelSync.get(uid);
+    if (existingPromise) return existingPromise;
 
-      try {
-        localStorage.setItem(getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY), JSON.stringify(mergedList));
-        if (activeAccount) {
-          localStorage.setItem(getUserScopedKey(ACCOUNT_STORAGE_KEY), JSON.stringify(activeAccount));
-          this.notifyAccountUpdated(activeAccount);
-        }
-      } catch {
-        // Ignore storage cache errors
-      }
-      return mergedList;
-    } catch {
+    const lastSync = this._lastChannelSyncAt.get(uid) || 0;
+    if (!options?.force && localList.length > 0 && Date.now() - lastSync < this.CHANNEL_SYNC_COOLDOWN_MS) {
       return localList;
     }
+
+    const syncPromise = (async () => {
+      try {
+        const resp = await authFetch(`${getComposeVideoBaseUrl()}?action=list_connected_channels`, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+            ? AbortSignal.timeout(8000)
+            : undefined,
+        });
+        this._lastChannelSyncAt.set(uid, Date.now());
+        if (!resp.ok) return localList;
+        const data = await resp.json().catch(() => null);
+        const serverChannels: any[] = Array.isArray(data?.channels) ? data.channels : [];
+        if (serverChannels.length === 0) return localList;
+
+        const byId = new Map<string, YouTubeConnectedAccount>();
+        for (const acc of localList) {
+          if (acc.channelId) byId.set(acc.channelId, acc);
+        }
+        let changed = false;
+        for (const srv of serverChannels) {
+          if (!srv?.channelId) continue;
+          const existing = byId.get(srv.channelId);
+          const nextAcc: YouTubeConnectedAccount = {
+            ...(existing || {}),
+            isConnected: true,
+            channelId: srv.channelId,
+            channelTitle: srv.channelTitle || existing?.channelTitle || 'YouTube Channel',
+            channelCustomUrl: srv.channelCustomUrl || existing?.channelCustomUrl,
+            channelAvatar: srv.channelAvatar || existing?.channelAvatar,
+            subscriberCount: typeof srv.subscriberCount === 'number' ? srv.subscriberCount : existing?.subscriberCount,
+            googleEmail: srv.googleEmail || existing?.googleEmail,
+            clientId: srv.clientId || existing?.clientId,
+            poolNodeId: srv.poolNodeId || existing?.poolNodeId,
+            oauthMode: 'platform_pool',
+            hasRefreshToken: Boolean(srv.hasRefreshToken || existing?.hasRefreshToken || existing?.refreshToken),
+            connectedAt: existing?.connectedAt || srv.updatedAt || new Date().toISOString(),
+          };
+          if (
+            !existing ||
+            existing.channelTitle !== nextAcc.channelTitle ||
+            existing.channelAvatar !== nextAcc.channelAvatar ||
+            existing.subscriberCount !== nextAcc.subscriberCount ||
+            existing.hasRefreshToken !== nextAcc.hasRefreshToken ||
+            existing.clientId !== nextAcc.clientId ||
+            existing.poolNodeId !== nextAcc.poolNodeId
+          ) {
+            changed = true;
+          }
+          byId.set(srv.channelId, nextAcc);
+        }
+        const mergedList = Array.from(byId.values());
+        const currentActive = this.getConnectedAccount();
+        const activeAccount =
+          (currentActive.isConnected && currentActive.channelId && byId.get(currentActive.channelId)) ||
+          mergedList[0];
+
+        if (changed || !currentActive.isConnected) {
+          const listKey = getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY);
+          const accKey = getUserScopedKey(ACCOUNT_STORAGE_KEY);
+          if (this.useBrowserLocalStorageFallback()) {
+            try {
+              localStorage.setItem(listKey, JSON.stringify(mergedList));
+              if (activeAccount) {
+                localStorage.setItem(accKey, JSON.stringify(activeAccount));
+              }
+            } catch {
+              // Ignore storage cache errors
+            }
+          } else {
+            this._accountsListCache.set(listKey, mergedList);
+            if (activeAccount) {
+              this._activeAccountCache.set(accKey, activeAccount);
+            }
+            // Purge any legacy token/account localStorage keys from older builds
+            this.purgeLegacyLocalStorageKeys([listKey, accKey, ACCOUNTS_LIST_STORAGE_KEY, ACCOUNT_STORAGE_KEY]);
+          }
+          if (activeAccount) {
+            this.notifyAccountUpdated(activeAccount);
+          }
+        }
+        return mergedList;
+      } catch {
+        return localList;
+      } finally {
+        this._inFlightChannelSync.delete(uid);
+      }
+    })();
+
+    this._inFlightChannelSync.set(uid, syncPromise);
+    return syncPromise;
   }
 
   /**
    * Retrieves currently connected YouTube account (strictly scoped to the signed-in user).
+   * In production, stored strictly in memory + server-side Firestore (never localStorage).
    */
   static getConnectedAccount(): YouTubeConnectedAccount {
-    try {
-      const stored = localStorage.getItem(getUserScopedKey(ACCOUNT_STORAGE_KEY));
-      if (stored) {
-        return JSON.parse(stored);
+    const accKey = getUserScopedKey(ACCOUNT_STORAGE_KEY);
+    const inMem = this._activeAccountCache.get(accKey);
+    if (inMem) {
+      const mem = inMem.channelId ? this._inMemoryTokenCache.get(inMem.channelId) : undefined;
+      if (
+        mem &&
+        mem.tokenExpiresAt > Date.now() &&
+        (!inMem.accessToken || (inMem.tokenExpiresAt || 0) < mem.tokenExpiresAt)
+      ) {
+        return {
+          ...inMem,
+          accessToken: mem.accessToken,
+          tokenExpiresAt: mem.tokenExpiresAt,
+          lastRefreshedAt: mem.lastRefreshedAt,
+          ...(mem.refreshToken && !inMem.refreshToken ? { refreshToken: mem.refreshToken } : {}),
+        };
       }
-    } catch (e) {
-      console.warn('Failed to parse YouTube account from storage:', e);
+      return inMem;
     }
 
-    // If no stored account for this user, return disconnected state
+    if (this.useBrowserLocalStorageFallback()) {
+      try {
+        const stored = localStorage.getItem(accKey);
+        if (stored) {
+          const parsed = JSON.parse(stored) as YouTubeConnectedAccount;
+          const memKey = parsed.channelId || '';
+          const mem = memKey ? this._inMemoryTokenCache.get(memKey) : undefined;
+          if (
+            mem &&
+            mem.tokenExpiresAt > Date.now() &&
+            (!parsed.accessToken || (parsed.tokenExpiresAt || 0) < mem.tokenExpiresAt)
+          ) {
+            return {
+              ...parsed,
+              accessToken: mem.accessToken,
+              tokenExpiresAt: mem.tokenExpiresAt,
+              lastRefreshedAt: mem.lastRefreshedAt,
+              ...(mem.refreshToken && !parsed.refreshToken ? { refreshToken: mem.refreshToken } : {}),
+            };
+          }
+          return parsed;
+        }
+      } catch (e) {
+        console.warn('Failed to parse YouTube account from storage fallback:', e);
+      }
+    }
+
     return {
       isConnected: false,
     };
@@ -853,23 +1026,30 @@ export class YouTubeService {
    * Retrieves all connected YouTube channels for the currently signed-in user.
    */
   static getConnectedAccountsList(): YouTubeConnectedAccount[] {
-    try {
-      const stored = localStorage.getItem(getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY));
-      if (stored) {
-        const list = JSON.parse(stored);
-        if (Array.isArray(list) && list.length > 0) return list;
-      }
-    } catch (e) {}
+    const listKey = getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY);
+    const inMemList = this._accountsListCache.get(listKey);
+    if (Array.isArray(inMemList) && inMemList.length > 0) return inMemList;
+
+    if (this.useBrowserLocalStorageFallback()) {
+      try {
+        const stored = localStorage.getItem(listKey);
+        if (stored) {
+          const list = JSON.parse(stored);
+          if (Array.isArray(list) && list.length > 0) return list;
+        }
+      } catch (e) {}
+    }
     const current = this.getConnectedAccount();
     return current.isConnected ? [current] : [];
   }
 
   /**
    * Saves or disconnects YouTube account and keeps the user's multi-channel registry synchronized.
+   * In production, OAuth tokens stay strictly in server-side Firestore + browser RAM (never localStorage).
    */
   static saveConnectedAccount(account: YouTubeConnectedAccount): void {
     try {
-      // Strip any accidental clientSecret before browser persistence
+      // Strip any accidental clientSecret before persistence
       const sanitized: YouTubeConnectedAccount = { ...account };
       delete (sanitized as any).clientSecret;
 
@@ -883,20 +1063,52 @@ export class YouTubeService {
       }
       sanitized.hasRefreshToken = Boolean(sanitized.refreshToken || sanitized.hasRefreshToken);
 
-      localStorage.setItem(getUserScopedKey(ACCOUNT_STORAGE_KEY), JSON.stringify(sanitized));
-      if (sanitized.isConnected && sanitized.channelId) {
-        const list = this.getConnectedAccountsList().map((c) => {
-          const copy = { ...c };
-          delete (copy as any).clientSecret;
-          return copy;
+      if (sanitized.isConnected && sanitized.channelId && sanitized.accessToken && sanitized.tokenExpiresAt) {
+        this._inMemoryTokenCache.set(sanitized.channelId, {
+          accessToken: sanitized.accessToken,
+          tokenExpiresAt: sanitized.tokenExpiresAt,
+          lastRefreshedAt: sanitized.lastRefreshedAt || new Date().toISOString(),
+          refreshToken: sanitized.refreshToken,
         });
-        const existingIdx = list.findIndex((c) => c.channelId === sanitized.channelId);
-        if (existingIdx >= 0) {
-          list[existingIdx] = sanitized;
-        } else {
-          list.push(sanitized);
+      } else if (!sanitized.isConnected && sanitized.channelId) {
+        this._inMemoryTokenCache.delete(sanitized.channelId);
+      }
+
+      const accKey = getUserScopedKey(ACCOUNT_STORAGE_KEY);
+      const listKey = getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY);
+      if (this.useBrowserLocalStorageFallback()) {
+        localStorage.setItem(accKey, JSON.stringify(sanitized));
+        if (sanitized.isConnected && sanitized.channelId) {
+          const list = this.getConnectedAccountsList().map((c) => {
+            const copy = { ...c };
+            delete (copy as any).clientSecret;
+            return copy;
+          });
+          const existingIdx = list.findIndex((c) => c.channelId === sanitized.channelId);
+          if (existingIdx >= 0) {
+            list[existingIdx] = sanitized;
+          } else {
+            list.push(sanitized);
+          }
+          localStorage.setItem(listKey, JSON.stringify(list));
         }
-        localStorage.setItem(getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY), JSON.stringify(list));
+      } else {
+        this._activeAccountCache.set(accKey, sanitized);
+        if (sanitized.isConnected && sanitized.channelId) {
+          const list = this.getConnectedAccountsList().map((c) => {
+            const copy = { ...c };
+            delete (copy as any).clientSecret;
+            return copy;
+          });
+          const existingIdx = list.findIndex((c) => c.channelId === sanitized.channelId);
+          if (existingIdx >= 0) {
+            list[existingIdx] = sanitized;
+          } else {
+            list.push(sanitized);
+          }
+          this._accountsListCache.set(listKey, list);
+        }
+        this.purgeLegacyLocalStorageKeys([accKey, listKey, ACCOUNT_STORAGE_KEY, ACCOUNTS_LIST_STORAGE_KEY]);
       }
       this.notifyAccountUpdated(sanitized);
     } catch (e) {
@@ -1258,8 +1470,24 @@ export class YouTubeService {
       newlyConnected[0];
 
     try {
-      localStorage.setItem(getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY), JSON.stringify(mergedList));
-      localStorage.setItem(getUserScopedKey(ACCOUNT_STORAGE_KEY), JSON.stringify(activeAccount));
+      const listKey = getUserScopedKey(ACCOUNTS_LIST_STORAGE_KEY);
+      const accKey = getUserScopedKey(ACCOUNT_STORAGE_KEY);
+      if (activeAccount?.channelId && activeAccount.accessToken && activeAccount.tokenExpiresAt) {
+        this._inMemoryTokenCache.set(activeAccount.channelId, {
+          accessToken: activeAccount.accessToken,
+          tokenExpiresAt: activeAccount.tokenExpiresAt,
+          lastRefreshedAt: activeAccount.lastRefreshedAt || new Date().toISOString(),
+          refreshToken: activeAccount.refreshToken,
+        });
+      }
+      if (this.useBrowserLocalStorageFallback()) {
+        localStorage.setItem(listKey, JSON.stringify(mergedList));
+        localStorage.setItem(accKey, JSON.stringify(activeAccount));
+      } else {
+        this._accountsListCache.set(listKey, mergedList);
+        this._activeAccountCache.set(accKey, activeAccount);
+        this.purgeLegacyLocalStorageKeys([listKey, accKey, ACCOUNTS_LIST_STORAGE_KEY, ACCOUNT_STORAGE_KEY]);
+      }
       this.notifyAccountUpdated(activeAccount);
     } catch (e) {
       console.error('Failed to persist selected YouTube channels:', e);
@@ -1540,6 +1768,15 @@ export class YouTubeService {
 
     if (canRefresh && isNearExpiry) {
       const lockKey = account.channelId || 'active';
+      const mem = account.channelId ? this._inMemoryTokenCache.get(account.channelId) : undefined;
+      if (
+        !forceRefresh &&
+        mem &&
+        mem.accessToken &&
+        mem.tokenExpiresAt > now + 300_000
+      ) {
+        return mem.accessToken;
+      }
       const existingPromise = this._inFlightTokenRefresh.get(lockKey);
       if (existingPromise) {
         return existingPromise;
@@ -1689,23 +1926,37 @@ export class YouTubeService {
     );
 
     if (!channelId) {
-      localStorage.removeItem(accountKey);
-      localStorage.removeItem(listKey);
-      localStorage.removeItem(historyKey);
-      localStorage.removeItem(portalYouTubeKey);
+      this._activeAccountCache.delete(accountKey);
+      this._accountsListCache.delete(listKey);
+      this._broadcastHistoryCache.delete(historyKey);
+      this._inMemoryTokenCache.clear();
+      this._lastChannelSyncAt.clear();
+      this._lastHistoryLoadAt.clear();
+      this.purgeLegacyLocalStorageKeys([accountKey, listKey, historyKey, portalYouTubeKey, ACCOUNT_STORAGE_KEY, ACCOUNTS_LIST_STORAGE_KEY]);
       this.notifyAccountUpdated({ isConnected: false });
     } else {
       const list = existingList.filter((c) => c.channelId !== channelId);
-      localStorage.setItem(listKey, JSON.stringify(list));
+      if (this.useBrowserLocalStorageFallback()) {
+        localStorage.setItem(listKey, JSON.stringify(list));
+      } else {
+        this._accountsListCache.set(listKey, list);
+      }
+      this._inMemoryTokenCache.delete(channelId);
 
       // Purge cached YouTube broadcast metadata for the disconnected channel
+      const existingHistory = this._broadcastHistoryCache.get(historyKey);
+      if (Array.isArray(existingHistory)) {
+        const remaining = existingHistory.filter((r) => r?.channelId !== channelId);
+        if (remaining.length > 0) this._broadcastHistoryCache.set(historyKey, remaining);
+        else this._broadcastHistoryCache.delete(historyKey);
+      }
       try {
         const rawHistory = localStorage.getItem(historyKey);
         if (rawHistory) {
           const parsed = JSON.parse(rawHistory);
           if (Array.isArray(parsed)) {
             const remaining = parsed.filter((r: any) => r?.channelId !== channelId);
-            if (remaining.length > 0) {
+            if (remaining.length > 0 && this.useBrowserLocalStorageFallback()) {
               localStorage.setItem(historyKey, JSON.stringify(remaining));
             } else {
               localStorage.removeItem(historyKey);
@@ -1728,7 +1979,8 @@ export class YouTubeService {
       if (list.length > 0) {
         this.saveConnectedAccount(list[0]);
       } else {
-        localStorage.removeItem(accountKey);
+        this._activeAccountCache.delete(accountKey);
+        this.purgeLegacyLocalStorageKeys([accountKey, ACCOUNT_STORAGE_KEY]);
         this.notifyAccountUpdated({ isConnected: false });
       }
     }
@@ -2201,7 +2453,12 @@ export class YouTubeService {
       });
       const filtered = existing.filter((r) => r.videoId !== enriched.videoId);
       const updated = [enriched, ...filtered].slice(0, 60);
-      localStorage.setItem(storageKey, JSON.stringify(updated));
+      if (this.useBrowserLocalStorageFallback()) {
+        localStorage.setItem(storageKey, JSON.stringify(updated));
+      } else {
+        this._broadcastHistoryCache.set(storageKey, updated);
+        this.purgeLegacyLocalStorageKeys([storageKey]);
+      }
 
       if (isFirebaseConfigured && db && auth?.currentUser) {
         try {
@@ -2242,8 +2499,11 @@ export class YouTubeService {
       if (!uid && !normalized.isPlatformAdmin) return [];
 
       const storageKey = getUserScopedKey(BROADCAST_HISTORY_STORAGE_KEY, uid);
-      const data = localStorage.getItem(storageKey);
-      const list: YouTubeBroadcastRecord[] = data ? JSON.parse(data) : [];
+      let list: YouTubeBroadcastRecord[] | undefined = this._broadcastHistoryCache.get(storageKey);
+      if (!list && this.useBrowserLocalStorageFallback()) {
+        const data = localStorage.getItem(storageKey);
+        list = data ? JSON.parse(data) : [];
+      }
       if (!Array.isArray(list)) return [];
 
       if (normalized.isPlatformAdmin) {
@@ -2291,6 +2551,12 @@ export class YouTubeService {
       return [];
     }
 
+    const historyCacheKey = `${effectiveUid || 'anon'}:${isAdmin ? '1' : '0'}`;
+    const lastHistLoad = this._lastHistoryLoadAt.get(historyCacheKey) || 0;
+    if (local.length > 0 && Date.now() - lastHistLoad < this.HISTORY_LOAD_COOLDOWN_MS) {
+      return local;
+    }
+
     try {
       const remoteRecords: YouTubeBroadcastRecord[] = [];
       if (isAdmin) {
@@ -2325,8 +2591,15 @@ export class YouTubeService {
         (a, b) => new Date(b.publishedAt || 0).getTime() - new Date(a.publishedAt || 0).getTime()
       );
       if (effectiveUid) {
-        localStorage.setItem(getUserScopedKey(BROADCAST_HISTORY_STORAGE_KEY, effectiveUid), JSON.stringify(merged));
+        const hKey = getUserScopedKey(BROADCAST_HISTORY_STORAGE_KEY, effectiveUid);
+        if (this.useBrowserLocalStorageFallback()) {
+          localStorage.setItem(hKey, JSON.stringify(merged));
+        } else {
+          this._broadcastHistoryCache.set(hKey, merged);
+          this.purgeLegacyLocalStorageKeys([hKey]);
+        }
       }
+      this._lastHistoryLoadAt.set(historyCacheKey, Date.now());
       return merged;
     } catch (err) {
       console.warn('Failed to fetch broadcast records from Firestore, using user-scoped cache:', err);

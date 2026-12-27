@@ -681,10 +681,70 @@ async function resolvePublisherOAuthSecret(clientId, explicitSecret = '', poolNo
  * - Persists rotated refresh tokens when Google issues a new one
  * - Classifies `invalid_grant` / expired / revoked errors with `requiresReconnect: true`
  */
-async function refreshGoogleOAuthToken({ refreshToken, clientId, clientSecret, channelId, poolNodeId } = {}) {
+const _youtubeOAuthTokenCache = new Map();
+const _connectedChannelsCache = new Map(); // key: uid -> { channels, expiresAt }
+const _queueStatusCache = new Map(); // key: `${uid}:${isAdmin}` -> { jobs, expiresAt }
+const _rateLimitBuckets = new Map(); // key -> number[] timestamps
+
+const CONNECTED_CHANNELS_CACHE_TTL_MS = 60_000;
+const QUEUE_STATUS_CACHE_TTL_MS = 8_000;
+
+function getClientIpKey(req) {
+  const fwd = String(req?.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || String(req?.ip || req?.socket?.remoteAddress || 'unknown').slice(0, 64);
+}
+
+function checkRateLimit(bucketKey, maxHits, windowMs) {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  if (_rateLimitBuckets.size > 2000) {
+    for (const [k, list] of _rateLimitBuckets.entries()) {
+      const kept = list.filter((t) => t > cutoff);
+      if (kept.length === 0) _rateLimitBuckets.delete(k);
+      else _rateLimitBuckets.set(k, kept);
+    }
+  }
+  const existing = (_rateLimitBuckets.get(bucketKey) || []).filter((t) => t > cutoff);
+  if (existing.length >= maxHits) {
+    _rateLimitBuckets.set(bucketKey, existing);
+    return { allowed: false, retryAfterSec: Math.max(5, Math.ceil((existing[0] + windowMs - now) / 1000)) };
+  }
+  existing.push(now);
+  _rateLimitBuckets.set(bucketKey, existing);
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+function invalidateConnectedChannelsCache(uid) {
+  if (uid) _connectedChannelsCache.delete(uid);
+  else _connectedChannelsCache.clear();
+}
+
+function invalidateQueueStatusCache() {
+  _queueStatusCache.clear();
+}
+
+async function refreshGoogleOAuthToken({ refreshToken, clientId, clientSecret, channelId, poolNodeId, forceRefresh } = {}) {
   let effectiveRefreshToken = refreshToken || '';
   let effectiveClientId = clientId || DEFAULT_CLIENT_ID;
   let effectivePoolNodeId = poolNodeId || '';
+
+  const preliminaryKey =
+    channelId && effectiveClientId
+      ? `${channelId}::${effectiveClientId}::${effectiveRefreshToken ? effectiveRefreshToken.slice(-12) : 'srv'}`
+      : '';
+  if (!forceRefresh && preliminaryKey) {
+    const cached = _youtubeOAuthTokenCache.get(preliminaryKey);
+    if (cached && cached.expiresAt > Date.now() + 300_000) {
+      return {
+        ok: true,
+        status: 200,
+        accessToken: cached.accessToken,
+        refreshToken: cached.refreshToken || effectiveRefreshToken,
+        expiresIn: Math.max(60, Math.floor((cached.expiresAt - Date.now()) / 1000)),
+        cached: true,
+      };
+    }
+  }
 
   if ((!effectiveRefreshToken || !clientId || !effectivePoolNodeId) && channelId) {
     try {
@@ -740,6 +800,20 @@ async function refreshGoogleOAuthToken({ refreshToken, clientId, clientSecret, c
     if (rResp.ok && rData.access_token) {
       console.log('[composeVideo] Server refreshed YouTube OAuth access token successfully');
       const rotatedRefreshToken = rData.refresh_token || '';
+      const expiresInSec = Number(rData.expires_in) || 3600;
+      const finalRefreshToken = rotatedRefreshToken || effectiveRefreshToken;
+      const cacheEntry = {
+        accessToken: rData.access_token,
+        refreshToken: finalRefreshToken,
+        expiresAt: Date.now() + expiresInSec * 1000,
+      };
+      if (channelId && effectiveClientId) {
+        _youtubeOAuthTokenCache.set(`${channelId}::${effectiveClientId}::${effectiveRefreshToken.slice(-12)}`, cacheEntry);
+        _youtubeOAuthTokenCache.set(`${channelId}::${effectiveClientId}::srv`, cacheEntry);
+        if (rotatedRefreshToken) {
+          _youtubeOAuthTokenCache.set(`${channelId}::${effectiveClientId}::${rotatedRefreshToken.slice(-12)}`, cacheEntry);
+        }
+      }
       if (rotatedRefreshToken && channelId) {
         admin
           .firestore()
@@ -760,8 +834,8 @@ async function refreshGoogleOAuthToken({ refreshToken, clientId, clientSecret, c
         ok: true,
         status: 200,
         accessToken: rData.access_token,
-        refreshToken: rotatedRefreshToken || effectiveRefreshToken,
-        expiresIn: rData.expires_in || 3600,
+        refreshToken: finalRefreshToken,
+        expiresIn: expiresInSec,
       };
     }
 
@@ -772,6 +846,12 @@ async function refreshGoogleOAuthToken({ refreshToken, clientId, clientSecret, c
       (errCode === 'invalid_grant' ||
         errCode === 'unauthorized_client' ||
         /expired|revoked/i.test(errDesc));
+
+    if (requiresReconnect && channelId) {
+      for (const k of _youtubeOAuthTokenCache.keys()) {
+        if (k.startsWith(`${channelId}::`)) _youtubeOAuthTokenCache.delete(k);
+      }
+    }
 
     console.warn(
       `[composeVideo] Server refresh token HTTP ${rResp.status}: ${errCode}${errDesc ? ` - ${errDesc}` : ''}`
@@ -1691,6 +1771,9 @@ exports.composeVideo = onRequest(
             }
           }
 
+          if (ownerUid) invalidateConnectedChannelsCache(ownerUid);
+          else invalidateConnectedChannelsCache();
+
           const primary = discoveredChannels[0] || null;
           const hasRefreshToken = Boolean(refreshToken);
           console.log(
@@ -1845,7 +1928,9 @@ Return STRICT JSON: {"isCompliant": boolean, "scorePercent": number, "statusMess
             try {
               const parsed = JSON.parse(raw);
               if (!deskGuard.caller.isPlatformAdmin) {
-                await recordCloudFunctionConsumption(deskGuard.caller.uid, deskGuard.entitlement.tenantId, 'desk');
+                await recordCloudFunctionConsumption(deskGuard.caller.uid, deskGuard.entitlement.tenantId, 'desk', {
+                  description: 'Field footage transcript & story draft',
+                });
               }
               return res.status(200).json({
                 headline: parsed.headline || '',
@@ -1920,7 +2005,9 @@ OUTPUT STRICT JSON ONLY:
             try {
               const parsed = JSON.parse(raw);
               if (!deskGuard.caller.isPlatformAdmin) {
-                await recordCloudFunctionConsumption(deskGuard.caller.uid, deskGuard.entitlement.tenantId, 'desk');
+                await recordCloudFunctionConsumption(deskGuard.caller.uid, deskGuard.entitlement.tenantId, 'desk', {
+                  description: 'Broadcast editorial package preparation',
+                });
               }
               return res.status(200).json({ package: parsed });
             } catch {}
@@ -2047,9 +2134,14 @@ OUTPUT STRICT JSON ONLY:
             await recordCloudFunctionConsumption(
               videoQueueGuard.caller.uid,
               videoQueueGuard.entitlement.tenantId,
-              'video'
+              'video',
+              {
+                referenceId: jobId,
+                description: String(jobDoc.title || 'Broadcast Video').slice(0, 120),
+              }
             );
           }
+          invalidateQueueStatusCache();
           console.log(`[composeVideo] Enqueued background broadcast job ${jobId} for "${jobDoc.title}" (uid=${verifiedUid}, pos=${queuePosition}, eta=${estimatedMinutes}m)`);
           return res.status(202).json({
             status: 'queued',
@@ -2070,9 +2162,23 @@ OUTPUT STRICT JSON ONLY:
       // Action: Fetch Broadcast Queue Status for Video Log (Strict Per-User Isolation; Platform Admins see all)
       if (req.query.action === 'queue_status') {
         try {
+          const ipKey = `qs_ip:${getClientIpKey(req)}`;
+          const ipGuard = checkRateLimit(ipKey, 30, 60_000);
+          if (!ipGuard.allowed) {
+            res.set('Retry-After', String(ipGuard.retryAfterSec));
+            return res.status(429).json({ error: 'Too many status requests. Please wait a moment.', jobs: [] });
+          }
+
           const caller = await verifyCallerIdentity(req);
           if (!caller) {
             return res.status(401).json({ error: 'Authentication required.', code: 'AUTH_REQUIRED', jobs: [] });
+          }
+
+          const cacheKey = `${caller.uid}:${caller.isPlatformAdmin ? '1' : '0'}`;
+          const cached = _queueStatusCache.get(cacheKey);
+          if (cached && cached.expiresAt > Date.now()) {
+            res.set('Cache-Control', 'private, max-age=5');
+            return res.status(200).json({ jobs: cached.jobs, cached: true });
           }
 
           const snap = await admin
@@ -2113,6 +2219,8 @@ OUTPUT STRICT JSON ONLY:
               });
             }
           });
+          _queueStatusCache.set(cacheKey, { jobs, expiresAt: Date.now() + QUEUE_STATUS_CACHE_TTL_MS });
+          res.set('Cache-Control', 'private, max-age=5');
           return res.status(200).json({ jobs });
         } catch (sErr) {
           console.warn('[composeVideo] queue_status error:', sErr.message);
@@ -2349,6 +2457,16 @@ OUTPUT STRICT JSON ONLY:
           });
         }
 
+        const ipKey = `rt_ip:${getClientIpKey(req)}:${channelId || 'any'}`;
+        const ipGuard = checkRateLimit(ipKey, 10, 60_000);
+        if (!ipGuard.allowed) {
+          res.set('Retry-After', String(ipGuard.retryAfterSec));
+          return res.status(429).json({
+            error: 'rate_limited',
+            error_description: 'Too many token refresh attempts. Please wait a moment.',
+          });
+        }
+
         const cId = (body.clientId || req.query.clientId || '').trim();
         const cSecret = body.clientSecret || req.query.clientSecret || '';
         const poolNodeId = (body.poolNodeId || req.query.poolNodeId || '').trim();
@@ -2380,6 +2498,14 @@ OUTPUT STRICT JSON ONLY:
       // Action: List Connected YouTube Channels for Authenticated User (Multi-Device Cloud Sync)
       if (req.query.action === 'list_connected_channels') {
         try {
+          const ipKey = `lcc_ip:${getClientIpKey(req)}`;
+          const ipGuard = checkRateLimit(ipKey, 12, 60_000);
+          if (!ipGuard.allowed) {
+            res.set('Retry-After', String(ipGuard.retryAfterSec));
+            res.set('Cache-Control', 'private, max-age=30');
+            return res.status(429).json({ error: 'Too many requests. Please wait a moment.', channels: [] });
+          }
+
           const authHeader = String(req.headers.authorization || '');
           if (!authHeader.startsWith('Bearer ')) {
             return res.status(401).json({ error: 'Authentication required.' });
@@ -2389,6 +2515,25 @@ OUTPUT STRICT JSON ONLY:
           if (!callerUid) {
             return res.status(401).json({ error: 'Invalid user token.' });
           }
+
+          // Serve fresh server-side cache immediately without touching Firestore
+          const cached = _connectedChannelsCache.get(callerUid);
+          if (cached && cached.expiresAt > Date.now()) {
+            res.set('Cache-Control', 'private, max-age=30');
+            return res.status(200).json({ channels: cached.channels, cached: true });
+          }
+
+          // Per-UID rate limit protects Firestore even across multiple tabs/networks
+          const uidGuard = checkRateLimit(`lcc_uid:${callerUid}`, 6, 60_000);
+          if (!uidGuard.allowed) {
+            res.set('Retry-After', String(uidGuard.retryAfterSec));
+            res.set('Cache-Control', 'private, max-age=30');
+            if (cached) {
+              return res.status(200).json({ channels: cached.channels, cached: true });
+            }
+            return res.status(429).json({ error: 'Too many requests. Please wait a moment.', channels: [] });
+          }
+
           const snap = await admin
             .firestore()
             .collection('youtube_server_tokens')
@@ -2411,6 +2556,11 @@ OUTPUT STRICT JSON ONLY:
               updatedAt: data.updatedAt || '',
             });
           });
+          _connectedChannelsCache.set(callerUid, {
+            channels,
+            expiresAt: Date.now() + CONNECTED_CHANNELS_CACHE_TTL_MS,
+          });
+          res.set('Cache-Control', 'private, max-age=30');
           return res.status(200).json({ channels });
         } catch (err) {
           console.error('[list_connected_channels] Error:', err);
@@ -2454,6 +2604,13 @@ OUTPUT STRICT JSON ONLY:
           );
 
           const dbRef = admin.firestore();
+          if (callerUid) invalidateConnectedChannelsCache(callerUid);
+          else invalidateConnectedChannelsCache();
+          for (const chId of requestedChannelIds) {
+            for (const k of _youtubeOAuthTokenCache.keys()) {
+              if (k.startsWith(`${chId}::`)) _youtubeOAuthTokenCache.delete(k);
+            }
+          }
           let deletedTokenDocs = 0;
           let deletedBroadcastDocs = 0;
 
@@ -11732,6 +11889,7 @@ exports.renderEditionPdf = onRequest(
             console.warn('[renderEditionPdf] Front-page thumbnail capture skipped:', thumbErr?.message || thumbErr);
           }
 
+          let portalPublishedMeta = null;
           if (pdfUrl && pdfGuard.caller?.uid) {
             try {
               const safeUidForArch = String(pdfGuard.caller.uid).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
@@ -11771,7 +11929,7 @@ exports.renderEditionPdf = onRequest(
             }
 
             // Auto-publish mapped page rasters & clickable story regions if publisher has an active e-Paper portal
-            let portalPublishedMeta = null;
+            portalPublishedMeta = null;
             try {
               const fsDb = admin.firestore();
               const pubSnap = await fsDb
@@ -11938,7 +12096,11 @@ exports.renderEditionPdf = onRequest(
             await recordCloudFunctionConsumption(
               pdfGuard.caller.uid,
               pdfGuard.entitlement.tenantId,
-              'edition'
+              'edition',
+              {
+                referenceId: safeEditionId,
+                description: `${String(brandName || 'Newspaper').slice(0, 80)} (${String(editionDate || '').slice(0, 16) || new Date().toISOString().slice(0, 10)})`,
+              }
             );
           }
 

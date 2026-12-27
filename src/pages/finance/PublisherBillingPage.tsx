@@ -44,6 +44,7 @@ import {
   type CouponQuote,
 } from '../../services/payment/razorpayCheckoutClient';
 import { CouponApplyBox } from '../../components/finance/CouponApplyBox';
+import { AccountStatementPanel } from '../../components/finance/AccountStatementPanel';
 import {
   PublisherSubscription,
   Invoice,
@@ -85,6 +86,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
   const [showAddOnModal, setShowAddOnModal] = useState(false);
 
   const [processingPayment, setProcessingPayment] = useState(false);
+  const [statementRefreshKey, setStatementRefreshKey] = useState(0);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [gatewayConfig, setGatewayConfig] = useState<RazorpayClientConfig | null>(null);
 
@@ -353,6 +355,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
 
       setShowPlanModal(false);
       loadBillingData();
+      setStatementRefreshKey((k) => k + 1);
     } catch (err: any) {
       setActionError(err.message || 'Failed to process plan change.');
     } finally {
@@ -433,6 +436,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
       );
       setShowAddOnModal(false);
       loadBillingData();
+      setStatementRefreshKey((k) => k + 1);
     } catch (err: any) {
       setActionError(err.message || 'Failed to purchase add-on pack.');
     } finally {
@@ -485,6 +489,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           `Wallet recharge verified (₹${parsedInr} credit) via 100% coupon ${quickCouponQuote.coupon.code}.`
         );
         loadBillingData();
+      setStatementRefreshKey((k) => k + 1);
         return;
       }
 
@@ -536,6 +541,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
         `Wallet recharge verified (₹${parsedInr} credit) and invoice ${invoice.invoiceNumber} recorded. Payment ID: ${result.paymentId}`
       );
       loadBillingData();
+      setStatementRefreshKey((k) => k + 1);
     } catch (err: any) {
       setQuickCheckoutError(err?.message || 'Razorpay checkout did not complete.');
     } finally {
@@ -701,6 +707,7 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
             onClick={() => {
               void refreshEntitlement();
               loadBillingData();
+      setStatementRefreshKey((k) => k + 1);
             }}
             className="border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
           >
@@ -1312,6 +1319,9 @@ export const PublisherBillingPage: React.FC<PublisherBillingPageProps> = ({ embe
           </div>
         )}
       </Card>
+
+      {/* Live Account Statement & Wallet Ledger */}
+      <AccountStatementPanel refreshKey={statementRefreshKey} />
 
       {/* Invoices & Billing History */}
       <Card className="p-6 space-y-4 border border-slate-200 dark:border-slate-800">

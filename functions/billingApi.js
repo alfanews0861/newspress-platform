@@ -942,6 +942,23 @@ async function activateSubscriptionFromVerifiedPayment({
         updatedAt: nowIso,
       };
       await subRef.set(updated, { merge: true });
+      await appendWalletLedgerEntry(db, {
+        uid: targetUid || existing?.uid || '',
+        tenantId: targetTenantId || existing?.tenantId || '',
+        email: targetEmail || existing?.email || '',
+        type: 'CREDIT',
+        category: 'ADDON_PACK',
+        title: pack.name || 'Capacity Add-On Pack',
+        description: `Verified Razorpay add-on payment (${paymentId})`,
+        amountInr: Number(pending.subtotalInr || 0),
+        gstInr: Number(pending.gstInr || 0),
+        totalPaidInr: Number(pending.totalInr || 0),
+        balanceAfterInr: Number(updated.walletBalanceInr || 0),
+        referenceId: paymentId,
+        orderId,
+        status: 'VERIFIED',
+        timestamp: nowIso,
+      });
       await recordAffiliateCommissionForPayment(db, {
         paymentId,
         orderId,
@@ -1011,6 +1028,31 @@ async function activateSubscriptionFromVerifiedPayment({
   const resolvedUid = targetUid || existing?.uid || '';
   const resolvedEmail = targetEmail || existing?.email || '';
   if (resolvedUid) {
+    const subtotalInr = Number(pending?.subtotalInr || record.price || Math.round((paidAmountPaise || 0) / 118));
+    const totalPaidInr = Number(pending?.totalInr || Math.round((paidAmountPaise || 0) / 100));
+    const gstInr = Number(pending?.gstInr ?? Math.max(0, totalPaidInr - subtotalInr));
+    const isWalletTopup = planId === 'PAY_AS_YOU_GO' || pending?.purpose === 'WALLET_TOPUP';
+    await appendWalletLedgerEntry(db, {
+      uid: resolvedUid,
+      tenantId: record.tenantId,
+      email: resolvedEmail,
+      type: 'CREDIT',
+      category: isWalletTopup ? 'WALLET_RECHARGE' : 'PLAN_PAYMENT',
+      title: isWalletTopup
+        ? 'Wallet Recharge (Pay As You Go)'
+        : `${COMMERCIAL_PLAN_CATALOG[planId]?.name || planId} Plan`,
+      description: isWalletTopup
+        ? `₹${subtotalInr} wallet credit added (+ ₹${gstInr} GST)`
+        : `Subscription activated (${billingInterval})`,
+      amountInr: subtotalInr,
+      gstInr,
+      totalPaidInr,
+      balanceAfterInr: Number(record.walletBalanceInr || 0),
+      referenceId: paymentId,
+      orderId,
+      status: 'VERIFIED',
+      timestamp: nowIso,
+    });
     await recordAffiliateCommissionForPayment(db, {
       paymentId,
       orderId,
@@ -1050,31 +1092,101 @@ async function activateSubscriptionFromVerifiedPayment({
   return record;
 }
 
-async function recordCloudFunctionConsumption(uid, tenantId, capability) {
+async function appendWalletLedgerEntry(db, entry) {
+  try {
+    if (!entry?.uid) return;
+    const timestamp = entry.timestamp || new Date().toISOString();
+    const cleanRef = entry.referenceId ? sanitizeDocId(String(entry.referenceId)) : '';
+    const txId =
+      entry.txId ||
+      (cleanRef && (entry.category === 'WALLET_RECHARGE' || entry.category === 'PLAN_PAYMENT' || entry.category === 'ADDON_PACK')
+        ? `wtx_${sanitizeDocId(entry.category)}_${cleanRef}`
+        : `wtx_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+    await db.collection('walletTransactions').doc(txId).set(
+      {
+        txId,
+        uid: String(entry.uid),
+        tenantId: String(entry.tenantId || `tenant_${entry.uid}`),
+        email: String(entry.email || ''),
+        type: entry.type || 'DEBIT',
+        category: String(entry.category || 'USAGE'),
+        title: String(entry.title || 'Account Transaction').slice(0, 140),
+        description: String(entry.description || '').slice(0, 320),
+        amountInr: Number(entry.amountInr || 0),
+        gstInr: Number(entry.gstInr || 0),
+        totalPaidInr: Number(entry.totalPaidInr || 0),
+        balanceAfterInr: typeof entry.balanceAfterInr === 'number' ? Number(entry.balanceAfterInr) : null,
+        referenceId: String(entry.referenceId || ''),
+        orderId: String(entry.orderId || ''),
+        status: String(entry.status || 'COMPLETED'),
+        timestamp,
+        createdAt: timestamp,
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn('[walletLedger] Write skipped:', err?.message || err);
+  }
+}
+
+async function recordCloudFunctionConsumption(uid, tenantId, capability, meta = {}) {
   const db = getBillingDb();
   const found = await fetchSubscriptionDoc(uid, tenantId);
   if (!found) return;
   const sub = found.data;
-  const updates = { updatedAt: new Date().toISOString() };
+  const nowIso = new Date().toISOString();
+  const updates = { updatedAt: nowIso };
+  const isPayg = String(sub.planId).toUpperCase() === 'PAY_AS_YOU_GO';
+  let rateInr = 0;
+  let category = 'USAGE';
+  let title = 'Platform Usage';
 
   if (capability === 'edition') {
     updates.editionsUsed = Number(sub.editionsUsed || 0) + 1;
-    if (String(sub.planId).toUpperCase() === 'PAY_AS_YOU_GO') {
-      updates.walletBalanceInr = Math.max(0, Number(sub.walletBalanceInr || 0) - 79);
+    rateInr = 79;
+    category = 'EDITION_PDF';
+    title = 'Print Edition PDF';
+    if (isPayg) {
+      updates.walletBalanceInr = Math.max(0, Number(sub.walletBalanceInr || 0) - rateInr);
     }
   } else if (capability === 'video') {
     updates.videosUsed = Number(sub.videosUsed || 0) + 1;
-    if (String(sub.planId).toUpperCase() === 'PAY_AS_YOU_GO') {
-      updates.walletBalanceInr = Math.max(0, Number(sub.walletBalanceInr || 0) - 39);
+    rateInr = 39;
+    category = 'BROADCAST_VIDEO';
+    title = 'Broadcast Video';
+    if (isPayg) {
+      updates.walletBalanceInr = Math.max(0, Number(sub.walletBalanceInr || 0) - rateInr);
     }
   } else if (capability === 'desk') {
     updates.deskOpsUsed = Number(sub.deskOpsUsed || 0) + 1;
-    if (String(sub.planId).toUpperCase() === 'PAY_AS_YOU_GO') {
-      updates.walletBalanceInr = Math.max(0, Number(sub.walletBalanceInr || 0) - 3);
+    rateInr = 3;
+    category = 'EDITORIAL_DESK';
+    title = 'Editorial Desk Operation';
+    if (isPayg) {
+      updates.walletBalanceInr = Math.max(0, Number(sub.walletBalanceInr || 0) - rateInr);
     }
   }
 
   await db.collection('publisherSubscriptions').doc(found.docId).set(updates, { merge: true });
+
+  if (isPayg && rateInr > 0) {
+    await appendWalletLedgerEntry(db, {
+      uid: sub.uid || uid,
+      tenantId: sub.tenantId || tenantId,
+      email: sub.email || '',
+      type: 'DEBIT',
+      category,
+      title,
+      description: String(meta?.description || `${title} usage deduction`),
+      amountInr: rateInr,
+      gstInr: 0,
+      totalPaidInr: 0,
+      balanceAfterInr: updates.walletBalanceInr,
+      referenceId: String(meta?.referenceId || ''),
+      status: 'DEBITED',
+      timestamp: nowIso,
+    });
+  }
 }
 
 /**
@@ -1664,6 +1776,230 @@ const billingApi = onRequest(
         return res.status(200).json({
           entitlement,
           gateway: getPublicGatewayConfig(),
+        });
+      }
+
+      // 3b. Account & Wallet Statement (Owner-only, or Platform Admin with ?uid=)
+      if (req.method === 'GET' && rawPath === '/api/billing/statement') {
+        const requestedUid =
+          typeof req.query?.uid === 'string' && req.query.uid.trim() ? req.query.uid.trim() : '';
+        const targetUid = caller.isPlatformAdmin && requestedUid ? requestedUid : caller.uid;
+        if (!targetUid) {
+          return res.status(400).json({ error: 'Unable to determine account UID.' });
+        }
+
+        const db = getBillingDb();
+        const [subFound, ledgerSnap, ordersSnap, videosSnap, archivesSnap, auditsSnap] = await Promise.all([
+          fetchSubscriptionDoc(targetUid, requestedUid ? `tenant_${targetUid}` : undefined),
+          db.collection('walletTransactions').where('uid', '==', targetUid).get().catch(() => ({ docs: [] })),
+          db.collection('pendingRazorpayOrders').where('uid', '==', targetUid).get().catch(() => ({ docs: [] })),
+          db.collection('youtube_broadcasts').where('createdBy', '==', targetUid).get().catch(() => ({ docs: [] })),
+          db.collection('userEpaperArchives').where('uid', '==', targetUid).get().catch(() => ({ docs: [] })),
+          db.collection('adminAuditLogs').where('targetUid', '==', targetUid).get().catch(() => ({ docs: [] })),
+        ]);
+
+        const sub = subFound?.data || null;
+        const planId = String(sub?.planId || 'BASIC').toUpperCase();
+        const planName = COMMERCIAL_PLAN_CATALOG[planId]?.name || planId;
+        const currentWalletBalanceInr = Number(sub?.walletBalanceInr || 0);
+
+        const entries = [];
+        const coveredRefs = new Set();
+
+        // 1. Authoritative ledger records (new transactions)
+        for (const doc of ledgerSnap.docs || []) {
+          const d = doc.data() || {};
+          if (d.referenceId) coveredRefs.add(String(d.referenceId));
+          if (d.orderId) coveredRefs.add(String(d.orderId));
+          entries.push({
+            id: d.txId || doc.id,
+            timestamp: String(d.timestamp || d.createdAt || ''),
+            type: String(d.type || 'DEBIT').toUpperCase(),
+            category: String(d.category || 'USAGE'),
+            title: String(d.title || 'Account Transaction'),
+            description: String(d.description || ''),
+            amountInr: Number(d.amountInr || 0),
+            gstInr: Number(d.gstInr || 0),
+            totalPaidInr: Number(d.totalPaidInr || 0),
+            balanceAfterInr: typeof d.balanceAfterInr === 'number' ? d.balanceAfterInr : null,
+            referenceId: String(d.referenceId || d.orderId || doc.id),
+            status: String(d.status || 'COMPLETED'),
+            source: 'LEDGER',
+          });
+        }
+
+        // 2. Verified Razorpay payments (backfills pre-ledger history)
+        const verifiedPayments = [];
+        for (const doc of ordersSnap.docs || []) {
+          const o = doc.data() || {};
+          if (!o.verifiedAt && !o.paymentId) continue;
+          const payId = String(o.paymentId || '');
+          const ordId = String(o.orderId || doc.id);
+          const ts = String(o.verifiedAt || o.createdAt || '');
+          verifiedPayments.push({ ts, payId, ordId, o });
+          if (coveredRefs.has(payId) || coveredRefs.has(ordId)) continue;
+          const subtotal = Number(o.subtotalInr || 0);
+          const gst = Number(o.gstInr || 0);
+          const total = Number(o.totalInr || subtotal + gst);
+          const isWallet = o.purpose === 'WALLET_TOPUP' || String(o.planId || '').toUpperCase() === 'PAY_AS_YOU_GO';
+          entries.push({
+            id: `pay_${payId || ordId}`,
+            timestamp: ts,
+            type: 'CREDIT',
+            category: isWallet ? 'WALLET_RECHARGE' : 'PLAN_PAYMENT',
+            title: isWallet
+              ? 'Wallet Recharge (Pay As You Go)'
+              : `${COMMERCIAL_PLAN_CATALOG[String(o.planId || '').toUpperCase()]?.name || o.planId || 'Subscription'} Plan`,
+            description: isWallet
+              ? `₹${subtotal} wallet credit added (+ ₹${gst} GST via Razorpay)`
+              : `Verified Razorpay payment (${ordId})`,
+            amountInr: subtotal,
+            gstInr: gst,
+            totalPaidInr: total,
+            balanceAfterInr: null,
+            referenceId: payId || ordId,
+            status: 'VERIFIED',
+            source: 'RAZORPAY',
+          });
+          if (payId) coveredRefs.add(payId);
+          coveredRefs.add(ordId);
+        }
+
+        verifiedPayments.sort((a, b) => a.ts.localeCompare(b.ts));
+        const firstPaidMs = verifiedPayments.length > 0 ? new Date(verifiedPayments[0].ts).getTime() : NaN;
+
+        // 3. Published broadcast videos (historical usage)
+        let totalVideos = 0;
+        const sortedVideos = (videosSnap.docs || [])
+          .map((doc) => ({ id: doc.id, ...(doc.data() || {}) }))
+          .sort((a, b) => String(a.publishedAt || a.savedAt || '').localeCompare(String(b.publishedAt || b.savedAt || '')));
+        for (const v of sortedVideos) {
+          totalVideos++;
+          const vidId = String(v.videoId || v.id);
+          if (coveredRefs.has(vidId)) continue;
+          const ts = String(v.publishedAt || v.savedAt || '');
+          const vMs = ts ? new Date(ts).getTime() : NaN;
+          const isFreeTrialVideo = Number.isFinite(firstPaidMs) && Number.isFinite(vMs) && vMs < firstPaidMs;
+          const isPayg = planId === 'PAY_AS_YOU_GO';
+          const videoRate = isFreeTrialVideo || !isPayg ? 0 : 39;
+          const shortTitle = String(v.title || 'Broadcast Video').slice(0, 72);
+          entries.push({
+            id: `vid_${vidId}`,
+            timestamp: ts,
+            type: videoRate > 0 ? 'DEBIT' : 'INFO',
+            category: isFreeTrialVideo ? 'FREE_TRIAL' : 'BROADCAST_VIDEO',
+            title: isFreeTrialVideo ? 'Broadcast Video (Free Trial)' : 'Broadcast Video',
+            description: shortTitle,
+            amountInr: videoRate,
+            gstInr: 0,
+            totalPaidInr: 0,
+            balanceAfterInr: null,
+            referenceId: vidId,
+            status: isFreeTrialVideo ? 'TRIAL' : videoRate > 0 ? 'DEBITED' : 'INCLUDED',
+            source: 'USAGE',
+          });
+        }
+
+        // 4. Delivered print edition PDFs (historical usage)
+        let totalEditions = 0;
+        for (const doc of archivesSnap.docs || []) {
+          const a = doc.data() || {};
+          totalEditions++;
+          const edRef = String(a.editionId || doc.id);
+          if (coveredRefs.has(edRef)) continue;
+          const ts = String(a.generatedAt || a.updatedAt || '');
+          const isPayg = planId === 'PAY_AS_YOU_GO';
+          const edRate = isPayg ? 79 : 0;
+          entries.push({
+            id: `ed_${doc.id}`,
+            timestamp: ts,
+            type: edRate > 0 ? 'DEBIT' : 'INFO',
+            category: 'EDITION_PDF',
+            title: 'Print Edition PDF',
+            description: `${String(a.editionTitle || a.brandName || 'Edition')} (${Number(a.pageCount || 0)} pages)`,
+            amountInr: edRate,
+            gstInr: 0,
+            totalPaidInr: 0,
+            balanceAfterInr: null,
+            referenceId: String(a.editionDate || edRef).slice(0, 40),
+            status: edRate > 0 ? 'DEBITED' : 'INCLUDED',
+            source: 'USAGE',
+          });
+        }
+
+        // 5. Admin credits & reconciliation adjustments
+        for (const doc of auditsSnap.docs || []) {
+          const aud = doc.data() || {};
+          const act = String(aud.action || '');
+          if (act !== 'ADD_CREDITS' && act !== 'WALLET_RECONCILIATION_REFUND') continue;
+          if (coveredRefs.has(doc.id)) continue;
+          const deltaInr =
+            act === 'ADD_CREDITS'
+              ? Number(aud.metadata?.walletDeltaInr || 0)
+              : Math.max(0, Number(aud.afterWalletInr || 0) - Number(aud.beforeWalletInr || 0));
+          if (deltaInr <= 0 && act === 'ADD_CREDITS') continue;
+          entries.push({
+            id: `adj_${doc.id}`,
+            timestamp: String(aud.timestamp || aud.createdAt || ''),
+            type: 'ADJUSTMENT',
+            category: act === 'WALLET_RECONCILIATION_REFUND' ? 'REFUND_ADJUSTMENT' : 'MANUAL_CREDIT',
+            title:
+              act === 'WALLET_RECONCILIATION_REFUND'
+                ? 'Wallet Reconciliation Refund'
+                : 'Account Credit Adjustment',
+            description: String(aud.summary || aud.reason || 'Billing adjustment applied by support'),
+            amountInr: deltaInr,
+            gstInr: 0,
+            totalPaidInr: 0,
+            balanceAfterInr:
+              typeof aud.afterWalletInr === 'number'
+                ? Number(aud.afterWalletInr)
+                : typeof aud.metadata?.newWalletBalanceInr === 'number'
+                ? Number(aud.metadata.newWalletBalanceInr)
+                : null,
+            referenceId: String(aud.disputeRef || aud.auditId || doc.id),
+            status: 'CREDITED',
+            source: 'ADMIN_AUDIT',
+          });
+        }
+
+        entries.sort((a, b) => String(b.timestamp || '').localeCompare(String(a.timestamp || '')));
+
+        let totalRechargedInr = 0;
+        let totalGstPaidInr = 0;
+        let totalPaidInr = 0;
+        let totalUsageDebitedInr = 0;
+        let totalAdjustmentsInr = 0;
+        for (const e of entries) {
+          if (e.type === 'CREDIT') {
+            totalRechargedInr += Number(e.amountInr || 0);
+            totalGstPaidInr += Number(e.gstInr || 0);
+            totalPaidInr += Number(e.totalPaidInr || 0);
+          } else if (e.type === 'DEBIT') {
+            totalUsageDebitedInr += Number(e.amountInr || 0);
+          } else if (e.type === 'ADJUSTMENT') {
+            totalAdjustmentsInr += Number(e.amountInr || 0);
+          }
+        }
+
+        return res.status(200).json({
+          summary: {
+            uid: targetUid,
+            email: String(sub?.email || caller.email || ''),
+            planId,
+            planName,
+            status: String(sub?.status || 'NONE').toUpperCase(),
+            currentPeriodEnd: sub?.currentPeriodEnd || null,
+            currentWalletBalanceInr,
+            totalRechargedInr,
+            totalGstPaidInr,
+            totalPaidInr: totalPaidInr || Number(sub?.amountPaidInr || 0),
+            totalUsageDebitedInr,
+            totalAdjustmentsInr,
+            totalVideos,
+            totalEditions,
+          },
+          entries,
         });
       }
 
@@ -2722,6 +3058,25 @@ const billingApi = onRequest(
           timestamp: nowIso,
           createdAt: nowIso,
         });
+
+        if (walletDelta > 0) {
+          await appendWalletLedgerEntry(db, {
+            uid: targetUid,
+            tenantId: targetTenantId,
+            email: targetEmail,
+            type: 'ADJUSTMENT',
+            category: 'MANUAL_CREDIT',
+            title: 'Account Credit Adjustment',
+            description: reason,
+            amountInr: walletDelta,
+            gstInr: 0,
+            totalPaidInr: 0,
+            balanceAfterInr: record.walletBalanceInr,
+            referenceId: disputeRef || auditId,
+            status: 'CREDITED',
+            timestamp: nowIso,
+          });
+        }
 
         return res.status(200).json({ success: true, subscription: record });
       }

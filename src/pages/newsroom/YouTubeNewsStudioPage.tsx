@@ -644,18 +644,15 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     if (!hasActive) return;
     const timer = setInterval(async () => {
       await refreshServerQueue();
-    }, 5000);
+    }, 10000);
     return () => clearInterval(timer);
   }, [serverQueueJobs, refreshServerQueue]);
 
-  // Sync Channel Settings & Connected Account on mount, auth resolution, settings updates, and window focus
-  const syncChannelSettings = useCallback(async () => {
-    const latestSettings = await YouTubeService.loadSettingsFromCloud();
-    await YouTubeService.syncConnectedChannelsFromServer().catch(() => {});
-    const latestAccount = await YouTubeService.ensureFreshTokenSilently();
-    setSettings(latestSettings);
-    setAccount(latestAccount);
+  // Sync Channel Settings & Connected Account on mount, auth resolution, and throttled window focus
+  const syncInFlightRef = useRef<Promise<void> | null>(null);
+  const lastFocusSyncAtRef = useRef<number>(0);
 
+  const rehydrateBrandingBlobs = useCallback(async (latestSettings: YouTubeChannelBrandingSettings) => {
     try {
       const [animatedBlob, logoImageBlob, lowerThirdBannerBlob] = await Promise.all([
         loadMediaBlob('youtube_animated_logo_blob'),
@@ -701,16 +698,41 @@ export const YouTubeNewsStudioPage: React.FC = () => {
     }
   }, []);
 
+  const syncChannelSettings = useCallback(async (options?: { forceChannels?: boolean }) => {
+    if (syncInFlightRef.current) return syncInFlightRef.current;
+    const run = (async () => {
+      try {
+        const latestSettings = await YouTubeService.loadSettingsFromCloud();
+        await YouTubeService.syncConnectedChannelsFromServer({ force: options?.forceChannels }).catch(() => {});
+        const latestAccount = await YouTubeService.ensureFreshTokenSilently();
+        setSettings(latestSettings);
+        setAccount(latestAccount);
+        await rehydrateBrandingBlobs(latestSettings);
+      } finally {
+        syncInFlightRef.current = null;
+      }
+    })();
+    syncInFlightRef.current = run;
+    return run;
+  }, [rehydrateBrandingBlobs]);
+
   useEffect(() => {
+    lastFocusSyncAtRef.current = Date.now();
     syncChannelSettings();
     const handleFocus = () => {
+      // Throttle window focus refreshes so switching tabs never triggers rapid Cloud Run/Firestore reads
+      if (Date.now() - lastFocusSyncAtRef.current < 30_000) return;
+      lastFocusSyncAtRef.current = Date.now();
       syncChannelSettings();
     };
     const handleAccountUpdated = () => {
       setAccount(YouTubeService.getConnectedAccount());
     };
     const handleSettingsUpdated = () => {
-      syncChannelSettings();
+      // Read local cache directly — NEVER call loadSettingsFromCloud() here or it creates a feedback loop
+      const latestLocal = YouTubeService.getSettings();
+      setSettings(latestLocal);
+      void rehydrateBrandingBlobs(latestLocal);
     };
     window.addEventListener('focus', handleFocus);
     window.addEventListener(YOUTUBE_ACCOUNT_UPDATED_EVENT, handleAccountUpdated);
@@ -727,7 +749,7 @@ export const YouTubeNewsStudioPage: React.FC = () => {
       window.removeEventListener(YOUTUBE_SETTINGS_UPDATED_EVENT, handleSettingsUpdated);
       clearInterval(keepWarmTimer);
     };
-  }, [syncChannelSettings, user?.uid]);
+  }, [syncChannelSettings, rehydrateBrandingBlobs, user?.uid]);
 
   const handleQuickReconnectChannel = async () => {
     setIsReconnectingChannel(true);
@@ -1689,23 +1711,10 @@ export const YouTubeNewsStudioPage: React.FC = () => {
         },
       });
 
-      // Record broadcast video usage and consume Free Trial slot strictly after successful queue acceptance
+      // Record broadcast video usage locally; server already deducted quota/wallet once inside enqueue_broadcast
       SubscriptionEntitlementService.recordVideoGeneration(activeTenantId, queuedJob?.jobId);
       if (!isAdminUser) {
-        authFetch('/api/trial-quota/consume-video', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            userId: user?.uid || 'studio_user',
-            userEmail: user?.email || '',
-            platformRole: user?.platformRole || 'none',
-            planId: activePlanId,
-          }),
-        })
-          .then(() => {
-            void refreshEntitlement();
-          })
-          .catch(() => {});
+        void refreshEntitlement();
       }
 
       // Immediately clear the studio form so the user can upload another video right away!

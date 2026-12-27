@@ -49,6 +49,7 @@ import {
   type RazorpayClientConfig,
 } from '../../services/payment/razorpayCheckoutClient';
 import { CouponApplyBox } from '../../components/finance/CouponApplyBox';
+import { AccountStatementPanel } from '../../components/finance/AccountStatementPanel';
 import type { Invoice } from '../../types/billing';
 import type {
   UserPortalProfile,
@@ -133,6 +134,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
   const [walletCouponQuote, setWalletCouponQuote] = useState<CouponQuote | null>(null);
   const [walletCheckoutLoading, setWalletCheckoutLoading] = useState(false);
   const [walletCheckoutError, setWalletCheckoutError] = useState<string | null>(null);
+  const [statementRefreshKey, setStatementRefreshKey] = useState(0);
   const [downloadingPaperId, setDownloadingPaperId] = useState<string | null>(null);
   const [runningNightlyQueue, setRunningNightlyQueue] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
@@ -283,6 +285,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
         InvoiceService.markInvoicePaid(tenantId, inv.invoiceId, now.toISOString());
         setBillingInvoices(InvoiceService.getTenantInvoices(tenantId));
         await refreshEntitlement();
+        setStatementRefreshKey((k) => k + 1);
         setWalletCouponQuote(null);
         showNotification(`₹${amountInr.toLocaleString('en-IN')} prepaid wallet credit activated via 100% coupon ${walletCouponQuote.coupon.code}.`);
         return;
@@ -322,6 +325,7 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
       setBillingInvoices(InvoiceService.getTenantInvoices(tenantId));
 
       await refreshEntitlement();
+      setStatementRefreshKey((k) => k + 1);
       setWalletCouponQuote(null);
       showNotification(`₹${amountInr.toLocaleString('en-IN')} prepaid wallet credit verified via Razorpay (Payment ID: ${result.paymentId}).`);
     } catch (err: any) {
@@ -952,7 +956,10 @@ export const UserPortalPage: React.FC<UserPortalPageProps> = ({ initialTab = 'pr
             </div>
           </div>
 
-          {/* Verified Payment & Invoice Ledger */}
+          {/* Live Account Statement & Wallet Ledger */}
+          <AccountStatementPanel refreshKey={statementRefreshKey} />
+
+          {/* Verified Payment & Invoice Ledger (Local GST Invoices) */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">
               Verified Payment &amp; Recharge History
