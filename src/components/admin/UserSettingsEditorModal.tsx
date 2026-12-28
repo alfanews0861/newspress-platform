@@ -24,6 +24,12 @@ import {
   AlertCircle,
   Loader2,
   ShieldCheck,
+  Upload,
+  Image as ImageIcon,
+  Video,
+  Type,
+  Sparkles,
+  Play,
 } from 'lucide-react';
 import {
   UserSettingsAssistService,
@@ -32,6 +38,7 @@ import {
   type EditableOrganizationSettings,
   type EditableProfileSettings,
   type EditablePublicationRecord,
+  type PublicationMediaAssetKey,
   type UserSettingsBundle,
 } from '../../services/userSettingsAssistService';
 import {
@@ -164,6 +171,20 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
   const [newTgChatId, setNewTgChatId] = useState('');
   const [newTgType, setNewTgType] = useState<'channel' | 'group'>('channel');
 
+  // Media upload & preview state
+  const [uploadingKey, setUploadingKey] = useState<string | null>(null);
+  const [pubMediaDirty, setPubMediaDirty] = useState(false);
+  const [broadcastMediaDirty, setBroadcastMediaDirty] = useState(false);
+  const [broadcastOverlayTab, setBroadcastOverlayTab] = useState<'logo' | 'watermark'>('logo');
+  const [pendingPubDeletes, setPendingPubDeletes] = useState<string[]>([]);
+  const [pendingBroadcastDeletes, setPendingBroadcastDeletes] = useState<string[]>([]);
+  const [logoUrlInput, setLogoUrlInput] = useState('');
+  const [bannerUrlInput, setBannerUrlInput] = useState('');
+  const [broadcastLogoUrlInput, setBroadcastLogoUrlInput] = useState('');
+  const [introUrlInput, setIntroUrlInput] = useState('');
+  const [outroUrlInput, setOutroUrlInput] = useState('');
+  const [lowerThirdUrlInput, setLowerThirdUrlInput] = useState('');
+
   const loadBundle = useCallback(async () => {
     if (!isOpen || !targetUser?.uid) return;
     setLoading(true);
@@ -183,9 +204,21 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
       const firstPub = loaded.publications[0];
       setSelectedPubId(firstPub?.pubId || '');
       setEditionsInput((firstPub?.editionsList || ['Main Edition']).join(', '));
+      setLogoUrlInput(firstPub?.masthead.logoUrl || '');
+      setBannerUrlInput(firstPub?.masthead.bannerImageUrl || '');
       setDelivery(loaded.delivery);
       setBroadcast(loaded.broadcast);
       setTagsInput((loaded.broadcast.defaultTags || []).join(', '));
+      setBroadcastLogoUrlInput(
+        loaded.broadcast.watermark.logoVideoUrl || loaded.broadcast.watermark.logoUrl || ''
+      );
+      setIntroUrlInput(loaded.broadcast.introVideoUrl || '');
+      setOutroUrlInput(loaded.broadcast.outroVideoUrl || '');
+      setLowerThirdUrlInput(loaded.broadcast.lowerThirdBannerUrl || '');
+      setPubMediaDirty(false);
+      setBroadcastMediaDirty(false);
+      setPendingPubDeletes([]);
+      setPendingBroadcastDeletes([]);
     } catch (err: any) {
       setErrorMsg(err?.message || 'Unable to load user settings.');
     } finally {
@@ -218,6 +251,9 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
   const handleSelectPublication = (pub: EditablePublicationRecord) => {
     setSelectedPubId(pub.pubId);
     setEditionsInput((pub.editionsList || ['Main Edition']).join(', '));
+    setLogoUrlInput(pub.masthead.logoUrl || '');
+    setBannerUrlInput(pub.masthead.bannerImageUrl || '');
+    setPubMediaDirty(false);
     setErrorMsg(null);
     setSuccessMsg(null);
   };
@@ -228,8 +264,321 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
     setPublications((prev) => [...prev, blank]);
     setSelectedPubId(blank.pubId);
     setEditionsInput('Main Edition');
+    setLogoUrlInput('');
+    setBannerUrlInput('');
+    setPubMediaDirty(false);
     setSuccessMsg(null);
     setErrorMsg(null);
+  };
+
+  const handlePublicationMediaUpload = async (
+    assetKey: PublicationMediaAssetKey,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !bundle || !selectedPublication) return;
+
+    setUploadingKey(`pub_${assetKey}`);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const uploaded = await UserSettingsAssistService.uploadUserPublicationAsset({
+        targetUid: bundle.uid,
+        brandId: selectedPublication.brandId,
+        blob: file,
+        assetKey,
+      });
+
+      const oldPath =
+        assetKey === 'masthead_logo'
+          ? selectedPublication.masthead.logoStoragePath
+          : assetKey === 'masthead_banner'
+          ? selectedPublication.masthead.bannerStoragePath
+          : assetKey === 'left_ear_ad'
+          ? selectedPublication.masthead.leftEarAd?.storagePath
+          : selectedPublication.masthead.rightEarAd?.storagePath;
+      if (oldPath && oldPath !== uploaded.storagePath) {
+        setPendingPubDeletes((prev) => [...prev, oldPath]);
+      }
+
+      updateSelectedPublication((p) => {
+        if (assetKey === 'masthead_logo') {
+          setLogoUrlInput(uploaded.url);
+          return {
+            ...p,
+            masthead: {
+              ...p.masthead,
+              logoUrl: uploaded.url,
+              logoStoragePath: uploaded.storagePath,
+              showLogo: true,
+            },
+          };
+        }
+        if (assetKey === 'masthead_banner') {
+          setBannerUrlInput(uploaded.url);
+          return {
+            ...p,
+            masthead: {
+              ...p.masthead,
+              bannerImageUrl: uploaded.url,
+              bannerStoragePath: uploaded.storagePath,
+              showLogo: true,
+            },
+          };
+        }
+        if (assetKey === 'left_ear_ad') {
+          return {
+            ...p,
+            masthead: {
+              ...p.masthead,
+              leftEarAd: {
+                ...(p.masthead.leftEarAd || {}),
+                imageUrl: uploaded.url,
+                storagePath: uploaded.storagePath,
+              },
+            },
+          };
+        }
+        return {
+          ...p,
+          masthead: {
+            ...p.masthead,
+            rightEarAd: {
+              ...(p.masthead.rightEarAd || {}),
+              imageUrl: uploaded.url,
+              storagePath: uploaded.storagePath,
+            },
+          },
+        };
+      });
+      setPubMediaDirty(true);
+      setSuccessMsg('Media uploaded. Click "Save Publication" to apply changes.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to upload publication media.');
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const handleRemovePublicationMedia = (assetKey: PublicationMediaAssetKey) => {
+    if (!selectedPublication) return;
+    const oldPath =
+      assetKey === 'masthead_logo'
+        ? selectedPublication.masthead.logoStoragePath
+        : assetKey === 'masthead_banner'
+        ? selectedPublication.masthead.bannerStoragePath
+        : assetKey === 'left_ear_ad'
+        ? selectedPublication.masthead.leftEarAd?.storagePath
+        : selectedPublication.masthead.rightEarAd?.storagePath;
+    if (oldPath) {
+      setPendingPubDeletes((prev) => [...prev, oldPath]);
+    }
+    updateSelectedPublication((p) => {
+      if (assetKey === 'masthead_logo') {
+        setLogoUrlInput('');
+        return { ...p, masthead: { ...p.masthead, logoUrl: '', logoStoragePath: '' } };
+      }
+      if (assetKey === 'masthead_banner') {
+        setBannerUrlInput('');
+        return {
+          ...p,
+          masthead: { ...p.masthead, bannerImageUrl: '', bannerStoragePath: '' },
+        };
+      }
+      if (assetKey === 'left_ear_ad') {
+        return {
+          ...p,
+          masthead: {
+            ...p.masthead,
+            leftEarAd: { ...(p.masthead.leftEarAd || {}), imageUrl: '', storagePath: '' },
+          },
+        };
+      }
+      return {
+        ...p,
+        masthead: {
+          ...p.masthead,
+          rightEarAd: { ...(p.masthead.rightEarAd || {}), imageUrl: '', storagePath: '' },
+        },
+      };
+    });
+    setPubMediaDirty(true);
+  };
+
+  const handleBroadcastLogoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !bundle || !broadcast) return;
+
+    const isVideo =
+      file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v)$/i.test(file.name);
+    const isGif = file.type.includes('gif') || /\.gif$/i.test(file.name);
+    const assetKey = isVideo ? 'logo_video' : 'logo_image';
+
+    setUploadingKey('yt_logo');
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const uploaded = await UserSettingsAssistService.uploadUserBroadcastAsset({
+        targetUid: bundle.uid,
+        blob: file,
+        assetKey,
+      });
+      const oldPath = broadcast.watermark.logoStoragePath;
+      if (oldPath && oldPath !== uploaded.storagePath) {
+        setPendingBroadcastDeletes((prev) => [...prev, oldPath]);
+      }
+      setBroadcastLogoUrlInput(uploaded.url);
+      setBroadcast({
+        ...broadcast,
+        watermark: {
+          ...broadcast.watermark,
+          logoUrl: isVideo ? undefined : uploaded.url,
+          logoVideoUrl: isVideo ? uploaded.url : undefined,
+          logoDataUrl: undefined,
+          logoVideoBlob: undefined,
+          logoStoragePath: uploaded.storagePath,
+          logoFileName: uploaded.fileName,
+          logoFormat: isVideo ? 'video' : isGif ? 'gif' : 'image',
+          isAnimatedLogo:
+            isVideo || isGif || broadcast.watermark.logoAnimationType !== 'none',
+          logoPlacement: broadcast.watermark.logoPlacement || 'top-right',
+          logoScalePercent: broadcast.watermark.logoScalePercent || 18,
+          logoOpacityPercent: broadcast.watermark.logoOpacityPercent ?? 90,
+          logoXPercent: broadcast.watermark.logoXPercent ?? 88,
+          logoYPercent: broadcast.watermark.logoYPercent ?? 8,
+        },
+      });
+      setBroadcastMediaDirty(true);
+      setSuccessMsg('Channel logo uploaded. Click "Save Broadcast Settings" to apply changes.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to upload channel logo.');
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const handleBroadcastClipUpload = async (
+    assetKey: 'intro_video' | 'outro_video' | 'lower_third_banner',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !bundle || !broadcast) return;
+
+    setUploadingKey(`yt_${assetKey}`);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    try {
+      const uploaded = await UserSettingsAssistService.uploadUserBroadcastAsset({
+        targetUid: bundle.uid,
+        blob: file,
+        assetKey,
+      });
+
+      const oldPath =
+        assetKey === 'intro_video'
+          ? broadcast.introVideoStoragePath
+          : assetKey === 'outro_video'
+          ? broadcast.outroVideoStoragePath
+          : broadcast.lowerThirdBannerStoragePath;
+      if (oldPath && oldPath !== uploaded.storagePath) {
+        setPendingBroadcastDeletes((prev) => [...prev, oldPath]);
+      }
+
+      if (assetKey === 'intro_video') {
+        setIntroUrlInput(uploaded.url);
+        setBroadcast({
+          ...broadcast,
+          introVideoUrl: uploaded.url,
+          introVideoFileName: uploaded.fileName,
+          introVideoStoragePath: uploaded.storagePath,
+        });
+      } else if (assetKey === 'outro_video') {
+        setOutroUrlInput(uploaded.url);
+        setBroadcast({
+          ...broadcast,
+          outroVideoUrl: uploaded.url,
+          outroVideoFileName: uploaded.fileName,
+          outroVideoStoragePath: uploaded.storagePath,
+        });
+      } else {
+        setLowerThirdUrlInput(uploaded.url);
+        setBroadcast({
+          ...broadcast,
+          lowerThirdBannerUrl: uploaded.url,
+          lowerThirdBannerFileName: uploaded.fileName,
+          lowerThirdBannerStoragePath: uploaded.storagePath,
+        });
+      }
+      setBroadcastMediaDirty(true);
+      setSuccessMsg('Broadcast media uploaded. Click "Save Broadcast Settings" to apply changes.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Failed to upload broadcast media.');
+    } finally {
+      setUploadingKey(null);
+    }
+  };
+
+  const handleRemoveBroadcastMedia = (
+    assetKey: 'logo' | 'intro_video' | 'outro_video' | 'lower_third_banner'
+  ) => {
+    if (!broadcast) return;
+    if (assetKey === 'logo') {
+      if (broadcast.watermark.logoStoragePath) {
+        setPendingBroadcastDeletes((prev) => [...prev, broadcast.watermark.logoStoragePath!]);
+      }
+      setBroadcastLogoUrlInput('');
+      setBroadcast({
+        ...broadcast,
+        watermark: {
+          ...broadcast.watermark,
+          logoUrl: undefined,
+          logoVideoUrl: undefined,
+          logoDataUrl: undefined,
+          logoVideoBlob: undefined,
+          logoStoragePath: undefined,
+          logoFileName: undefined,
+          isAnimatedLogo: false,
+          logoFormat: 'image',
+        },
+      });
+    } else if (assetKey === 'intro_video') {
+      if (broadcast.introVideoStoragePath) {
+        setPendingBroadcastDeletes((prev) => [...prev, broadcast.introVideoStoragePath!]);
+      }
+      setIntroUrlInput('');
+      setBroadcast({
+        ...broadcast,
+        introVideoUrl: undefined,
+        introVideoFileName: undefined,
+        introVideoStoragePath: undefined,
+      });
+    } else if (assetKey === 'outro_video') {
+      if (broadcast.outroVideoStoragePath) {
+        setPendingBroadcastDeletes((prev) => [...prev, broadcast.outroVideoStoragePath!]);
+      }
+      setOutroUrlInput('');
+      setBroadcast({
+        ...broadcast,
+        outroVideoUrl: undefined,
+        outroVideoFileName: undefined,
+        outroVideoStoragePath: undefined,
+      });
+    } else {
+      if (broadcast.lowerThirdBannerStoragePath) {
+        setPendingBroadcastDeletes((prev) => [...prev, broadcast.lowerThirdBannerStoragePath!]);
+      }
+      setLowerThirdUrlInput('');
+      setBroadcast({
+        ...broadcast,
+        lowerThirdBannerUrl: undefined,
+        lowerThirdBannerFileName: undefined,
+        lowerThirdBannerStoragePath: undefined,
+      });
+    }
+    setBroadcastMediaDirty(true);
   };
 
   const notifySaved = async (sectionLabel: string) => {
@@ -314,6 +663,22 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
         actor,
         reason: auditReason,
       });
+      if (pendingPubDeletes.length > 0) {
+        const toDelete = Array.from(new Set(pendingPubDeletes)).filter(
+          (p) =>
+            p !== saved.masthead.logoStoragePath &&
+            p !== saved.masthead.bannerStoragePath &&
+            p !== saved.masthead.leftEarAd?.storagePath &&
+            p !== saved.masthead.rightEarAd?.storagePath
+        );
+        await Promise.allSettled(
+          toDelete.map((p) =>
+            UserSettingsAssistService.deleteUserMediaAsset(bundle.uid, p, 'publication_branding')
+          )
+        );
+        setPendingPubDeletes([]);
+      }
+      setPubMediaDirty(false);
       setPublications((prev) => prev.map((p) => (p.pubId === saved.pubId ? saved : p)));
       await notifySaved(`Publication "${saved.brandName}"`);
     } catch (err: any) {
@@ -436,6 +801,22 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
         actor,
         reason: auditReason,
       });
+      if (pendingBroadcastDeletes.length > 0) {
+        const toDelete = Array.from(new Set(pendingBroadcastDeletes)).filter(
+          (p) =>
+            p !== updatedBroadcast.watermark.logoStoragePath &&
+            p !== updatedBroadcast.introVideoStoragePath &&
+            p !== updatedBroadcast.outroVideoStoragePath &&
+            p !== updatedBroadcast.lowerThirdBannerStoragePath
+        );
+        await Promise.allSettled(
+          toDelete.map((p) =>
+            UserSettingsAssistService.deleteUserMediaAsset(bundle.uid, p, 'youtube_branding')
+          )
+        );
+        setPendingBroadcastDeletes([]);
+      }
+      setBroadcastMediaDirty(false);
       setBroadcast(updatedBroadcast);
       await notifySaved('Broadcast Studio preferences');
     } catch (err: any) {
@@ -1083,8 +1464,310 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
                             <option value="left">Left</option>
                             <option value="center">Center</option>
                             <option value="right">Right</option>
-                            <option value="full_banner">Full Banner</option>
+                            <option value="full">Full Banner</option>
                           </select>
+                        </div>
+                      </div>
+
+                      {/* Newspaper Masthead Media & Branding */}
+                      <div className="border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl p-4 space-y-4 bg-[#f8fafd]/60 dark:bg-[#1a1c1e]/50">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <ImageIcon className="w-4 h-4 text-[#1a73e8]" />
+                            <h3 className="font-bold text-sm text-[#202124] dark:text-[#f8f9fa]">
+                              Newspaper Masthead Media &amp; Logos
+                            </h3>
+                          </div>
+                          {pubMediaDirty && (
+                            <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                              Unsaved media changes — click Save Publication
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {/* Masthead Logo */}
+                          <div className="p-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#202124] space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa]">
+                                Publication Logo Artwork
+                              </span>
+                              {selectedPublication.masthead.logoUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemovePublicationMedia('masthead_logo')}
+                                  className="text-[11px] font-semibold text-[#d93025] hover:underline cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="h-20 rounded-lg border border-dashed border-[#dadce0] dark:border-[#3c4043] bg-[#f8f9fa] dark:bg-[#1a1c1e] flex items-center justify-center overflow-hidden p-2">
+                              {selectedPublication.masthead.logoUrl ? (
+                                <img
+                                  src={selectedPublication.masthead.logoUrl}
+                                  alt="Publication Logo"
+                                  className="max-h-full max-w-full object-contain"
+                                />
+                              ) : (
+                                <span className="text-[11px] text-[#5f6368]">No logo uploaded</span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="h-8 px-3 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90">
+                                {uploadingKey === 'pub_masthead_logo' ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Upload className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {uploadingKey === 'pub_masthead_logo'
+                                    ? 'Uploading...'
+                                    : selectedPublication.masthead.logoUrl
+                                    ? 'Replace Logo'
+                                    : 'Upload Logo'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                                  onChange={(e) => handlePublicationMediaUpload('masthead_logo', e)}
+                                  disabled={Boolean(uploadingKey)}
+                                  className="hidden"
+                                />
+                              </label>
+                              <span className="text-[10px] text-[#5f6368]">
+                                PNG, JPG, WebP, SVG · Max 15 MB
+                              </span>
+                            </div>
+
+                            <div className="flex gap-1.5">
+                              <input
+                                type="url"
+                                value={logoUrlInput}
+                                onChange={(e) => setLogoUrlInput(e.target.value)}
+                                placeholder="Or paste HTTPS logo URL"
+                                className={inputClass}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cleaned = logoUrlInput.trim();
+                                  if (!cleaned) {
+                                    handleRemovePublicationMedia('masthead_logo');
+                                    return;
+                                  }
+                                  if (!/^https?:\/\//i.test(cleaned)) {
+                                    setErrorMsg('Enter a valid http:// or https:// image URL.');
+                                    return;
+                                  }
+                                  updateSelectedPublication((p) => ({
+                                    ...p,
+                                    masthead: {
+                                      ...p.masthead,
+                                      logoUrl: cleaned,
+                                      logoStoragePath: '',
+                                      showLogo: true,
+                                    },
+                                  }));
+                                  setPubMediaDirty(true);
+                                  setErrorMsg(null);
+                                }}
+                                className="h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-xs font-semibold hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer shrink-0"
+                              >
+                                Apply
+                              </button>
+                            </div>
+
+                            <div>
+                              <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                <span>Logo Height</span>
+                                <span className="font-mono">
+                                  {selectedPublication.masthead.logoHeightPx || 58}px
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={30}
+                                max={120}
+                                step={2}
+                                value={selectedPublication.masthead.logoHeightPx || 58}
+                                onChange={(e) =>
+                                  updateSelectedPublication((p) => ({
+                                    ...p,
+                                    masthead: {
+                                      ...p.masthead,
+                                      logoHeightPx: Number(e.target.value),
+                                    },
+                                  }))
+                                }
+                                className="w-full accent-[#1a73e8]"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Full Header Banner Artwork */}
+                          <div className="p-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#202124] space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa]">
+                                Full Header Banner Artwork
+                              </span>
+                              {selectedPublication.masthead.bannerImageUrl && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemovePublicationMedia('masthead_banner')}
+                                  className="text-[11px] font-semibold text-[#d93025] hover:underline cursor-pointer"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="h-20 rounded-lg border border-dashed border-[#dadce0] dark:border-[#3c4043] bg-[#f8f9fa] dark:bg-[#1a1c1e] flex items-center justify-center overflow-hidden p-2">
+                              {selectedPublication.masthead.bannerImageUrl ? (
+                                <img
+                                  src={selectedPublication.masthead.bannerImageUrl}
+                                  alt="Masthead Full Banner"
+                                  className="max-h-full max-w-full object-contain"
+                                />
+                              ) : (
+                                <span className="text-[11px] text-[#5f6368] text-center">
+                                  Optional full-width banner image (best with Full Banner placement)
+                                </span>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="h-8 px-3 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90">
+                                {uploadingKey === 'pub_masthead_banner' ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Upload className="w-3.5 h-3.5" />
+                                )}
+                                <span>
+                                  {uploadingKey === 'pub_masthead_banner'
+                                    ? 'Uploading...'
+                                    : selectedPublication.masthead.bannerImageUrl
+                                    ? 'Replace Banner'
+                                    : 'Upload Banner'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                                  onChange={(e) => handlePublicationMediaUpload('masthead_banner', e)}
+                                  disabled={Boolean(uploadingKey)}
+                                  className="hidden"
+                                />
+                              </label>
+                              <span className="text-[10px] text-[#5f6368]">
+                                PNG, JPG, WebP, SVG · Max 15 MB
+                              </span>
+                            </div>
+
+                            <div className="flex gap-1.5">
+                              <input
+                                type="url"
+                                value={bannerUrlInput}
+                                onChange={(e) => setBannerUrlInput(e.target.value)}
+                                placeholder="Or paste HTTPS banner URL"
+                                className={inputClass}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cleaned = bannerUrlInput.trim();
+                                  if (!cleaned) {
+                                    handleRemovePublicationMedia('masthead_banner');
+                                    return;
+                                  }
+                                  if (!/^https?:\/\//i.test(cleaned)) {
+                                    setErrorMsg('Enter a valid http:// or https:// image URL.');
+                                    return;
+                                  }
+                                  updateSelectedPublication((p) => ({
+                                    ...p,
+                                    masthead: {
+                                      ...p.masthead,
+                                      bannerImageUrl: cleaned,
+                                      bannerStoragePath: '',
+                                      showLogo: true,
+                                    },
+                                  }));
+                                  setPubMediaDirty(true);
+                                  setErrorMsg(null);
+                                }}
+                                className="h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-xs font-semibold hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer shrink-0"
+                              >
+                                Apply
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Ear Panel Ads */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {(['left_ear_ad', 'right_ear_ad'] as const).map((sideKey) => {
+                            const isLeft = sideKey === 'left_ear_ad';
+                            const ad = isLeft
+                              ? selectedPublication.masthead.leftEarAd
+                              : selectedPublication.masthead.rightEarAd;
+                            return (
+                              <div
+                                key={sideKey}
+                                className="p-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-white dark:bg-[#202124] flex items-center gap-3"
+                              >
+                                <div className="w-14 h-14 rounded-lg border border-dashed border-[#dadce0] dark:border-[#3c4043] bg-[#f8f9fa] dark:bg-[#1a1c1e] flex items-center justify-center overflow-hidden shrink-0">
+                                  {ad?.imageUrl ? (
+                                    <img
+                                      src={ad.imageUrl}
+                                      alt={isLeft ? 'Left Ear Ad' : 'Right Ear Ad'}
+                                      className="w-full h-full object-contain"
+                                    />
+                                  ) : (
+                                    <ImageIcon className="w-4 h-4 text-[#9aa0a6]" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-[11px] font-bold text-[#202124] dark:text-[#f8f9fa]">
+                                      {isLeft ? 'Left Ear Panel Ad' : 'Right Ear Panel Ad'}
+                                    </span>
+                                    {ad?.imageUrl && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemovePublicationMedia(sideKey)}
+                                        className="text-[11px] text-[#d93025] hover:underline cursor-pointer"
+                                      >
+                                        Remove
+                                      </button>
+                                    )}
+                                  </div>
+                                  <label className="h-7 px-2.5 rounded-md border border-[#dadce0] dark:border-[#3c4043] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135]">
+                                    {uploadingKey === `pub_${sideKey}` ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <Upload className="w-3 h-3" />
+                                    )}
+                                    <span>
+                                      {uploadingKey === `pub_${sideKey}`
+                                        ? 'Uploading...'
+                                        : ad?.imageUrl
+                                        ? 'Replace Image'
+                                        : 'Upload Image'}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="image/png,image/jpeg,image/webp,image/gif"
+                                      onChange={(e) => handlePublicationMediaUpload(sideKey, e)}
+                                      disabled={Boolean(uploadingKey)}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -1151,6 +1834,20 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
                         <label className="inline-flex items-center gap-2 cursor-pointer">
                           <input
                             type="checkbox"
+                            checked={selectedPublication.masthead.showTitleText !== false}
+                            onChange={(e) =>
+                              updateSelectedPublication((p) => ({
+                                ...p,
+                                masthead: { ...p.masthead, showTitleText: e.target.checked },
+                              }))
+                            }
+                            className="w-4 h-4 accent-[#1a73e8]"
+                          />
+                          <span>Show Masthead Text with Logo</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
                             checked={selectedPublication.autoGenerateEnabled}
                             onChange={(e) =>
                               updateSelectedPublication((p) => ({
@@ -1168,7 +1865,7 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
                         <button
                           type="button"
                           onClick={() => handleDeletePublication(selectedPublication)}
-                          disabled={saving}
+                          disabled={saving || Boolean(uploadingKey)}
                           className="h-9 px-3 rounded-lg border border-[#f5c2c7] dark:border-[#692320] text-[#d93025] dark:text-[#f28b82] hover:bg-[#fce8e6] dark:hover:bg-[#3c1816] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1177,11 +1874,17 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
                         <button
                           type="button"
                           onClick={handleSavePublication}
-                          disabled={saving}
+                          disabled={saving || Boolean(uploadingKey)}
                           className="h-9 px-4 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                         >
                           <Save className="w-3.5 h-3.5" />
-                          <span>{saving ? 'Saving...' : 'Save Publication'}</span>
+                          <span>
+                            {uploadingKey
+                              ? 'Uploading media...'
+                              : saving
+                              ? 'Saving...'
+                              : 'Save Publication'}
+                          </span>
                         </button>
                       </div>
                     </div>
@@ -1523,67 +2226,864 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
                     </div>
                   </div>
 
-                  {/* Watermark */}
-                  <div className="border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl p-4 space-y-3">
-                    <h3 className="font-bold text-sm text-[#202124] dark:text-[#f8f9fa]">
-                      Watermark & Logo Overlay
-                    </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  {/* Channel Logo, Watermark & Live Preview */}
+                  <div className="border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl p-4 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <label className={labelClass}>Watermark Text</label>
-                        <input
-                          type="text"
-                          value={broadcast.watermark.text}
-                          onChange={(e) =>
-                            setBroadcast({
-                              ...broadcast,
-                              watermark: { ...broadcast.watermark, text: e.target.value },
-                            })
-                          }
-                          className={inputClass}
-                        />
+                        <h3 className="font-bold text-sm text-[#202124] dark:text-[#f8f9fa]">
+                          Channel Logo &amp; Watermark Overlay
+                        </h3>
+                        {broadcastMediaDirty && (
+                          <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                            Unsaved media changes — click Save Broadcast Settings
+                          </span>
+                        )}
                       </div>
-                      <div>
-                        <label className={labelClass}>Logo Placement</label>
-                        <select
-                          value={broadcast.watermark.logoPlacement || 'top-right'}
-                          onChange={(e) =>
-                            setBroadcast({
-                              ...broadcast,
-                              watermark: {
-                                ...broadcast.watermark,
-                                logoPlacement: e.target.value as any,
-                              },
-                            })
-                          }
-                          className={inputClass}
+                      <div className="inline-flex p-0.5 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f1f3f4] dark:bg-[#1a1c1e]">
+                        <button
+                          type="button"
+                          onClick={() => setBroadcastOverlayTab('logo')}
+                          className={`px-3 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                            broadcastOverlayTab === 'logo'
+                              ? 'bg-white dark:bg-[#242629] text-[#1a73e8] dark:text-[#8ab4f8] shadow-xs'
+                              : 'text-[#5f6368] dark:text-[#9aa0a6]'
+                          }`}
                         >
-                          <option value="top-left">Top Left</option>
-                          <option value="top-right">Top Right</option>
-                          <option value="bottom-left">Bottom Left</option>
-                          <option value="bottom-right">Bottom Right</option>
-                        </select>
+                          <ImageIcon className="w-3 h-3" />
+                          <span>Channel Logo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBroadcastOverlayTab('watermark')}
+                          className={`px-3 py-1 rounded-md text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer ${
+                            broadcastOverlayTab === 'watermark'
+                              ? 'bg-white dark:bg-[#242629] text-[#1a73e8] dark:text-[#8ab4f8] shadow-xs'
+                              : 'text-[#5f6368] dark:text-[#9aa0a6]'
+                          }`}
+                        >
+                          <Type className="w-3 h-3" />
+                          <span>Watermark Text</span>
+                        </button>
                       </div>
-                      <div>
-                        <label className={labelClass}>
-                          Text Opacity ({broadcast.watermark.opacityPercent ?? 85}%)
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                      {/* Controls */}
+                      <div className="lg:col-span-7 space-y-3">
+                        {broadcastOverlayTab === 'logo' ? (
+                          <>
+                            <div className="p-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f8fafd]/60 dark:bg-[#1a1c1e]/60 space-y-2.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-[#202124] dark:text-[#f8f9fa]">
+                                  Logo Image, GIF, or Animated Video Bug
+                                </span>
+                                {(broadcast.watermark.logoUrl ||
+                                  broadcast.watermark.logoVideoUrl) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoveBroadcastMedia('logo')}
+                                    className="text-[11px] font-semibold text-[#d93025] hover:underline cursor-pointer"
+                                  >
+                                    Remove Logo
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-3">
+                                <div className="w-16 h-14 rounded-lg bg-[#0f172a] border border-[#3c4043] flex items-center justify-center overflow-hidden p-1 shrink-0">
+                                  {broadcast.watermark.logoFormat === 'video' &&
+                                  broadcast.watermark.logoVideoUrl ? (
+                                    <video
+                                      src={broadcast.watermark.logoVideoUrl}
+                                      autoPlay
+                                      loop
+                                      muted
+                                      playsInline
+                                      className="max-w-full max-h-full object-contain"
+                                    />
+                                  ) : broadcast.watermark.logoUrl ? (
+                                    <img
+                                      src={broadcast.watermark.logoUrl}
+                                      alt="Channel Logo"
+                                      className="max-w-full max-h-full object-contain"
+                                    />
+                                  ) : (
+                                    <ImageIcon className="w-5 h-5 text-[#64748b]" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1 space-y-1.5">
+                                  <label className="h-8 px-3 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90">
+                                    {uploadingKey === 'yt_logo' ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Upload className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>
+                                      {uploadingKey === 'yt_logo'
+                                        ? 'Uploading...'
+                                        : broadcast.watermark.logoUrl ||
+                                          broadcast.watermark.logoVideoUrl
+                                        ? 'Replace Logo / Bug'
+                                        : 'Upload Logo / Bug'}
+                                    </span>
+                                    <input
+                                      type="file"
+                                      accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,video/mp4,video/webm,video/quicktime"
+                                      onChange={handleBroadcastLogoUpload}
+                                      disabled={Boolean(uploadingKey)}
+                                      className="hidden"
+                                    />
+                                  </label>
+                                  <div className="text-[10px] text-[#5f6368] truncate">
+                                    {broadcast.watermark.logoFileName ||
+                                      'PNG, GIF, WebP, SVG (15 MB) or MP4/WebM/MOV (100 MB)'}
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex gap-1.5">
+                                <input
+                                  type="url"
+                                  value={broadcastLogoUrlInput}
+                                  onChange={(e) => setBroadcastLogoUrlInput(e.target.value)}
+                                  placeholder="Or paste HTTPS logo image or MP4 URL"
+                                  className={inputClass}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const cleaned = broadcastLogoUrlInput.trim();
+                                    if (!cleaned) {
+                                      handleRemoveBroadcastMedia('logo');
+                                      return;
+                                    }
+                                    if (!/^https?:\/\//i.test(cleaned)) {
+                                      setErrorMsg('Enter a valid http:// or https:// media URL.');
+                                      return;
+                                    }
+                                    const isVid = /\.(mp4|webm|mov|m4v)(\?|$)/i.test(cleaned);
+                                    const isGif = /\.gif(\?|$)/i.test(cleaned);
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        logoUrl: isVid ? undefined : cleaned,
+                                        logoVideoUrl: isVid ? cleaned : undefined,
+                                        logoStoragePath: undefined,
+                                        logoFormat: isVid ? 'video' : isGif ? 'gif' : 'image',
+                                        isAnimatedLogo:
+                                          isVid ||
+                                          isGif ||
+                                          broadcast.watermark.logoAnimationType !== 'none',
+                                      },
+                                    });
+                                    setBroadcastMediaDirty(true);
+                                    setErrorMsg(null);
+                                  }}
+                                  className="h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-xs font-semibold hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer shrink-0"
+                                >
+                                  Apply
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Animation Style & Corner Placement */}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label className={labelClass}>
+                                  <span className="inline-flex items-center gap-1">
+                                    <Sparkles className="w-3 h-3 text-[#1a73e8]" />
+                                    Broadcast Animation Effect
+                                  </span>
+                                </label>
+                                <select
+                                  value={broadcast.watermark.logoAnimationType || '3d_spin'}
+                                  onChange={(e) => {
+                                    const val = e.target.value as
+                                      | '3d_spin'
+                                      | 'shimmer_shine'
+                                      | 'pulse_glow'
+                                      | 'none';
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        logoAnimationType: val,
+                                        isAnimatedLogo:
+                                          val !== 'none' ||
+                                          broadcast.watermark.logoFormat === 'video' ||
+                                          broadcast.watermark.logoFormat === 'gif',
+                                      },
+                                    });
+                                  }}
+                                  className={inputClass}
+                                >
+                                  <option value="3d_spin">3D Emblem Spin</option>
+                                  <option value="shimmer_shine">Glossy Shimmer</option>
+                                  <option value="pulse_glow">Broadcast Pulse</option>
+                                  <option value="none">Static Logo</option>
+                                </select>
+                              </div>
+                              <div>
+                                <label className={labelClass}>Corner Preset</label>
+                                <select
+                                  value={broadcast.watermark.logoPlacement || 'top-right'}
+                                  onChange={(e) => {
+                                    const corner = e.target.value as
+                                      | 'top-left'
+                                      | 'top-right'
+                                      | 'bottom-left'
+                                      | 'bottom-right';
+                                    const coords =
+                                      corner === 'top-left'
+                                        ? { x: 8, y: 8 }
+                                        : corner === 'bottom-left'
+                                        ? { x: 8, y: 82 }
+                                        : corner === 'bottom-right'
+                                        ? { x: 88, y: 82 }
+                                        : { x: 88, y: 8 };
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        logoPlacement: corner,
+                                        logoXPercent: coords.x,
+                                        logoYPercent: coords.y,
+                                      },
+                                    });
+                                  }}
+                                  className={inputClass}
+                                >
+                                  <option value="top-right">Top Right</option>
+                                  <option value="top-left">Top Left</option>
+                                  <option value="bottom-right">Bottom Right</option>
+                                  <option value="bottom-left">Bottom Left</option>
+                                </select>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                  <span>Horizontal X</span>
+                                  <span className="font-mono">
+                                    {broadcast.watermark.logoXPercent ?? 88}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  value={broadcast.watermark.logoXPercent ?? 88}
+                                  onChange={(e) =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        logoXPercent: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  className="w-full accent-[#1a73e8]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                  <span>Vertical Y</span>
+                                  <span className="font-mono">
+                                    {broadcast.watermark.logoYPercent ?? 8}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  value={broadcast.watermark.logoYPercent ?? 8}
+                                  onChange={(e) =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        logoYPercent: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  className="w-full accent-[#1a73e8]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                  <span>Logo Size</span>
+                                  <span className="font-mono">
+                                    {broadcast.watermark.logoScalePercent || 18}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={10}
+                                  max={35}
+                                  value={broadcast.watermark.logoScalePercent || 18}
+                                  onChange={(e) =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        logoScalePercent: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  className="w-full accent-[#1a73e8]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                  <span>Logo Opacity</span>
+                                  <span className="font-mono">
+                                    {broadcast.watermark.logoOpacityPercent ?? 90}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={10}
+                                  max={100}
+                                  value={broadcast.watermark.logoOpacityPercent ?? 90}
+                                  onChange={(e) =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        logoOpacityPercent: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  className="w-full accent-[#1a73e8]"
+                                />
+                              </div>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div>
+                              <label className={labelClass}>Watermark Text</label>
+                              <input
+                                type="text"
+                                value={broadcast.watermark.text || ''}
+                                onChange={(e) =>
+                                  setBroadcast({
+                                    ...broadcast,
+                                    watermark: { ...broadcast.watermark, text: e.target.value },
+                                  })
+                                }
+                                placeholder="e.g. Channel Name"
+                                className={inputClass}
+                              />
+                            </div>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {[
+                                { label: 'Center', x: 50, y: 50 },
+                                { label: 'Top Left', x: 10, y: 10 },
+                                { label: 'Top Right', x: 88, y: 10 },
+                                { label: 'Bottom Left', x: 10, y: 80 },
+                                { label: 'Bottom Right', x: 88, y: 80 },
+                                { label: 'Top Center', x: 50, y: 10 },
+                              ].map((preset) => (
+                                <button
+                                  key={preset.label}
+                                  type="button"
+                                  onClick={() =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        xPercent: preset.x,
+                                        yPercent: preset.y,
+                                      },
+                                    })
+                                  }
+                                  className={`h-7 px-2 rounded-md border text-[11px] font-medium cursor-pointer ${
+                                    (broadcast.watermark.xPercent ?? 50) === preset.x &&
+                                    (broadcast.watermark.yPercent ?? 50) === preset.y
+                                      ? 'border-[#1a73e8] bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8]'
+                                      : 'border-[#dadce0] dark:border-[#3c4043] text-[#5f6368] dark:text-[#9aa0a6]'
+                                  }`}
+                                >
+                                  {preset.label}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="grid grid-cols-2 gap-3">
+                              <div>
+                                <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                  <span>Horizontal X</span>
+                                  <span className="font-mono">
+                                    {broadcast.watermark.xPercent ?? 50}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  value={broadcast.watermark.xPercent ?? 50}
+                                  onChange={(e) =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        xPercent: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  className="w-full accent-[#1a73e8]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                  <span>Vertical Y</span>
+                                  <span className="font-mono">
+                                    {broadcast.watermark.yPercent ?? 50}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={0}
+                                  max={100}
+                                  value={broadcast.watermark.yPercent ?? 50}
+                                  onChange={(e) =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        yPercent: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  className="w-full accent-[#1a73e8]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                  <span>Font Size</span>
+                                  <span className="font-mono">
+                                    {broadcast.watermark.scalePercent || 18}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={10}
+                                  max={35}
+                                  value={broadcast.watermark.scalePercent || 18}
+                                  onChange={(e) =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        scalePercent: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  className="w-full accent-[#1a73e8]"
+                                />
+                              </div>
+                              <div>
+                                <div className="flex justify-between text-[11px] font-semibold text-[#5f6368] mb-1">
+                                  <span>Text Opacity</span>
+                                  <span className="font-mono">
+                                    {broadcast.watermark.opacityPercent ?? 85}%
+                                  </span>
+                                </div>
+                                <input
+                                  type="range"
+                                  min={10}
+                                  max={100}
+                                  value={broadcast.watermark.opacityPercent ?? 85}
+                                  onChange={(e) =>
+                                    setBroadcast({
+                                      ...broadcast,
+                                      watermark: {
+                                        ...broadcast.watermark,
+                                        opacityPercent: Number(e.target.value),
+                                      },
+                                    })
+                                  }
+                                  className="w-full accent-[#1a73e8]"
+                                />
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Unified 16:9 Live Preview */}
+                      <div className="lg:col-span-5 space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] text-[#5f6368]">
+                          <span className="font-semibold">Live 16:9 Broadcast Preview</span>
+                          <span className="font-mono">1920×1080</span>
+                        </div>
+                        <div className="relative aspect-video rounded-xl overflow-hidden bg-gradient-to-br from-[#0f172a] via-[#1e293b] to-[#0f172a] border border-[#3c4043] flex items-center justify-center select-none">
+                          <span className="text-[10px] font-semibold tracking-wider uppercase text-slate-500">
+                            Broadcast Frame
+                          </span>
+
+                          {/* Watermark Text */}
+                          {broadcast.watermark.text && (
+                            <div
+                              className="absolute pointer-events-none text-center font-black uppercase text-white"
+                              style={{
+                                left: `${broadcast.watermark.xPercent ?? 50}%`,
+                                top: `${broadcast.watermark.yPercent ?? 50}%`,
+                                transform: 'translate(-50%, -50%)',
+                                opacity: (broadcast.watermark.opacityPercent ?? 85) / 100,
+                                fontSize: `${Math.max(9, Math.round(7 + (broadcast.watermark.scalePercent || 18) * 0.42))}px`,
+                                textShadow: '0 2px 6px rgba(0,0,0,0.9)',
+                                maxWidth: '80%',
+                              }}
+                            >
+                              {broadcast.watermark.text}
+                            </div>
+                          )}
+
+                          {/* Logo Bug */}
+                          {(broadcast.watermark.logoVideoUrl || broadcast.watermark.logoUrl) && (
+                            <div
+                              className="absolute pointer-events-none"
+                              style={{
+                                left: `${broadcast.watermark.logoXPercent ?? 88}%`,
+                                top: `${broadcast.watermark.logoYPercent ?? 8}%`,
+                                transform: 'translate(-50%, -50%)',
+                                opacity: (broadcast.watermark.logoOpacityPercent ?? 90) / 100,
+                                width: `${Math.min(30, (broadcast.watermark.logoScalePercent || 18) * 1.1)}%`,
+                              }}
+                            >
+                              {broadcast.watermark.logoFormat === 'video' &&
+                              broadcast.watermark.logoVideoUrl ? (
+                                <video
+                                  src={broadcast.watermark.logoVideoUrl}
+                                  autoPlay
+                                  loop
+                                  muted
+                                  playsInline
+                                  className="w-full h-auto object-contain"
+                                />
+                              ) : (
+                                <img
+                                  src={broadcast.watermark.logoUrl}
+                                  alt="Logo Preview"
+                                  className={`w-full h-auto object-contain ${
+                                    broadcast.watermark.logoAnimationType === '3d_spin'
+                                      ? 'np-logo-anim-3d-spin'
+                                      : broadcast.watermark.logoAnimationType === 'shimmer_shine'
+                                      ? 'np-logo-anim-shimmer'
+                                      : broadcast.watermark.logoAnimationType === 'pulse_glow'
+                                      ? 'np-logo-anim-pulse'
+                                      : ''
+                                  }`}
+                                />
+                              )}
+                            </div>
+                          )}
+
+                          {/* Lower-Third Preview */}
+                          <div className="absolute bottom-0 inset-x-0 pointer-events-none">
+                            <div className="bg-red-700/95 text-white text-[8px] font-bold px-2 py-0.5 truncate">
+                              BREAKING NEWS · LIVE BULLETIN
+                            </div>
+                            {broadcast.lowerThirdBannerUrl ? (
+                              <img
+                                src={broadcast.lowerThirdBannerUrl}
+                                alt="Lower-Third Banner"
+                                className="w-full h-5 object-fill bg-black"
+                              />
+                            ) : (
+                              <div className="h-5 bg-blue-950/95 text-white text-[8px] font-semibold px-2 flex items-center truncate border-t border-amber-400/70">
+                                HEADLINES · NATIONAL &amp; REGIONAL UPDATES
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Intro, Outro & Lower-Third Media Clips */}
+                  <div className="border border-[#e0e3e7] dark:border-[#3c4043] rounded-xl p-4 space-y-4">
+                    <div className="flex items-center gap-2">
+                      <Video className="w-4 h-4 text-[#1a73e8]" />
+                      <h3 className="font-bold text-sm text-[#202124] dark:text-[#f8f9fa]">
+                        Channel Intro, Outro &amp; Lower-Third Media
+                      </h3>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {/* Intro Video */}
+                      <div className="p-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f8fafd]/60 dark:bg-[#1a1c1e]/60 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa] inline-flex items-center gap-1.5">
+                            <Play className="w-3.5 h-3.5 text-[#137333]" />
+                            <span>Intro Video (Opening 3–5s)</span>
+                          </span>
+                          {broadcast.introVideoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveBroadcastMedia('intro_video')}
+                              className="text-[11px] font-semibold text-[#d93025] hover:underline cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        {broadcast.introVideoUrl ? (
+                          <video
+                            src={broadcast.introVideoUrl}
+                            controls
+                            className="w-full aspect-video rounded-lg bg-black"
+                          />
+                        ) : (
+                          <div className="w-full aspect-video rounded-lg border border-dashed border-[#dadce0] dark:border-[#3c4043] flex flex-col items-center justify-center text-[#5f6368] text-[11px] gap-1 bg-white dark:bg-[#202124]">
+                            <Video className="w-5 h-5 text-[#9aa0a6]" />
+                            <span>No intro clip uploaded</span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="h-8 px-3 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90">
+                            {uploadingKey === 'yt_intro_video' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {uploadingKey === 'yt_intro_video'
+                                ? 'Uploading...'
+                                : broadcast.introVideoUrl
+                                ? 'Replace Intro'
+                                : 'Upload Intro'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="video/mp4,video/webm,video/quicktime"
+                              onChange={(e) => handleBroadcastClipUpload('intro_video', e)}
+                              disabled={Boolean(uploadingKey)}
+                              className="hidden"
+                            />
+                          </label>
+                          <span className="text-[10px] text-[#5f6368] truncate font-mono">
+                            {broadcast.introVideoFileName || 'MP4/WebM/MOV · Max 100 MB'}
+                          </span>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="url"
+                            value={introUrlInput}
+                            onChange={(e) => setIntroUrlInput(e.target.value)}
+                            placeholder="Or paste HTTPS intro video URL"
+                            className={inputClass}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cleaned = introUrlInput.trim();
+                              if (!cleaned) {
+                                handleRemoveBroadcastMedia('intro_video');
+                                return;
+                              }
+                              if (!/^https?:\/\//i.test(cleaned)) {
+                                setErrorMsg('Enter a valid http:// or https:// video URL.');
+                                return;
+                              }
+                              setBroadcast({
+                                ...broadcast,
+                                introVideoUrl: cleaned,
+                                introVideoStoragePath: undefined,
+                                introVideoFileName: cleaned.split('/').pop()?.split('?')[0] || 'intro.mp4',
+                              });
+                              setBroadcastMediaDirty(true);
+                              setErrorMsg(null);
+                            }}
+                            className="h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-xs font-semibold hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer shrink-0"
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Outro Video */}
+                      <div className="p-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f8fafd]/60 dark:bg-[#1a1c1e]/60 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa] inline-flex items-center gap-1.5">
+                            <Play className="w-3.5 h-3.5 text-[#137333]" />
+                            <span>Outro Video (Closing / CTA)</span>
+                          </span>
+                          {broadcast.outroVideoUrl && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveBroadcastMedia('outro_video')}
+                              className="text-[11px] font-semibold text-[#d93025] hover:underline cursor-pointer"
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                        {broadcast.outroVideoUrl ? (
+                          <video
+                            src={broadcast.outroVideoUrl}
+                            controls
+                            className="w-full aspect-video rounded-lg bg-black"
+                          />
+                        ) : (
+                          <div className="w-full aspect-video rounded-lg border border-dashed border-[#dadce0] dark:border-[#3c4043] flex flex-col items-center justify-center text-[#5f6368] text-[11px] gap-1 bg-white dark:bg-[#202124]">
+                            <Video className="w-5 h-5 text-[#9aa0a6]" />
+                            <span>No outro clip uploaded</span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="h-8 px-3 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90">
+                            {uploadingKey === 'yt_outro_video' ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Upload className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {uploadingKey === 'yt_outro_video'
+                                ? 'Uploading...'
+                                : broadcast.outroVideoUrl
+                                ? 'Replace Outro'
+                                : 'Upload Outro'}
+                            </span>
+                            <input
+                              type="file"
+                              accept="video/mp4,video/webm,video/quicktime"
+                              onChange={(e) => handleBroadcastClipUpload('outro_video', e)}
+                              disabled={Boolean(uploadingKey)}
+                              className="hidden"
+                            />
+                          </label>
+                          <span className="text-[10px] text-[#5f6368] truncate font-mono">
+                            {broadcast.outroVideoFileName || 'MP4/WebM/MOV · Max 100 MB'}
+                          </span>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <input
+                            type="url"
+                            value={outroUrlInput}
+                            onChange={(e) => setOutroUrlInput(e.target.value)}
+                            placeholder="Or paste HTTPS outro video URL"
+                            className={inputClass}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cleaned = outroUrlInput.trim();
+                              if (!cleaned) {
+                                handleRemoveBroadcastMedia('outro_video');
+                                return;
+                              }
+                              if (!/^https?:\/\//i.test(cleaned)) {
+                                setErrorMsg('Enter a valid http:// or https:// video URL.');
+                                return;
+                              }
+                              setBroadcast({
+                                ...broadcast,
+                                outroVideoUrl: cleaned,
+                                outroVideoStoragePath: undefined,
+                                outroVideoFileName: cleaned.split('/').pop()?.split('?')[0] || 'outro.mp4',
+                              });
+                              setBroadcastMediaDirty(true);
+                              setErrorMsg(null);
+                            }}
+                            className="h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-xs font-semibold hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer shrink-0"
+                          >
+                            Apply
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Lower-Third Sponsor Banner */}
+                    <div className="p-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] bg-[#f8fafd]/60 dark:bg-[#1a1c1e]/60 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <span className="text-xs font-bold text-[#202124] dark:text-[#f8f9fa]">
+                            Lower-Third Sponsor Banner (Optional · 1920 × 148 px)
+                          </span>
+                          <p className="text-[10px] text-[#5f6368]">
+                            Displays for 10s, then headlines for 20s in a repeating 30s cycle.
+                          </p>
+                        </div>
+                        {broadcast.lowerThirdBannerUrl && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveBroadcastMedia('lower_third_banner')}
+                            className="text-[11px] font-semibold text-[#d93025] hover:underline cursor-pointer"
+                          >
+                            Remove Banner
+                          </button>
+                        )}
+                      </div>
+                      {broadcast.lowerThirdBannerUrl ? (
+                        <div className="h-14 w-full rounded-lg overflow-hidden border border-[#dadce0] dark:border-[#3c4043] bg-black">
+                          <img
+                            src={broadcast.lowerThirdBannerUrl}
+                            alt="Lower-Third Sponsor Banner"
+                            className="w-full h-full object-fill"
+                          />
+                        </div>
+                      ) : null}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="h-8 px-3 rounded-lg bg-[#e8f0fe] dark:bg-[#1e293b] text-[#1a73e8] dark:text-[#8ab4f8] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:opacity-90">
+                          {uploadingKey === 'yt_lower_third_banner' ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Upload className="w-3.5 h-3.5" />
+                          )}
+                          <span>
+                            {uploadingKey === 'yt_lower_third_banner'
+                              ? 'Uploading...'
+                              : broadcast.lowerThirdBannerUrl
+                              ? 'Replace Banner'
+                              : 'Upload Banner'}
+                          </span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            onChange={(e) => handleBroadcastClipUpload('lower_third_banner', e)}
+                            disabled={Boolean(uploadingKey)}
+                            className="hidden"
+                          />
                         </label>
-                        <input
-                          type="range"
-                          min={10}
-                          max={100}
-                          value={broadcast.watermark.opacityPercent ?? 85}
-                          onChange={(e) =>
-                            setBroadcast({
-                              ...broadcast,
-                              watermark: {
-                                ...broadcast.watermark,
-                                opacityPercent: Number(e.target.value),
-                              },
-                            })
-                          }
-                          className="w-full accent-[#1a73e8] mt-2"
-                        />
+                        <div className="flex gap-1.5 flex-1 min-w-[200px]">
+                          <input
+                            type="url"
+                            value={lowerThirdUrlInput}
+                            onChange={(e) => setLowerThirdUrlInput(e.target.value)}
+                            placeholder="Or paste HTTPS banner URL"
+                            className={inputClass}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const cleaned = lowerThirdUrlInput.trim();
+                              if (!cleaned) {
+                                handleRemoveBroadcastMedia('lower_third_banner');
+                                return;
+                              }
+                              if (!/^https?:\/\//i.test(cleaned)) {
+                                setErrorMsg('Enter a valid http:// or https:// image URL.');
+                                return;
+                              }
+                              setBroadcast({
+                                ...broadcast,
+                                lowerThirdBannerUrl: cleaned,
+                                lowerThirdBannerStoragePath: undefined,
+                                lowerThirdBannerFileName:
+                                  cleaned.split('/').pop()?.split('?')[0] || 'banner.png',
+                              });
+                              setBroadcastMediaDirty(true);
+                              setErrorMsg(null);
+                            }}
+                            className="h-9 px-3 rounded-lg border border-[#dadce0] dark:border-[#3c4043] text-xs font-semibold hover:bg-[#f1f3f4] dark:hover:bg-[#2e3135] cursor-pointer shrink-0"
+                          >
+                            Apply
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -1616,11 +3116,17 @@ export const UserSettingsEditorModal: React.FC<UserSettingsEditorModalProps> = (
                     <button
                       type="button"
                       onClick={handleSaveBroadcast}
-                      disabled={saving}
+                      disabled={saving || Boolean(uploadingKey)}
                       className="h-9 px-4 rounded-lg bg-[#1a73e8] hover:bg-[#1557b0] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
                     >
                       <Save className="w-3.5 h-3.5" />
-                      <span>{saving ? 'Saving...' : 'Save Broadcast Settings'}</span>
+                      <span>
+                        {uploadingKey
+                          ? 'Uploading media...'
+                          : saving
+                          ? 'Saving...'
+                          : 'Save Broadcast Settings'}
+                      </span>
                     </button>
                   </div>
                 </div>

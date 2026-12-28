@@ -340,6 +340,7 @@ export interface YouTubeBroadcastRecord {
   language?: string;
   voiceActorId?: string;
   voiceActorName?: string;
+  channelId?: string;
   channelTitle?: string;
   tags?: string[];
   status?: 'processing' | 'ready' | 'published';

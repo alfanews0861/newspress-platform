@@ -919,7 +919,9 @@ export const PrintEditionPage: React.FC = () => {
         const enrichedPreparedPages = enrichPagePlacementTypography(
           rawPreparedPages,
           targetGrid,
-          brand.language || 'en'
+          brand.language || 'en',
+          targetEdition.publicationDate,
+          targetEdition.brandId || targetEdition.tenantId
         );
 
         const expandedPrepared = await autoExpandTrailingStoriesViaServer({

@@ -1393,8 +1393,15 @@ export async function composeEditionLiveSequentialDtp(
     typesetter.dispose();
   }
 
-  // Enrich all live-typeset pages with two-tone headline splits, fonts, and localized labels
-  const preFlushEnrichedPages = enrichPagePlacementTypography(finalPages, grid, brandLanguage);
+  // Enrich all live-typeset pages with two-tone headline splits, fonts, daily styling, and localized labels
+  const dtpPublisherKey = input.edition?.brandId || input.edition?.tenantId;
+  const preFlushEnrichedPages = enrichPagePlacementTypography(
+    finalPages,
+    grid,
+    brandLanguage,
+    input.edition?.publicationDate,
+    dtpPublisherKey
+  );
 
   // Automatic background step: expand short trailing stories above bottom gaps via server
   // strictly preserving source facts (fails open cleanly into deterministic bottom-flush solver)
@@ -1440,7 +1447,13 @@ export async function composeEditionLiveSequentialDtp(
     usedAcrossEdition.add(pulledId);
   }
   const enrichedPages = flushResult.pulledStoryIds.length > 0
-    ? enrichPagePlacementTypography(flushResult.pages, grid, brandLanguage)
+    ? enrichPagePlacementTypography(
+        flushResult.pages,
+        grid,
+        brandLanguage,
+        input.edition?.publicationDate,
+        dtpPublisherKey
+      )
     : flushResult.pages;
   const enrichedPlacements: ArticlePlacement[] = enrichedPages.flatMap((p) => p.blocks || []);
 

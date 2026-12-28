@@ -5083,18 +5083,47 @@ function resolveServerSingleTopAccentBlockId(blocks) {
   return ranked[0]?.placementId || null;
 }
 
-// Broadsheet editorial headline variant planner (per-page restraint so pages look curated, never noisy)
-function resolveServerPageHeadlineDesignMap(blocks, pageNum) {
+function computeServerEditionDaySeed(rawDate, publisherKey) {
+  const raw = String(rawDate || '').trim();
+  let dayPart = 0;
+  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const utcDays = Math.floor(Date.UTC(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3])) / 86400000);
+    if (Number.isFinite(utcDays)) dayPart = Math.abs(utcDays);
+  } else if (raw) {
+    let hash = 0;
+    for (let i = 0; i < raw.length; i++) {
+      hash = (hash * 31 + raw.charCodeAt(i)) | 0;
+    }
+    dayPart = Math.abs(hash);
+  }
+
+  const pubRaw = String(publisherKey || '').trim().toLowerCase();
+  if (!pubRaw) return dayPart;
+  let pubHash = 2166136261;
+  for (let i = 0; i < pubRaw.length; i++) {
+    pubHash ^= pubRaw.charCodeAt(i);
+    pubHash = Math.imul(pubHash, 16777619) >>> 0;
+  }
+  return ((dayPart + (pubHash % 997003)) >>> 0);
+}
+
+const SERVER_DAILY_ACCENTS = ['#8b1d24', '#1e3a8a', '#0f172a', '#065f46', '#7c2d12'];
+
+// Broadsheet editorial headline variant planner (strict per-page restraint; NO solid reverse banners on Page 1)
+function resolveServerPageHeadlineDesignMap(blocks, pageNum, daySeed = 0) {
   const map = new Map();
   if (!Array.isArray(blocks) || blocks.length === 0) return map;
 
+  const isFrontPage = Number(pageNum) === 1;
+  const safeDaySeed = Number.isFinite(daySeed) ? Math.abs(Math.trunc(daySeed)) : 0;
   const hasInvertedSpecialBox = blocks.some(
     (b) => b && !b.continuedFromPage && b.specialBlockStyle && b.specialBlockStyle.boxVariant === 'inverted_header_banner'
   );
 
-  // Design #2: Solid Reverse Banner (max 1 per page, skip if page already has an inverted_header_banner box)
+  // Solid Reverse Banner is strictly reserved for INSIDE PAGES (Page 2+) — NEVER on Page 1 front page!
   let bannerIdx = -1;
-  if (!hasInvertedSpecialBox) {
+  if (!isFrontPage && !hasInvertedSpecialBox) {
     const isBannerEligible = (b) =>
       b &&
       !b.continuedFromPage &&
@@ -5103,20 +5132,17 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum) {
       (Number(b.columnSpan) || 1) >= 3 &&
       (Number(b.height) || 0) >= 165;
 
-    bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && b.headlineVariant === 'framed_banner');
-    if (bannerIdx < 0) {
-      bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && b.layoutRole === 'LEAD');
-    }
+    bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && (b.headlineVariant === 'framed_banner' || b.headlineVariant === 'reverse_ribbon_banner'));
     if (bannerIdx < 0) {
       bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && b.layoutRole === 'SECONDARY_LEAD');
     }
     if (bannerIdx < 0) {
-      // Fallback: pick widest top-half >=3-col standard story on pages without LEAD/SECONDARY_LEAD tags
+      // Only place on an inside page when a qualifying non-top or lead multi-col story exists
       let bestScore = -1;
       for (let i = 0; i < blocks.length; i++) {
         const b = blocks[i];
         if (!isBannerEligible(b)) continue;
-        const score = (Number(b.columnSpan) || 1) * 1000 - (Number(b.y) || 0);
+        const score = (Number(b.columnSpan) || 1) * 1000 + (Number(b.y) || 0);
         if (score > bestScore) {
           bestScore = score;
           bannerIdx = i;
@@ -5125,8 +5151,48 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum) {
     }
   }
 
+  const expressiveSet = new Set([
+    'traditional_calligraphy',
+    'reverse_ribbon_banner',
+    'framed_banner',
+    'impact_3d_shadow',
+    'outlined_inline',
+    'slanted_dynamic',
+    'rounded_sunday_feature',
+    'brush_crime',
+    'metallic_cinema',
+    'sports_action',
+    'classic_editorial_vintage',
+    'highlighter_marker',
+    'modern_tech_neon',
+    'festive_ornamental',
+    'handwritten_script',
+  ]);
+  const highImpactSet = new Set([
+    'reverse_ribbon_banner',
+    'framed_banner',
+    'modern_tech_neon',
+    'impact_3d_shadow',
+    'outlined_inline',
+    'highlighter_marker',
+    'metallic_cinema',
+    'sports_action',
+    'festive_ornamental',
+    'brush_crime',
+    'slanted_dynamic',
+  ]);
+  const cleanDirectVariants = new Set([
+    'classic_banner_double_rule',
+    'dual_tone_contrast',
+    'underline_focus',
+  ]);
+  const maxExpressive = isFrontPage ? 1 : 2;
+  const maxHighImpact = isFrontPage ? 0 : 1;
+  let expressiveCount = 0;
+  let highImpactCount = 0;
   let doubleRuleCount = 0;
   let strapCount = 0;
+
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     if (!b || b.continuedFromPage || b.styleVariant === 'pocket_cartoon') continue;
@@ -5136,15 +5202,38 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum) {
       continue;
     }
     if (i === bannerIdx) {
-      map.set(i, 'framed_banner');
+      const targetBanner = b.headlineVariant === 'reverse_ribbon_banner' ? 'reverse_ribbon_banner' : 'framed_banner';
+      map.set(i, targetBanner);
+      expressiveCount++;
+      highImpactCount++;
       continue;
     }
     const cols = Number(b.columnSpan) || 1;
-    const bh = Number(b.height) || 0;
     const hlLineCount = Array.isArray(b.headlineLines) ? b.headlineLines.filter(Boolean).length : 1;
     const rawVar = b.headlineVariant || 'classic_editorial';
 
-    if (rawVar === 'top_double_rule') {
+    // Never allow solid dark/maroon reverse banner on Page 1
+    if (isFrontPage && (rawVar === 'framed_banner' || rawVar === 'reverse_ribbon_banner')) {
+      const leadFallback = ['classic_banner_double_rule', 'top_double_rule', 'dual_tone_contrast', 'classic_editorial', 'left_accent_rule'];
+      map.set(i, cols >= 3 ? leadFallback[safeDaySeed % leadFallback.length] : 'top_double_rule');
+      doubleRuleCount++;
+      continue;
+    }
+
+    if (cleanDirectVariants.has(rawVar)) {
+      map.set(i, rawVar);
+    } else if (expressiveSet.has(rawVar)) {
+      const isHigh = highImpactSet.has(rawVar);
+      if (expressiveCount < maxExpressive && (!isHigh || highImpactCount < maxHighImpact)) {
+        map.set(i, rawVar);
+        expressiveCount++;
+        if (isHigh) highImpactCount++;
+      } else {
+        // Excess expressive designs step down cleanly so the page stays uncluttered
+        map.set(i, cols >= 3 ? 'classic_banner_double_rule' : 'top_double_rule');
+        doubleRuleCount++;
+      }
+    } else if (rawVar === 'top_double_rule') {
       map.set(i, 'top_double_rule');
       doubleRuleCount++;
     } else if (rawVar === 'left_accent_rule') {
@@ -5162,12 +5251,11 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum) {
       hlLineCount >= 2 &&
       cols >= 2 &&
       strapCount < 2 &&
-      (rawVar === 'two_tone_ink' || (rawVar === 'classic_editorial' && (b.layoutRole === 'SECONDARY_LEAD' || (i + pageNum) % 3 === 0)))
+      (rawVar === 'two_tone_ink' || (rawVar === 'classic_editorial' && (b.layoutRole === 'SECONDARY_LEAD' || (i + pageNum + safeDaySeed) % 3 === 0)))
     ) {
       map.set(i, 'strap_punchline');
       strapCount++;
     } else if (rawVar === 'framed_banner') {
-      // Secondary explicit framed_banner beyond the 1-per-page cap steps down cleanly to double-rule anchor
       map.set(i, 'top_double_rule');
       doubleRuleCount++;
     } else if (rawVar === 'two_tone_ink') {
@@ -5406,6 +5494,8 @@ function resolveServerEarAd(side, brandMasthead, pageAds, resolveImgSrc) {
 }
 
 function buildServerPrintHtml({
+  brandId = '',
+  tenantId = '',
   brandName,
   brandLanguage = 'en',
   brandMasthead = null,
@@ -5636,8 +5726,11 @@ function buildServerPrintHtml({
                </div>
              </div>`;
 
+      const serverPublisherKey = brandId || tenantId || page?.tenantId || brandName || '';
+      const serverDaySeed = computeServerEditionDaySeed(editionDate, serverPublisherKey);
+      const serverDailyAccent = SERVER_DAILY_ACCENTS[serverDaySeed % SERVER_DAILY_ACCENTS.length];
       const singleTopAccentBlockId = resolveServerSingleTopAccentBlockId(page.blocks || []);
-      const pageHeadlineDesignMap = resolveServerPageHeadlineDesignMap(page.blocks || [], pNum);
+      const pageHeadlineDesignMap = resolveServerPageHeadlineDesignMap(page.blocks || [], pNum, serverDaySeed);
 
       const blocksHtml = (page.blocks || [])
         .map((b, blockIndex) => {
@@ -5657,11 +5750,16 @@ function buildServerPrintHtml({
           const bLabels = getServerLocalizedLabels(blockScript);
           // Retire legacy broken Telugu display fonts (Ramaraja/Gidugu/Sree Krushnadevaraya/Suranna/Mallanna) even if passed in cached placements
           const rawHlFont = b.headlineFontFamily || '';
+          const isExpressiveTeVariant = /calligraphy|crime|handwritten|sunday|festive|vintage|cinema|sports|tech/i.test(b.headlineVariant || '');
           const hlFont =
-            blockScript === 'te' && /Ramaraja|Gidugu|Sree Krushnadevaraya|Suranna|Mallanna/i.test(rawHlFont)
+            blockScript === 'te' && !isExpressiveTeVariant && /Ramaraja|Gidugu|Sree Krushnadevaraya|Suranna|Mallanna/i.test(rawHlFont)
               ? getServerHeadlineFont('te', blockIndex + pNum * 2)
               : rawHlFont || getServerHeadlineFont(blockScript, blockIndex + pNum * 2);
-          const hlWeight = !isIndic ? 700 : /Ramabhadra/i.test(hlFont) ? 400 : 700;
+          const hlWeight = !isIndic
+            ? 700
+            : /Ramabhadra|Akaya|Ponnala|Ravi Prakash|Tenali|Sree|Suranna|Chathura|Lakki|NTR|Mallanna|Dhurjati/i.test(hlFont)
+            ? 400
+            : 700;
           // Strictly enforce Mallanna (11.2px / 1.36) for Telugu body copy and rounded Baloo 2 / Nunito fonts for all other scripts
           const effectiveBodyScript = isIndic ? blockScript : pageScript;
           const bodyFontFam = getServerBodyFont(effectiveBodyScript);
@@ -5814,32 +5912,69 @@ function buildServerPrintHtml({
             : hlLines.map(() => (isIndic ? '1.28' : '1.15'));
           const rawHlVariant = b.headlineVariant || 'classic_editorial';
           const effectiveHlVariant = pageHeadlineDesignMap.get(blockIndex) || rawHlVariant;
+          const isReverseRibbon = !isInvertedBannerBox && effectiveHlVariant === 'reverse_ribbon_banner';
+          const isTechSlate = !isInvertedBannerBox && effectiveHlVariant === 'modern_tech_neon';
           const isSolidReverseBanner = !isInvertedBannerBox && effectiveHlVariant === 'framed_banner';
           const isDoubleRuleAnchor = !isInvertedBannerBox && !isSolidReverseBanner && effectiveHlVariant === 'top_double_rule';
           const isLeftAccentBar = !isInvertedBannerBox && !isSolidReverseBanner && effectiveHlVariant === 'left_accent_rule';
           const isStrapPunchline = !isInvertedBannerBox && !isSolidReverseBanner && effectiveHlVariant === 'strap_punchline' && hlLines.length >= 2;
+          const isClassicBannerRule = !isInvertedBannerBox && effectiveHlVariant === 'classic_banner_double_rule';
+          const isVintageEditorial = !isInvertedBannerBox && effectiveHlVariant === 'classic_editorial_vintage';
+          const isTraditionalCalligraphy = !isInvertedBannerBox && effectiveHlVariant === 'traditional_calligraphy';
+          const isSundayFeature = !isInvertedBannerBox && effectiveHlVariant === 'rounded_sunday_feature';
+          const isFestive = !isInvertedBannerBox && effectiveHlVariant === 'festive_ornamental';
+          const isBrushCrime = !isInvertedBannerBox && effectiveHlVariant === 'brush_crime';
+          const isCinemaGold = !isInvertedBannerBox && effectiveHlVariant === 'metallic_cinema';
+          const isSportsAction = !isInvertedBannerBox && effectiveHlVariant === 'sports_action';
+          const isSlantedDynamic = !isInvertedBannerBox && effectiveHlVariant === 'slanted_dynamic';
+          const is3DImpact = !isInvertedBannerBox && effectiveHlVariant === 'impact_3d_shadow';
+          const isOutlined = !isInvertedBannerBox && effectiveHlVariant === 'outlined_inline';
+          const isHighlighter = !isInvertedBannerBox && effectiveHlVariant === 'highlighter_marker';
+          const isDualTone = !isInvertedBannerBox && effectiveHlVariant === 'dual_tone_contrast';
+          const isHandwritten = !isInvertedBannerBox && effectiveHlVariant === 'handwritten_script';
           const hlVariant = effectiveHlVariant;
 
-          const isLeftAlignedHl = isLeftAccentBar || (hlVariant === 'classic_editorial' && cols === 1);
+          const forceCenterSpecial = isReverseRibbon || isTechSlate || isFestive || isSundayFeature || isVintageEditorial || isTraditionalCalligraphy || isCinemaGold || isSportsAction || isSlantedDynamic || is3DImpact || isOutlined || isHighlighter || isBrushCrime;
+          const isLeftAlignedHl = !forceCenterSpecial && (isLeftAccentBar || (hlVariant === 'classic_editorial' && cols === 1));
           const bannerThemeBg = pNum % 2 === 1 ? '#7f1d1d' : '#1e293b';
           const bannerThemeRule = pNum % 2 === 1 ? '#d97706' : '#b91c1c';
           const bannerThemeContrast = pNum % 2 === 1 ? '#fcd34d' : '#fde68a';
+          const safeTopAccentHex =
+            typeof b.topAccentRuleColor === 'string' && /^#[0-9a-f]{3,8}$/i.test(b.topAccentRuleColor.trim())
+              ? b.topAccentRuleColor.trim()
+              : '';
           const accentBarColor = sp
-            ? (sp.accentRuleColor || '#8b1d24')
-            : ((blockIndex + pNum) % 2 === 0 ? '#8b1d24' : '#1e3a8a');
+            ? (sp.accentRuleColor || serverDailyAccent)
+            : (safeTopAccentHex || ((blockIndex + pNum + serverDaySeed) % 2 === 0 ? serverDailyAccent : '#1e3a8a'));
           const doubleRuleColor = sp
             ? (sp.accentRuleColor || '#1e3a8a')
-            : (pNum % 2 === 1 ? '#8b1d24' : '#1e3a8a');
+            : (safeTopAccentHex || (pNum % 2 === 1 ? serverDailyAccent : '#1e3a8a'));
 
           const baseInk = isInvertedBannerBox
             ? (sp.headerBannerInk || '#ffffff')
-            : isSolidReverseBanner
+            : (isSolidReverseBanner || isReverseRibbon)
             ? '#ffffff'
+            : isTechSlate
+            ? '#22d3ee'
+            : isDualTone
+            ? '#0f2b5b'
+            : isSundayFeature
+            ? '#0f5e5c'
+            : isHandwritten
+            ? '#581c87'
+            : isSportsAction
+            ? '#1d4ed8'
+            : (isHighlighter || isTraditionalCalligraphy || isBrushCrime)
+            ? '#111827'
             : (b.headlineBaseInk || (sp ? sp.headlineColor : '#0f172a'));
           const contrastInk = isInvertedBannerBox
             ? '#fcd34d'
+            : isReverseRibbon
+            ? '#fef08a'
             : isSolidReverseBanner
             ? bannerThemeContrast
+            : isDualTone
+            ? '#dc2626'
             : isStrapPunchline
             ? ((blockIndex + pNum) % 2 === 0 ? '#8b1d24' : '#334155')
             : (b.headlineContrastInk || '#b91c1c');
@@ -5852,13 +5987,47 @@ function buildServerPrintHtml({
 
           const hlContainerStyle = isInvertedBannerBox
             ? `margin:0 -9px 6px -9px;padding:6px 10px;background-color:${escapeHtml(sp.headerBannerBg || '#1e293b')};border-bottom:2px solid ${escapeHtml(sp.accentRuleColor || '#b45309')};flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};`
+            : isReverseRibbon
+            ? `position:relative;width:100%;box-sizing:border-box;margin:4px 0 6px 0;padding:10px 10px 7px 10px;background-color:#8f1d1d;border-top:1px solid #fca5a5;border-bottom:2.5px solid #facc15;box-shadow:inset 0 0 0 2px rgba(254,240,138,0.25);flex-shrink:0;text-align:center;`
+            : isTechSlate
+            ? `position:relative;width:100%;box-sizing:border-box;margin:0 0 6px 0;padding:7px 12px;background-color:#0b253a;border:1px solid rgba(34,211,238,0.45);flex-shrink:0;text-align:center;`
             : isSolidReverseBanner
             ? `width:calc(100% + 12px);margin:-5px -6px ${isIndic ? '6px' : '5px'} -6px;padding:6px 10px 6px 10px;box-sizing:border-box;background-color:${bannerThemeBg};border-bottom:2.5px solid ${bannerThemeRule};flex-shrink:0;text-align:center;`
+            : isClassicBannerRule
+            ? `width:100%;box-sizing:border-box;margin-bottom:${isIndic ? '6px' : '4px'};flex-shrink:0;text-align:center;border-bottom:3px double #64748b;padding:2px 0 5px 0;`
+            : isFestive
+            ? `position:relative;width:100%;box-sizing:border-box;margin-bottom:5px;padding:2px 18px;flex-shrink:0;text-align:center;`
+            : isSundayFeature
+            ? `position:relative;width:100%;box-sizing:border-box;margin-bottom:5px;padding:2px 16px;flex-shrink:0;text-align:center;`
             : isDoubleRuleAnchor
             ? `width:100%;box-sizing:border-box;margin-bottom:${isIndic ? '6px' : '4px'};flex-shrink:0;text-align:center;border-top:3px double ${escapeHtml(doubleRuleColor)};${!b.subheadline ? 'border-bottom:1px solid #cbd5e1;' : ''}padding-top:5px;padding-bottom:${isIndic ? '4px' : '3px'};`
             : isLeftAccentBar
             ? `width:100%;box-sizing:border-box;margin-bottom:${isIndic ? '6px' : '4px'};flex-shrink:0;text-align:left;border-left:${cols <= 1 ? '2.5px' : '3.5px'} solid ${escapeHtml(accentBarColor)};padding:1px 2px ${isIndic ? '3px' : '2px'} ${cols <= 1 ? '5px' : '8px'};`
-            : `width:100%;margin-bottom:${isIndic ? '6px' : '4px'};flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};${allowTopMaroonAccent ? 'border-top:2.5px solid #8b1d24;padding-top:4px;' : 'padding-top:1px;'}padding-bottom:${isIndic ? '3px' : '2px'};`;
+            : `position:relative;width:100%;margin-bottom:${isIndic ? '6px' : '4px'};flex-shrink:0;text-align:${isLeftAlignedHl ? 'left' : 'center'};${allowTopMaroonAccent ? `border-top:2.5px solid ${escapeHtml(safeTopAccentHex || serverDailyAccent)};padding-top:4px;` : 'padding-top:2px;'}padding-bottom:${isIndic ? '3px' : '2px'};`;
+
+          const serverTextEffectCss = is3DImpact
+            ? 'background-image:linear-gradient(180deg,#f59e0b 0%,#ea580c 42%,#b91c1c 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:#b91c1c;-webkit-text-stroke:0.7px #fff7ed;filter:drop-shadow(1px 1px 0px #7f1d1d) drop-shadow(1.5px 1.8px 0px #450a0a);'
+            : isCinemaGold
+            ? 'background-image:linear-gradient(180deg,#fef08a 0%,#f59e0b 46%,#92400e 82%,#fcd34d 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:#b45309;-webkit-text-stroke:0.75px #7f1d1d;filter:drop-shadow(0px 1.5px 1.5px rgba(127,29,29,0.55));'
+            : isFestive
+            ? 'background-image:linear-gradient(180deg,#fbbf24 0%,#f59e0b 50%,#c2410c 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;color:#c2410c;-webkit-text-stroke:0.7px #991b1b;'
+            : isOutlined
+            ? 'color:#ffffff;-webkit-text-fill-color:#ffffff;-webkit-text-stroke:1.15px #0f172a;paint-order:stroke fill;'
+            : isTechSlate
+            ? 'color:#22d3ee;text-shadow:0 0 8px rgba(34,211,238,0.45);'
+            : isSportsAction
+            ? 'color:#1d4ed8;transform:skewX(-10deg);display:inline-block;'
+            : isSlantedDynamic
+            ? 'color:#0f172a;transform:skewX(-10deg);display:inline-block;'
+            : isBrushCrime
+            ? 'color:#111827;'
+            : isHandwritten
+            ? 'color:#581c87;'
+            : isSundayFeature
+            ? 'color:#0f5e5c;'
+            : isTraditionalCalligraphy
+            ? 'color:#111827;'
+            : '';
 
           const hlWordSpacing = isIndic ? '0.14em' : 'normal';
           const hlHtmlLines = hlLines
@@ -5875,11 +6044,30 @@ function buildServerPrintHtml({
                 ? Math.max(1.28, Number.isFinite(rawLhNum) ? rawLhNum : 1.30)
                 : Math.max(1.14, Number.isFinite(rawLhNum) ? rawLhNum : 1.16);
               const lLh = String(safeLhNum);
-              const innerHtml = isStrapLine
-                ? `<span style="color:${escapeHtml(contrastInk)};">${escapeHtml(lineStr)}</span>`
-                : isStrapPunchline && isCoreLine
-                ? `<span style="color:${escapeHtml(baseInk)};">${escapeHtml(lineStr)}</span>`
-                : renderTwoToneHeadlineLineHtml(lineStr, li, hlLines.length, coreLineIdx, baseInk, contrastInk);
+              let innerHtml;
+              if (serverTextEffectCss) {
+                innerHtml = `<span style="${serverTextEffectCss}">${escapeHtml(lineStr)}</span>`;
+              } else if (isHighlighter) {
+                const tilt = li % 2 === 0 ? '-0.6deg' : '0.4deg';
+                innerHtml = `<span style="color:#111827;background:linear-gradient(104deg,rgba(254,240,138,0) 0.9%,rgba(253,224,71,0.92) 2.4%,rgba(254,240,138,0.88) 97%,rgba(254,240,138,0) 99%);padding:1px 7px;display:inline-block;transform:rotate(${tilt});">${escapeHtml(lineStr)}</span>`;
+              } else if (isDualTone) {
+                if (lineStr.includes(':')) {
+                  const ci = lineStr.indexOf(':');
+                  innerHtml = `<span style="color:#0f2b5b;">${escapeHtml(lineStr.slice(0, ci + 1))}</span><span style="color:#dc2626;">${escapeHtml(lineStr.slice(ci + 1))}</span>`;
+                } else if (hlLines.length >= 2) {
+                  innerHtml = `<span style="color:${li === hlLines.length - 1 ? '#dc2626' : '#0f2b5b'};">${escapeHtml(lineStr)}</span>`;
+                } else {
+                  const ws = lineStr.trim().split(/\s+/);
+                  const spIdx = Math.ceil(ws.length / 2);
+                  innerHtml = `<span style="color:#0f2b5b;">${escapeHtml(ws.slice(0, spIdx).join(' '))}</span>${ws.length > 1 ? `<span style="color:#dc2626;"> ${escapeHtml(ws.slice(spIdx).join(' '))}</span>` : ''}`;
+                }
+              } else if (isStrapLine) {
+                innerHtml = `<span style="color:${escapeHtml(contrastInk)};">${escapeHtml(lineStr)}</span>`;
+              } else if (isStrapPunchline && isCoreLine) {
+                innerHtml = `<span style="color:${escapeHtml(baseInk)};">${escapeHtml(lineStr)}</span>`;
+              } else {
+                innerHtml = renderTwoToneHeadlineLineHtml(lineStr, li, hlLines.length, coreLineIdx, baseInk, contrastInk);
+              }
               const lineWeight = isStrapLine && (!isIndic || !/Ramabhadra/i.test(hlFont)) ? 600 : hlWeight;
               const lineSpacing = isStrapLine ? (isIndic ? '0.01em' : '0.03em') : 'normal';
               const showStrapDivider = isStrapLine && li === coreLineIdx - 1;
@@ -5888,14 +6076,44 @@ function buildServerPrintHtml({
                 : isIndic
                 ? (isStrapLine ? '1px 4px 2px 4px' : '2px 4px 4px 4px')
                 : '1px 4px';
-              return `<div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:${isLeftAlignedHl ? 'flex-start' : 'center'};padding:${rowPad};overflow:visible;">
+              return `<div style="position:relative;z-index:2;width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:${isLeftAlignedHl ? 'flex-start' : 'center'};padding:${rowPad};overflow:visible;">
                 <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-core-line="${isCoreLine ? 'true' : 'false'}" data-bottom-main="${isCoreLine ? 'true' : 'false'}" data-strap-line="${isStrapLine ? 'true' : 'false'}" data-base-size="${lPx}" style="display:inline-block;white-space:nowrap;font-family:${escapeHtml(hlFont)};font-size:${lPx}px;line-height:${escapeHtml(lLh)};font-weight:${lineWeight};letter-spacing:${lineSpacing};word-spacing:${hlWordSpacing};font-synthesis:none;transform-origin:${isLeftAlignedHl ? 'left center' : 'center center'};">${innerHtml}</span>
               </div>${showStrapDivider ? `<div style="width:48px;height:1px;background:#cbd5e1;margin:0 ${isLeftAlignedHl ? '0 2px 0' : 'auto 2px auto'};"></div>` : ''}`;
             })
             .join('');
 
+          const filigreeSvg = '<div style="display:flex;justify-content:center;width:100%;"><svg viewBox="0 0 260 14" style="width:100%;max-width:250px;height:10px;" fill="none"><line x1="2" y1="6" x2="104" y2="6" stroke="#64748b" stroke-width="0.9" opacity="0.7"/><line x1="16" y1="8.5" x2="104" y2="8.5" stroke="#64748b" stroke-width="0.5" opacity="0.45"/><path d="M108 7C113 1.5 119 1.5 123 7C126 11 130 11 130 7C130 3 134 3 137 7C141 12.5 147 12.5 152 7" stroke="#64748b" stroke-width="1.15" stroke-linecap="round"/><circle cx="130" cy="7" r="2" fill="#64748b"/><line x1="156" y1="6" x2="258" y2="6" stroke="#64748b" stroke-width="0.9" opacity="0.7"/><line x1="156" y1="8.5" x2="244" y2="8.5" stroke="#64748b" stroke-width="0.5" opacity="0.45"/></svg></div>';
+          const lotusSvg = (c, a) => `<div style="display:flex;justify-content:center;width:100%;"><svg viewBox="0 0 260 16" style="width:100%;max-width:250px;height:11px;" fill="none"><line x1="4" y1="8" x2="96" y2="8" stroke="${c}" stroke-width="1" opacity="0.85"/><path d="M98 8C104 3 111 3 114 8C111 13 104 13 98 8Z" stroke="${c}" stroke-width="1" fill="none"/><path d="M130 2C132.5 5 133 7.5 130 12C127 7.5 127.5 5 130 2Z" fill="${a}"/><path d="M162 8C156 3 149 3 146 8C149 13 156 13 162 8Z" stroke="${c}" stroke-width="1" fill="none"/><line x1="164" y1="8" x2="256" y2="8" stroke="${c}" stroke-width="1" opacity="0.85"/></svg></div>`;
+          const brushUnderlineSvg = '<div style="display:flex;justify-content:center;width:100%;margin-top:2px;"><svg viewBox="0 0 240 10" style="width:76%;max-width:240px;height:7px;" preserveAspectRatio="none" fill="none"><path d="M4 7.5C52 3.5 124 2.2 234 4.8C190 6.8 118 8.2 4 7.5Z" fill="#111827" opacity="0.92"/></svg></div>';
+          const ribbonKickerHtml = isReverseRibbon
+            ? `<span style="position:absolute;top:-7px;left:8px;padding:1px 7px;font-size:8.5px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#111827;background:#facc15;transform:skewX(-10deg);font-family:${escapeHtml(bodyFontFam)};">${escapeHtml((b.kicker || '').trim() || 'BREAKING')}</span>`
+            : '';
+          const techBracketsHtml = isTechSlate
+            ? '<span style="position:absolute;top:0;left:0;width:9px;height:9px;border-top:2px solid #67e8f9;border-left:2px solid #67e8f9;"></span><span style="position:absolute;top:0;right:0;width:9px;height:9px;border-top:2px solid #67e8f9;border-right:2px solid #67e8f9;"></span><span style="position:absolute;bottom:0;left:0;width:9px;height:9px;border-bottom:2px solid #67e8f9;border-left:2px solid #67e8f9;"></span><span style="position:absolute;bottom:0;right:0;width:9px;height:9px;border-bottom:2px solid #67e8f9;border-right:2px solid #67e8f9;"></span>'
+            : '';
+          const bgAccentSvg = isSportsAction
+            ? '<svg viewBox="0 0 340 56" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;" preserveAspectRatio="none"><polygon points="8,49 326,41 312,48 4,53" fill="#f97316" opacity="0.92"/><polygon points="0,24 38,20 28,25 0,27" fill="#1d4ed8" opacity="0.8"/><polygon points="300,15 340,10 332,16 296,19" fill="#1d4ed8" opacity="0.8"/></svg>'
+            : isSlantedDynamic
+            ? '<svg viewBox="0 0 340 50" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;" preserveAspectRatio="none"><line x1="2" y1="14" x2="38" y2="14" stroke="#0f172a" stroke-width="1.6" opacity="0.65"/><line x1="0" y1="31" x2="28" y2="31" stroke="#0f172a" stroke-width="1.8" opacity="0.7"/><line x1="296" y1="12" x2="338" y2="12" stroke="#0f172a" stroke-width="1.7" opacity="0.65"/><line x1="302" y1="32" x2="340" y2="32" stroke="#0f172a" stroke-width="1.6" opacity="0.7"/></svg>'
+            : isBrushCrime
+            ? '<svg viewBox="0 0 320 60" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;" preserveAspectRatio="none"><circle cx="18" cy="14" r="2.2" fill="#991b1b" opacity="0.55"/><circle cx="298" cy="16" r="2.0" fill="#991b1b" opacity="0.5"/><circle cx="12" cy="36" r="1.6" fill="#991b1b" opacity="0.4"/><circle cx="288" cy="46" r="1.5" fill="#991b1b" opacity="0.45"/></svg>'
+            : isCinemaGold
+            ? '<svg viewBox="0 0 300 48" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;" preserveAspectRatio="none"><path d="M26 8L28 13L33 15L28 17L26 22L24 17L19 15L24 13Z" fill="#fef08a" opacity="0.9"/><path d="M272 6L273.5 10L277.5 11.5L273.5 13L272 17L270.5 13L266.5 11.5L270.5 10Z" fill="#fde047" opacity="0.88"/></svg>'
+            : '';
+
           const headlineHtml = `<div data-server-headline="true" data-hl-variant="${escapeHtml(isInvertedBannerBox ? 'inverted_header_banner' : hlVariant)}" style="${hlContainerStyle}">
+            ${ribbonKickerHtml}
+            ${techBracketsHtml}
+            ${bgAccentSvg}
+            ${isVintageEditorial ? filigreeSvg : ''}
+            ${isFestive ? lotusSvg('#d97706', '#b91c1c') : ''}
+            ${isClassicBannerRule && b.kicker ? `<div style="font-size:9px;font-weight:600;color:#334155;font-family:${escapeHtml(bodyFontFam)};margin-bottom:2px;">${escapeHtml(b.kicker)}</div>` : ''}
             ${hlHtmlLines}
+            ${isTraditionalCalligraphy ? brushUnderlineSvg : ''}
+            ${isVintageEditorial ? filigreeSvg : ''}
+            ${isSundayFeature ? lotusSvg('#c59b43', '#b45309') : ''}
+            ${isFestive ? lotusSvg('#d97706', '#b91c1c') : ''}
+            ${hlVariant === 'underline_focus' ? '<div style="height:2.5px;width:72px;background:#991b1b;margin:3px auto 0;"></div>' : ''}
             ${!isInvertedBannerBox && !isSolidReverseBanner && hlVariant === 'diamond_divider' && !b.subheadline ? '<div style="height:1px;width:64px;background:#cbd5e1;margin:3px auto 0;"></div>' : ''}
           </div>`;
 
@@ -6226,15 +6444,15 @@ function buildServerPrintHtml({
   ).replace(/</g, '\\u003c');
 
   const fontLinks = [
-    '<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Playfair+Display:ital,wght@0,400;1,400&family=Nunito:wght@400;500;600;700&family=Varela+Round&display=swap" rel="stylesheet" />',
+    '<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Playfair+Display:ital,wght@0,400;1,400&family=Nunito:wght@400;500;600;700&family=Varela+Round&family=Oswald:wght@500;600;700&family=Caveat:wght@500;600;700&display=swap" rel="stylesheet" />',
   ];
   if (usedScripts.has('te')) {
     fontLinks.push(
-      '<link href="https://fonts.googleapis.com/css2?family=Mallanna&family=Noto+Sans+Telugu:wght@400;600;700&family=Ramabhadra&family=Anek+Telugu:wght@600;700;800&family=Noto+Serif+Telugu:wght@600;700;800&display=swap" rel="stylesheet" />'
+      '<link href="https://fonts.googleapis.com/css2?family=Mallanna&family=Noto+Sans+Telugu:wght@400;600;700&family=Ramabhadra&family=Anek+Telugu:wght@600;700;800&family=Noto+Serif+Telugu:wght@600;700;800&family=Tenali+Ramakrishna&family=Sree+Krushnadevaraya&family=Suranna&family=Akaya+Telivigala&family=Ponnala&family=Ravi+Prakash&display=swap" rel="stylesheet" />'
     );
   }
   const otherIndicFamilies = [];
-  if (usedScripts.has('hi')) otherIndicFamilies.push('family=Baloo+2:wght@400;500;600', 'family=Rozha+One', 'family=Yatra+One', 'family=Khand:wght@400;600', 'family=Mukta:wght@400;600', 'family=Noto+Serif+Devanagari:wght@400');
+  if (usedScripts.has('hi')) otherIndicFamilies.push('family=Baloo+2:wght@400;500;600', 'family=Rozha+One', 'family=Yatra+One', 'family=Khand:wght@400;600', 'family=Mukta:wght@400;600', 'family=Noto+Serif+Devanagari:wght@400', 'family=Kalam:wght@400;700');
   if (usedScripts.has('ta')) otherIndicFamilies.push('family=Baloo+Thambi+2:wght@400;500;600', 'family=Catamaran:wght@400;600', 'family=Noto+Serif+Tamil:wght@400');
   if (usedScripts.has('kn')) otherIndicFamilies.push('family=Baloo+Tamma+2:wght@400;500;600', 'family=Noto+Sans+Kannada:wght@400', 'family=Noto+Serif+Kannada:wght@400');
   if (usedScripts.has('ml')) otherIndicFamilies.push('family=Baloo+Chettan+2:wght@400;500;600', 'family=Manjari:wght@400', 'family=Noto+Serif+Malayalam:wght@400');
@@ -13025,6 +13243,8 @@ async function runSingleNightlyEditionJob(jobId) {
         : `${claimed.brandName} • Printed & Published by ${publisherLabel}`;
 
       const html = buildServerPrintHtml({
+        brandId,
+        tenantId: uid,
         brandName: claimed.brandName || 'Daily Press Dispatch',
         brandLanguage: claimed.language || 'en',
         brandMasthead: claimed.masthead || null,

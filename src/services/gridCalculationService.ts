@@ -307,32 +307,56 @@ export class GridCalculationService {
    * or dynamically derives scale from format specifications.
    */
   public static calculatePageGrid(template: NewspaperTemplate, scale?: number): PageGrid {
-    const effectiveScale = scale !== undefined
-      ? scale
-      : ((template as any).scale || (template.templateId === 'tmpl-broadsheet-8col' || template.columnCount === 8 ? TRUE_BROADSHEET_SCALE : (template.pageSize === 'Tabloid' || template.format === 'tabloid' ? 3.2 : template.pageSize === 'A4' || template.format === 'a4' ? 3.5 : MM_TO_PX_RATIO)));
+    const safePageWidthMm = Number.isFinite(template?.pageWidthMm) && template.pageWidthMm > 0 ? template.pageWidthMm : 330;
+    const safePageHeightMm = Number.isFinite(template?.pageHeightMm) && template.pageHeightMm > 0 ? template.pageHeightMm : 540;
+    const fmtLower = String(template?.format || template?.pageSize || '').toLowerCase();
+    const rawScale =
+      scale !== undefined
+        ? scale
+        : (template as any)?.scale ||
+          (template?.templateId === 'tmpl-broadsheet-8col' || template?.columnCount === 8
+            ? TRUE_BROADSHEET_SCALE
+            : fmtLower === 'tabloid'
+            ? 3.2
+            : fmtLower === 'berliner'
+            ? 3.4
+            : fmtLower === 'a3'
+            ? 3.2
+            : fmtLower === 'a4'
+            ? 3.5
+            : MM_TO_PX_RATIO);
+    const effectiveScale = Number.isFinite(rawScale) && rawScale > 0 ? rawScale : MM_TO_PX_RATIO;
 
-    const pageWidth = Math.round(template.pageWidthMm * effectiveScale);
-    const pageHeight = Math.round(template.pageHeightMm * effectiveScale);
+    const pageWidth = Math.round(safePageWidthMm * effectiveScale);
+    const pageHeight = Math.round(safePageHeightMm * effectiveScale);
 
+    const rawMargins = template?.pageMarginsMm || (template as any)?.marginsMm || {};
     const margins = {
-      top: Math.round(template.pageMarginsMm.top * effectiveScale),
-      bottom: Math.round(template.pageMarginsMm.bottom * effectiveScale),
-      left: Math.round(template.pageMarginsMm.left * effectiveScale),
-      right: Math.round(template.pageMarginsMm.right * effectiveScale),
+      top: Math.round((Number.isFinite(rawMargins.top) && rawMargins.top >= 0 ? rawMargins.top : 14) * effectiveScale),
+      bottom: Math.round((Number.isFinite(rawMargins.bottom) && rawMargins.bottom >= 0 ? rawMargins.bottom : 14) * effectiveScale),
+      left: Math.round((Number.isFinite(rawMargins.left) && rawMargins.left >= 0 ? rawMargins.left : 12) * effectiveScale),
+      right: Math.round((Number.isFinite(rawMargins.right) && rawMargins.right >= 0 ? rawMargins.right : 12) * effectiveScale),
     };
 
     const contentWidth = Math.max(10, pageWidth - margins.left - margins.right);
     const contentHeight = Math.max(10, pageHeight - margins.top - margins.bottom);
 
-    const columnCount = Math.max(1, template.columnCount || 6);
-    const gutterWidth = Math.max(2, Math.round(template.columnGutterMm * effectiveScale));
+    const rawColCount = Number(template?.columnCount);
+    const columnCount = Math.max(1, Number.isFinite(rawColCount) && rawColCount > 0 ? Math.round(rawColCount) : 6);
+    const rawGutterMm = Number.isFinite(template?.columnGutterMm)
+      ? template.columnGutterMm
+      : Number.isFinite((template as any)?.gutterWidthMm)
+      ? (template as any).gutterWidthMm
+      : 4;
+    const gutterWidth = Math.max(2, Math.round(Math.max(0, rawGutterMm) * effectiveScale));
 
     // contentWidth = (columnCount * columnWidth) + ((columnCount - 1) * gutterWidth)
     const totalGutterSpace = (columnCount - 1) * gutterWidth;
     const availableColSpace = Math.max(columnCount * 10, contentWidth - totalGutterSpace);
     const columnWidth = Math.floor((availableColSpace / columnCount) * 10) / 10;
 
-    const baselineGrid = Math.max(4, Math.round((template.baselineGridPt || 8) * (effectiveScale / 1.5)));
+    const rawBaselinePt = Number.isFinite(template?.baselineGridPt) && template.baselineGridPt > 0 ? template.baselineGridPt : 8;
+    const baselineGrid = Math.max(4, Math.round(rawBaselinePt * (effectiveScale / 1.5)));
 
     return {
       pageWidth,
@@ -363,14 +387,23 @@ export class GridCalculationService {
     columnStart: number,
     columnSpan: number
   ): { x: number; width: number } {
-    const clampedColStart = Math.max(1, Math.min(columnStart, grid.columnCount));
-    const maxSpan = grid.columnCount - clampedColStart + 1;
-    const clampedSpan = Math.max(1, Math.min(columnSpan, maxSpan));
+    const safeColCount = Math.max(1, Number.isFinite(grid?.columnCount) ? Math.round(grid.columnCount) : 8);
+    const safeLeft = Number.isFinite(grid?.margins?.left) ? grid.margins.left : 0;
+    const safeContentW = Number.isFinite(grid?.contentWidth) && grid.contentWidth > 0 ? grid.contentWidth : safeColCount * 100;
+    const safeGutter = Number.isFinite(grid?.gutterWidth) && grid.gutterWidth >= 0 ? grid.gutterWidth : 0;
+    const safeColW =
+      Number.isFinite(grid?.columnWidth) && grid.columnWidth > 0
+        ? grid.columnWidth
+        : Math.max(10, (safeContentW - (safeColCount - 1) * safeGutter) / safeColCount);
+
+    const clampedColStart = Math.max(1, Math.min(Number.isFinite(columnStart) ? columnStart : 1, safeColCount));
+    const maxSpan = safeColCount - clampedColStart + 1;
+    const clampedSpan = Math.max(1, Math.min(Number.isFinite(columnSpan) ? columnSpan : 1, maxSpan));
 
     // Zero-indexed index for offset math
     const colIndex = clampedColStart - 1;
-    const x = grid.margins.left + colIndex * (grid.columnWidth + grid.gutterWidth);
-    const width = clampedSpan * grid.columnWidth + (clampedSpan - 1) * grid.gutterWidth;
+    const x = safeLeft + colIndex * (safeColW + safeGutter);
+    const width = clampedSpan * safeColW + (clampedSpan - 1) * safeGutter;
 
     return { x: Math.round(x), width: Math.round(width) };
   }

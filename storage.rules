@@ -1,14 +1,54 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
+    function isPlatformAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['alfanewsservice@gmail.com', 'alfanews0861@gmail.com'];
+    }
+
+    function isSupportStaff() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && firestore.exists(/databases/(default)/documents/supportStaff/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/supportStaff/$(request.auth.uid)).data.status == 'active';
+    }
+
+    function isAdminOrSupport() {
+      return isPlatformAdmin() || isSupportStaff();
+    }
+
+    function isOwnerOrAssist(userId) {
+      return request.auth != null && (request.auth.uid == userId || isAdminOrSupport());
+    }
+
+    function isAllowedBrandingMedia() {
+      return request.resource != null
+        && request.resource.size <= 105 * 1024 * 1024
+        && (
+          request.resource.contentType.matches('image/.*')
+          || request.resource.contentType.matches('video/.*')
+        );
+    }
+
+    function isAllowedPublicationImage() {
+      return request.resource != null
+        && request.resource.size <= 15 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
     // Persistent per-user channel branding assets (logo, intro, outro, lower-third banner)
     match /youtube_branding/{userId}/{allPaths=**} {
       allow read: if true;
-      allow create, update: if request.auth != null
-        && request.auth.uid == userId
-        && request.resource != null
-        && request.resource.size <= 105 * 1024 * 1024;
-      allow delete: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if isOwnerOrAssist(userId) && isAllowedBrandingMedia();
+      allow delete: if isOwnerOrAssist(userId);
+    }
+
+    // Persistent per-user newspaper publication branding assets (masthead logo, banner, ear ads)
+    match /publication_branding/{userId}/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isOwnerOrAssist(userId) && isAllowedPublicationImage();
+      allow delete: if isOwnerOrAssist(userId);
     }
 
     // Temporary broadcast staging footage & overlays (purged after render)

@@ -6,6 +6,9 @@
  * Phase 4 Core Data Models: Brands, Templates, Grids, Placements, Diagnostics & Revisions
  */
 
+import type { HeadlineDesignVariant } from '../utils/headlineStylePresets';
+export type { HeadlineDesignVariant };
+
 export type PageFormat = 'A4' | 'Broadsheet' | 'Tabloid' | 'Custom';
 export type PageOrientation = 'portrait' | 'landscape';
 
@@ -171,19 +174,23 @@ export interface NewspaperBrand {
     showLogo?: boolean;
     showTitleText?: boolean; // When false, custom designed logo is the sole primary title artwork
     logoUrl?: string;
+    logoStoragePath?: string;
     logoPlacement?: LogoPlacement; // 'left' | 'center' | 'right' | 'full'
     logoHeightPx?: number;
     bannerImageUrl?: string;
+    bannerStoragePath?: string;
     templatePreset?: string;
     templateLayout?: 'broadsheet_classic' | 'vernacular_ribbon' | 'modern_tabloid' | 'royal_herald' | 'commercial_banner' | string;
     leftEarAd?: {
       imageUrl?: string;
+      storagePath?: string;
       title?: string;
       subtitle?: string;
       footer?: string;
     };
     rightEarAd?: {
       imageUrl?: string;
+      storagePath?: string;
       title?: string;
       subtitle?: string;
       footer?: string;
@@ -386,7 +393,8 @@ export interface ArticlePlacement {
   headlineLineHeights?: string[];
   headlineLineScaleX?: number[];
   headlineCoreLineIndex?: number;
-  headlineVariant?: 'classic_editorial' | 'two_tone_ink' | 'top_double_rule' | 'left_accent_rule' | 'diamond_divider' | 'underline_focus' | 'framed_banner' | 'strap_punchline';
+  headlineVariant?: HeadlineDesignVariant;
+  headlineStyleLocked?: boolean;
   subheadlineVariant?: 'crimson_ink_deck' | 'navy_pointer_deck' | 'hairline_framed_deck' | 'left_rule_deck' | 'soft_tinted_deck';
   headlineFontFamily?: string;
   bodyFontFamily?: string;
@@ -399,6 +407,7 @@ export interface ArticlePlacement {
   effectiveInternalCols?: number;
   effectivePhotoPlacement?: 'top' | 'left' | 'right' | 'middle' | 'none';
   showTopAccentRule?: boolean;
+  topAccentRuleColor?: string;
   specialBlockStyle?: {
     templateId: string;
     boxVariant?: SpecialBoxVariant;
@@ -438,6 +447,7 @@ export interface ArticlePlacement {
     priority?: number;
     layoutRole?: StoryLayoutRole;
     height?: number;
+    headlineVariant?: HeadlineDesignVariant;
     isOverridden: boolean;
   };
   generatedValue?: {

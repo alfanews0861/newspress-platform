@@ -121,7 +121,7 @@ export class PageBalanceService {
 
     // Evaluate Advertisements
     for (const ad of adPlacements) {
-      const adArea = ad.width * ad.height;
+      const adArea = Number.isFinite(ad.width) && Number.isFinite(ad.height) ? Math.max(0, ad.width * ad.height) : 0;
       totalOccupiedArea += adArea;
 
       const centerY = ad.y + ad.height / 2;
@@ -145,7 +145,10 @@ export class PageBalanceService {
 
     // Evaluate Editorial Fillers
     for (const filler of fillerPlacements) {
-      const fillerArea = filler.width * filler.height;
+      const fillerArea =
+        Number.isFinite(filler.width) && Number.isFinite(filler.height)
+          ? Math.max(0, filler.width * filler.height)
+          : 0;
       totalOccupiedArea += fillerArea;
 
       const centerY = filler.y + filler.height / 2;
@@ -193,8 +196,12 @@ export class PageBalanceService {
       );
     }
 
-    // 3. Occupied area & whitespace metrics
-    const occupiedAreaPercent = Math.min(100, Math.round((totalOccupiedArea / totalContentArea) * 100));
+    // 3. Occupied area & whitespace metrics (guarded against NaN/zero content area)
+    const rawPct =
+      Number.isFinite(totalContentArea) && totalContentArea > 0 && Number.isFinite(totalOccupiedArea)
+        ? Math.round((totalOccupiedArea / totalContentArea) * 100)
+        : 0;
+    const occupiedAreaPercent = Math.max(0, Math.min(100, rawPct));
     const whitespacePercent = Math.max(0, 100 - occupiedAreaPercent);
 
     if (occupiedAreaPercent < 60) {

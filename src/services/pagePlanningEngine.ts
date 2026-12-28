@@ -50,9 +50,11 @@ import {
   isValidBookedAdvertisement,
   EditionOptimizationReport,
 } from './newspaperLayoutOptimizer';
+import { computeEditionDaySeed } from '../utils/headlineStylePresets';
 import type { DomMeasuredMetricsMap } from './domLayoutMeasurer';
 
 let activeDomMeasurements: DomMeasuredMetricsMap | null = null;
+let activeEditionDaySeed = 0;
 
 export interface PagePlanningInput {
   edition: NewspaperEdition;
@@ -954,62 +956,175 @@ function pickDynamicDeckGroups(
   columnCount: number,
   pageNumber: number,
   deckIndex: number,
-  remainingPool: ScoredStoryEntry[]
+  remainingPool: ScoredStoryEntry[],
+  daySeed: number = activeEditionDaySeed
 ): ColumnGroupSpec[] {
+  const storyLens = remainingPool
+    .slice(0, 8)
+    .map((e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length);
   const avgChars =
-    remainingPool.length > 0
-      ? remainingPool.slice(0, 8).reduce((s, e) => s + (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).length, 0) /
-        Math.min(8, remainingPool.length)
+    storyLens.length > 0
+      ? storyLens.reduce((s, n) => s + n, 0) / storyLens.length
       : 700;
+  const maxTopLen = storyLens.length > 0 ? Math.max(...storyLens.slice(0, 3)) : 700;
+  const minTopLen = storyLens.length > 1 ? Math.min(...storyLens.slice(0, 3)) : 700;
+  const safeDaySeed = Number.isFinite(daySeed) ? Math.abs(Math.trunc(daySeed)) : 0;
 
   if (columnCount >= 8) {
     if (deckIndex === 0) {
       if (pageNumber === 1) {
-        // Only use the 1-col brief sidebar on Page 1 when there is an actual short brief (< 520 chars)
-        // AND >= 6 stories on the page; otherwise use a balanced 5+3 lead deck so a 790-char story
-        // never creates a 650-880px tall skyscraper column that stretches the Lead Story beside it!
+        const sparsePage = remainingPool.length <= 5;
         const hasTrueBriefForCol1 =
           remainingPool.length >= 6 &&
           remainingPool.some(
             (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length < 520
           );
-        if (hasTrueBriefForCol1) {
-          return [
-            { columnStart: 1, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
-            { columnStart: 2, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
-            { columnStart: 7, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
-          ];
+        const leadImgSide: 'left' | 'right' = safeDaySeed % 2 === 0 ? 'left' : 'right';
+        const altLeadImgSide: 'left' | 'right' = leadImgSide === 'left' ? 'right' : 'left';
+        const useLeadTop = sparsePage || maxTopLen < 880;
+        const hasCompactForTwoCol =
+          remainingPool.length >= 6 &&
+          remainingPool.filter(
+            (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length <= 820
+          ).length >= 2;
+        const hasBalancedTwinStories =
+          remainingPool.length >= 4 &&
+          (sparsePage || (maxTopLen / Math.max(240, minTopLen) <= 2.25));
+        const hasLongLeadFor6 =
+          remainingPool.length >= 5 &&
+          maxTopLen >= 920 &&
+          remainingPool.some(
+            (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length <= 680
+          );
+
+        const frontPageCandidates: ColumnGroupSpec[][] = [
+          // 1. Classic 5+3 (Lead Left, Secondary Right)
+          [
+            {
+              columnStart: 1,
+              columnSpan: 5,
+              roleHint: 'LEAD',
+              preferPhoto: true,
+              imgPlacement: useLeadTop ? 'top' : leadImgSide,
+              showBullets: true,
+            },
+            { columnStart: 6, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+          ],
+          // 2. Mirrored Asymmetric 3+5 (Secondary Left, Lead Right)
+          [
+            { columnStart: 1, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+            {
+              columnStart: 4,
+              columnSpan: 5,
+              roleHint: 'LEAD',
+              preferPhoto: true,
+              imgPlacement: useLeadTop ? 'top' : altLeadImgSide,
+              showBullets: true,
+            },
+          ],
+        ];
+
+        // 3. Balanced Twin Hero 4+4 (only when top stories have comparable depth — zero blank voids)
+        if (hasBalancedTwinStories) {
+          frontPageCandidates.push([
+            {
+              columnStart: 1,
+              columnSpan: 4,
+              roleHint: 'LEAD',
+              preferPhoto: true,
+              imgPlacement: useLeadTop ? 'top' : leadImgSide,
+              showBullets: true,
+            },
+            {
+              columnStart: 5,
+              columnSpan: 4,
+              roleHint: 'SECONDARY_LEAD',
+              preferPhoto: true,
+              imgPlacement: useLeadTop ? 'top' : altLeadImgSide,
+            },
+          ]);
         }
-        const sparsePage = remainingPool.length <= 5;
-        return [
-          {
-            columnStart: 1,
-            columnSpan: 5,
-            roleHint: 'LEAD',
-            preferPhoto: true,
-            imgPlacement: sparsePage ? 'top' : 'left',
-            showBullets: true,
-          },
-          { columnStart: 6, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
-        ];
+
+        // 4. Classic Broadsheet 1+5+2 (Left Brief Rail) & 2+5+1 (Right Brief Rail) — ONLY with true short brief
+        if (hasTrueBriefForCol1) {
+          frontPageCandidates.push([
+            { columnStart: 1, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
+            {
+              columnStart: 2,
+              columnSpan: 5,
+              roleHint: 'LEAD',
+              preferPhoto: true,
+              imgPlacement: useLeadTop ? 'top' : leadImgSide,
+              showBullets: true,
+            },
+            { columnStart: 7, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+          ]);
+          frontPageCandidates.push([
+            { columnStart: 1, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+            {
+              columnStart: 3,
+              columnSpan: 5,
+              roleHint: 'LEAD',
+              preferPhoto: true,
+              imgPlacement: useLeadTop ? 'top' : altLeadImgSide,
+              showBullets: true,
+            },
+            { columnStart: 8, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
+          ]);
+        }
+
+        // 5. Centerpiece 2+4+2 Broadsheet Anchor (only when two compact flanks exist so no skyscraper stretching)
+        if (hasCompactForTwoCol && avgChars <= 960) {
+          frontPageCandidates.push([
+            { columnStart: 1, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
+            {
+              columnStart: 3,
+              columnSpan: 4,
+              roleHint: 'LEAD',
+              preferPhoto: true,
+              imgPlacement: maxTopLen >= 860 && !sparsePage ? leadImgSide : 'top',
+              showBullets: true,
+            },
+            { columnStart: 7, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+          ]);
+        }
+
+        // 6. Panoramic Command Lead 6+2 (only when lead is substantial and a compact side story balances it)
+        if (hasLongLeadFor6) {
+          frontPageCandidates.push([
+            {
+              columnStart: 1,
+              columnSpan: 6,
+              roleHint: 'LEAD',
+              preferPhoto: true,
+              imgPlacement: leadImgSide,
+              showBullets: true,
+            },
+            { columnStart: 7, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+          ]);
+        }
+
+        return frontPageCandidates[safeDaySeed % frontPageCandidates.length];
       }
+
       const sparseInnerPage = remainingPool.length <= 5;
-      if (pageNumber % 3 === 2) {
-        return [
-          { columnStart: 1, columnSpan: 4, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'left', showBullets: true },
-          { columnStart: 5, columnSpan: 4, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'right' },
-        ];
-      }
-      if (pageNumber % 3 === 0) {
-        return [
-          { columnStart: 1, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'left', showBullets: true },
+      const innerSide: 'left' | 'right' = (safeDaySeed + pageNumber) % 2 === 0 ? 'left' : 'right';
+      const innerAltSide: 'left' | 'right' = innerSide === 'left' ? 'right' : 'left';
+      const innerTopCandidates: ColumnGroupSpec[][] = [
+        [
+          { columnStart: 1, columnSpan: 4, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : innerSide, showBullets: true },
+          { columnStart: 5, columnSpan: 4, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : innerAltSide },
+        ],
+        [
+          { columnStart: 1, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : innerSide, showBullets: true },
           { columnStart: 6, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
-        ];
-      }
-      return [
-        { columnStart: 1, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'left' },
-        { columnStart: 4, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : 'left', showBullets: true },
+        ],
+        [
+          { columnStart: 1, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : innerSide },
+          { columnStart: 4, columnSpan: 5, roleHint: 'LEAD', preferPhoto: true, imgPlacement: sparseInnerPage ? 'top' : innerAltSide, showBullets: true },
+        ],
       ];
+      return innerTopCandidates[(pageNumber + safeDaySeed) % innerTopCandidates.length];
     }
 
     const widePatterns: ColumnGroupSpec[][] = [
@@ -1032,6 +1147,10 @@ function pickDynamicDeckGroups(
         { columnStart: 1, columnSpan: 5, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: 'left', showBullets: true },
         { columnStart: 6, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'right' },
       ],
+      [
+        { columnStart: 1, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'left' },
+        { columnStart: 4, columnSpan: 5, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: 'right', showBullets: true },
+      ],
     ];
     const compactPatterns: ColumnGroupSpec[][] = [
       [
@@ -1046,6 +1165,12 @@ function pickDynamicDeckGroups(
         { columnStart: 6, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
         { columnStart: 8, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
       ],
+      [
+        { columnStart: 1, columnSpan: 2, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
+        { columnStart: 3, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
+        { columnStart: 5, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
+        { columnStart: 7, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
+      ],
     ];
     const shortCount = remainingPool.filter(
       (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length < 380
@@ -1054,7 +1179,7 @@ function pickDynamicDeckGroups(
       (e) => (`${e.story.leadParagraph || ''} ${e.story.bodyContent || ''}`).trim().length >= 460
     ).length;
     // When 3 stories remain on a lower deck (e.g., 3 sports/district stories at bottom of Page 4),
-    // ALWAYS lay them out side-by-side horizontally (3+2+3 or 3+3+2) rather than stacking wide single rows!
+    // ALWAYS lay them out side-by-side horizontally (3+2+3, 3+3+2, or 2+3+3) rather than stacking wide single rows!
     if (remainingPool.length === 3) {
       const tripleRowPatterns: ColumnGroupSpec[][] = [
         [
@@ -1067,8 +1192,13 @@ function pickDynamicDeckGroups(
           { columnStart: 4, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
           { columnStart: 7, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
         ],
+        [
+          { columnStart: 1, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
+          { columnStart: 3, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
+          { columnStart: 6, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
+        ],
       ];
-      return tripleRowPatterns[(deckIndex + pageNumber) % tripleRowPatterns.length];
+      return tripleRowPatterns[(deckIndex + pageNumber + safeDaySeed) % tripleRowPatterns.length];
     }
     if (remainingPool.length === 2) {
       return [
@@ -1087,20 +1217,35 @@ function pickDynamicDeckGroups(
           { columnStart: 1, columnSpan: 5, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: useTopBannerOnSparse ? 'top' : 'left', showBullets: true },
           { columnStart: 6, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: useTopBannerOnSparse ? 'top' : 'right' },
         ],
+        [
+          { columnStart: 1, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: useTopBannerOnSparse ? 'top' : 'left' },
+          { columnStart: 4, columnSpan: 5, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: useTopBannerOnSparse ? 'top' : 'right', showBullets: true },
+        ],
       ];
-      return sparseWide[(deckIndex + pageNumber) % sparseWide.length];
+      return sparseWide[(deckIndex + pageNumber + safeDaySeed) % sparseWide.length];
     }
     const useCompact = avgChars < 600 || (shortCount > longCount && shortCount >= 2);
     const bank = useCompact ? compactPatterns : widePatterns;
-    return bank[(deckIndex + pageNumber) % bank.length];
+    return bank[(deckIndex + pageNumber + safeDaySeed) % bank.length];
   }
 
   if (columnCount >= 6) {
     if (deckIndex === 0) {
-      return [
-        { columnStart: 1, columnSpan: 4, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
-        { columnStart: 5, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+      const sixTop: ColumnGroupSpec[][] = [
+        [
+          { columnStart: 1, columnSpan: 4, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
+          { columnStart: 5, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+        ],
+        [
+          { columnStart: 1, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+          { columnStart: 3, columnSpan: 4, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'right', showBullets: true },
+        ],
+        [
+          { columnStart: 1, columnSpan: 3, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'top', showBullets: true },
+          { columnStart: 4, columnSpan: 3, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+        ],
       ];
+      return sixTop[(pageNumber + safeDaySeed) % sixTop.length];
     }
     const patterns6: ColumnGroupSpec[][] = [
       [
@@ -1113,17 +1258,22 @@ function pickDynamicDeckGroups(
         { columnStart: 4, columnSpan: 3, roleHint: 'STANDARD', preferPhoto: false, imgPlacement: 'none' },
       ],
     ];
-    return patterns6[(deckIndex + pageNumber) % patterns6.length];
+    return patterns6[(deckIndex + pageNumber + safeDaySeed) % patterns6.length];
   }
 
   if (columnCount === 5) {
     if (deckIndex === 0) {
-      return [
-        { columnStart: 1, columnSpan: 3, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'top', showBullets: true },
-        { columnStart: 4, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
-      ];
+      return (pageNumber + safeDaySeed) % 2 === 0
+        ? [
+            { columnStart: 1, columnSpan: 3, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'top', showBullets: true },
+            { columnStart: 4, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+          ]
+        : [
+            { columnStart: 1, columnSpan: 2, roleHint: 'SECONDARY_LEAD', preferPhoto: true, imgPlacement: 'top' },
+            { columnStart: 3, columnSpan: 3, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'top', showBullets: true },
+          ];
     }
-    return deckIndex % 2 === 1
+    return (deckIndex + safeDaySeed) % 2 === 1
       ? [
           { columnStart: 1, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: false, imgPlacement: 'none' },
           { columnStart: 3, columnSpan: 3, roleHint: 'FEATURE', preferPhoto: true, imgPlacement: 'left' },
@@ -1136,10 +1286,15 @@ function pickDynamicDeckGroups(
 
   // 4-Column A4
   if (deckIndex === 0) {
-    return [
-      { columnStart: 1, columnSpan: 3, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
-      { columnStart: 4, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
-    ];
+    return (pageNumber + safeDaySeed) % 2 === 0
+      ? [
+          { columnStart: 1, columnSpan: 3, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'left', showBullets: true },
+          { columnStart: 4, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
+        ]
+      : [
+          { columnStart: 1, columnSpan: 1, roleHint: 'BRIEF', preferPhoto: false, imgPlacement: 'none' },
+          { columnStart: 2, columnSpan: 3, roleHint: 'LEAD', preferPhoto: true, imgPlacement: 'right', showBullets: true },
+        ];
   }
   return [
     { columnStart: 1, columnSpan: 2, roleHint: 'STANDARD', preferPhoto: true, imgPlacement: 'top' },
@@ -1192,10 +1347,15 @@ export class PagePlanningEngine {
    */
   public static planEditionLayout(input: PagePlanningInput): PagePlanningOutput {
     activeDomMeasurements = input.measuredMetrics || null;
+    activeEditionDaySeed = computeEditionDaySeed(
+      input.edition?.publicationDate,
+      input.edition?.brandId || input.edition?.tenantId
+    );
     try {
       return PagePlanningEngine.planEditionLayoutInternal(input);
     } finally {
       activeDomMeasurements = null;
+      activeEditionDaySeed = 0;
     }
   }
 
@@ -5084,10 +5244,13 @@ export class PagePlanningEngine {
 
     // Enrich all placed pages with authoritative Page Designer typography, balanced headline splits,
     // two-tone editorial inks, 15-20% special highlight blocks, 2D photo partition, and localized labels.
+    const editionPublisherKey = edition.brandId || edition.tenantId;
     const preFlushEnrichedPages = enrichPagePlacementTypography(
       pages,
       grid,
-      (edition as any).language || editionScript
+      (edition as any).language || editionScript,
+      edition.publicationDate,
+      editionPublisherKey
     );
 
     // Unified Bottom-Flush Convergence Stage (zero trailing blank white space on every generated page)
@@ -5112,7 +5275,13 @@ export class PagePlanningEngine {
 
     const enrichedPages =
       flushResult.pulledStoryIds.length > 0
-        ? enrichPagePlacementTypography(flushResult.pages, grid, (edition as any).language || editionScript)
+        ? enrichPagePlacementTypography(
+            flushResult.pages,
+            grid,
+            (edition as any).language || editionScript,
+            edition.publicationDate,
+            editionPublisherKey
+          )
         : flushResult.pages;
     const enrichedPlacements: ArticlePlacement[] = enrichedPages.flatMap((p) => p.blocks || []);
 

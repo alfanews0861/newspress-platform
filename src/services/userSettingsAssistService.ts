@@ -19,7 +19,13 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import {
+  deleteObject,
+  getDownloadURL,
+  ref,
+  uploadBytes,
+} from 'firebase/storage';
+import { db, storage } from './firebase';
 import { isFirebaseConfigured } from '../config/firebase';
 import { sanitizeFirestore } from '../utils/sanitizeFirestore';
 import {
@@ -139,12 +145,43 @@ export interface EditablePublicationRecord {
     priceText: string;
     borderColor: string;
     showLogo: boolean;
-    logoPlacement: 'left' | 'center' | 'right' | 'full_banner';
+    showTitleText?: boolean;
+    logoPlacement: 'left' | 'center' | 'right' | 'full';
     logoHeightPx: number;
     logoUrl?: string;
+    logoStoragePath?: string;
+    bannerImageUrl?: string;
+    bannerStoragePath?: string;
+    leftEarAd?: {
+      imageUrl?: string;
+      storagePath?: string;
+      title?: string;
+      subtitle?: string;
+      footer?: string;
+    };
+    rightEarAd?: {
+      imageUrl?: string;
+      storagePath?: string;
+      title?: string;
+      subtitle?: string;
+      footer?: string;
+    };
   };
   updatedAt?: string;
 }
+
+export type BroadcastMediaAssetKey =
+  | 'logo_image'
+  | 'logo_video'
+  | 'intro_video'
+  | 'outro_video'
+  | 'lower_third_banner';
+
+export type PublicationMediaAssetKey =
+  | 'masthead_logo'
+  | 'masthead_banner'
+  | 'left_ear_ad'
+  | 'right_ear_ad';
 
 export interface SettingsAuditEntry {
   auditId: string;
@@ -198,6 +235,96 @@ function formatFirestoreError(err: any, fallback: string): Error {
     );
   }
   return new Error(err?.message || fallback);
+}
+
+function formatStorageError(err: any, fallback: string): Error {
+  const code = String(err?.code || '');
+  if (code === 'storage/unauthorized') {
+    return new Error(
+      'Media storage permission denied. Confirm your staff account is active and updated storage.rules are deployed.'
+    );
+  }
+  if (code === 'storage/canceled') {
+    return new Error('Media upload was canceled.');
+  }
+  if (code === 'storage/quota-exceeded') {
+    return new Error('Cloud storage quota exceeded. Contact platform operations.');
+  }
+  return new Error(err?.message || fallback);
+}
+
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
+
+function sanitizeMediaUrl(
+  raw?: string,
+  options?: { allowDataImage?: boolean; maxLen?: number }
+): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const maxLen = options?.maxLen ?? 2048;
+  const lower = trimmed.toLowerCase();
+
+  if (lower.startsWith('blob:') || lower.startsWith('javascript:') || lower.startsWith('vbscript:')) {
+    return undefined;
+  }
+
+  if (lower.startsWith('data:')) {
+    if (!options?.allowDataImage) return undefined;
+    if (
+      /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);(base64|utf8),/i.test(trimmed) &&
+      trimmed.length <= 60_000
+    ) {
+      return trimmed;
+    }
+    return undefined;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return trimmed.slice(0, maxLen);
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+function resolveMediaExtension(blob: Blob): string {
+  const mime = (blob.type || '').toLowerCase();
+  const origName = ((blob as File).name || '').toLowerCase();
+  if (mime.includes('png') || origName.endsWith('.png')) return 'png';
+  if (mime.includes('jpeg') || mime.includes('jpg') || origName.endsWith('.jpg') || origName.endsWith('.jpeg')) return 'jpg';
+  if (mime.includes('gif') || origName.endsWith('.gif')) return 'gif';
+  if (mime.includes('webp') || origName.endsWith('.webp')) return 'webp';
+  if (mime.includes('svg') || origName.endsWith('.svg')) return 'svg';
+  if (mime.includes('webm') || origName.endsWith('.webm')) return 'webm';
+  if (mime.includes('quicktime') || origName.endsWith('.mov')) return 'mov';
+  if (mime.includes('mp4') || origName.endsWith('.mp4') || origName.endsWith('.m4v')) return 'mp4';
+  return 'bin';
+}
+
+function isAllowedImageBlob(blob: Blob): boolean {
+  const mime = (blob.type || '').toLowerCase();
+  const origName = ((blob as File).name || '').toLowerCase();
+  if (mime.startsWith('image/')) return true;
+  return /\.(png|jpe?g|webp|gif|svg)$/i.test(origName);
+}
+
+function isAllowedVideoBlob(blob: Blob): boolean {
+  const mime = (blob.type || '').toLowerCase();
+  const origName = ((blob as File).name || '').toLowerCase();
+  if (mime.startsWith('video/')) return true;
+  return /\.(mp4|webm|mov|m4v)$/i.test(origName);
+}
+
+function isSafeScopedStoragePath(path: string | undefined, expectedPrefix: string): path is string {
+  if (!path || typeof path !== 'string') return false;
+  const trimmed = path.trim();
+  if (!trimmed || trimmed.includes('..')) return false;
+  return trimmed.startsWith(expectedPrefix);
 }
 
 async function appendSettingsAuditLog(params: {
@@ -271,6 +398,148 @@ export function createBlankPublication(uid: string, tenantId: string): EditableP
 }
 
 export const UserSettingsAssistService = {
+  /**
+   * Uploads a channel branding media asset (logo image/video, intro video, outro video, lower-third banner)
+   * directly into the target user's Firebase Storage namespace.
+   */
+  async uploadUserBroadcastAsset(params: {
+    targetUid: string;
+    blob: Blob;
+    assetKey: BroadcastMediaAssetKey;
+    previousStoragePath?: string;
+  }): Promise<{ url: string; storagePath: string; fileName: string }> {
+    if (!isFirebaseConfigured || !storage) {
+      throw new Error('Cloud media storage is not configured.');
+    }
+    const safeUid = sanitizeIdPart(params.targetUid, 128);
+    if (!safeUid || safeUid === 'default') {
+      throw new Error('Invalid target user account.');
+    }
+
+    const expectsVideo =
+      params.assetKey === 'logo_video' ||
+      params.assetKey === 'intro_video' ||
+      params.assetKey === 'outro_video';
+
+    if (expectsVideo) {
+      if (!isAllowedVideoBlob(params.blob)) {
+        throw new Error('Please upload a valid video file (MP4, WebM, or MOV).');
+      }
+      if (params.blob.size > MAX_VIDEO_BYTES) {
+        throw new Error('Video file exceeds the 100 MB limit.');
+      }
+    } else {
+      if (!isAllowedImageBlob(params.blob)) {
+        throw new Error('Please upload a valid image file (PNG, JPG, WebP, GIF, or SVG).');
+      }
+      if (params.blob.size > MAX_IMAGE_BYTES) {
+        throw new Error('Image file exceeds the 15 MB limit.');
+      }
+    }
+
+    const ext = resolveMediaExtension(params.blob);
+    const prefix = `youtube_branding/${safeUid}/`;
+    const storagePath = `${prefix}${params.assetKey}_${Date.now()}.${ext}`;
+    const storageRef = ref(storage, storagePath);
+
+    try {
+      await uploadBytes(
+        storageRef,
+        params.blob,
+        params.blob.type ? { contentType: params.blob.type } : undefined
+      );
+      const url = await getDownloadURL(storageRef);
+
+      if (
+        params.previousStoragePath &&
+        params.previousStoragePath !== storagePath &&
+        isSafeScopedStoragePath(params.previousStoragePath, prefix)
+      ) {
+        await deleteObject(ref(storage, params.previousStoragePath)).catch(() => {});
+      }
+
+      return {
+        url,
+        storagePath,
+        fileName: ((params.blob as File).name || `${params.assetKey}.${ext}`).slice(0, 140),
+      };
+    } catch (err) {
+      throw formatStorageError(err, 'Failed to upload broadcast media asset.');
+    }
+  },
+
+  /**
+   * Uploads a newspaper publication branding asset (masthead logo, full header banner, ear panel ads)
+   * directly into the target user's publication storage namespace.
+   */
+  async uploadUserPublicationAsset(params: {
+    targetUid: string;
+    brandId: string;
+    blob: Blob;
+    assetKey: PublicationMediaAssetKey;
+    previousStoragePath?: string;
+  }): Promise<{ url: string; storagePath: string; fileName: string }> {
+    if (!isFirebaseConfigured || !storage) {
+      throw new Error('Cloud media storage is not configured.');
+    }
+    const safeUid = sanitizeIdPart(params.targetUid, 128);
+    const safeBrandId = sanitizeIdPart(params.brandId, 60);
+    if (!safeUid || safeUid === 'default') {
+      throw new Error('Invalid target user account.');
+    }
+    if (!isAllowedImageBlob(params.blob)) {
+      throw new Error('Please upload a valid image file (PNG, JPG, WebP, GIF, or SVG).');
+    }
+    if (params.blob.size > MAX_IMAGE_BYTES) {
+      throw new Error('Image file exceeds the 15 MB limit.');
+    }
+
+    const ext = resolveMediaExtension(params.blob);
+    const userPrefix = `publication_branding/${safeUid}/`;
+    const storagePath = `${userPrefix}${safeBrandId}/${params.assetKey}_${Date.now()}.${ext}`;
+    const storageRef = ref(storage, storagePath);
+
+    try {
+      await uploadBytes(
+        storageRef,
+        params.blob,
+        params.blob.type ? { contentType: params.blob.type } : undefined
+      );
+      const url = await getDownloadURL(storageRef);
+
+      if (
+        params.previousStoragePath &&
+        params.previousStoragePath !== storagePath &&
+        isSafeScopedStoragePath(params.previousStoragePath, userPrefix)
+      ) {
+        await deleteObject(ref(storage, params.previousStoragePath)).catch(() => {});
+      }
+
+      return {
+        url,
+        storagePath,
+        fileName: ((params.blob as File).name || `${params.assetKey}.${ext}`).slice(0, 140),
+      };
+    } catch (err) {
+      throw formatStorageError(err, 'Failed to upload publication media asset.');
+    }
+  },
+
+  /**
+   * Safely deletes a user-scoped media asset from Firebase Storage.
+   */
+  async deleteUserMediaAsset(
+    targetUid: string,
+    storagePath: string | undefined,
+    scope: 'youtube_branding' | 'publication_branding'
+  ): Promise<void> {
+    if (!isFirebaseConfigured || !storage || !storagePath) return;
+    const safeUid = sanitizeIdPart(targetUid, 128);
+    const expectedPrefix = `${scope}/${safeUid}/`;
+    if (!isSafeScopedStoragePath(storagePath, expectedPrefix)) return;
+    await deleteObject(ref(storage, storagePath)).catch(() => {});
+  },
+
   /**
    * Checks whether a given UID currently holds an active Office Support Team record.
    */
@@ -642,11 +911,44 @@ export const UserSettingsAssistService = {
             priceText: String(mh.priceText || '₹5.00'),
             borderColor: String(mh.borderColor || '#1a73e8'),
             showLogo: mh.showLogo !== false,
-            logoPlacement: (['left', 'center', 'right', 'full_banner'].includes(mh.logoPlacement)
+            showTitleText:
+              typeof mh.showTitleText === 'boolean' ? mh.showTitleText : undefined,
+            logoPlacement: (mh.logoPlacement === 'full_banner'
+              ? 'full'
+              : ['left', 'center', 'right', 'full'].includes(mh.logoPlacement)
               ? mh.logoPlacement
               : 'left') as EditablePublicationRecord['masthead']['logoPlacement'],
             logoHeightPx: Number(mh.logoHeightPx) || 58,
             ...(mh.logoUrl ? { logoUrl: String(mh.logoUrl) } : {}),
+            ...(mh.logoStoragePath ? { logoStoragePath: String(mh.logoStoragePath) } : {}),
+            ...(mh.bannerImageUrl ? { bannerImageUrl: String(mh.bannerImageUrl) } : {}),
+            ...(mh.bannerStoragePath ? { bannerStoragePath: String(mh.bannerStoragePath) } : {}),
+            ...(mh.leftEarAd && typeof mh.leftEarAd === 'object'
+              ? {
+                  leftEarAd: {
+                    ...(mh.leftEarAd.imageUrl ? { imageUrl: String(mh.leftEarAd.imageUrl) } : {}),
+                    ...(mh.leftEarAd.storagePath
+                      ? { storagePath: String(mh.leftEarAd.storagePath) }
+                      : {}),
+                    ...(mh.leftEarAd.title ? { title: String(mh.leftEarAd.title) } : {}),
+                    ...(mh.leftEarAd.subtitle ? { subtitle: String(mh.leftEarAd.subtitle) } : {}),
+                    ...(mh.leftEarAd.footer ? { footer: String(mh.leftEarAd.footer) } : {}),
+                  },
+                }
+              : {}),
+            ...(mh.rightEarAd && typeof mh.rightEarAd === 'object'
+              ? {
+                  rightEarAd: {
+                    ...(mh.rightEarAd.imageUrl ? { imageUrl: String(mh.rightEarAd.imageUrl) } : {}),
+                    ...(mh.rightEarAd.storagePath
+                      ? { storagePath: String(mh.rightEarAd.storagePath) }
+                      : {}),
+                    ...(mh.rightEarAd.title ? { title: String(mh.rightEarAd.title) } : {}),
+                    ...(mh.rightEarAd.subtitle ? { subtitle: String(mh.rightEarAd.subtitle) } : {}),
+                    ...(mh.rightEarAd.footer ? { footer: String(mh.rightEarAd.footer) } : {}),
+                  },
+                }
+              : {}),
           },
           updatedAt: d.updatedAt ? String(d.updatedAt) : undefined,
         };
@@ -865,12 +1167,55 @@ export const UserSettingsAssistService = {
     const now = new Date().toISOString();
     const safeBrandId = sanitizeIdPart(pub.brandId, 60);
     const pubId = pub.pubId || `${sanitizeIdPart(params.targetUid, 60)}_${safeBrandId}`;
-    const safeLogo =
-      pub.masthead.logoUrl && pub.masthead.logoUrl.startsWith('data:')
-        ? pub.masthead.logoUrl.length <= 60000
-          ? pub.masthead.logoUrl
-          : undefined
-        : pub.masthead.logoUrl?.slice(0, 1024);
+    const safeLogo = sanitizeMediaUrl(pub.masthead.logoUrl, {
+      allowDataImage: true,
+      maxLen: 2048,
+    });
+    const safeBanner = sanitizeMediaUrl(pub.masthead.bannerImageUrl, {
+      allowDataImage: true,
+      maxLen: 2048,
+    });
+    const safeLogoPath =
+      pub.masthead.logoStoragePath &&
+      isSafeScopedStoragePath(
+        pub.masthead.logoStoragePath,
+        `publication_branding/${sanitizeIdPart(params.targetUid, 128)}/`
+      )
+        ? pub.masthead.logoStoragePath
+        : undefined;
+    const safeBannerPath =
+      pub.masthead.bannerStoragePath &&
+      isSafeScopedStoragePath(
+        pub.masthead.bannerStoragePath,
+        `publication_branding/${sanitizeIdPart(params.targetUid, 128)}/`
+      )
+        ? pub.masthead.bannerStoragePath
+        : undefined;
+
+    const sanitizeEarAd = (
+      ad?: EditablePublicationRecord['masthead']['leftEarAd']
+    ) => {
+      if (!ad) return undefined;
+      const imageUrl = sanitizeMediaUrl(ad.imageUrl, { allowDataImage: true, maxLen: 2048 });
+      const storagePath =
+        ad.storagePath &&
+        isSafeScopedStoragePath(
+          ad.storagePath,
+          `publication_branding/${sanitizeIdPart(params.targetUid, 128)}/`
+        )
+          ? ad.storagePath
+          : undefined;
+      return {
+        imageUrl: imageUrl || '',
+        ...(storagePath ? { storagePath } : {}),
+        ...(ad.title ? { title: String(ad.title).trim().slice(0, 80) } : {}),
+        ...(ad.subtitle ? { subtitle: String(ad.subtitle).trim().slice(0, 120) } : {}),
+        ...(ad.footer ? { footer: String(ad.footer).trim().slice(0, 80) } : {}),
+      };
+    };
+
+    const safeLeftEarAd = sanitizeEarAd(pub.masthead.leftEarAd);
+    const safeRightEarAd = sanitizeEarAd(pub.masthead.rightEarAd);
 
     const record: EditablePublicationRecord = {
       ...pub,
@@ -892,13 +1237,32 @@ export const UserSettingsAssistService = {
       rniNumber: pub.rniNumber.trim().slice(0, 80),
       autoGenerateEnabled: Boolean(pub.autoGenerateEnabled),
       masthead: {
-        ...pub.masthead,
         title: (pub.masthead.title.trim() || cleanName).slice(0, 180),
         subtitle: pub.masthead.subtitle.trim().slice(0, 240),
+        fontFamily: pub.masthead.fontFamily || 'Cinzel, serif',
+        style: pub.masthead.style || 'classic_blackletter',
+        showDate: pub.masthead.showDate !== false,
+        showEditionNumber: pub.masthead.showEditionNumber !== false,
+        showPrice: pub.masthead.showPrice !== false,
         priceText: pub.masthead.priceText.trim().slice(0, 40),
         borderColor: pub.masthead.borderColor.trim().slice(0, 32) || '#1a73e8',
-        logoHeightPx: Math.max(24, Math.min(160, Number(pub.masthead.logoHeightPx) || 58)),
-        ...(safeLogo ? { logoUrl: safeLogo } : {}),
+        showLogo: pub.masthead.showLogo !== false,
+        ...(typeof pub.masthead.showTitleText === 'boolean'
+          ? { showTitleText: pub.masthead.showTitleText }
+          : {}),
+        logoPlacement: (pub.masthead.logoPlacement === 'full' ||
+        pub.masthead.logoPlacement === 'left' ||
+        pub.masthead.logoPlacement === 'center' ||
+        pub.masthead.logoPlacement === 'right'
+          ? pub.masthead.logoPlacement
+          : 'left') as EditablePublicationRecord['masthead']['logoPlacement'],
+        logoHeightPx: Math.max(30, Math.min(160, Number(pub.masthead.logoHeightPx) || 58)),
+        logoUrl: safeLogo || '',
+        logoStoragePath: safeLogoPath || '',
+        bannerImageUrl: safeBanner || '',
+        bannerStoragePath: safeBannerPath || '',
+        ...(safeLeftEarAd ? { leftEarAd: safeLeftEarAd } : {}),
+        ...(safeRightEarAd ? { rightEarAd: safeRightEarAd } : {}),
       },
       updatedAt: now,
     };
@@ -926,6 +1290,10 @@ export const UserSettingsAssistService = {
           'defaultColumnCount',
           'editionsList',
           'masthead',
+          'masthead.logoUrl',
+          'masthead.bannerImageUrl',
+          ...(safeLeftEarAd ? ['masthead.leftEarAd'] : []),
+          ...(safeRightEarAd ? ['masthead.rightEarAd'] : []),
           'publisherName',
           'rniNumber',
         ],
@@ -1054,9 +1422,61 @@ export const UserSettingsAssistService = {
     const now = new Date().toISOString();
     const b = params.broadcast;
 
-    const sanitized: YouTubeChannelBrandingSettings = {
+    const safePrefix = `youtube_branding/${sanitizeIdPart(params.targetUid, 128)}/`;
+    const introVideoUrl = sanitizeMediaUrl(b.introVideoUrl);
+    const outroVideoUrl = sanitizeMediaUrl(b.outroVideoUrl);
+    const lowerThirdBannerUrl = sanitizeMediaUrl(b.lowerThirdBannerUrl);
+    const logoUrl = sanitizeMediaUrl(b.watermark?.logoUrl);
+    const logoVideoUrl = sanitizeMediaUrl(b.watermark?.logoVideoUrl);
+
+    const safePath = (p?: string) =>
+      p && isSafeScopedStoragePath(p, safePrefix) ? p : undefined;
+
+    const cleanWatermark: YouTubeChannelBrandingSettings['watermark'] = {
+      ...DEFAULT_BRANDING_SETTINGS.watermark,
+      ...b.watermark,
+      text: String(b.watermark?.text || '').slice(0, 80),
+      logoUrl,
+      logoVideoUrl,
+      logoDataUrl: undefined,
+      logoVideoBlob: undefined,
+      logoStoragePath: safePath(b.watermark?.logoStoragePath),
+      logoFileName: b.watermark?.logoFileName
+        ? String(b.watermark.logoFileName).slice(0, 140)
+        : undefined,
+      logoScalePercent: Math.max(10, Math.min(35, Number(b.watermark?.logoScalePercent) || 18)),
+      logoOpacityPercent: Math.max(
+        10,
+        Math.min(100, Number(b.watermark?.logoOpacityPercent) ?? 90)
+      ),
+      logoXPercent: Math.max(0, Math.min(100, Number(b.watermark?.logoXPercent) ?? 88)),
+      logoYPercent: Math.max(0, Math.min(100, Number(b.watermark?.logoYPercent) ?? 8)),
+      scalePercent: Math.max(10, Math.min(35, Number(b.watermark?.scalePercent) || 18)),
+      opacityPercent: Math.max(10, Math.min(100, Number(b.watermark?.opacityPercent) ?? 85)),
+      xPercent: Math.max(0, Math.min(100, Number(b.watermark?.xPercent) ?? 50)),
+      yPercent: Math.max(0, Math.min(100, Number(b.watermark?.yPercent) ?? 50)),
+    };
+
+    const sanitized: YouTubeChannelBrandingSettings & { updatedAt: string } = {
       ...DEFAULT_BRANDING_SETTINGS,
       ...b,
+      introVideoUrl,
+      introVideoFileName: introVideoUrl && b.introVideoFileName
+        ? String(b.introVideoFileName).slice(0, 140)
+        : undefined,
+      introVideoStoragePath: introVideoUrl ? safePath(b.introVideoStoragePath) : undefined,
+      outroVideoUrl,
+      outroVideoFileName: outroVideoUrl && b.outroVideoFileName
+        ? String(b.outroVideoFileName).slice(0, 140)
+        : undefined,
+      outroVideoStoragePath: outroVideoUrl ? safePath(b.outroVideoStoragePath) : undefined,
+      lowerThirdBannerUrl,
+      lowerThirdBannerFileName: lowerThirdBannerUrl && b.lowerThirdBannerFileName
+        ? String(b.lowerThirdBannerFileName).slice(0, 140)
+        : undefined,
+      lowerThirdBannerStoragePath: lowerThirdBannerUrl
+        ? safePath(b.lowerThirdBannerStoragePath)
+        : undefined,
       speechRate: Math.max(0.8, Math.min(1.6, Number(b.speechRate) || 1.3)),
       defaultTags: Array.isArray(b.defaultTags)
         ? b.defaultTags
@@ -1065,23 +1485,15 @@ export const UserSettingsAssistService = {
             .slice(0, 20)
         : DEFAULT_BRANDING_SETTINGS.defaultTags,
       descriptionTemplate: String(b.descriptionTemplate || '').slice(0, 2500),
-      watermark: {
-        ...DEFAULT_BRANDING_SETTINGS.watermark,
-        ...b.watermark,
-        text: String(b.watermark?.text || '').slice(0, 80),
-        logoScalePercent: Math.max(5, Math.min(50, Number(b.watermark?.logoScalePercent) || 18)),
-        logoOpacityPercent: Math.max(
-          10,
-          Math.min(100, Number(b.watermark?.logoOpacityPercent) || 90)
-        ),
-        logoXPercent: Math.max(0, Math.min(100, Number(b.watermark?.logoXPercent) ?? 88)),
-        logoYPercent: Math.max(0, Math.min(100, Number(b.watermark?.logoYPercent) ?? 8)),
-        scalePercent: Math.max(5, Math.min(50, Number(b.watermark?.scalePercent) || 18)),
-        opacityPercent: Math.max(10, Math.min(100, Number(b.watermark?.opacityPercent) || 85)),
-        xPercent: Math.max(0, Math.min(100, Number(b.watermark?.xPercent) ?? 50)),
-        yPercent: Math.max(0, Math.min(100, Number(b.watermark?.yPercent) ?? 50)),
-      },
+      watermark: cleanWatermark,
+      updatedAt: now,
     };
+
+    const changedFields = ['youtubeChannelSettings'];
+    if (logoUrl || logoVideoUrl) changedFields.push('watermark.logo');
+    if (introVideoUrl) changedFields.push('introVideoUrl');
+    if (outroVideoUrl) changedFields.push('outroVideoUrl');
+    if (lowerThirdBannerUrl) changedFields.push('lowerThirdBannerUrl');
 
     try {
       await updateDoc(
@@ -1100,7 +1512,7 @@ export const UserSettingsAssistService = {
         tenantId: params.tenantId,
         section: 'Broadcast Studio',
         reason: params.reason,
-        changedFields: ['youtubeChannelSettings'],
+        changedFields,
       });
     } catch (err) {
       throw formatFirestoreError(err, 'Failed to save broadcast studio settings.');

@@ -129,6 +129,28 @@ import {
   filterAuthenticPhotoCaption,
   splitStoryIntoNewspaperParagraphs,
 } from '../../utils/newspaperTypographyEngine';
+import {
+  allocatePageHeadlineVariants,
+  computeEditionDaySeed,
+  getDailyEditorialAccentPalette,
+  getHeadlineFontForVariant,
+  getHeadlineStylePreset,
+  type HeadlineDesignVariant,
+} from '../../utils/headlineStylePresets';
+import {
+  VintageFiligreeDivider,
+  LotusOrnamentDivider,
+  BrushUnderlineAccent,
+  SundayScrollCorners,
+  FestiveCornerFlourishes,
+  CrimeSplatterOverlay,
+  DynamicSpeedLines,
+  SportsActionSwoosh,
+  CinemaSparkleGlints,
+  TechSlateFrameChrome,
+  getHeadlineTextEffectStyle,
+  splitHeadlineForDualTone,
+} from '../../components/newspaper/StyledHeadlineDecor';
 
 /**
  * Renders newspaper body copy as multi-paragraph print text inside a story text container
@@ -3261,7 +3283,9 @@ export const PageDesignerPage: React.FC = () => {
       const preEnrichedPages = enrichPagePlacementTypography(
         pages,
         grid,
-        activeBrand.language || 'en'
+        activeBrand.language || 'en',
+        edition.publicationDate,
+        edition.brandId || edition.tenantId
       );
       const flushResult = enforceEditionBottomFlush({
         pages: preEnrichedPages,
@@ -3903,8 +3927,43 @@ export const PageDesignerPage: React.FC = () => {
       edition.brandId === 'ed-andhra-prabha-today';
     const folioHeaderFont = getHeadlineFontForScript(pageScript, 0);
 
+    // Deterministic daily editorial seed per publisher (stable for same publisher/day, unique across publishers & days)
+    const editionDaySeed = computeEditionDaySeed(
+      edition.publicationDate,
+      edition.brandId || edition.tenantId
+    );
+    const dailyAccentPalette = getDailyEditorialAccentPalette(editionDaySeed);
+
     // Allocate 15% - 20% Special Block Templates for this page (guarantees every page has special blocks <= 20% area)
-    const pageSpecialBlocksMap = allocatePageSpecialBlocks(pageToRender, grid);
+    const pageSpecialBlocksMap = allocatePageSpecialBlocks(pageToRender, grid, editionDaySeed);
+    // Smart per-page headline style allocator (matches story beat/tone & caps heavy boxes per page)
+    const pageHeadlineVariantMap = allocatePageHeadlineVariants(
+      (pageToRender.blocks || []).map((b, bIdx) => {
+        const overrideVariant =
+          b.editorOverride?.headlineVariant ||
+          (b.headlineStyleLocked ? b.headlineVariant : undefined);
+        return {
+          placementId: b.placementId,
+          continuedFromPage: b.continuedFromPage,
+          styleVariant: b.styleVariant,
+          title: b.articleTitle,
+          subheadline: b.subheadline,
+          category: b.category,
+          kicker: b.kicker,
+          layoutRole: b.layoutRole,
+          columnSpan: b.columnSpan,
+          blockIndex: bIdx,
+          pageNumber: pageToRender.pageNumber,
+          isSpecialBlock: !b.continuedFromPage && pageSpecialBlocksMap.has(b.placementId),
+          editorialPriority: b.priority?.editorialPriority,
+          overrideVariant,
+          isVariantOverridden: Boolean(overrideVariant),
+          daySeed: editionDaySeed,
+        };
+      }),
+      pageToRender.pageNumber,
+      editionDaySeed
+    );
 
     const footerBottomMargin = grid.margins.bottom - 10;
     const footerHeight = 20;
@@ -4055,11 +4114,18 @@ export const PageDesignerPage: React.FC = () => {
           const hasImage = !isContinuationBlock && hasValidImageUrl && effectiveImgPlacement !== 'none';
           const hasBullets = !isContinuationBlock && !!block.bulletPoints && block.bulletPoints.length > 0;
 
-          // Varied regular-weight (400) display fonts per block so characters never clump in Indic scripts
-          const headlineFontFamily = getHeadlineFontForScript(
-            blockScript,
-            blockIndex + pageToRender.pageNumber * 2
-          );
+          // Smart per-page headline style & matching display font stack
+          const resolvedBlockHeadlineVariant: HeadlineDesignVariant = isContinuationBlock
+            ? 'classic_editorial'
+            : pageHeadlineVariantMap.get(blockIndex) ||
+              getBlockHeadlineDesignVariant(block, blockIndex, pageToRender.pageNumber, isSpecialBlock);
+          const headlineFontFamily = isContinuationBlock
+            ? getHeadlineFontForScript(blockScript, blockIndex + pageToRender.pageNumber * 2)
+            : getHeadlineFontForVariant(
+                blockScript,
+                resolvedBlockHeadlineVariant,
+                blockIndex + pageToRender.pageNumber * 2
+              );
           const editionBodyScript = detectIndicScript(selectedBrand.name || '', selectedBrand.language);
           const bodyFontFamily =
             blockScript === 'te' || editionBodyScript === 'te'
@@ -4378,17 +4444,13 @@ export const PageDesignerPage: React.FC = () => {
                 );
 
                 // 2. Dynamic Headline & Subheadline Design Variants
-                const headlineDesignVariant = getBlockHeadlineDesignVariant(
-                  block,
-                  blockIndex,
-                  pageToRender.pageNumber,
-                  isSpecialBlock
-                );
+                const headlineDesignVariant = resolvedBlockHeadlineVariant;
                 const subheadlineVariant = getBlockSubheadlineVariant(
                   block,
                   blockIndex,
                   pageToRender.pageNumber,
-                  isSpecialBlock
+                  isSpecialBlock,
+                  editionDaySeed
                 );
 
                 // Show bullet points when present on lead, special blocks, or 3+ col featured stories
@@ -4539,11 +4601,56 @@ export const PageDesignerPage: React.FC = () => {
 
                   const isInvertedBannerBox =
                     isSpecialBlock && specialTemplate && boxVariant === 'inverted_header_banner';
+                  const hlVariant = headlineDesignVariant;
+                  const hlPreset = getHeadlineStylePreset(hlVariant);
+                  const isReverseRibbon = !isInvertedBannerBox && hlVariant === 'reverse_ribbon_banner';
+                  const isTechSlate = !isInvertedBannerBox && hlVariant === 'modern_tech_neon';
+                  const isFramedBanner = !isInvertedBannerBox && hlVariant === 'framed_banner';
+                  const isHighlighter = !isInvertedBannerBox && hlVariant === 'highlighter_marker';
+                  const isDualTone = !isInvertedBannerBox && hlVariant === 'dual_tone_contrast';
+                  const isVintageEditorial = !isInvertedBannerBox && hlVariant === 'classic_editorial_vintage';
+                  const isClassicBannerRule = !isInvertedBannerBox && hlVariant === 'classic_banner_double_rule';
+                  const isTraditionalCalligraphy = !isInvertedBannerBox && hlVariant === 'traditional_calligraphy';
+                  const isSundayFeature = !isInvertedBannerBox && hlVariant === 'rounded_sunday_feature';
+                  const isFestive = !isInvertedBannerBox && hlVariant === 'festive_ornamental';
+                  const isBrushCrime = !isInvertedBannerBox && hlVariant === 'brush_crime';
+                  const isCinemaGold = !isInvertedBannerBox && hlVariant === 'metallic_cinema';
+                  const isSportsAction = !isInvertedBannerBox && hlVariant === 'sports_action';
+                  const isSlantedDynamic = !isInvertedBannerBox && hlVariant === 'slanted_dynamic';
+                  const is3DImpact = !isInvertedBannerBox && hlVariant === 'impact_3d_shadow';
+                  const isOutlined = !isInvertedBannerBox && hlVariant === 'outlined_inline';
+                  const isHandwritten = !isInvertedBannerBox && hlVariant === 'handwritten_script';
+                  const hasSpecialTextEffect =
+                    is3DImpact ||
+                    isCinemaGold ||
+                    isOutlined ||
+                    isFestive ||
+                    isTechSlate ||
+                    isSlantedDynamic ||
+                    isSportsAction ||
+                    isBrushCrime ||
+                    isHandwritten ||
+                    isSundayFeature ||
+                    isTraditionalCalligraphy;
 
                   // Varied editorial ink palette
                   const editorialInks = ['#0f172a', '#881337', '#1e3a8a', '#0f172a', '#064e3b', '#7c2d12'];
                   const baseInk = isInvertedBannerBox
                     ? specialTemplate.headerBannerInk || '#ffffff'
+                    : isReverseRibbon || isFramedBanner
+                    ? '#ffffff'
+                    : isTechSlate
+                    ? '#22d3ee'
+                    : isDualTone
+                    ? '#0f2b5b'
+                    : isHighlighter || isTraditionalCalligraphy || isBrushCrime
+                    ? '#111827'
+                    : isSundayFeature
+                    ? '#0f5e5c'
+                    : isHandwritten
+                    ? '#581c87'
+                    : isSportsAction
+                    ? '#1d4ed8'
                     : isSpecialBlock && specialTemplate
                     ? specialTemplate.headlineColor
                     : isLead
@@ -4552,13 +4659,65 @@ export const PageDesignerPage: React.FC = () => {
 
                   const contrastInk = isInvertedBannerBox
                     ? '#fcd34d'
+                    : isReverseRibbon
+                    ? '#fef08a'
+                    : isFramedBanner
+                    ? '#fde68a'
+                    : isDualTone
+                    ? '#dc2626'
                     : baseInk === '#881337' || baseInk === '#b91c1c' || baseInk === '#7c2d12'
                     ? '#0f172a'
                     : '#b91c1c';
 
                   const colonLineIdx = balanced.lines.findIndex((l) => /[:?!]/.test(l));
+                  const textEffectStyle = getHeadlineTextEffectStyle(hlVariant);
+                  const usesGradientText = is3DImpact || isCinemaGold || isFestive;
 
                   const renderBalancedLineContent = (lineText: string, lineIdx: number, totalLines: number) => {
+                    if (usesGradientText || isOutlined || isTechSlate || isSportsAction || isSundayFeature || isHandwritten || isTraditionalCalligraphy || isBrushCrime || isSlantedDynamic) {
+                      return <span style={textEffectStyle}>{lineText}</span>;
+                    }
+                    if (isHighlighter) {
+                      const tilt = lineIdx % 2 === 0 ? '-0.6deg' : '0.4deg';
+                      return (
+                        <span
+                          style={{
+                            color: '#111827',
+                            background: 'linear-gradient(104deg, rgba(254,240,138,0) 0.9%, rgba(253,224,71,0.92) 2.4%, rgba(254,240,138,0.88) 97%, rgba(254,240,138,0) 99%)',
+                            padding: '1px 7px',
+                            display: 'inline-block',
+                            transform: `rotate(${tilt})`,
+                          }}
+                        >
+                          {lineText}
+                        </span>
+                      );
+                    }
+                    if (isDualTone) {
+                      if (lineText.includes(':')) {
+                        const colonIdx = lineText.indexOf(':');
+                        return (
+                          <>
+                            <span style={{ color: '#0f2b5b' }}>{lineText.slice(0, colonIdx + 1)}</span>
+                            <span style={{ color: '#dc2626' }}>{lineText.slice(colonIdx + 1)}</span>
+                          </>
+                        );
+                      }
+                      if (totalLines >= 2) {
+                        return (
+                          <span style={{ color: lineIdx === totalLines - 1 ? '#dc2626' : '#0f2b5b' }}>
+                            {lineText}
+                          </span>
+                        );
+                      }
+                      const [firstHalf, secondHalf] = splitHeadlineForDualTone(lineText);
+                      return (
+                        <>
+                          <span style={{ color: '#0f2b5b' }}>{firstHalf}</span>
+                          {secondHalf && <span style={{ color: '#dc2626' }}>{secondHalf}</span>}
+                        </>
+                      );
+                    }
                     if (lineText.includes(':')) {
                       const colonIdx = lineText.indexOf(':');
                       const beforeColon = lineText.slice(0, colonIdx + 1);
@@ -4570,45 +4729,137 @@ export const PageDesignerPage: React.FC = () => {
                         </>
                       );
                     }
-
-                    // If a previous line had a colon/clause separator, or if this is Line 2 (the main punchline), highlight cleanly in contrastInk
                     if ((colonLineIdx !== -1 && lineIdx > colonLineIdx) || (totalLines === 2 && lineIdx === 1)) {
                       return <span style={{ color: contrastInk }}>{lineText}</span>;
                     }
-
                     return <span style={{ color: baseInk }}>{lineText}</span>;
                   };
+
+                  const kickerText = (block.kicker || '').trim() || (isReverseRibbon ? hlPreset.defaultKicker : '');
+                  const fontWeightValue =
+                    /Ramabhadra|Akaya|Ponnala|Ravi Prakash|Tenali|Suranna|Chathura|Lakki|NTR|Mallanna|Dhurjati|Sree/i.test(
+                      headlineFontFamily
+                    )
+                      ? 400
+                      : isTraditionalCalligraphy || isHandwritten
+                      ? 500
+                      : 700;
+
+                  const containerStyle: React.CSSProperties = isInvertedBannerBox
+                    ? {
+                        backgroundColor: specialTemplate.headerBannerBg || '#1e293b',
+                        borderBottom: `2px solid ${specialTemplate.accentRuleColor || '#b45309'}`,
+                      }
+                    : isReverseRibbon
+                    ? {
+                        backgroundColor: '#8f1d1d',
+                        borderTop: '1px solid #fca5a5',
+                        borderBottom: '2.5px solid #facc15',
+                        boxShadow: 'inset 0 0 0 2px rgba(254, 240, 138, 0.25)',
+                        padding: '10px 10px 7px 10px',
+                        position: 'relative',
+                      }
+                    : isFramedBanner
+                    ? {
+                        backgroundColor: pageToRender.pageNumber % 2 === 1 ? '#7f1d1d' : '#1e293b',
+                        borderBottom: `2.5px solid ${pageToRender.pageNumber % 2 === 1 ? '#d97706' : '#b91c1c'}`,
+                        padding: '6px 10px',
+                      }
+                    : isTechSlate
+                    ? {
+                        backgroundColor: '#0b253a',
+                        border: '1px solid rgba(34, 211, 238, 0.45)',
+                        padding: '7px 12px',
+                        position: 'relative',
+                      }
+                    : isClassicBannerRule
+                    ? {
+                        borderBottom: '3px double #64748b',
+                        paddingTop: '2px',
+                        paddingBottom: '5px',
+                      }
+                    : isFestive
+                    ? {
+                        paddingLeft: '18px',
+                        paddingRight: '18px',
+                        paddingTop: '2px',
+                        paddingBottom: '2px',
+                        position: 'relative',
+                      }
+                    : isSundayFeature
+                    ? {
+                        paddingLeft: '16px',
+                        paddingRight: '16px',
+                        paddingTop: '2px',
+                        paddingBottom: '2px',
+                        position: 'relative',
+                      }
+                    : hlVariant === 'left_accent_rule'
+                    ? {
+                        borderLeft: `${effectiveColumnCount <= 1 ? '2.5px' : '3.5px'} solid ${isSpecialBlock && specialTemplate ? specialTemplate.accentRuleColor : (block.topAccentRuleColor || dailyAccentPalette.primary)}`,
+                        paddingLeft: effectiveColumnCount <= 1 ? '5px' : '8px',
+                        paddingTop: '1px',
+                        paddingBottom: '2px',
+                      }
+                    : hlVariant === 'top_double_rule'
+                    ? {
+                        borderTop: `3px double ${isSpecialBlock && specialTemplate ? specialTemplate.accentRuleColor : (block.topAccentRuleColor || dailyAccentPalette.primary)}`,
+                        paddingTop: '4px',
+                        paddingBottom: '2px',
+                      }
+                    : {
+                        borderTop: allowTopMaroonAccent ? `2.5px solid ${block.topAccentRuleColor || dailyAccentPalette.primary}` : undefined,
+                        paddingTop: allowTopMaroonAccent ? '4px' : '2px',
+                        paddingBottom: '2px',
+                        position: 'relative',
+                      };
 
                   return (
                     <div
                       data-story-headline="true"
-                      className={`mb-1 shrink-0 ${
+                      data-hl-variant={hlVariant}
+                      className={`mb-1 shrink-0 relative ${
                         isInvertedBannerBox ? '-mx-[9px] px-2.5 py-1.5 mb-1.5' : 'w-full'
-                      } ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
-                      style={
-                        isInvertedBannerBox
-                          ? {
-                              backgroundColor: specialTemplate.headerBannerBg || '#1e293b',
-                              borderBottom: `2px solid ${specialTemplate.accentRuleColor || '#b45309'}`,
-                            }
-                          : {
-                              // Strictly at most 1 maroon top accent line per page (Lead/anchor story only)
-                              borderTop: allowTopMaroonAccent ? '2.5px solid #8b1d24' : undefined,
-                              paddingTop: allowTopMaroonAccent ? '4px' : '1px',
-                              paddingBottom: '2px',
-                            }
-                      }
+                      } ${isLeftAligned && !isReverseRibbon && !isTechSlate && !isFestive && !isSundayFeature ? 'text-left' : 'text-center mx-auto'}`}
+                      style={containerStyle}
                     >
+                      {/* Reverse Ribbon Breaking Kicker Tag */}
+                      {isReverseRibbon && kickerText && (
+                        <span
+                          className="inline-block absolute -top-2 left-2 px-2 py-0.5 text-[8.5px] font-bold uppercase tracking-wider text-[#111827] bg-[#facc15] shadow-2xs"
+                          style={{ transform: 'skewX(-10deg)', fontFamily: bodyFontFamily }}
+                        >
+                          {kickerText}
+                        </span>
+                      )}
+
+                      {/* Top Decorative Flourishes */}
+                      {isVintageEditorial && <VintageFiligreeDivider color="#64748b" className="mb-0.5" />}
+                      {isFestive && <LotusOrnamentDivider color="#d97706" accent="#b91c1c" className="mb-0.5" />}
+                      {isClassicBannerRule && block.kicker && (
+                        <div
+                          className="text-[9.5px] font-semibold tracking-wide text-slate-700 mb-0.5"
+                          style={{ fontFamily: bodyFontFamily }}
+                        >
+                          {block.kicker}
+                        </div>
+                      )}
+
+                      {/* Ambient Overlay Graphics */}
+                      {isTechSlate && <TechSlateFrameChrome />}
+                      {isBrushCrime && <CrimeSplatterOverlay />}
+                      {isSlantedDynamic && <DynamicSpeedLines color="#0f172a" />}
+                      {isSportsAction && <SportsActionSwoosh />}
+                      {isCinemaGold && <CinemaSparkleGlints />}
+                      {isSundayFeature && <SundayScrollCorners color="#c59b43" />}
+                      {isFestive && <FestiveCornerFlourishes color="#d97706" />}
+
                       <h2
-                        className={`w-full ${isLeftAligned ? 'text-left' : 'text-center mx-auto'}`}
+                        className={`w-full relative z-10 ${isLeftAligned && !isReverseRibbon && !isTechSlate && !isFestive && !isSundayFeature ? 'text-left' : 'text-center mx-auto'}`}
                         style={{
                           fontFamily: headlineFontFamily,
-                          color: baseInk,
-                          fontWeight: /Ramabhadra|Suranna|Chathura|Lakki|NTR|Mallanna|Dhurjati|Sree/i.test(
-                            headlineFontFamily
-                          )
-                            ? 400
-                            : 700,
+                          color: hasSpecialTextEffect ? undefined : baseInk,
+                          fontWeight: fontWeightValue,
                           fontSynthesis: 'none',
                           letterSpacing: 'normal',
                           wordSpacing: 'normal',
@@ -4624,10 +4875,10 @@ export const PageDesignerPage: React.FC = () => {
                               key={idx}
                               baseFontSizePx={lineFontPx}
                               lineHeight={lineLh}
-                              isLeftAligned={isLeftAligned}
+                              isLeftAligned={isLeftAligned && !isReverseRibbon && !isTechSlate && !isFestive && !isSundayFeature}
                               isMainBottomLine={isBottomMain}
                               isSingleLine={isSingle}
-                              textKey={`${block.placementId}-${idx}-${lineStr}-${availWidth}`}
+                              textKey={`${block.placementId}-${hlVariant}-${idx}-${lineStr}-${availWidth}`}
                             >
                               {renderBalancedLineContent(lineStr, idx, balanced.lines.length)}
                             </AutoFitHeadlineLine>
@@ -4635,8 +4886,15 @@ export const PageDesignerPage: React.FC = () => {
                         })}
                       </h2>
 
-                      {/* Subtle Hairline Rule for 'diamond_divider' variant without orphan symbols */}
-                      {headlineDesignVariant === 'diamond_divider' && !block.subheadline && (
+                      {/* Bottom Decorative Accents */}
+                      {isTraditionalCalligraphy && <BrushUnderlineAccent color="#111827" className="mt-0.5" />}
+                      {isVintageEditorial && <VintageFiligreeDivider color="#64748b" className="mt-0.5" />}
+                      {isSundayFeature && <LotusOrnamentDivider color="#c59b43" accent="#b45309" className="mt-0.5" />}
+                      {isFestive && <LotusOrnamentDivider color="#d97706" accent="#b91c1c" className="mt-0.5" />}
+                      {hlVariant === 'underline_focus' && (
+                        <div className="h-[2.5px] w-20 bg-red-800 mx-auto mt-1" />
+                      )}
+                      {hlVariant === 'diamond_divider' && !block.subheadline && (
                         <div className="h-[1px] w-16 bg-slate-300 mx-auto mt-1" />
                       )}
                     </div>

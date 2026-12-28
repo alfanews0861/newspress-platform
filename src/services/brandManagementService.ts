@@ -141,7 +141,25 @@ class BrandManagementService {
     const uid = auth.currentUser.uid;
     const safeBrandId = sanitizePubIdPart(brand.brandId, 60);
     const pubDocId = `${sanitizePubIdPart(uid, 60)}_${safeBrandId}`;
-    const safeLogo = stripOversizedDataUrl(brand.logoUrl);
+    const safeLogo = stripOversizedDataUrl(brand.masthead?.logoUrl || brand.logoUrl);
+    const safeBanner = stripOversizedDataUrl(brand.masthead?.bannerImageUrl);
+    const safeLogoPlacement =
+      (brand.masthead?.logoPlacement as string) === 'full_banner'
+        ? 'full'
+        : brand.masthead?.logoPlacement || 'left';
+    const sanitizeEarAd = (
+      ad?: NewspaperBrand['masthead']['leftEarAd']
+    ) => {
+      if (!ad) return undefined;
+      const imageUrl = stripOversizedDataUrl(ad.imageUrl);
+      return {
+        ...(imageUrl ? { imageUrl } : { imageUrl: '' }),
+        ...(ad.storagePath ? { storagePath: String(ad.storagePath).slice(0, 320) } : {}),
+        ...(ad.title ? { title: String(ad.title).slice(0, 80) } : {}),
+        ...(ad.subtitle ? { subtitle: String(ad.subtitle).slice(0, 120) } : {}),
+        ...(ad.footer ? { footer: String(ad.footer).slice(0, 80) } : {}),
+      };
+    };
     const safeMasthead = brand.masthead
       ? {
           title: String(brand.masthead.title || brand.name || '').slice(0, 180),
@@ -154,9 +172,21 @@ class BrandManagementService {
           priceText: String(brand.masthead.priceText || brand.price || '').slice(0, 40),
           borderColor: String(brand.masthead.borderColor || '#1a73e8').slice(0, 32),
           showLogo: Boolean(brand.masthead.showLogo),
-          logoPlacement: brand.masthead.logoPlacement || 'left',
+          ...(typeof brand.masthead.showTitleText === 'boolean'
+            ? { showTitleText: brand.masthead.showTitleText }
+            : {}),
+          logoPlacement: safeLogoPlacement,
           logoHeightPx: Number(brand.masthead.logoHeightPx) || 58,
-          ...(safeLogo ? { logoUrl: safeLogo } : {}),
+          logoUrl: safeLogo || '',
+          ...(brand.masthead.logoStoragePath
+            ? { logoStoragePath: String(brand.masthead.logoStoragePath).slice(0, 320) }
+            : {}),
+          bannerImageUrl: safeBanner || '',
+          ...(brand.masthead.bannerStoragePath
+            ? { bannerStoragePath: String(brand.masthead.bannerStoragePath).slice(0, 320) }
+            : {}),
+          ...(brand.masthead.leftEarAd ? { leftEarAd: sanitizeEarAd(brand.masthead.leftEarAd) } : {}),
+          ...(brand.masthead.rightEarAd ? { rightEarAd: sanitizeEarAd(brand.masthead.rightEarAd) } : {}),
         }
       : null;
 
@@ -235,6 +265,12 @@ class BrandManagementService {
           if (!isRemoteNewer) return;
 
           const remoteMasthead = remote.masthead || {};
+          const hasRemoteLogo = Object.prototype.hasOwnProperty.call(remoteMasthead, 'logoUrl');
+          const hasRemoteBanner = Object.prototype.hasOwnProperty.call(remoteMasthead, 'bannerImageUrl');
+          const normalizedPlacement =
+            remoteMasthead.logoPlacement === 'full_banner'
+              ? 'full'
+              : remoteMasthead.logoPlacement || existing.masthead?.logoPlacement || 'left';
           nextBrands[existingIdx] = {
             ...existing,
             tenantId: String(remote.tenantId || existing.tenantId || `tenant_${uid}`),
@@ -249,10 +285,13 @@ class BrandManagementService {
               ? remote.editionsList.map((e: any) => String(e))
               : existing.editionsList,
             colors: remote.colors || existing.colors,
-            logoUrl: remoteMasthead.logoUrl || existing.logoUrl,
+            logoUrl: hasRemoteLogo ? String(remoteMasthead.logoUrl || '') : existing.logoUrl,
             masthead: {
               ...existing.masthead,
               ...remoteMasthead,
+              logoPlacement: normalizedPlacement,
+              ...(hasRemoteLogo ? { logoUrl: String(remoteMasthead.logoUrl || '') } : {}),
+              ...(hasRemoteBanner ? { bannerImageUrl: String(remoteMasthead.bannerImageUrl || '') } : {}),
               title: String(remoteMasthead.title || remote.brandName || existing.masthead?.title || ''),
               subtitle: String(remoteMasthead.subtitle ?? existing.masthead?.subtitle ?? ''),
             },
@@ -325,9 +364,26 @@ class BrandManagementService {
               priceText: String(remoteMasthead.priceText || '₹5.00'),
               borderColor: String(remoteMasthead.borderColor || '#1a73e8'),
               showLogo: remoteMasthead.showLogo !== false,
-              logoPlacement: remoteMasthead.logoPlacement || 'left',
+              logoPlacement:
+                remoteMasthead.logoPlacement === 'full_banner'
+                  ? 'full'
+                  : remoteMasthead.logoPlacement || 'left',
               logoHeightPx: Number(remoteMasthead.logoHeightPx) || 58,
-              ...(remoteMasthead.logoUrl ? { logoUrl: remoteMasthead.logoUrl } : {}),
+              ...(typeof remoteMasthead.showTitleText === 'boolean'
+                ? { showTitleText: remoteMasthead.showTitleText }
+                : {}),
+              ...(remoteMasthead.logoUrl ? { logoUrl: String(remoteMasthead.logoUrl) } : {}),
+              ...(remoteMasthead.logoStoragePath
+                ? { logoStoragePath: String(remoteMasthead.logoStoragePath) }
+                : {}),
+              ...(remoteMasthead.bannerImageUrl
+                ? { bannerImageUrl: String(remoteMasthead.bannerImageUrl) }
+                : {}),
+              ...(remoteMasthead.bannerStoragePath
+                ? { bannerStoragePath: String(remoteMasthead.bannerStoragePath) }
+                : {}),
+              ...(remoteMasthead.leftEarAd ? { leftEarAd: remoteMasthead.leftEarAd } : {}),
+              ...(remoteMasthead.rightEarAd ? { rightEarAd: remoteMasthead.rightEarAd } : {}),
             },
             language: (remote.language || 'en') as NewspaperBrand['language'],
             defaultFonts: {

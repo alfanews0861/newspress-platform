@@ -35,3 +35,12 @@
 ## MANDATORY DIRECTIVE 4: Assistant Chat Replies — Strictly in Telugu
 - **Always Reply in Telugu**: Every chat response/explanation given directly to the user MUST be written strictly in Telugu (తెలుగు). Technical identifiers, file paths, code snippets, and command names may stay in English as needed.
 - **UI/UX Separation Preserved**: This directive applies ONLY to assistant chat replies to the user. All application UI/UX components, labels, buttons, messages, and code-facing UI strings MUST continue to follow Mandatory Directive 1 (100% English, ZERO Telugu in UI/UX).
+
+## MANDATORY DIRECTIVE 5: Zero Manual User Intervention — Fully Automated Midnight Edition Publishing
+- **Hands-Free Newspaper Pipeline**: Users do NOT manually design newspaper pages, pick headline styles, tweak layouts, or click manual formatting/override bars. After midnight (12:00 AM), the platform automatically plans, styles, compiles, and publishes the edition PDF.
+- **Never Add Manual Styling Controls**: Do NOT build manual headline style pickers, floating tweak docks, manual layout override toolbars, or "reset to Smart Match" user controls. All typography, headline design selection, layout balance, and visual polish must happen 100% automatically inside the engine and server renderer.
+
+## MANDATORY DIRECTIVE 6: Clean Broadsheet Restraint & No Solid Reverse Banner on Page 1
+- **Use Expressive Headline Styles Sparingly**: Expressive/decorative headline designs must be used **occasionally** (strictly capped at max 1–2 per page total, never crowding a page with flashy styles). Most stories must remain crisp, authoritative classic broadsheet typography (`classic_editorial`, `top_double_rule`, `left_accent_rule`, `strap_punchline`, `dual_tone_contrast`, `classic_banner_double_rule`).
+- **Front Page (Page 1) Top Banner Ban**: NEVER use solid dark/maroon reverse banner boxes (`framed_banner` or `reverse_ribbon_banner`) on Page 1 (Front Page). Solid reverse banner headline styles are strictly reserved for inside pages (Page 2+) only. Page 1 lead headlines must stay clean and open on white newsprint with classic editorial ink and crisp rules.
+

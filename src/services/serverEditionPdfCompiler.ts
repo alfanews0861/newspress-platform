@@ -1314,10 +1314,14 @@ export async function compileEditionPagesToPdfBuffer(
             }
           }
         } else {
-          // Standard editorial block: strictly 1 maroon top accent line per page (Lead only)
+          // Standard editorial block: strictly 1 daily editorial top accent line per page (Lead only)
           if (allowTopMaroonAccent) {
+            const safeAccentHex =
+              typeof b.topAccentRuleColor === 'string' && /^#[0-9a-f]{3,8}$/i.test(b.topAccentRuleColor.trim())
+                ? b.topAccentRuleColor.trim()
+                : '#8b1d24';
             doc.moveTo(bx + pad, by + 1.2).lineTo(bx + bw - pad, by + 1.2)
-              .lineWidth(2.2).strokeColor('#8b1d24').stroke();
+              .lineWidth(2.2).strokeColor(safeAccentHex).stroke();
           } else if (b.continuedFromPage) {
             doc.moveTo(bx + pad, by + 0.8).lineTo(bx + bw - pad, by + 0.8)
               .lineWidth(0.9).strokeColor('#64748b').stroke();
@@ -1363,7 +1367,11 @@ export async function compileEditionPagesToPdfBuffer(
         }
 
         // Varied Headline Lines with Two-Tone Editorial Ink (and Inverted Dark Banner Strip when boxVariant === 'inverted_header_banner')
-        const hlVariant = b.headlineVariant || 'classic_editorial';
+        const rawHlVariant = b.headlineVariant || 'classic_editorial';
+        const hlVariant =
+          pNum === 1 && (rawHlVariant === 'framed_banner' || rawHlVariant === 'reverse_ribbon_banner')
+            ? 'classic_banner_double_rule'
+            : rawHlVariant;
         const hlFontPath = pickHeadlineFontPath(fontBundle, b.headlineFontFamily, bIdx + pNum * 2);
         const hlAlign: 'left' | 'center' =
           colSpan >= 2 || hlVariant === 'diamond_divider' ? 'center' : 'left';

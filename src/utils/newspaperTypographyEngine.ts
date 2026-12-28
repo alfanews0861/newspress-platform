@@ -32,15 +32,15 @@ export type IndicScriptCode =
   | 'or' // Odia
   | 'en'; // English / Latin
 
-export type HeadlineDesignVariant =
-  | 'classic_editorial'
-  | 'two_tone_ink'
-  | 'top_double_rule'
-  | 'left_accent_rule'
-  | 'diamond_divider'
-  | 'underline_focus'
-  | 'framed_banner'
-  | 'strap_punchline';
+import {
+  allocatePageHeadlineVariants,
+  computeEditionDaySeed,
+  getDailyEditorialAccentPalette,
+  getHeadlineFontForVariant,
+  selectSmartHeadlineVariant,
+  type HeadlineDesignVariant,
+} from './headlineStylePresets';
+export type { HeadlineDesignVariant };
 
 export type SubheadlineDesignVariant =
   | 'crimson_ink_deck'
@@ -530,7 +530,7 @@ export function estimateVisualWidthUnits(text: string, fontFamily?: string): num
   const ctx = getMeasureCanvasCtx();
   if (ctx) {
     const fontStack = fontFamily || "'Noto Serif Telugu', 'Ramabhadra', 'Noto Sans Telugu', sans-serif";
-    const weight = /Ramabhadra/i.test(fontStack) ? '400' : '700';
+    const weight = /Ramabhadra|Akaya|Ponnala|Ravi Prakash|Tenali|Sree|Suranna|Chathura|Lakki|NTR|Mallanna|Dhurjati/i.test(fontStack) ? '400' : '700';
     ctx.font = `${weight} 100px ${fontStack}`;
     const measuredPx = ctx.measureText(text).width;
     if (measuredPx > 0) {
@@ -1100,37 +1100,21 @@ export function getBlockHeadlineDesignVariant(
   pageNumber: number,
   isSpecialBlock: boolean
 ): HeadlineDesignVariant {
-  if (block.layoutRole === 'LEAD') {
-    if (!isSpecialBlock && (block.columnSpan || 1) >= 3) {
-      return 'framed_banner';
-    }
-    return block.articleTitle?.includes(':') ? 'strap_punchline' : 'top_double_rule';
-  }
-  if (isSpecialBlock) {
-    const specialVariants: HeadlineDesignVariant[] = [
-      'top_double_rule',
-      'left_accent_rule',
-      'diamond_divider',
-    ];
-    return specialVariants[(blockIndex + pageNumber) % specialVariants.length];
-  }
-  if (block.layoutRole === 'FEATURE') {
-    return blockIndex % 2 === 0 ? 'top_double_rule' : 'strap_punchline';
-  }
-
-  // Broadsheet editorial restraint: balanced rotation of clean classic typography,
-  // double-rule anchors, left vertical accent bars, and strapline + bold punchlines.
-  const variants: HeadlineDesignVariant[] = [
-    'classic_editorial',
-    'left_accent_rule',
-    'strap_punchline',
-    'top_double_rule',
-    'diamond_divider',
-    'strap_punchline',
-    'left_accent_rule',
-    'classic_editorial',
-  ];
-  return variants[(blockIndex * 3 + pageNumber * 2) % variants.length];
+  const overrideVariant = block.editorOverride?.headlineVariant || (block.headlineStyleLocked ? block.headlineVariant : undefined);
+  return selectSmartHeadlineVariant({
+    title: block.articleTitle,
+    subheadline: block.subheadline,
+    category: block.category,
+    kicker: block.kicker,
+    layoutRole: block.layoutRole,
+    columnSpan: block.columnSpan,
+    blockIndex,
+    pageNumber,
+    isSpecialBlock,
+    editorialPriority: block.priority?.editorialPriority,
+    overrideVariant,
+    isVariantOverridden: Boolean(overrideVariant),
+  });
 }
 
 /**
@@ -1141,7 +1125,8 @@ export function getBlockSubheadlineVariant(
   block: ArticlePlacement,
   blockIndex: number,
   pageNumber: number,
-  isSpecialBlock: boolean
+  isSpecialBlock: boolean,
+  daySeed: number = 0
 ): SubheadlineDesignVariant {
   if (isSpecialBlock) {
     return 'crimson_ink_deck';
@@ -1152,7 +1137,7 @@ export function getBlockSubheadlineVariant(
     'hairline_framed_deck',
     'left_rule_deck',
   ];
-  return deckVariants[(blockIndex + pageNumber) % deckVariants.length];
+  return deckVariants[(blockIndex + pageNumber + Math.abs(Math.trunc(daySeed))) % deckVariants.length];
 }
 
 /**
@@ -1162,7 +1147,8 @@ export function getBlockSubheadlineVariant(
 export function getDynamicPhotoPlacement(
   block: ArticlePlacement,
   blockIndex: number,
-  pageNumber: number
+  pageNumber: number,
+  daySeed: number = 0
 ): 'top' | 'left' | 'right' | 'middle' | 'none' {
   if (!block.imageUrl || block.imagePlacement === 'none') return 'none';
   if (block.editorOverride?.isOverridden && block.editorOverride.imagePlacement) {
@@ -1171,8 +1157,9 @@ export function getDynamicPhotoPlacement(
 
   const cols = Math.max(1, block.columnSpan || 1);
   const bodyLen = `${block.leadParagraph || ''} ${block.bodyContent || ''}`.trim().length;
+  const safeSeed = Math.abs(Math.trunc(daySeed));
   if (block.layoutRole === 'LEAD' && cols >= 5) {
-    return pageNumber % 2 === 1 ? 'left' : 'right';
+    return (pageNumber + safeSeed) % 2 === 1 ? 'left' : 'right';
   }
   if (cols === 2) {
     return 'top';
@@ -1185,7 +1172,7 @@ export function getDynamicPhotoPlacement(
       return block.imagePlacement;
     }
     const multiColPatterns: ('left' | 'right')[] = ['left', 'right', 'left', 'right'];
-    return multiColPatterns[(blockIndex + pageNumber) % multiColPatterns.length];
+    return multiColPatterns[(blockIndex + pageNumber + safeSeed) % multiColPatterns.length];
   }
   return 'top';
 }
@@ -1198,7 +1185,8 @@ export function getDynamicPhotoPlacement(
  */
 export function allocatePageSpecialBlocks(
   page: NewspaperPage,
-  grid: PageGrid
+  grid: PageGrid,
+  daySeed: number = 0
 ): Map<string, SpecialBlockTemplateStyle> {
   const result = new Map<string, SpecialBlockTemplateStyle>();
   const blocks = page?.blocks || [];
@@ -1253,7 +1241,7 @@ export function allocatePageSpecialBlocks(
 
   // Rotate across the 6 distinct magazine archetypes so adjacent pages and blocks on the same page
   // never repeat the same structural box design.
-  let templateRotationIdx = (page.pageNumber - 1) * 2;
+  let templateRotationIdx = (page.pageNumber - 1) * 2 + Math.abs(Math.trunc(daySeed));
   const usedVariantsOnPage = new Set<string>();
 
   for (const cand of candidates) {
@@ -1282,7 +1270,7 @@ export function allocatePageSpecialBlocks(
   if (result.size === 0 && maxSpecialCount > 0 && candidates.length > 0) {
     const smallest = [...candidates].sort((a, b) => a.pct - b.pct)[0];
     const tpl =
-      SPECIAL_BLOCK_TEMPLATES[(page.pageNumber - 1) % SPECIAL_BLOCK_TEMPLATES.length];
+      SPECIAL_BLOCK_TEMPLATES[(page.pageNumber - 1 + Math.abs(Math.trunc(daySeed))) % SPECIAL_BLOCK_TEMPLATES.length];
     result.set(smallest.block.placementId, tpl);
   }
 
@@ -1752,11 +1740,16 @@ export function hyphenateTextForJustify(text: string): string {
 export function enrichPagePlacementTypography(
   pages: NewspaperPage[],
   grid: PageGrid,
-  brandLanguage?: string
+  brandLanguage?: string,
+  publicationDate?: string,
+  publisherKey?: string
 ): NewspaperPage[] {
   if (!Array.isArray(pages) || pages.length === 0) return pages;
 
   const brandLangTrimmed = (brandLanguage || '').toLowerCase().slice(0, 2);
+  const resolvedPublisherKey = publisherKey || pages[0]?.tenantId;
+  const daySeed = computeEditionDaySeed(publicationDate, resolvedPublisherKey);
+  const dailyAccent = getDailyEditorialAccentPalette(daySeed);
 
   return pages.map((page) => {
     const blocks = page.blocks || [];
@@ -1769,8 +1762,35 @@ export function enrichPagePlacementTypography(
         ? detectIndicScript('', brandLanguage)
         : detectIndicScript(pageSampleText, brandLanguage);
     const pageLabels = getLocalizedPrintLabels(pageScript);
-    const pageSpecialBlocksMap = allocatePageSpecialBlocks(page, grid);
+    const pageSpecialBlocksMap = allocatePageSpecialBlocks(page, grid, daySeed);
     const singleTopAccentBlockId = resolveSingleTopAccentBlockId(blocks, pageSpecialBlocksMap);
+    const pageHeadlineVariantMap = allocatePageHeadlineVariants(
+      blocks.map((block, blockIndex) => {
+        const overrideVariant =
+          block.editorOverride?.headlineVariant ||
+          (block.headlineStyleLocked ? block.headlineVariant : undefined);
+        return {
+          placementId: block.placementId,
+          continuedFromPage: block.continuedFromPage,
+          styleVariant: block.styleVariant,
+          title: block.articleTitle,
+          subheadline: block.subheadline,
+          category: block.category,
+          kicker: block.kicker,
+          layoutRole: block.layoutRole,
+          columnSpan: block.columnSpan,
+          blockIndex,
+          pageNumber: page.pageNumber,
+          isSpecialBlock: !block.continuedFromPage && pageSpecialBlocksMap.has(block.placementId),
+          editorialPriority: block.priority?.editorialPriority,
+          overrideVariant,
+          isVariantOverridden: Boolean(overrideVariant),
+          daySeed,
+        };
+      }),
+      page.pageNumber,
+      daySeed
+    );
 
     const enrichedBlocks: ArticlePlacement[] = blocks.map((block, blockIndex) => {
       if (block.styleVariant === 'pocket_cartoon') {
@@ -1797,10 +1817,17 @@ export function enrichPagePlacementTypography(
         blockScript === 'en' && pageScript !== 'en' ? pageScript : blockScript;
       const lockedTypo = getLockedBodyTypography(effectiveTypoScript);
 
-      const headlineFontFamily = getHeadlineFontForScript(
-        blockScript,
-        blockIndex + page.pageNumber * 2
-      );
+      const allocatedHeadlineVariant = isContinuationBlock
+        ? 'classic_editorial'
+        : pageHeadlineVariantMap.get(blockIndex) ||
+          getBlockHeadlineDesignVariant(block, blockIndex, page.pageNumber, isSpecialBlock);
+      const headlineFontFamily = isContinuationBlock
+        ? getHeadlineFontForScript(blockScript, blockIndex + page.pageNumber * 2)
+        : getHeadlineFontForVariant(
+            blockScript,
+            allocatedHeadlineVariant,
+            blockIndex + page.pageNumber * 2
+          );
       const bodyFontFamily = getBodyFontForScript(effectiveTypoScript);
       const blockLabels = getLocalizedPrintLabels(blockScript);
       const categoryTheme = getCategoryColorTheme(
@@ -1828,7 +1855,7 @@ export function enrichPagePlacementTypography(
 
       const effectivePhotoPlacement = isContinuationBlock
         ? 'none'
-        : getDynamicPhotoPlacement(block, blockIndex, page.pageNumber);
+        : getDynamicPhotoPlacement(block, blockIndex, page.pageNumber, daySeed);
 
       // Compute 2D photoColumnSpan matching FittedTwoZonePhotoStory if not explicitly overridden
       let computedPhotoCols = block.photoColumnSpan;
@@ -1903,21 +1930,17 @@ export function enrichPagePlacementTypography(
             maxLines: effectiveColumnCount <= 2 && effectiveTitleText.length >= 44 ? 3 : effectiveColumnCount === 1 ? 3 : 2,
           });
 
-      const headlineVariant = getBlockHeadlineDesignVariant(
-        block,
-        blockIndex,
-        page.pageNumber,
-        isSpecialBlock
-      );
+      const headlineVariant = allocatedHeadlineVariant;
       const subheadlineVariant = getBlockSubheadlineVariant(
         block,
         blockIndex,
         page.pageNumber,
-        isSpecialBlock
+        isSpecialBlock,
+        daySeed
       );
 
       // Authoritative classic broadsheet ink hierarchy: deep charcoal + editorial crimson + restrained navy.
-      // Eliminates loud multi-color rainbow pages (magenta/emerald/purple/sienna) for print-press gravitas.
+      // Rotates subtly by daySeed so consecutive daily editions look fresh yet print-press authoritative.
       const editorialInkPairs: Array<[string, string]> = [
         ['#0f172a', '#991b1b'], // Deep Charcoal + Editorial Crimson
         ['#0f172a', '#b91c1c'], // Deep Charcoal + Press Red
@@ -1925,12 +1948,12 @@ export function enrichPagePlacementTypography(
         ['#1e3a8a', '#991b1b'], // Classic Navy + Editorial Crimson
         ['#0f172a', '#1e3a8a'], // Deep Charcoal + Classic Navy
       ];
-      const pair = editorialInkPairs[(blockIndex + page.pageNumber) % editorialInkPairs.length];
+      const pair = editorialInkPairs[(blockIndex + page.pageNumber + daySeed) % editorialInkPairs.length];
       const baseInk =
         isSpecialBlock && specialTemplate
           ? specialTemplate.headlineColor
           : block.layoutRole === 'LEAD'
-          ? '#0f172a'
+          ? dailyAccent.secondary
           : pair[0];
       const contrastInk =
         isSpecialBlock && specialTemplate
@@ -1941,7 +1964,7 @@ export function enrichPagePlacementTypography(
               ? '#0f172a'
               : '#991b1b')
           : block.layoutRole === 'LEAD'
-          ? '#b91c1c'
+          ? dailyAccent.contrastInk
           : pair[1];
 
       const normalizeColonSpacing = (txt: string) =>
@@ -2019,6 +2042,7 @@ export function enrichPagePlacementTypography(
         categoryAccentHex: categoryTheme.accentHex,
         categoryTintHex: categoryTheme.tintBgHex,
         showTopAccentRule: !isContinuationBlock && !isSpecialBlock && block.placementId === singleTopAccentBlockId,
+        topAccentRuleColor: dailyAccent.primary,
         specialBlockStyle: specialTemplate ? { ...specialTemplate } : undefined,
         datelineText,
         localizedLabels: {
