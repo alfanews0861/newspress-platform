@@ -91,69 +91,69 @@ export interface SpecialBlockTemplateStyle {
  */
 export const SPECIAL_BLOCK_TEMPLATES: SpecialBlockTemplateStyle[] = [
   {
-    // 1. Classic Oxford Double-Rule Feature Box (clean white newsprint with crisp double perimeter)
+    // 1. Classic Oxford Double-Rule Feature Box (warm ivory newsprint with crisp double perimeter)
     templateId: 'oxford_double_frame',
     boxVariant: 'double_oxford_frame',
-    backgroundColor: '#ffffff',
-    border: '1.25px solid #0f172a',
-    innerBorderColor: '#94a3b8',
-    topAccentBarColor: '#991b1b',
+    backgroundColor: '#fbfaf7',
+    border: '1.5px solid #0f172a',
+    innerBorderColor: '#64748b',
+    topAccentBarColor: '#8b1d24',
     headlineColor: '#0f172a',
     subheadlineColor: '#7f1d1d',
-    accentRuleColor: '#991b1b',
-    columnRuleColor: 'transparent',
+    accentRuleColor: '#8b1d24',
+    columnRuleColor: '#cbd5e1',
   },
   {
-    // 2. Classic Subtle Newsprint Tint Box (whisper-light flat tint, hairline perimeter, zero gradients)
+    // 2. Classic Newsprint Tint Box (visible warm sand tint, crisp perimeter, authoritative bottom rule)
     templateId: 'soft_alabaster_card',
     boxVariant: 'soft_editorial_card',
-    backgroundColor: '#f8fafc',
-    border: '1px solid #94a3b8',
-    borderBottom: '1.5px solid #0f172a',
+    backgroundColor: '#f4f1ea',
+    border: '1px solid #64748b',
+    borderBottom: '2px solid #0f172a',
     topAccentBarColor: '#0f172a',
     headlineColor: '#0f172a',
     subheadlineColor: '#334155',
-    accentRuleColor: '#991b1b',
-    columnRuleColor: 'transparent',
+    accentRuleColor: '#8b1d24',
+    columnRuleColor: '#cbd5e1',
   },
   {
-    // 3. Top & Bottom Classic Heavy Press Rules (open sides, authoritative Eenadu/Sakshi pullout)
+    // 3. Top & Bottom Classic Heavy Press Rules (open sides, authoritative broadsheet pullout)
     templateId: 'magazine_rule_pullout',
     boxVariant: 'top_bottom_heavy_rules',
-    backgroundColor: '#fffdf8',
-    borderTop: '2.5px solid #0f172a',
-    borderBottom: '1.5px solid #0f172a',
-    topAccentBarColor: '#991b1b',
-    headlineColor: '#991b1b',
+    backgroundColor: '#fdfaf2',
+    borderTop: '3px solid #8b1d24',
+    borderBottom: '2px solid #0f172a',
+    topAccentBarColor: '#8b1d24',
+    headlineColor: '#8b1d24',
     subheadlineColor: '#334155',
-    accentRuleColor: '#991b1b',
-    columnRuleColor: 'transparent',
+    accentRuleColor: '#8b1d24',
+    columnRuleColor: '#cbd5e1',
   },
   {
-    // 4. Classic Dark-Header Editorial Box (crisp charcoal header band, pure white print body)
+    // 4. Classic Dark-Header Editorial Box (crisp slate header band, light newsprint body)
     templateId: 'inverted_slate_banner',
     boxVariant: 'inverted_header_banner',
-    backgroundColor: '#ffffff',
-    headerBannerBg: '#0f172a',
+    backgroundColor: '#f8fafc',
+    headerBannerBg: '#1e293b',
     headerBannerInk: '#ffffff',
-    border: '1px solid #334155',
-    topAccentBarColor: '#0f172a',
+    border: '1.25px solid #1e293b',
+    topAccentBarColor: '#1e293b',
     headlineColor: '#ffffff',
     subheadlineColor: '#334155',
-    accentRuleColor: '#991b1b',
-    columnRuleColor: 'transparent',
+    accentRuleColor: '#b91c1c',
+    columnRuleColor: '#cbd5e1',
   },
   {
-    // 5. Classic Navy-Rule Box (crisp hairline border with restrained navy top rule)
+    // 5. Classic Navy-Rule Box (crisp hairline border with restrained navy top/left rule)
     templateId: 'floating_kicker_box',
     boxVariant: 'floating_kicker_frame',
-    backgroundColor: '#ffffff',
-    border: '1px solid #64748b',
+    backgroundColor: '#f4f6fa',
+    border: '1px solid #475569',
     topAccentBarColor: '#1e3a8a',
     headlineColor: '#0f172a',
     subheadlineColor: '#1e3a8a',
     accentRuleColor: '#1e3a8a',
-    columnRuleColor: 'transparent',
+    columnRuleColor: '#cbd5e1',
   },
 ];
 

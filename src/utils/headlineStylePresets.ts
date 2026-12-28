@@ -582,9 +582,7 @@ export interface DailyEditorialAccentPalette {
 const DAILY_EDITORIAL_ACCENTS: DailyEditorialAccentPalette[] = [
   { primary: '#8b1d24', secondary: '#0f172a', contrastInk: '#991b1b', label: 'Editorial Crimson' },
   { primary: '#1e3a8a', secondary: '#0f172a', contrastInk: '#991b1b', label: 'Royal Navy' },
-  { primary: '#0f172a', secondary: '#475569', contrastInk: '#b91c1c', label: 'Obsidian Slate' },
-  { primary: '#065f46', secondary: '#0f172a', contrastInk: '#065f46', label: 'Heritage Forest' },
-  { primary: '#7c2d12', secondary: '#1e293b', contrastInk: '#9a3412', label: 'Classic Sienna' },
+  { primary: '#0f172a', secondary: '#334155', contrastInk: '#991b1b', label: 'Obsidian Slate' },
 ];
 
 export function getDailyEditorialAccentPalette(daySeed?: number): DailyEditorialAccentPalette {
@@ -837,12 +835,10 @@ export function selectSmartHeadlineVariant(
           'classic_banner_double_rule',
           'top_double_rule',
           'dual_tone_contrast',
-          'classic_editorial',
-          'left_accent_rule',
         ];
         return leadRotation[daySeed % leadRotation.length];
       }
-      return (input.title || '').includes(':') ? 'dual_tone_contrast' : (daySeed % 2 === 0 ? 'top_double_rule' : 'left_accent_rule');
+      return (input.title || '').includes(':') ? 'dual_tone_contrast' : 'top_double_rule';
     }
     if (!isSpecialBlock && cols >= 3) {
       const innerLeadRotation: HeadlineDesignVariant[] = [

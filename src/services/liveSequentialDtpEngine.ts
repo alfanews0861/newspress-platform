@@ -38,6 +38,7 @@ import {
 } from './pagePlanningEngine';
 import { enforceEditionBottomFlush } from './bottomFlushSolver';
 import { EditorialFillerService } from './editorialFillerService';
+import { EditionContentEligibilityService } from './editionContentEligibilityService';
 import { autoExpandTrailingStoriesViaServer } from './storyFitClient';
 import {
   detectIndicScript,
@@ -674,9 +675,14 @@ export async function composeEditionLiveSequentialDtp(
       });
     }
     // Front Page chief-editor rule: guarantee the Page 1 Top Lead slot showcases a strong photograph
-    // whenever any photo-bearing story is queued on Page 1.
+    // ONLY by promoting genuine hard-news / political / national / breaking photo stories — NEVER glamour/cinema/viral fluff!
     if (pIdx === 0 && queue.length > 1 && !queue[0].imageUrl) {
-      const photoIdx = queue.findIndex((it, idx) => idx > 0 && Boolean(it.imageUrl));
+      const photoIdx = queue.findIndex(
+        (it, idx) =>
+          idx > 0 &&
+          Boolean(it.imageUrl) &&
+          !EditionContentEligibilityService.isSoftEntertainmentOrGlamour(it.story)
+      );
       if (photoIdx > 0) {
         const [promoted] = queue.splice(photoIdx, 1);
         const demoted = queue[0];
@@ -1296,9 +1302,9 @@ export async function composeEditionLiveSequentialDtp(
           }
         }
 
-        // Priority 3: Bottom-flush snap up to 165px so uniform-width columns align cleanly with the footer/ad
+        // Priority 3: Tight bottom-flush snap ONLY for small slivers (<= 24px) — never inject 165px hollow white gaps!
         const finalRem = Math.round(limitY - (blk.y + blk.height));
-        if (finalRem > 0 && finalRem <= 165) {
+        if (finalRem > 0 && finalRem <= 24) {
           blk.height += finalRem;
         }
       }

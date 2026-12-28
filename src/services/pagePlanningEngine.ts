@@ -2043,21 +2043,54 @@ export class PagePlanningEngine {
       return true;
     };
 
-    const pickSparsestPageIdx = (preferredIdx: number, allowOverBudget: boolean): number => {
-      let bestPageIdx = -1;
-      let lowestRatio = Infinity;
-      for (let pIdx = 0; pIdx < totalPages; pIdx++) {
-        if (pageStoryBatches[pIdx].length >= maxPerPage) continue;
-        const ratio = pageBatchEstArea[pIdx] / Math.max(1, pageUsableAreaBudget[pIdx]);
-        if (!allowOverBudget && ratio >= 1.15 && pageStoryBatches[pIdx].length >= 4) continue;
-        const sectionDistPenalty = Math.abs(pIdx - preferredIdx) * 0.04;
-        const scoreRatio = ratio + sectionDistPenalty;
-        if (scoreRatio < lowestRatio) {
-          lowestRatio = scoreRatio;
-          bestPageIdx = pIdx;
+    const countSameTopicOnPage = (pIdx: number, story: NewsArticle): number => {
+      const toks = extractHeadlineTopicTokens(story);
+      if (toks.length < 2) return 0;
+      let count = 0;
+      for (const existing of pageStoryBatches[pIdx]) {
+        if (areStoriesSameTopicCluster(extractHeadlineTopicTokens(existing.story), toks)) {
+          count++;
         }
       }
-      return bestPageIdx;
+      return count;
+    };
+
+    const pickSparsestPageIdx = (
+      preferredIdx: number,
+      allowOverBudget: boolean,
+      storyForGuard?: NewsArticle
+    ): number => {
+      const isSoft =
+        storyForGuard && totalPages >= 4
+          ? EditionContentEligibilityService.isSoftEntertainmentOrGlamour(storyForGuard)
+          : false;
+      const findBest = (strictTopicCap: boolean, forbidFrontForSoft: boolean): number => {
+        let bestPageIdx = -1;
+        let lowestRatio = Infinity;
+        for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+          if (forbidFrontForSoft && pIdx === 0) continue;
+          if (pageStoryBatches[pIdx].length >= maxPerPage) continue;
+          if (strictTopicCap && storyForGuard && countSameTopicOnPage(pIdx, storyForGuard) >= 2) continue;
+          const ratio = pageBatchEstArea[pIdx] / Math.max(1, pageUsableAreaBudget[pIdx]);
+          if (!allowOverBudget && ratio >= 1.15 && pageStoryBatches[pIdx].length >= 4) continue;
+          const sectionDistPenalty = Math.abs(pIdx - preferredIdx) * 0.04;
+          const scoreRatio = ratio + sectionDistPenalty;
+          if (scoreRatio < lowestRatio) {
+            lowestRatio = scoreRatio;
+            bestPageIdx = pIdx;
+          }
+        }
+        return bestPageIdx;
+      };
+      if (isSoft) {
+        const safe = findBest(true, true);
+        if (safe !== -1) return safe;
+        const softSpread = findBest(false, true);
+        if (softSpread !== -1) return softSpread;
+      }
+      const topicSafe = findBest(true, false);
+      if (topicSafe !== -1) return topicSafe;
+      return findBest(false, false);
     };
 
     // =========================================================================
@@ -2086,7 +2119,12 @@ export class PagePlanningEngine {
     // 1A. Reserve 1–2 Front Page slots for top non-leader Breaking / Major Public-Interest stories
     const breakingSlotQuota = frontPageTargetCount >= 6 ? 2 : frontPageTargetCount >= 3 ? 1 : 0;
     const breakingCandidates = primaryPool
-      .filter((e) => e.priority.isBreakingCandidate && (!e.priority.leaderRank || e.priority.leaderRank === 0))
+      .filter(
+        (e) =>
+          e.priority.isBreakingCandidate &&
+          (!e.priority.leaderRank || e.priority.leaderRank === 0) &&
+          !EditionContentEligibilityService.isSoftEntertainmentOrGlamour(e.story)
+      )
       .sort((a, b) => (a.tier !== b.tier ? a.tier - b.tier : b.score - a.score));
 
     const pickedBreakingForFront: ScoredStoryEntry[] = [];
@@ -2133,7 +2171,10 @@ export class PagePlanningEngine {
         const beat = EditionContentEligibilityService.classifyBroadsheetSection(entry.story, totalPages);
         const targetIdx = beat.targetPageIndex;
         const underArea = pageBatchEstArea[targetIdx] < pageUsableAreaBudget[targetIdx] * 1.05;
-        if (pageStoryBatches[targetIdx].length < maxPerPage && (underArea || pageStoryBatches[targetIdx].length < 4)) {
+        const sameTopicOnTarget = countSameTopicOnPage(targetIdx, entry.story);
+        if (sameTopicOnTarget >= 2 && totalPages > 1) {
+          overflowEntries.push(entry);
+        } else if (pageStoryBatches[targetIdx].length < maxPerPage && (underArea || pageStoryBatches[targetIdx].length < 4)) {
           assignToPage(targetIdx, entry, false, beat.isNativeMatch);
         } else if (
           targetIdx === 0 &&
@@ -2143,7 +2184,7 @@ export class PagePlanningEngine {
         ) {
           assignToPage(1, entry, false, true);
         } else if (isMandatory) {
-          const spillIdx = pickSparsestPageIdx(targetIdx, true);
+          const spillIdx = pickSparsestPageIdx(targetIdx, true, entry.story);
           if (spillIdx !== -1) {
             assignToPage(spillIdx, entry, false, false);
           } else {
@@ -2164,6 +2205,9 @@ export class PagePlanningEngine {
       const promotable = primaryPool
         .filter((e) => !pageStoryBatches[0].some((f) => f.story.articleId === e.story.articleId))
         .filter((e) => {
+          if (totalPages >= 4 && EditionContentEligibilityService.isSoftEntertainmentOrGlamour(e.story)) {
+            return false;
+          }
           const tIdx = resolveTargetPageIndexForStory(e.story, totalPages);
           return tIdx <= 2 || pageStoryBatches[tIdx].length > 3 || primaryPool.length <= totalPages * 2;
         })
@@ -2223,7 +2267,7 @@ export class PagePlanningEngine {
       if (sparseTarget !== -1) {
         assignToPage(sparseTarget, entry, false, false);
       } else {
-        const bestPageIdx = pickSparsestPageIdx(resolveTargetPageIndexForStory(entry.story, totalPages), entry.tier <= 2);
+        const bestPageIdx = pickSparsestPageIdx(resolveTargetPageIndexForStory(entry.story, totalPages), entry.tier <= 2, entry.story);
         if (bestPageIdx !== -1) {
           assignToPage(bestPageIdx, entry, false, false);
         } else {
@@ -2234,7 +2278,7 @@ export class PagePlanningEngine {
 
     for (const entry of otherOverflow) {
       const preferredIdx = resolveTargetPageIndexForStory(entry.story, totalPages);
-      const bestPageIdx = pickSparsestPageIdx(preferredIdx, entry.tier <= 2);
+      const bestPageIdx = pickSparsestPageIdx(preferredIdx, entry.tier <= 2, entry.story);
       if (bestPageIdx !== -1) {
         assignToPage(bestPageIdx, entry, false, false);
       } else {
@@ -2249,6 +2293,9 @@ export class PagePlanningEngine {
     for (let pIdx = 0; pIdx < totalPages; pIdx++) {
       if (pIdx === 0) {
         pageStoryBatches[0].sort((a, b) => {
+          const softA = EditionContentEligibilityService.isSoftEntertainmentOrGlamour(a.story) ? 1 : 0;
+          const softB = EditionContentEligibilityService.isSoftEntertainmentOrGlamour(b.story) ? 1 : 0;
+          if (softA !== softB) return softA - softB;
           if (a.tier !== b.tier) return a.tier - b.tier;
           const rA = a.priority.leaderRank && a.priority.leaderRank > 0 ? a.priority.leaderRank : 99;
           const rB = b.priority.leaderRank && b.priority.leaderRank > 0 ? b.priority.leaderRank : 99;

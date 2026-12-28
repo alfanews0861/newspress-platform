@@ -596,8 +596,8 @@ export class EditionContentEligibilityService {
     };
 
     const sportsCinemaScore = scoreMatch(
-      /sport|cinema|entertain|cricket|movie|film|tollywood|bollywood|క్రీడ|సినిమా|వినోద|కళలు/,
-      /క్రికెట్|సయ్యద్\s*ముస్తాక్|ముస్తాక్\s*అలీ|వన్డే|టీ20|టీమ్\s*ఇండియా|టెస్టు\s*మ్యాచ్|ఐపీఎల్|బుమ్రా|రోహిత్\s*శర్మ|కోహ్లీ|గిల్|సూర్యకుమార్|గంభీర్|గావస్కర్|శ్రీకాంత్|బీసీసీఐ|సూర్యవంశీ|వైభవ్\s*సూర్యవంశీ|గగన్\s*నారంగ్|ప్యూమా|పుమా|శ్రీలంక\s*సిరీస్|సిరీస్‌|బ్యాడ్మింటన్|సింధు|ఫుట్‌బాల్|ఒలింపిక్|కబడ్డీ|చెస్|సినిమా|రాజమౌళి|ప్రభాస్|మహేశ్\s*బాబు|అల్లు\s*అర్జున్|ఎన్టీఆర్|చిరంజీవి|బాలకృష్ణ|మోక్షజ్ఞ|నాగచైతన్య|నితిన్|మంచు\s*మనోజ్|కమల్\s*హాసన్\s*సినిమా|అలియాస్\s*రుక్మిణి|వృషకర్మ|ట్రైలర్|టీజర్|పాట\s*విడుదల|బాక్సాఫీస్|హీరోయిన్|దర్శకుడు|నటుడు|నటి|ఓటీటీ|క్రీడ|స్పోర్ట్స్|sport|cricket|\bodi\b|\bt20\b|syed\s*mushtaq|bumrah|rohit\s*sharma|gambhir|gavaskar|bcci|puma|vaibhav|suryavanshi|\bipl\b|cinema|movie|film|trailer|box\s*office|rajamouli|tollywood|bollywood/
+      /sport|cinema|entertain|cricket|movie|film|tollywood|bollywood|glamour|celebrity|lifestyle|fashion|viral|social\s*media|క్రీడ|సినిమా|వినోద|కళలు|గ్లామర్|సెలబ్రిటీ/,
+      /క్రికెట్|సయ్యద్\s*ముస్తాక్|ముస్తాక్\s*అలీ|వన్డే|టీ20|టీమ్\s*ఇండియా|టెస్టు\s*మ్యాచ్|ఐపీఎల్|బుమ్రా|రోహిత్\s*శర్మ|కోహ్లీ|గిల్|సూర్యకుమార్|గంభీర్|గావస్కర్|శ్రీకాంత్|బీసీసీఐ|సూర్యవంశీ|వైభవ్\s*సూర్యవంశీ|గగన్\s*నారంగ్|ప్యూమా|పుమా|శ్రీలంక\s*సిరీస్|సిరీస్‌|బ్యాడ్మింటన్|సింధు|ఫుట్‌బాల్|ఒలింపిక్|కబడ్డీ|చెస్|సినిమా|రాజమౌళి|ప్రభాస్|మహేశ్\s*బాబు|అల్లు\s*అర్జున్|ఎన్టీఆర్|చిరంజీవి|బాలకృష్ణ|మోక్షజ్ఞ|నాగచైతన్య|నితిన్|మంచు\s*మనోజ్|కమల్\s*హాసన్\s*సినిమా|అలియాస్\s*రుక్మిణి|వృషకర్మ|ట్రైలర్|టీజర్|పాట\s*విడుదల|బాక్సాఫీస్|హీరోయిన్|హీరో|దర్శకుడు|నటుడు|నటి|ఓటీటీ|క్రీడ|స్పోర్ట్స్|సెలబ్రిటీ|గ్లామర్|గ్లామరస్|ట్రేడింగ్\s*ఫొటో|ట్రెండింగ్\s*ఫొటో|ఫొటోషూట్|ఫోటోషూట్|హాట్\s*ఫొటో|బోల్డ్\s*ఫొటో|విందు|సోషల్\s*మీడియా.*ఫొటో|వైరల్\s*(ఫొటో|వీడియో|రీల్)|రీల్స్|రీల్|స్టంట్|అనసూయ|ఇన్‌స్టా|సోషల్\s*మీడియాలో|sport|cricket|\bodi\b|\bt20\b|syed\s*mushtaq|bumrah|rohit\s*sharma|gambhir|gavaskar|bcci|puma|vaibhav|suryavanshi|\bipl\b|cinema|movie|film|trailer|box\s*office|rajamouli|tollywood|bollywood|celebrity|glamour|glamorous|photoshoot|trending\s*photo|viral\s*(photo|video|reel)|gossip|reels?|stunt|fashion|lifestyle|instagram/
     );
 
     const crimeLawScore = scoreMatch(
@@ -612,7 +612,7 @@ export class EditionContentEligibilityService {
 
     const eduHealthTechScore = scoreMatch(
       /tech|science|health|educat|medical|devotion|cultur|విద్య|ఆరోగ్య|వైద్య|ఆధ్యాత్మిక|టెక్నాలజీ/,
-      /ఎగ్జామ్|ప్రిప్\s*కరో|విద్యార్థి|పరీక్షలు|పాఠశాల|కళాశాల|విశ్వవిద్యాలయ|యూనివర్సిటీ|స్కాలర్‌షిప్|వైద్య|ఆరోగ్య|ఆసుపత్రి|పిత్తాశయం|శస్త్రచికిత్స|డాక్టర్|వ్యాక్సిన్|క్యాన్సర్|ఓపెన్‌ఏఐ|చాట్‌జీపీటీ|యాపిల్|ఐఫోన్|బీఐఎస్|ఇన్‌స్టాగ్రామ్|ఇన్‌స్టా\s*ఫర్\s*టీవీ|యాప్|స్మార్ట్‌ఫోన్|టెక్నాలజీ|శాస్త్ర|ఇస్రో|దీపోత్సవ|దేవాలయ|తిరుమల|టీటీడీ|education|exam|student|university|health|hospital|surgery|doctor|medical|openai|chatgpt|apple|iphone|tech|science|isro|smartphone/
+      /ఎగ్జామ్|ప్రిప్\s*కరో|విద్యార్థి|పరీక్షలు|పాఠశాల|కళాశాల|విశ్వవిద్యాలయ|యూనివర్సిటీ|స్కాలర్‌షిప్|వైద్య|ఆరోగ్య|ఆసుపత్రి|పిత్తాశయం|శస్త్రచికిత్స|డాక్టర్|వ్యాక్సిన్|క్యాన్సర్|ఓపెన్‌ఏఐ|చాట్‌జీపీటీ|యాపిల్|ఐఫోన్|బీఐఎస్|ఇన్‌స్టా\s*ఫర్\s*టీవీ|యాప్|స్మార్ట్‌ఫోన్|టెక్నాలజీ|శాస్త్ర|ఇస్రో|దీపోత్సవ|దేవాలయ|తిరుమల|టీటీడీ|శ్రీశైలం|ఇంద్రకీలాద్రి|education|exam|student|university|health|hospital|surgery|doctor|medical|openai|chatgpt|apple|iphone|tech|science|isro|smartphone/
     );
 
     const districtScore = scoreMatch(
@@ -627,8 +627,8 @@ export class EditionContentEligibilityService {
 
     const politicsNationalScore =
       scoreMatch(
-        /politic|govern|national|parliament|assembly|రాజకీయ|జాతీ/,
-        /రాష్ట్రపతి\s*పాలన|డీలిమిటేషన్|లోక్‌సభ|రాజ్యసభ|పార్లమెంట్|అసెంబ్లీ|బీజేపీ|బీఆర్ఎస్|వైఎస్సార్సీపీ|వైసీపీ|టీడీపీ|జనసేన|కాంగ్రెస్|కూటమి|ప్రధాని\s*మోదీ|అమిత్\s*షా|రాహుల్\s*గాంధీ|చంద్రబాబు|రేవంత్|పవన్\s*కల్యాణ్|వైఎస్\s*జగన్|కేసీఆర్|కేటీఆర్|నారా\s*లోకేశ్|కమల్\s*హాసన్|సంజయ్\s*సింగ్|కిరణ్\s*రిజిజు|గవర్నర్|ఎన్నికల\s*సంఘం|political|parliament|assembly|cabinet|election|delhi/
+        /politic|govern|national|international|world|parliament|assembly|రాజకీయ|జాతీ|అంతర్జాతీ/,
+        /రాష్ట్రపతి\s*పాలన|డీలిమిటేషన్|లోక్‌సభ|రాజ్యసభ|పార్లమెంట్|అసెంబ్లీ|బీజేపీ|బీఆర్ఎస్|వైఎస్సార్సీపీ|వైసీపీ|టీడీపీ|జనసేన|కాంగ్రెస్|కూటమి|ప్రధాని\s*మోదీ|అమిత్\s*షా|రాహుల్\s*గాంధీ|చంద్రబాబు|రేవంత్|పవన్\s*కల్యాణ్|వైఎస్\s*జగన్|కేసీఆర్|కేటీఆర్|నారా\s*లోకేశ్|కమల్\s*హాసన్|సంజయ్\s*సింగ్|కిరణ్\s*రిజిజు|గవర్నర్|ఎన్నికల\s*సంఘం|డొనాల్డ్\s*ట్రంప్|ట్రంప్|షేక్\s*హసీనా|పుతిన్|జెలెన్‌స్కీ|బైడెన్|అమెరికా\s*అధ్యక్ష|వైమానిక\s*దాడి|ప్రతీకార\s*దాడు|బంకర్\s*బాంబు|గ్రెనేడ్\s*బాంబు|సుంకాలు|టారిఫ్|యుద్ధం|పీఎం\s*కిసాన్|ఉక్కు\s*కర్మాగారం|విశాఖ\s*ఉక్కు|political|parliament|assembly|cabinet|election|delhi|donald\s*trump|trump|sheikh\s*hasina|putin|airstrike|war|tariffs?|bunker\s*bomb|pentagon|white\s*house|united\s*nations/
       ) +
       (evalPol.leaderRank > 0 ? 45 : 0);
 
@@ -681,6 +681,31 @@ export class EditionContentEligibilityService {
   }
 
   /**
+   * Detects soft entertainment, celebrity glamour, viral photo/reel galleries, gossip,
+   * and sports/cinema stories that belong on Page 8 and must NEVER hijack the Front Page #1 Lead.
+   */
+  public static isSoftEntertainmentOrGlamour(article: NewsArticle): boolean {
+    const evalPol = this.evaluateLeaderAndPoliticalPriority(article);
+    if (evalPol.leaderRank > 0) return false;
+    const catText = `${article.category || ''} ${(article.tags || []).join(' ')} ${(article as any).printPageSection || ''}`.toLowerCase();
+    const hlText = `${article.headline || ''} ${article.subheadline || ''}`.toLowerCase();
+    const leadText = `${article.leadParagraph || ''}`.slice(0, 220).toLowerCase();
+
+    const hardGeopoliticsRe = /డొనాల్డ్\s*ట్రంప్|ట్రంప్|ప్రధాని|ముఖ్యమంత్రి|సీఎం|సుప్రీంకోర్టు|హైకోర్టు|పార్లమెంట్|అసెంబ్లీ|యుద్ధం|వైమానిక\s*దాడి|బాంబు|సుంకాలు|పీఎం\s*కిసాన్|ఉక్కు\s*కర్మాగారం|trump|prime\s*minister|chief\s*minister|parliament|supreme\s*court|airstrike|war|tariff|disaster|earthquake/i;
+    if (hardGeopoliticsRe.test(hlText)) return false;
+
+    const glamourSoftRe = /సెలబ్రిటీ|గ్లామర్|గ్లామరస్|ట్రేడింగ్\s*ఫొటో|ట్రెండింగ్\s*ఫొటో|ఫొటోషూట్|ఫోటోషూట్|హాట్\s*ఫొటో|బోల్డ్\s*ఫొటో|గ్లామర్\s*విందు|సోషల్\s*మీడియాలో.*ఫొటో|వైరల్\s*(ఫొటో|వీడియో|రీల్)|రీల్\s*వీడియో|రీల్స్|స్టంట్\s*కోసం|అనసూయ|సినిమా\s*వార్త|హీరోయిన్|బాక్సాఫీస్|ట్రైలర్|టీజర్|ఓటీటీ|కలెక్షన్ల|celebrity|glamour|glamorous|photoshoot|trending\s*photo|viral\s*(photo|video|reel)|gossip|reels?|stunt|tollywood|bollywood|box\s*office|teaser|trailer/i;
+    if (glamourSoftRe.test(hlText) || glamourSoftRe.test(catText)) return true;
+
+    const catSoftRe = /\b(sport|cinema|entertain|movie|film|glamour|celebrity|lifestyle|fashion|viral)\b|క్రీడ|సినిమా|వినోద|గ్లామర్|సెలబ్రిటీ/i;
+    if (catSoftRe.test(catText)) return true;
+
+    const beat = this.classifyBroadsheetSection(article, 8);
+    if (beat.sectionKey === 'sports_cinema' && beat.isNativeMatch) return true;
+    return glamourSoftRe.test(leadText);
+  }
+
+  /**
    * Computes deterministic score for Tier 3 free app news so highest-scoring political,
    * leader-stature, and breaking stories lead appropriately across the edition.
    */
@@ -688,7 +713,12 @@ export class EditionContentEligibilityService {
     const newsScore = typeof article.newsScore === 'number' ? article.newsScore : 50;
     const publicInterest = typeof article.publicInterestScore === 'number' ? article.publicInterestScore : 50;
     const evalPol = this.evaluateLeaderAndPoliticalPriority(article);
+    const hlLower = `${article.headline || ''}`.toLowerCase();
+    const majorGlobalBonus = /డొనాల్డ్\s*ట్రంప్|ట్రంప్|షేక్\s*హసీనా|పుతిన్|వైమానిక\s*దాడి|బంకర్\s*బాంబు|గ్రెనేడ్\s*బాంబు|సుంకాలు|టారిఫ్|ఉక్కు\s*కర్మాగారం|విశాఖ\s*ఉక్కు|పీఎం\s*కిసాన్|donald\s*trump|trump|airstrike|war|tariff|bunker\s*bomb|steel\s*plant|disaster/i.test(hlLower)
+      ? 210
+      : 0;
     const breakingBonus = article.isBreaking ? 190 : evalPol.isBreakingCandidate ? 120 : 0;
+    const softPenalty = this.isSoftEntertainmentOrGlamour(article) ? -650 : 0;
     const hasImg = Boolean(article.heroImageUrl || article.imageUrl || article.coverImageUrl || article.hasPhotography);
     const imageBonus = hasImg ? 45 : 0;
     const bodyLen = `${article.leadParagraph || ''} ${article.bodyContent || ''}`.trim().length;
@@ -698,9 +728,11 @@ export class EditionContentEligibilityService {
       publicInterest * 4 +
       evalPol.leaderBonus +
       evalPol.politicalBonus +
+      majorGlobalBonus +
       breakingBonus +
       imageBonus +
-      lengthBonus
+      lengthBonus +
+      softPenalty
     );
   }
 }

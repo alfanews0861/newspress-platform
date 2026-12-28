@@ -5108,7 +5108,7 @@ function computeServerEditionDaySeed(rawDate, publisherKey) {
   return ((dayPart + (pubHash % 997003)) >>> 0);
 }
 
-const SERVER_DAILY_ACCENTS = ['#8b1d24', '#1e3a8a', '#0f172a', '#065f46', '#7c2d12'];
+const SERVER_DAILY_ACCENTS = ['#8b1d24', '#1e3a8a', '#0f172a'];
 
 // Broadsheet editorial headline variant planner (strict per-page restraint; NO solid reverse banners on Page 1)
 function resolveServerPageHeadlineDesignMap(blocks, pageNum, daySeed = 0) {
@@ -5117,6 +5117,7 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum, daySeed = 0) {
 
   const isFrontPage = Number(pageNum) === 1;
   const safeDaySeed = Number.isFinite(daySeed) ? Math.abs(Math.trunc(daySeed)) : 0;
+  const normRole = (b) => String(b && b.layoutRole ? b.layoutRole : 'STANDARD').toUpperCase().replace(/^MAIN_LEAD$/, 'LEAD');
   const hasInvertedSpecialBox = blocks.some(
     (b) => b && !b.continuedFromPage && b.specialBlockStyle && b.specialBlockStyle.boxVariant === 'inverted_header_banner'
   );
@@ -5130,14 +5131,13 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum, daySeed = 0) {
       !b.specialBlockStyle &&
       b.styleVariant !== 'pocket_cartoon' &&
       (Number(b.columnSpan) || 1) >= 3 &&
-      (Number(b.height) || 0) >= 165;
+      (Number(b.height) || 0) >= 150;
 
     bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && (b.headlineVariant === 'framed_banner' || b.headlineVariant === 'reverse_ribbon_banner'));
     if (bannerIdx < 0) {
-      bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && b.layoutRole === 'SECONDARY_LEAD');
+      bannerIdx = blocks.findIndex((b) => isBannerEligible(b) && normRole(b) === 'SECONDARY_LEAD');
     }
     if (bannerIdx < 0) {
-      // Only place on an inside page when a qualifying non-top or lead multi-col story exists
       let bestScore = -1;
       for (let i = 0; i < blocks.length; i++) {
         const b = blocks[i];
@@ -5212,9 +5212,10 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum, daySeed = 0) {
     const hlLineCount = Array.isArray(b.headlineLines) ? b.headlineLines.filter(Boolean).length : 1;
     const rawVar = b.headlineVariant || 'classic_editorial';
 
+    const roleUpper = normRole(b);
     // Never allow solid dark/maroon reverse banner on Page 1
     if (isFrontPage && (rawVar === 'framed_banner' || rawVar === 'reverse_ribbon_banner')) {
-      const leadFallback = ['classic_banner_double_rule', 'top_double_rule', 'dual_tone_contrast', 'classic_editorial', 'left_accent_rule'];
+      const leadFallback = ['classic_banner_double_rule', 'top_double_rule', 'dual_tone_contrast'];
       map.set(i, cols >= 3 ? leadFallback[safeDaySeed % leadFallback.length] : 'top_double_rule');
       doubleRuleCount++;
       continue;
@@ -5241,9 +5242,13 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum, daySeed = 0) {
     } else if (rawVar === 'strap_punchline' && hlLineCount >= 2) {
       map.set(i, 'strap_punchline');
       strapCount++;
+    } else if (isFrontPage && roleUpper === 'LEAD' && cols >= 3) {
+      const leadFallback = ['classic_banner_double_rule', 'top_double_rule', 'dual_tone_contrast'];
+      map.set(i, leadFallback[safeDaySeed % leadFallback.length]);
+      doubleRuleCount++;
     } else if (
       doubleRuleCount < 2 &&
-      (b.layoutRole === 'FEATURE' || (b.specialBlockStyle && cols >= 2 && rawVar === 'diamond_divider'))
+      (roleUpper === 'FEATURE' || (b.specialBlockStyle && cols >= 2 && rawVar === 'diamond_divider'))
     ) {
       map.set(i, 'top_double_rule');
       doubleRuleCount++;
@@ -5251,7 +5256,7 @@ function resolveServerPageHeadlineDesignMap(blocks, pageNum, daySeed = 0) {
       hlLineCount >= 2 &&
       cols >= 2 &&
       strapCount < 2 &&
-      (rawVar === 'two_tone_ink' || (rawVar === 'classic_editorial' && (b.layoutRole === 'SECONDARY_LEAD' || (i + pageNum + safeDaySeed) % 3 === 0)))
+      (rawVar === 'two_tone_ink' || (rawVar === 'classic_editorial' && (roleUpper === 'SECONDARY_LEAD' || (i + pageNum + safeDaySeed) % 3 === 0)))
     ) {
       map.set(i, 'strap_punchline');
       strapCount++;
@@ -5815,7 +5820,7 @@ function buildServerPrintHtml({
             if (isContinuation) {
               return `${basePos}padding:5px 6px;background:#fafafa;border-top:1px solid #64748b;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1px solid #94a3b8;' : ''}`;
             }
-            return `${basePos}padding:5px 6px;background:#ffffff;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1px solid #94a3b8;' : ''}`;
+            return `${basePos}padding:6px 7px;background:#ffffff;${hasRightNeighbor ? 'border-right:1px solid #cbd5e1;' : ''}${hasBottomNeighbor ? 'border-bottom:1.25px solid #64748b;' : ''}`;
           })();
 
           // Structural magazine frame overlays (NO generic ❖ diamond strip)
@@ -12992,14 +12997,257 @@ async function fetchStoriesForNightlyPublication(db, pub) {
     collected.push({ ...item });
   }
 
+  // Editorial ranking: Tenant own first -> Hard-news / Leader Stature / Geopolitical Breaking -> Soft/Glamour strictly last!
   collected.sort((a, b) => {
-    if (a.isTenantOwn !== b.isTenantOwn) return a.isTenantOwn ? -1 : 1;
-    const tDiff = String(b.publishedAt || '').localeCompare(String(a.publishedAt || ''));
-    if (tDiff !== 0) return tDiff;
-    return (b.newsScore || 0) - (a.newsScore || 0);
+    const scoreDiff = scoreNightlyStoryForFrontPage(b) - scoreNightlyStoryForFrontPage(a);
+    if (Math.abs(scoreDiff) > 5) return scoreDiff;
+    return String(b.publishedAt || '').localeCompare(String(a.publishedAt || ''));
   });
 
-  return collected.slice(0, 64);
+  // Deduplicate near-identical headline clusters across the nightly edition
+  const deduped = [];
+  const usedTopics = [];
+  for (const st of collected) {
+    const tok = extractNightlyTopicTokens(st.headline);
+    if (tok.length >= 3 && usedTopics.some((prev) => areNightlyTopicsSimilar(prev, tok))) {
+      continue;
+    }
+    deduped.push(st);
+    if (tok.length >= 2) usedTopics.push(tok);
+  }
+
+  return deduped.slice(0, 84);
+}
+
+function evaluateNightlyLeaderAndPriority(st) {
+  const hl = `${st?.headline || ''} ${st?.subheadline || ''}`.toLowerCase();
+  const lead = `${st?.leadParagraph || ''}`.slice(0, 240).toLowerCase();
+  const text = `${hl} ${lead}`;
+  const leaderTiers = [
+    { rank: 1, bonus: 650, re: /ప్రధాని\s*మోదీ|నరేంద్ర\s*మోదీ|ప్రధాన\s*మంత్రి\s*మోదీ|\bpm\s*modi\b|narendra\s*modi|prime\s*minister\s*modi/i },
+    { rank: 2, bonus: 540, re: /సీఎం\s*చంద్రబాబు|ముఖ్యమంత్రి\s*చంద్రబాబు|చంద్రబాబు\s*నాయుడు|సీఎం\s*రేవంత్|ముఖ్యమంత్రి\s*రేవంత్|రేవంత్\s*రెడ్డి|cm\s*chandrababu|revanth\s*reddy|chief\s*minister/i },
+    { rank: 3, bonus: 440, re: /పవన్\s*కల్యాణ్|డిప్యూటీ\s*సీఎం|అమిత్\s*షా|రాహుల్\s*గాంధీ|వైఎస్\s*జగన్|కేసీఆర్|కేటీఆర్|నారా\s*లోకేశ్|రాష్ట్రపతి|pawan\s*kalyan|amit\s*shah|rahul\s*gandhi|jagan|kcr|ktr|deputy\s*cm|president\s*of\s*india/i },
+    { rank: 4, bonus: 320, re: /కేంద్ర\s*మంత్రి|రాష్ట్ర\s*మంత్రి|గవర్నర్|డీకే\s*శివకుమార్|సిద్దరామయ్య|స్టాలిన్|యోగి|union\s*minister|governor|dk\s*shivakumar|stalin|yogi/i },
+  ];
+  let leaderRank = 0;
+  let leaderBonus = 0;
+  for (const lt of leaderTiers) {
+    if (lt.re.test(hl) || (leaderRank === 0 && lt.re.test(text))) {
+      leaderRank = lt.rank;
+      leaderBonus = lt.re.test(hl) ? lt.bonus : Math.round(lt.bonus * 0.72);
+      break;
+    }
+  }
+  const majorGlobalRe = /డొనాల్డ్\s*ట్రంప్|ట్రంప్|షేక్\s*హసీనా|పుతిన్|జెలెన్‌స్కీ|బైడెన్|అమెరికా\s*అధ్యక్ష|వైమానిక\s*దాడి|ప్రతీకార\s*దాడు|బంకర్\s*బాంబు|గ్రెనేడ్\s*బాంబు|సుంకాలు|టారిఫ్|యుద్ధం|పీఎం\s*కిసాన్|విశాఖ\s*ఉక్కు|ఉక్కు\s*కర్మాగారం|సుప్రీంకోర్టు|హైకోర్టు|ఆర్బీఐ|బడ్జెట్|ఎన్నికల\s*సంఘం|donald\s*trump|trump|sheikh\s*hasina|putin|airstrike|war|tariff|bunker\s*bomb|steel\s*plant|supreme\s*court|pm\s*kisan|budget|rbi/i;
+  const breakingRe = /బ్రేకింగ్|భారీ\s*ప్రమాదం|ఘోర\s*ప్రమాదం|దుర్ఘటన|మృతి|మృతులు|భూకంపం|తుపాను|వరద|అత్యవసర|కీలక\s*ఆదేశాలు|కీలక\s*నిర్ణయం|breaking|killed|dead|accident|disaster|earthquake|cyclone|flood|emergency|alert|verdict/i;
+  const majorGlobalBonus = majorGlobalRe.test(hl) ? 380 : majorGlobalRe.test(text) ? 210 : 0;
+  const isBreaking = Boolean(st?.isBreaking) || breakingRe.test(hl);
+  const breakingBonus = isBreaking ? 240 : 0;
+  return { leaderRank, leaderBonus, majorGlobalBonus, isBreaking, breakingBonus };
+}
+
+function isNightlySoftEntertainmentOrGlamour(st) {
+  const pol = evaluateNightlyLeaderAndPriority(st);
+  if (pol.leaderRank > 0 || pol.majorGlobalBonus >= 300) return false;
+  const cat = `${st?.category || ''}`.toLowerCase();
+  const hl = `${st?.headline || ''} ${st?.subheadline || ''}`.toLowerCase();
+  const lead = `${st?.leadParagraph || ''}`.slice(0, 220).toLowerCase();
+  const softRe = /సెలబ్రిటీ|గ్లామర్|గ్లామరస్|ట్రేడింగ్\s*ఫొటో|ట్రెండింగ్\s*ఫొటో|ఫొటోషూట్|ఫోటోషూట్|హాట్\s*ఫొటో|బోల్డ్\s*ఫొటో|గ్లామర్\s*విందు|సోషల్\s*మీడియా.*ఫొటో|వైరల్\s*(ఫొటో|వీడియో|రీల్)|రీల్స్|రీల్|స్టంట్\s*కోసం|అనసూయ|సినిమా|హీరోయిన్|హీరో|బాక్సాఫీస్|ట్రైలర్|టీజర్|ఓటీటీ|కలెక్షన్ల|నటి|నటుడు|దర్శకుడు|క్రికెట్|ఐపీఎల్|కోహ్లీ|రోహిత్\s*శర్మ|గంభీర్|బీసీసీఐ|వన్డే|టీ20|టెస్టు\s*మ్యాచ్|బ్యాడ్మింటన్|ఫుట్‌బాల్|celebrity|glamour|glamorous|photoshoot|trending\s*photo|viral\s*(photo|video|reel)|gossip|reels?|stunt|cinema|movie|film|tollywood|bollywood|box\s*office|teaser|trailer|cricket|ipl|bcci|sport/i;
+  if (softRe.test(hl) || softRe.test(cat)) return true;
+  if (/entertainment|cinema|glamour|celebrity|lifestyle|fashion|viral|sport|cricket|క్రీడ|సినిమా|వినోద/.test(cat)) return true;
+  return softRe.test(lead) && !/ప్రభుత్వ|మంత్రి|పోలీస్|కోర్టు|హత్య|ప్రమాదం|మృతి|రైతు|విద్యార్థి/.test(hl);
+}
+
+function classifyNightlyBroadsheetSection(st, totalPages) {
+  const cat = `${st?.category || ''}`.toLowerCase();
+  const hl = `${st?.headline || ''}`.toLowerCase();
+  const text = `${cat} ${hl} ${String(st?.leadParagraph || '').slice(0, 180).toLowerCase()}`;
+  const pol = evaluateNightlyLeaderAndPriority(st);
+  if (totalPages <= 1) return 0;
+  if (isNightlySoftEntertainmentOrGlamour(st)) return totalPages >= 8 ? 7 : totalPages - 1;
+  if (/హత్య|మృతి|అదృశ్యం|దొంగతనం|చోరీ|గంజాయి|డ్రగ్స్|సైబర్\s*క్రైమ్|మోసం|అరెస్ట్|పోలీస్|సుప్రీంకోర్టు|హైకోర్టు|కోర్టు|బెయిల్|crime|murder|theft|arrest|fraud|scam|police|court|bail/.test(text)) {
+    return totalPages >= 8 ? 5 : Math.min(2, totalPages - 1);
+  }
+  if (/ఆర్బీఐ|జీఎస్టీ|సెన్సెక్స్|నిఫ్టీ|స్టాక్|బంగారం|వెండి|బీమా|పెట్టుబడి|వ్యాపార|వ్యవసాయ|రైతు|పీఎం\s*కిసాన్|ధర|ఉక్కు\s*కర్మాగారం|rbi|gst|sensex|nifty|stock|business|economy|finance|farm|agri|solar|bank/.test(text)) {
+    return totalPages >= 8 ? 4 : Math.min(3, totalPages - 1);
+  }
+  if (/విద్యార్థి|పరీక్ష|పాఠశాల|కళాశాల|విశ్వవిద్యాలయ|వైద్య|ఆరోగ్య|ఆసుపత్రి|డాక్టర్|టెక్నాలజీ|యాప్|స్మార్ట్‌ఫోన్|ఇస్రో|తిరుమల|టీటీడీ|శ్రీశైలం|ఇంద్రకీలాద్రి|దేవాలయ|education|school|college|health|hospital|doctor|tech|science|isro|temple/.test(text)) {
+    return totalPages >= 8 ? 6 : Math.min(2, totalPages - 1);
+  }
+  if (pol.leaderRank > 0 || pol.majorGlobalBonus >= 300 || /పార్లమెంట్|అసెంబ్లీ|లోక్‌సభ|రాజ్యసభ|ఎన్నిక|బీజేపీ|టీడీపీ|కాంగ్రెస్|వైసీపీ|బీఆర్ఎస్|రాజకీయ|parliament|assembly|election|cabinet|political/.test(text)) {
+    return Math.min(1, totalPages - 1);
+  }
+  if (/జిల్లా|మండల|పంచాయతీ|సర్పంచ్|మున్సిపాలిటీ|వార్డు|వరంగల్|కరీంనగర్|ఖమ్మం|విజయవాడ|విశాఖ|గుంటూరు|తిరుపతి|నెల్లూరు|కర్నూలు|కడప|అనంతపురం|district|mandal|rural|municipal/.test(text)) {
+    return totalPages >= 8 ? 3 : Math.min(2, totalPages - 1);
+  }
+  return Math.min(2, totalPages - 1);
+}
+
+function scoreNightlyStoryForFrontPage(st) {
+  const pol = evaluateNightlyLeaderAndPriority(st);
+  const soft = isNightlySoftEntertainmentOrGlamour(st);
+  const baseScore = Number(st?.newsScore) || 65;
+  const imgBonus = st?.imageUrl ? 75 : 0;
+  const bodyLen = `${st?.leadParagraph || ''} ${st?.bodyContent || ''}`.trim().length;
+  const lenBonus = bodyLen >= 700 ? 70 : bodyLen >= 380 ? 35 : 0;
+  const tenantBonus = st?.isTenantOwn ? 1200 : 0;
+  const softPenalty = soft ? -900 : 0;
+  return tenantBonus + baseScore * 4 + pol.leaderBonus + pol.majorGlobalBonus + pol.breakingBonus + imgBonus + lenBonus + softPenalty;
+}
+
+function extractNightlyTopicTokens(headline) {
+  const clean = String(headline || '').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ');
+  const stop = new Set(['the','and','for','with','from','over','into','amid','that','this','news','report','today','మరియు','నుండి','నుంచి','కోసం','వద్ద','లో','పై','కి','కు','తో','కూడా','భారీ','కీలక','కొత్త','నేడు','వార్త','ప్రకటన','ఆదేశాలు','వ్యాఖ్యలు','సంచలన']);
+  return clean.split(/\s+/).filter((w) => w.length >= 3 && !stop.has(w)).slice(0, 12);
+}
+
+function areNightlyTopicsSimilar(tA, tB) {
+  if (!tA.length || !tB.length) return false;
+  const setB = new Set(tB);
+  let hits = 0;
+  for (const w of tA) {
+    if (setB.has(w)) hits++;
+  }
+  return hits >= 3 || (hits >= 2 && hits / Math.min(tA.length, tB.length) >= 0.5);
+}
+
+const NIGHTLY_SPECIAL_BOX_TEMPLATES = [
+  {
+    templateId: 'oxford_double_frame',
+    boxVariant: 'double_oxford_frame',
+    backgroundColor: '#fbfaf7',
+    border: '1.5px solid #0f172a',
+    innerBorderColor: '#64748b',
+    topAccentBarColor: '#8b1d24',
+    headlineColor: '#0f172a',
+    subheadlineColor: '#7f1d1d',
+    accentRuleColor: '#8b1d24',
+  },
+  {
+    templateId: 'soft_alabaster_card',
+    boxVariant: 'soft_editorial_card',
+    backgroundColor: '#f4f1ea',
+    border: '1px solid #64748b',
+    borderBottom: '2px solid #0f172a',
+    topAccentBarColor: '#0f172a',
+    headlineColor: '#0f172a',
+    subheadlineColor: '#334155',
+    accentRuleColor: '#8b1d24',
+  },
+  {
+    templateId: 'magazine_rule_pullout',
+    boxVariant: 'top_bottom_heavy_rules',
+    backgroundColor: '#fdfaf2',
+    borderTop: '3px solid #8b1d24',
+    borderBottom: '2px solid #0f172a',
+    topAccentBarColor: '#8b1d24',
+    headlineColor: '#8b1d24',
+    subheadlineColor: '#334155',
+    accentRuleColor: '#8b1d24',
+  },
+  {
+    templateId: 'inverted_slate_banner',
+    boxVariant: 'inverted_header_banner',
+    backgroundColor: '#f8fafc',
+    headerBannerBg: '#1e293b',
+    headerBannerInk: '#ffffff',
+    border: '1.25px solid #1e293b',
+    topAccentBarColor: '#1e293b',
+    headlineColor: '#ffffff',
+    subheadlineColor: '#334155',
+    accentRuleColor: '#b91c1c',
+  },
+  {
+    templateId: 'floating_kicker_box',
+    boxVariant: 'floating_kicker_frame',
+    backgroundColor: '#f4f6fa',
+    border: '1px solid #475569',
+    topAccentBarColor: '#1e3a8a',
+    headlineColor: '#0f172a',
+    subheadlineColor: '#1e3a8a',
+    accentRuleColor: '#1e3a8a',
+  },
+];
+
+function buildNightlyDeckTemplates(isFront, isTabloid, colCount, pNum, daySeed) {
+  if (isTabloid) {
+    return isFront
+      ? [
+          [{ colStart: 1, colSpan: Math.min(colCount, 5), role: 'LEAD', hasPhoto: true }],
+          [{ colStart: 1, colSpan: Math.min(colCount, 5), role: 'SECONDARY_LEAD', hasPhoto: true }],
+          [{ colStart: 1, colSpan: 2, role: 'FEATURE', hasPhoto: false }, { colStart: 3, colSpan: 3, role: 'STANDARD', hasPhoto: true }],
+        ]
+      : [
+          [{ colStart: 1, colSpan: Math.min(colCount, 5), role: 'SECONDARY_LEAD', hasPhoto: true }],
+          [{ colStart: 1, colSpan: 3, role: 'FEATURE', hasPhoto: true }, { colStart: 4, colSpan: 2, role: 'STANDARD', hasPhoto: false }],
+          [{ colStart: 1, colSpan: 2, role: 'STANDARD', hasPhoto: false }, { colStart: 3, colSpan: 3, role: 'STANDARD', hasPhoto: true }],
+        ];
+  }
+
+  const frontRotations = [
+    [
+      [{ colStart: 1, colSpan: 5, role: 'LEAD', hasPhoto: true }, { colStart: 6, colSpan: 3, role: 'SECONDARY_LEAD', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 3, role: 'FEATURE', hasPhoto: true }, { colStart: 4, colSpan: 3, role: 'STANDARD', hasPhoto: false }, { colStart: 7, colSpan: 2, role: 'BRIEF', hasPhoto: false }],
+      [{ colStart: 1, colSpan: 4, role: 'STANDARD', hasPhoto: true }, { colStart: 5, colSpan: 4, role: 'STANDARD', hasPhoto: false }],
+    ],
+    [
+      [{ colStart: 1, colSpan: 3, role: 'SECONDARY_LEAD', hasPhoto: true }, { colStart: 4, colSpan: 5, role: 'LEAD', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 2, role: 'BRIEF', hasPhoto: false }, { colStart: 3, colSpan: 3, role: 'STANDARD', hasPhoto: false }, { colStart: 6, colSpan: 3, role: 'FEATURE', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 4, role: 'STANDARD', hasPhoto: false }, { colStart: 5, colSpan: 4, role: 'STANDARD', hasPhoto: true }],
+    ],
+    [
+      [{ colStart: 1, colSpan: 2, role: 'BRIEF', hasPhoto: false }, { colStart: 3, colSpan: 4, role: 'LEAD', hasPhoto: true }, { colStart: 7, colSpan: 2, role: 'SECONDARY_LEAD', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 3, role: 'FEATURE', hasPhoto: true }, { colStart: 4, colSpan: 3, role: 'STANDARD', hasPhoto: false }, { colStart: 7, colSpan: 2, role: 'STANDARD', hasPhoto: false }],
+      [{ colStart: 1, colSpan: 4, role: 'STANDARD', hasPhoto: true }, { colStart: 5, colSpan: 4, role: 'STANDARD', hasPhoto: false }],
+    ],
+    [
+      [{ colStart: 1, colSpan: 4, role: 'LEAD', hasPhoto: true }, { colStart: 5, colSpan: 4, role: 'SECONDARY_LEAD', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 3, role: 'STANDARD', hasPhoto: false }, { colStart: 4, colSpan: 2, role: 'FEATURE', hasPhoto: true }, { colStart: 6, colSpan: 3, role: 'STANDARD', hasPhoto: false }],
+      [{ colStart: 1, colSpan: 3, role: 'STANDARD', hasPhoto: true }, { colStart: 4, colSpan: 5, role: 'FEATURE', hasPhoto: true }],
+    ],
+  ];
+
+  const innerRotations = [
+    [
+      [{ colStart: 1, colSpan: 4, role: 'SECONDARY_LEAD', hasPhoto: true }, { colStart: 5, colSpan: 4, role: 'FEATURE', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 3, role: 'STANDARD', hasPhoto: false }, { colStart: 4, colSpan: 3, role: 'STANDARD', hasPhoto: true }, { colStart: 7, colSpan: 2, role: 'BRIEF', hasPhoto: false }],
+      [{ colStart: 1, colSpan: 4, role: 'STANDARD', hasPhoto: false }, { colStart: 5, colSpan: 4, role: 'STANDARD', hasPhoto: true }],
+    ],
+    [
+      [{ colStart: 1, colSpan: 5, role: 'SECONDARY_LEAD', hasPhoto: true }, { colStart: 6, colSpan: 3, role: 'FEATURE', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 2, role: 'BRIEF', hasPhoto: false }, { colStart: 3, colSpan: 3, role: 'STANDARD', hasPhoto: true }, { colStart: 6, colSpan: 3, role: 'STANDARD', hasPhoto: false }],
+      [{ colStart: 1, colSpan: 3, role: 'STANDARD', hasPhoto: true }, { colStart: 4, colSpan: 3, role: 'STANDARD', hasPhoto: false }, { colStart: 7, colSpan: 2, role: 'BRIEF', hasPhoto: false }],
+    ],
+    [
+      [{ colStart: 1, colSpan: 3, role: 'FEATURE', hasPhoto: true }, { colStart: 4, colSpan: 5, role: 'SECONDARY_LEAD', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 3, role: 'STANDARD', hasPhoto: false }, { colStart: 4, colSpan: 2, role: 'BRIEF', hasPhoto: false }, { colStart: 6, colSpan: 3, role: 'STANDARD', hasPhoto: true }],
+      [{ colStart: 1, colSpan: 4, role: 'STANDARD', hasPhoto: true }, { colStart: 5, colSpan: 4, role: 'STANDARD', hasPhoto: false }],
+    ],
+    [
+      [{ colStart: 1, colSpan: 2, role: 'BRIEF', hasPhoto: false }, { colStart: 3, colSpan: 4, role: 'SECONDARY_LEAD', hasPhoto: true }, { colStart: 7, colSpan: 2, role: 'STANDARD', hasPhoto: false }],
+      [{ colStart: 1, colSpan: 4, role: 'FEATURE', hasPhoto: true }, { colStart: 5, colSpan: 4, role: 'STANDARD', hasPhoto: false }],
+      [{ colStart: 1, colSpan: 3, role: 'STANDARD', hasPhoto: false }, { colStart: 4, colSpan: 5, role: 'FEATURE', hasPhoto: true }],
+    ],
+  ];
+
+  if (isFront) return frontRotations[daySeed % frontRotations.length];
+  return innerRotations[(daySeed + pNum * 3) % innerRotations.length];
+}
+
+function estimateNightlyStoryHeightPx(st, colW, colSpan, hasPhoto, isIndic, role) {
+  const blockW = Math.max(100, colW * colSpan + Math.max(0, colSpan - 1) * 10);
+  const hlLen = String(st?.headline || '').length;
+  const subLen = String(st?.subheadline || '').length;
+  const bodyStr = `${st?.leadParagraph || ''} ${st?.bodyContent || ''}`.trim();
+  const hlPx = role === 'LEAD' ? 32 : role === 'SECONDARY_LEAD' ? 24 : role === 'FEATURE' ? 20 : role === 'BRIEF' ? 15 : 17;
+  const hlLines = Math.max(1, Math.min(3, Math.ceil((hlLen * hlPx * (isIndic ? 0.56 : 0.48)) / Math.max(80, blockW - 14))));
+  const hlH = hlLines * hlPx * (isIndic ? 1.32 : 1.18) + (subLen > 0 ? 34 : 10);
+  const photoH = hasPhoto ? Math.min(colSpan >= 4 ? 255 : colSpan >= 3 ? 210 : 165, Math.max(125, Math.round(blockW * 0.44))) : 0;
+  const charsPerLinePerCol = Math.max(12, Math.floor((blockW / Math.max(1, colSpan) - 10) / (isIndic ? 5.6 : 5.0)));
+  const totalLines = Math.ceil(bodyStr.length / Math.max(10, charsPerLinePerCol));
+  const linesPerCol = Math.ceil(totalLines / Math.max(1, colSpan));
+  const bodyH = linesPerCol * (isIndic ? 11.2 * 1.36 : 9.6 * 1.33) + 18;
+  return Math.max(185, Math.min(680, Math.round(hlH + photoH + bodyH + 18)));
 }
 
 function buildNightlyEditionPages(stories, pub) {
@@ -13016,77 +13264,205 @@ function buildNightlyEditionPages(stories, pub) {
   const targetPages = Math.max(2, Math.min(12, Number(pub.pageCount) || 4));
   const scriptCode = normalizeNightlyStoryLanguage(pub.language || 'en');
   const scriptBucket = scriptCode === 'te' ? 'te' : scriptCode === 'hi' ? 'hi' : 'en';
+  const isIndicEdition = scriptBucket !== 'en';
+  const daySeed = computeServerEditionDaySeed(pub.editionDate || getIstDateInfo().dateKey, `${pub.brandId || ''}:${pub.tenantId || ''}`);
+
+  // Route stories cleanly to their proper broadsheet sections so glamour/cinema NEVER lands on Page 1!
+  const pageBuckets = Array.from({ length: targetPages }, () => []);
+  const hardNewsPool = [];
+  const softEntertainmentPool = [];
+  for (const st of stories) {
+    if (targetPages >= 4 && isNightlySoftEntertainmentOrGlamour(st)) {
+      softEntertainmentPool.push(st);
+    } else {
+      hardNewsPool.push(st);
+    }
+  }
+
+  // Reserve the top 7 highest-scored HARD NEWS stories (PM/CM/Ministers + Global/National Breaking) for Page 1!
+  const frontQuota = isTabloid ? 4 : Math.min(7, Math.max(4, Math.floor(hardNewsPool.length / Math.max(2, targetPages - 1))));
+  const remainingHard = [];
+  for (const st of hardNewsPool) {
+    if (pageBuckets[0].length < frontQuota) {
+      pageBuckets[0].push(st);
+    } else {
+      remainingHard.push(st);
+    }
+  }
+
+  // Guarantee Page 1 #1 LEAD is a strong hard-news photo story (NEVER glamour/cinema!)
+  if (pageBuckets[0].length > 1 && !pageBuckets[0][0].imageUrl) {
+    const pIdx = pageBuckets[0].findIndex((x, i) => i > 0 && Boolean(x.imageUrl));
+    if (pIdx > 0) {
+      const [leadPick] = pageBuckets[0].splice(pIdx, 1);
+      pageBuckets[0].unshift(leadPick);
+    }
+  }
+
+  // Route soft entertainment/glamour strictly to Back Page (Page 8 / last page)
+  const backPageIdx = targetPages - 1;
+  for (const st of softEntertainmentPool) {
+    pageBuckets[backPageIdx].push(st);
+  }
+
+  // Route remaining hard news to their native pages (2..targetPages)
+  for (const st of remainingHard) {
+    let tIdx = classifyNightlyBroadsheetSection(st, targetPages);
+    if (tIdx === 0) tIdx = 1;
+    if (pageBuckets[tIdx].length < 8) {
+      pageBuckets[tIdx].push(st);
+    } else {
+      let minIdx = 1;
+      for (let i = 2; i < targetPages; i++) {
+        if (pageBuckets[i].length < pageBuckets[minIdx].length) minIdx = i;
+      }
+      pageBuckets[minIdx].push(st);
+    }
+  }
+
+  // Ensure every page has >= 6 stories when enough stories exist by borrowing tail stories from fuller pages
+  const slotsPerPage = isTabloid ? 4 : 7;
+  for (let pIdx = 0; pIdx < targetPages; pIdx++) {
+    while (pageBuckets[pIdx].length < slotsPerPage) {
+      let donorIdx = -1;
+      let maxLen = slotsPerPage;
+      for (let d = 1; d < targetPages; d++) {
+        if (d !== pIdx && pageBuckets[d].length > maxLen) {
+          maxLen = pageBuckets[d].length;
+          donorIdx = d;
+        }
+      }
+      if (donorIdx === -1) break;
+      pageBuckets[pIdx].push(pageBuckets[donorIdx].pop());
+    }
+  }
 
   const pages = [];
-  let cursor = 0;
+  const usedStoryIds = new Set();
+  const leadRotationFront = ['classic_banner_double_rule', 'top_double_rule', 'dual_tone_contrast'];
+  const subRotation = ['crimson_ink_deck', 'navy_pointer_deck', 'hairline_framed_deck', 'left_rule_deck'];
 
   for (let pNum = 1; pNum <= targetPages; pNum++) {
-    if (cursor >= stories.length) break;
     const isFront = pNum === 1;
-    const topY = isFront ? 195 : 86;
+    const pBucket = pageBuckets[pNum - 1];
+    if (!pBucket || pBucket.length === 0) continue;
+
+    const topY = isFront ? 192 : 74;
     const footerReserve = 42;
     const usableH = pageHeightPx - topY - margin.bottom - footerReserve;
-
-    // Balanced multi-row broadsheet/tabloid layout slots per page
-    const slots = isFront
-      ? [
-          { colStart: 1, colSpan: Math.min(colCount, isTabloid ? 5 : 5), yRatio: 0, hRatio: 0.44, role: 'main_lead', hasPhoto: true },
-          { colStart: isTabloid ? 1 : 6, colSpan: isTabloid ? 5 : 3, yRatio: isTabloid ? 0.44 : 0, hRatio: isTabloid ? 0.28 : 0.44, role: 'secondary_lead', hasPhoto: true },
-          { colStart: 1, colSpan: isTabloid ? 2 : 3, yRatio: isTabloid ? 0.72 : 0.45, hRatio: isTabloid ? 0.28 : 0.28, role: 'feature', hasPhoto: true },
-          { colStart: isTabloid ? 3 : 4, colSpan: isTabloid ? 3 : 3, yRatio: isTabloid ? 0.72 : 0.45, hRatio: isTabloid ? 0.28 : 0.28, role: 'standard', hasPhoto: false },
-          { colStart: isTabloid ? 1 : 7, colSpan: isTabloid ? 5 : 2, yRatio: isTabloid ? 1.0 : 0.45, hRatio: isTabloid ? 0 : 0.28, role: 'brief', hasPhoto: false },
-          { colStart: 1, colSpan: isTabloid ? 3 : 4, yRatio: 0.74, hRatio: 0.26, role: 'standard', hasPhoto: true },
-          { colStart: isTabloid ? 4 : 5, colSpan: isTabloid ? 2 : 4, yRatio: 0.74, hRatio: 0.26, role: 'standard', hasPhoto: false },
-        ]
-      : [
-          { colStart: 1, colSpan: Math.min(colCount, isTabloid ? 5 : 4), yRatio: 0, hRatio: 0.36, role: 'secondary_lead', hasPhoto: true },
-          { colStart: isTabloid ? 1 : 5, colSpan: isTabloid ? 5 : 4, yRatio: isTabloid ? 0.36 : 0, hRatio: isTabloid ? 0.32 : 0.36, role: 'feature', hasPhoto: true },
-          { colStart: 1, colSpan: isTabloid ? 2 : 3, yRatio: 0.37, hRatio: 0.32, role: 'standard', hasPhoto: false },
-          { colStart: isTabloid ? 3 : 4, colSpan: isTabloid ? 3 : 3, yRatio: 0.37, hRatio: 0.32, role: 'standard', hasPhoto: true },
-          { colStart: isTabloid ? 1 : 7, colSpan: isTabloid ? 5 : 2, yRatio: isTabloid ? 0.69 : 0.37, hRatio: 0.32, role: 'brief', hasPhoto: false },
-          { colStart: 1, colSpan: isTabloid ? 3 : 4, yRatio: 0.7, hRatio: 0.3, role: 'standard', hasPhoto: false },
-          { colStart: isTabloid ? 4 : 5, colSpan: isTabloid ? 2 : 4, yRatio: 0.7, hRatio: 0.3, role: 'standard', hasPhoto: true },
-        ];
+    const decks = buildNightlyDeckTemplates(isFront, isTabloid, colCount, pNum, daySeed);
 
     const blocks = [];
-    for (let sIdx = 0; sIdx < slots.length; sIdx++) {
-      const slot = slots[sIdx];
-      if (slot.hRatio <= 0 || cursor >= stories.length) continue;
-      if (isTabloid && sIdx >= 4 && !isFront) continue;
-      if (isTabloid && isFront && sIdx >= 4) continue;
-      const st = stories[cursor++];
-      const x = margin.left + (slot.colStart - 1) * (colW + gutter);
-      const w = slot.colSpan * colW + (slot.colSpan - 1) * gutter;
-      const y = topY + Math.round(slot.yRatio * usableH);
-      const h = Math.max(180, Math.round(slot.hRatio * usableH) - 10);
-      const hasPhoto = Boolean(slot.hasPhoto && st.imageUrl);
-      const photoH = hasPhoto ? Math.round(Math.min(h * 0.42, 260)) : 0;
+    let deckCursor = 0;
+    let curY = topY;
+    let localIdx = 0;
 
-      blocks.push({
-        placementId: `nightly-p${pNum}-b${sIdx}`,
-        newsId: st.id,
-        articleTitle: st.headline,
-        subheadline: st.subheadline || undefined,
-        leadParagraph: st.leadParagraph || undefined,
-        bodyContent: st.bodyContent,
-        datelineText: st.district || undefined,
-        imageUrl: hasPhoto ? st.imageUrl : undefined,
-        imageCaption: hasPhoto ? st.imageCaption || undefined : undefined,
-        imageHeight: photoH,
-        imagePlacement: hasPhoto ? 'top' : 'none',
-        effectivePhotoPlacement: hasPhoto ? 'top' : 'none',
-        photoColumnSpan: slot.colSpan,
-        columnStart: slot.colStart,
-        columnSpan: slot.colSpan,
-        x,
-        y,
-        width: w,
-        height: h,
-        layoutRole: slot.role,
-        headlineSize:
-          slot.role === 'main_lead' ? 34 : slot.role === 'secondary_lead' ? 24 : slot.role === 'feature' ? 20 : slot.role === 'brief' ? 15 : 17,
-        isLocked: false,
-      });
+    // Assign stories into decks, estimating natural content height per row so rows NEVER start 300px tall!
+    const deckGroups = [];
+    for (let dIdx = 0; dIdx < decks.length; dIdx++) {
+      const rowSlots = decks[dIdx];
+      const rowItems = [];
+      for (const slot of rowSlots) {
+        if (deckCursor >= pBucket.length) break;
+        const st = pBucket[deckCursor++];
+        if (!st) continue;
+        rowItems.push({ slot, st });
+      }
+      if (rowItems.length === 0) continue;
+      let rowNatH = 220;
+      for (const item of rowItems) {
+        const hasPhoto = Boolean(item.st.imageUrl && (item.slot.hasPhoto || item.slot.role === 'LEAD' || item.slot.role === 'SECONDARY_LEAD'));
+        const est = estimateNightlyStoryHeightPx(item.st, colW, item.slot.colSpan, hasPhoto, isIndicEdition, item.slot.role);
+        rowNatH = Math.max(rowNatH, est);
+      }
+      deckGroups.push({ rowItems, rowNatH });
+    }
+
+    const totalNatH = deckGroups.reduce((s, g) => s + g.rowNatH, 0) || 1;
+    const scaleY = usableH / totalNatH;
+
+    // Pick 1-2 special highlight box indices per page (never Page 1 LEAD!)
+    const specialTplIdxBase = (pNum - 1) * 2 + daySeed;
+    const specialTargets = new Set();
+    const totalBlocksEst = deckGroups.reduce((s, g) => s + g.rowItems.length, 0);
+    if (totalBlocksEst >= 5) {
+      specialTargets.add(isFront ? 3 : 2);
+      if (totalBlocksEst >= 7 && !isFront) {
+        specialTargets.add(5);
+      }
+    }
+
+    for (let gIdx = 0; gIdx < deckGroups.length; gIdx++) {
+      const grp = deckGroups[gIdx];
+      const isLastRow = gIdx === deckGroups.length - 1;
+      const rowH = isLastRow
+        ? Math.max(190, (topY + usableH) - curY)
+        : Math.max(200, Math.min(Math.round(usableH * 0.44), Math.round(grp.rowNatH * Math.min(1.18, Math.max(0.84, scaleY)))));
+
+      for (const { slot, st } of grp.rowItems) {
+        usedStoryIds.add(st.id);
+        const x = margin.left + (slot.colStart - 1) * (colW + gutter);
+        const w = slot.colSpan * colW + (slot.colSpan - 1) * gutter;
+        const hasPhoto = Boolean(st.imageUrl && (slot.hasPhoto || slot.role === 'LEAD' || slot.role === 'SECONDARY_LEAD'));
+        const photoH = hasPhoto ? Math.round(Math.min(rowH * 0.45, slot.colSpan >= 4 ? 260 : 210)) : 0;
+        const isSpecial = specialTargets.has(localIdx) && slot.role !== 'LEAD';
+        const pageHasFramedBanner = !isFront && deckGroups.some((g) => g.rowItems.some((r) => r.slot.role === 'SECONDARY_LEAD'));
+        const safeBoxTemplates =
+          isFront || pageHasFramedBanner
+            ? NIGHTLY_SPECIAL_BOX_TEMPLATES.filter((t) => t.boxVariant !== 'inverted_header_banner')
+            : NIGHTLY_SPECIAL_BOX_TEMPLATES;
+        const spTpl = isSpecial
+          ? safeBoxTemplates[(specialTplIdxBase + (specialTargets.size > 1 && localIdx > 3 ? 2 : 0)) % safeBoxTemplates.length]
+          : null;
+
+        let hlVariant = 'classic_editorial';
+        if (isFront && slot.role === 'LEAD') {
+          hlVariant = leadRotationFront[daySeed % leadRotationFront.length];
+        } else if (!isFront && slot.role === 'SECONDARY_LEAD' && !isSpecial) {
+          hlVariant = 'framed_banner';
+        } else if (isSpecial) {
+          hlVariant = spTpl.boxVariant === 'inverted_header_banner' ? 'classic_editorial' : (localIdx % 2 === 0 ? 'top_double_rule' : 'left_accent_rule');
+        } else if (slot.role === 'FEATURE') {
+          hlVariant = 'top_double_rule';
+        } else if (String(st.headline || '').includes(':') && slot.colSpan >= 2) {
+          hlVariant = 'dual_tone_contrast';
+        } else {
+          const cleanRot = ['classic_editorial', 'left_accent_rule', 'top_double_rule', 'strap_punchline'];
+          hlVariant = cleanRot[(localIdx + pNum + daySeed) % cleanRot.length];
+        }
+
+        const effectivePlacement = !hasPhoto ? 'none' : (slot.colSpan >= 4 && rowH >= 380 ? ((pNum + daySeed) % 2 === 1 ? 'left' : 'right') : 'top');
+        blocks.push({
+          placementId: `nightly-p${pNum}-b${localIdx}`,
+          newsId: st.id,
+          articleTitle: st.headline,
+          subheadline: st.subheadline || undefined,
+          leadParagraph: st.leadParagraph || undefined,
+          bodyContent: st.bodyContent,
+          datelineText: st.district || undefined,
+          imageUrl: hasPhoto ? st.imageUrl : undefined,
+          imageCaption: hasPhoto ? st.imageCaption || undefined : undefined,
+          imageHeight: photoH,
+          imagePlacement: effectivePlacement,
+          effectivePhotoPlacement: effectivePlacement,
+          photoColumnSpan: slot.colSpan >= 5 ? 3 : slot.colSpan >= 4 ? 2 : slot.colSpan,
+          columnStart: slot.colStart,
+          columnSpan: slot.colSpan,
+          x,
+          y: curY,
+          width: w,
+          height: rowH,
+          layoutRole: slot.role,
+          headlineVariant: hlVariant,
+          subheadlineVariant: subRotation[(localIdx + pNum + daySeed) % subRotation.length],
+          specialBlockStyle: spTpl || undefined,
+          headlineSize:
+            slot.role === 'LEAD' ? 35 : slot.role === 'SECONDARY_LEAD' ? 25 : slot.role === 'FEATURE' ? 21 : slot.role === 'BRIEF' ? 15 : 18,
+          isLocked: false,
+        });
+        localIdx++;
+      }
+      curY += rowH;
     }
 
     if (blocks.length > 0) {
@@ -13100,8 +13476,12 @@ function buildNightlyEditionPages(stories, pub) {
     }
   }
 
+  // Collect unused unique stories as reserve pool so Puppeteer fills any remaining pocket with real news!
+  const reserveStories = stories.filter((st) => st && st.id && !usedStoryIds.has(st.id)).slice(0, 28);
+
   return {
     pages,
+    reserveStories,
     widthMm,
     heightMm,
     pageWidthPx,
@@ -13176,7 +13556,7 @@ async function runSingleNightlyEditionJob(jobId) {
       return;
     }
 
-    const layout = buildNightlyEditionPages(stories, claimed);
+    const layout = buildNightlyEditionPages(stories, { ...claimed, editionDate });
     if (!layout.pages.length) {
       await jobRef.update({
         status: 'SKIPPED',
@@ -13260,15 +13640,243 @@ async function runSingleNightlyEditionJob(jobId) {
         gridColumnCount: layout.gridColumnCount,
         gridGutterWidth: layout.gridGutterWidth,
         pages: layout.pages,
-        reserveStories: [],
+        reserveStories: layout.reserveStories || [],
         fillerCatalog: [],
         smartCropFocusMap: {},
         imprintText,
         imageDataUriMap,
       });
 
-      await page.setContent(html, { waitUntil: ['domcontentloaded', 'networkidle2'], timeout: 35000 }).catch(() => {});
-      await new Promise((resolve) => setTimeout(resolve, 800));
+      await page.setContent(html, { waitUntil: 'load', timeout: 35000 }).catch(() => {});
+      await page.emulateMediaType('print').catch(() => {});
+      // Wait for Google Fonts & run tight upward compaction + reserve story fill + bottom-flush balance
+      await page.evaluate(async () => {
+        try {
+          if (document.fonts && document.fonts.ready) {
+            await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 4000))]);
+          }
+        } catch {}
+        const sheets = Array.from(document.querySelectorAll('.sheet'));
+        const getGeom = (el) => ({
+          el,
+          left: parseFloat(el.style.left || '0') || 0,
+          top: parseFloat(el.style.top || '0') || 0,
+          width: parseFloat(el.style.width || String(el.offsetWidth || 0)) || 0,
+          height: parseFloat(el.style.height || String(el.offsetHeight || 0)) || 0,
+        });
+        const horizOverlaps = (a, b) => a.left < b.left + b.width - 3 && a.left + a.width > b.left + 3;
+        const measureInkH = (blk) => {
+          const rect = blk.getBoundingClientRect();
+          let maxB = rect.top + 48;
+          const hl = blk.querySelector('[data-server-headline="true"]');
+          if (hl) maxB = Math.max(maxB, hl.getBoundingClientRect().bottom);
+          const sub = blk.querySelector('[data-server-subhead="true"]');
+          if (sub) maxB = Math.max(maxB, sub.getBoundingClientRect().bottom);
+          const figs = blk.querySelectorAll('[data-server-photo-wrap="true"]');
+          for (const fig of figs) {
+            if (fig.style.display === 'none') continue;
+            const fr = fig.getBoundingClientRect();
+            if (fr.height > 2) maxB = Math.max(maxB, fr.bottom);
+          }
+          const zones = blk.querySelectorAll('[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]');
+          for (const z of zones) {
+            try {
+              const tw = document.createTreeWalker(z, NodeFilter.SHOW_TEXT);
+              let node;
+              while ((node = tw.nextNode())) {
+                if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                const r = document.createRange();
+                r.selectNodeContents(node);
+                const rects = r.getClientRects();
+                for (let i = 0; i < rects.length; i++) {
+                  if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
+                }
+              }
+            } catch {}
+          }
+          const cs = window.getComputedStyle(blk);
+          const padB = parseFloat(cs.paddingBottom || '6') || 6;
+          return Math.max(96, Math.ceil(maxB - rect.top + padB + 6));
+        };
+        const zoneFits = (blk) => {
+          const zones = Array.from(blk.querySelectorAll('[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]'))
+            .filter((z) => z.style.display !== 'none' && z.textContent && z.textContent.trim().length > 0);
+          return zones.every((z) => z.scrollHeight <= z.clientHeight + 3 && z.scrollWidth <= z.clientWidth + 4);
+        };
+        const reservePool = document.getElementById('server-reserve-pool');
+        const availReserve = reservePool
+          ? Array.from(reservePool.querySelectorAll('[data-reserve-block="true"]'))
+          : [];
+        const usedReserve = new Set();
+
+        for (const sheet of sheets) {
+          const sheetStartY = parseFloat(sheet.dataset.sheetStartY || '70') || 70;
+          const sheetEndY = parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
+          const colCount = Math.max(4, parseInt(sheet.dataset.colCount || '8', 10) || 8);
+          const marginL = parseFloat(sheet.dataset.marginL || '28') || 28;
+          const contentW = parseFloat(sheet.dataset.contentW || '1267') || 1267;
+          const gutterW = parseFloat(sheet.dataset.gutterW || '10') || 10;
+          const colW = (contentW - (colCount - 1) * gutterW) / colCount;
+          const colX = (c) => marginL + c * (colW + gutterW);
+          const spanW = (sp) => sp * colW + Math.max(0, sp - 1) * gutterW;
+
+          // 1. Tighten every block vertically to real ink height (eliminates ALL 150-260px empty voids!)
+          const blocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+          for (const blk of blocks) {
+            if (blk.dataset.isLocked === 'true') continue;
+            const curH = parseFloat(blk.style.height || String(blk.offsetHeight || 0)) || 0;
+            const tightH = measureInkH(blk);
+            if (tightH < curH - 8) {
+              blk.style.height = tightH + 'px';
+              if (!zoneFits(blk)) {
+                let safeH = curH;
+                for (let th = tightH + 8; th < curH; th += 8) {
+                  blk.style.height = th + 'px';
+                  if (zoneFits(blk)) { safeH = th; break; }
+                }
+                blk.style.height = safeH + 'px';
+              }
+            }
+          }
+
+          // 2. Slide every row strictly upward to close inter-row gaps
+          const ordered = blocks.slice().sort((a, b) => getGeom(a).top - getGeom(b).top);
+          const placed = [];
+          for (const blk of ordered) {
+            const g = getGeom(blk);
+            let ceilY = sheetStartY;
+            for (const ob of placed) {
+              if (horizOverlaps(g, ob) && ob.top + ob.height <= g.top + 6) {
+                ceilY = Math.max(ceilY, Math.ceil(ob.top + ob.height));
+              }
+            }
+            if (g.top - ceilY >= 4) {
+              blk.style.top = Math.round(ceilY) + 'px';
+            }
+            placed.push(getGeom(blk));
+          }
+
+          // 3. Pull real unplaced reserve stories into any open bottom gap (>= 145px)
+          const curBlocksAfter = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+          let lowestY = sheetStartY;
+          for (const b of curBlocksAfter) {
+            const bg = getGeom(b);
+            lowestY = Math.max(lowestY, bg.top + bg.height);
+          }
+          let remBot = Math.round(sheetEndY - lowestY);
+          while (remBot >= 155 && availReserve.length > 0) {
+            const nextRes = availReserve.find((el) => !usedReserve.has(el));
+            if (!nextRes) break;
+            usedReserve.add(nextRes);
+            const secondRes = remBot >= 180 ? availReserve.find((el) => !usedReserve.has(el)) : null;
+            if (secondRes) {
+              usedReserve.add(secondRes);
+              const pair = [
+                { el: nextRes, c: 0, sp: Math.ceil(colCount / 2) },
+                { el: secondRes, c: Math.ceil(colCount / 2), sp: Math.floor(colCount / 2) },
+              ];
+              let pairMaxH = 0;
+              for (const it of pair) {
+                const fig = it.el.querySelector('[data-server-photo-wrap="true"]');
+                if (fig && remBot < 280) fig.style.display = 'none';
+                sheet.appendChild(it.el);
+                it.el.style.left = Math.round(colX(it.c)) + 'px';
+                it.el.style.top = Math.round(lowestY) + 'px';
+                it.el.style.width = Math.round(spanW(it.sp)) + 'px';
+                it.el.style.height = Math.round(Math.min(remBot, 420)) + 'px';
+                it.el.dataset.colStart = String(it.c);
+                it.el.dataset.colSpan = String(it.sp);
+                it.el.removeAttribute('data-reserve-block');
+                it.el.setAttribute('data-server-block-root', 'true');
+                const nh = Math.min(remBot, measureInkH(it.el));
+                it.el.style.height = Math.max(110, nh) + 'px';
+                pairMaxH = Math.max(pairMaxH, Math.max(110, nh));
+              }
+              lowestY += pairMaxH;
+            } else {
+              const fig = nextRes.querySelector('[data-server-photo-wrap="true"]');
+              if (fig && remBot < 260) fig.style.display = 'none';
+              sheet.appendChild(nextRes);
+              nextRes.style.left = Math.round(colX(0)) + 'px';
+              nextRes.style.top = Math.round(lowestY) + 'px';
+              nextRes.style.width = Math.round(spanW(colCount)) + 'px';
+              nextRes.style.height = Math.round(Math.min(remBot, 320)) + 'px';
+              nextRes.dataset.colStart = '0';
+              nextRes.dataset.colSpan = String(colCount);
+              nextRes.removeAttribute('data-reserve-block');
+              nextRes.setAttribute('data-server-block-root', 'true');
+              const nh = Math.min(remBot, measureInkH(nextRes));
+              nextRes.style.height = Math.max(110, nh) + 'px';
+              lowestY += Math.max(110, nh);
+            }
+            remBot = Math.round(sheetEndY - lowestY);
+          }
+
+          // 4. Gently grow photos (face-safe aspect ratio) inside remaining slack & align bottom row edges flush
+          const allNow = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+          for (const blk of allNow) {
+            const g = getGeom(blk);
+            let limitY = sheetEndY;
+            for (const o of allNow) {
+              if (o === blk) continue;
+              const og = getGeom(o);
+              if (horizOverlaps(g, og) && og.top >= g.top + g.height - 2) {
+                limitY = Math.min(limitY, Math.floor(og.top));
+              }
+            }
+            const gap = Math.round(limitY - (g.top + g.height));
+            if (gap >= 10) {
+              const img = blk.querySelector('[data-server-photo="true"]');
+              if (img && img.complete && img.naturalWidth > 16 && img.naturalHeight > 16 && !blk.querySelector('[data-server-twozone="true"]')) {
+                const curIh = parseFloat(img.style.height || String(img.offsetHeight || 130)) || 130;
+                const hostW = img.parentElement?.clientWidth || g.width - 14;
+                const natR = img.naturalWidth / Math.max(1, img.naturalHeight);
+                const maxSafeIh = Math.min(420, Math.round((hostW / Math.max(0.55, natR)) * 1.18));
+                const grow = Math.min(gap, Math.max(0, maxSafeIh - curIh));
+                if (grow >= 8) {
+                  const prevH = blk.style.height;
+                  const prevIh = img.style.height;
+                  const prevMaxH = img.style.maxHeight;
+                  blk.style.height = Math.round(g.height + grow) + 'px';
+                  img.style.height = Math.round(curIh + grow) + 'px';
+                  img.style.maxHeight = Math.round(curIh + grow) + 'px';
+                  if (!zoneFits(blk)) {
+                    blk.style.height = prevH;
+                    img.style.height = prevIh;
+                    img.style.maxHeight = prevMaxH;
+                  }
+                }
+              }
+            }
+          }
+
+          // Final small bottom-flush snap for sibling row alignment (<= 48px) & crisp borders
+          for (const blk of allNow) {
+            const g = getGeom(blk);
+            let limitY = sheetEndY;
+            for (const o of allNow) {
+              if (o === blk) continue;
+              const og = getGeom(o);
+              if (horizOverlaps(g, og) && og.top >= g.top + g.height - 2) {
+                limitY = Math.min(limitY, Math.floor(og.top));
+              }
+            }
+            const gap = Math.round(limitY - (g.top + g.height));
+            if (gap > 0 && gap <= 48) {
+              blk.style.height = Math.round(g.height + gap) + 'px';
+            }
+            const isSpecial = blk.dataset.isSpecial === 'true';
+            if (!isSpecial) {
+              const fg = getGeom(blk);
+              blk.style.borderBottom = fg.top + fg.height >= sheetEndY - 6 ? 'none' : '1.25px solid #64748b';
+            }
+          }
+        }
+        if (reservePool && reservePool.parentNode) reservePool.parentNode.removeChild(reservePool);
+      }).catch((evalErr) => {
+        console.warn('[nightlyEpaper] Page compaction warning:', evalErr?.message || evalErr);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 350));
       try {
         const shot = await page.screenshot({
           type: 'jpeg',
