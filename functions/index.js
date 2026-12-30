@@ -5110,6 +5110,432 @@ function computeServerEditionDaySeed(rawDate, publisherKey) {
 
 const SERVER_DAILY_ACCENTS = ['#8b1d24', '#1e3a8a', '#0f172a'];
 
+const SERVER_EDITORIAL_INK_PAIRS = [
+  ['#0f172a', '#991b1b'], // Deep Charcoal + Editorial Crimson
+  ['#0f2b5b', '#dc2626'], // Deep Navy + Vibrant Crimson
+  ['#991b1b', '#0f172a'], // Editorial Crimson + Deep Charcoal
+  ['#1e3a8a', '#b91c1c'], // Classic Navy + Press Red
+  ['#0f172a', '#1e3a8a'], // Deep Charcoal + Classic Navy
+];
+
+// Variant-aware display font matcher for ALL pan-India scripts (matches src/utils/headlineStylePresets.ts)
+function getServerHeadlineFontForVariant(script, variant, idx) {
+  const v = String(variant || '').toLowerCase();
+  const isCalligraphy = /calligraphy|handwritten/.test(v);
+  const isBrush = /brush_crime/.test(v);
+  const isSunday = /sunday/.test(v);
+  const isTech = /tech/.test(v);
+  const isVintage = /vintage|classic_editorial_vintage/.test(v);
+  const isHeavy = /framed_banner|reverse_ribbon|sports|slanted|impact_3d|outlined|cinema|festive|classic_banner/.test(v);
+
+  switch (script) {
+    case 'te':
+      if (isCalligraphy) return "'Tenali Ramakrishna', 'Noto Serif Telugu', serif";
+      if (isBrush) return "'Akaya Telivigala', 'Ramabhadra', cursive";
+      if (isSunday) return "'Ponnala', 'Anek Telugu', 'Ramabhadra', sans-serif";
+      if (isTech) return "'Anek Telugu', 'Ramabhadra', 'Noto Sans Telugu', sans-serif";
+      if (isVintage) return "'Noto Serif Telugu', 'Ramabhadra', serif";
+      if (isHeavy) return "'Ramabhadra', 'Anek Telugu', 'Noto Sans Telugu', sans-serif";
+      return getServerHeadlineFont('te', idx);
+    case 'hi':
+    case 'mr':
+      if (isCalligraphy) return "'Kalam', 'Baloo 2', 'Mukta', cursive";
+      if (isBrush) return "'Yatra One', 'Rozha One', 'Noto Serif Devanagari', cursive";
+      if (isSunday) return "'Baloo 2', 'Mukta', sans-serif";
+      if (isTech) return "'Khand', 'Mukta', 'Noto Sans Devanagari', sans-serif";
+      if (isVintage) return "'Noto Serif Devanagari', 'Rozha One', serif";
+      if (isHeavy) return "'Rozha One', 'Khand', 'Noto Sans Devanagari', sans-serif";
+      return getServerHeadlineFont('hi', idx);
+    case 'ta':
+      if (isSunday || isCalligraphy) return "'Baloo Thambi 2', 'Catamaran', sans-serif";
+      if (isVintage) return "'Noto Serif Tamil', 'Catamaran', serif";
+      if (isHeavy || isBrush || isTech) return "'Catamaran', 'Noto Sans Tamil', sans-serif";
+      return getServerHeadlineFont('ta', idx);
+    case 'kn':
+      if (isSunday || isCalligraphy) return "'Baloo Tamma 2', 'Noto Sans Kannada', sans-serif";
+      if (isVintage) return "'Noto Serif Kannada', 'Noto Sans Kannada', serif";
+      if (isHeavy || isBrush || isTech) return "'Noto Sans Kannada', 'Noto Serif Kannada', sans-serif";
+      return getServerHeadlineFont('kn', idx);
+    case 'ml':
+      if (isSunday || isCalligraphy) return "'Baloo Chettan 2', 'Manjari', sans-serif";
+      if (isVintage) return "'Noto Serif Malayalam', 'Manjari', serif";
+      if (isHeavy || isBrush || isTech) return "'Manjari', 'Noto Sans Malayalam', sans-serif";
+      return getServerHeadlineFont('ml', idx);
+    case 'bn':
+      if (isSunday || isCalligraphy) return "'Baloo Da 2', 'Hind Siliguri', sans-serif";
+      if (isVintage) return "'Noto Serif Bengali', 'Hind Siliguri', serif";
+      if (isHeavy || isBrush || isTech) return "'Hind Siliguri', 'Noto Sans Bengali', sans-serif";
+      return getServerHeadlineFont('bn', idx);
+    case 'gu':
+      if (isSunday || isCalligraphy) return "'Baloo Bhai 2', 'Mukta Vaani', sans-serif";
+      if (isVintage) return "'Noto Serif Gujarati', 'Rasa', serif";
+      if (isHeavy || isBrush || isTech) return "'Rasa', 'Mukta Vaani', sans-serif";
+      return getServerHeadlineFont('gu', idx);
+    case 'pa':
+      if (isSunday || isCalligraphy) return "'Baloo Paaji 2', 'Mukta Mahee', sans-serif";
+      if (isVintage) return "'Noto Serif Gurmukhi', 'Mukta Mahee', serif";
+      if (isHeavy || isBrush || isTech) return "'Mukta Mahee', 'Noto Serif Gurmukhi', sans-serif";
+      return getServerHeadlineFont('pa', idx);
+    case 'or':
+      if (isSunday || isCalligraphy) return "'Baloo Bhaina 2', 'Noto Sans Oriya', sans-serif";
+      if (isVintage) return "'Noto Serif Oriya', 'Noto Sans Oriya', serif";
+      if (isHeavy || isBrush || isTech) return "'Noto Sans Oriya', 'Noto Serif Oriya', serif";
+      return getServerHeadlineFont('or', idx);
+    case 'en':
+    default:
+      if (isCalligraphy) return "'Caveat', 'Playfair Display', cursive";
+      if (isSunday) return "'Nunito', 'Varela Round', sans-serif";
+      if (isTech) return "'Oswald', 'Nunito', sans-serif";
+      if (isVintage) return "'Playfair Display', 'Cinzel', Georgia, serif";
+      if (isHeavy || isBrush) return "'Oswald', 'Playfair Display', sans-serif";
+      return getServerHeadlineFont('en', idx);
+  }
+}
+
+// Broadsheet headline em-width estimator (calibrated for Telugu, Indic & Latin display glyphs)
+function measureServerHeadlineEm(str, script) {
+  const s = String(str || '');
+  if (!s) return 0;
+  let total = 0;
+  for (const ch of s) {
+    const code = ch.codePointAt(0) || 0;
+    if (ch === ' ') {
+      total += 0.24;
+    } else if (/[\u0C4D\u094D\u0BCD\u0CCD\u0D4D]/.test(ch)) {
+      total += 0.08;
+    } else if (/[\u0C3E-\u0C56\u0C00-\u0C03\u093E-\u094C\u0900-\u0903\u0BBE-\u0BCD\u0CBE-\u0CCD\u0D3E-\u0D4D]/.test(ch)) {
+      total += 0.20;
+    } else if (code >= 0x0c00 && code <= 0x0c7f) {
+      total += 0.72;
+    } else if (code >= 0x0900 && code <= 0x0d7f) {
+      total += 0.68;
+    } else if (/[MWmw]/.test(ch)) {
+      total += 0.88;
+    } else if (/[ijlI1!.,:;'"]/.test(ch)) {
+      total += 0.28;
+    } else if (/[A-Z]/.test(ch)) {
+      total += 0.66;
+    } else {
+      total += 0.54;
+    }
+  }
+  if (script === 'en') total *= 0.96;
+  return total;
+}
+
+// Detects natural two-clause headline boundaries (":", "..", "?", "!", "–", "—", "|")
+function detectServerExplicitTwoClauseSplit(cleanText, script) {
+  const totalU = Math.max(1, measureServerHeadlineEm(cleanText, script));
+  const candidates = [];
+  const delimRe = /(:\s+|\.\.\.?\s+|…\s+|[?!]\s+|\s+[–—|]\s+)/g;
+  let m;
+  while ((m = delimRe.exec(cleanText)) !== null) {
+    const delim = m[0];
+    const startIdx = m.index;
+    const endIdx = startIdx + delim.length;
+    const isStandaloneDash = /^\s+[–—|]\s+$/.test(delim);
+    const l1 = (isStandaloneDash ? cleanText.slice(0, startIdx) : cleanText.slice(0, endIdx)).trim();
+    const l2 = cleanText.slice(endIdx).trim();
+    if (l1.length < 5 || l2.length < 5) continue;
+    const w1 = l1.split(/\s+/).filter(Boolean).length;
+    const w2 = l2.split(/\s+/).filter(Boolean).length;
+    if ((w1 < 2 && l1.length < 8) || (w2 < 2 && l2.length < 6)) continue;
+    const r1 = measureServerHeadlineEm(l1, script) / totalU;
+    const r2 = measureServerHeadlineEm(l2, script) / totalU;
+    if (r1 < 0.16 || r2 < 0.16) continue;
+    const balanceDist = Math.abs(r1 - 0.50);
+    const delimBonus = delim.includes(':') ? -0.14 : delim.includes('..') || delim.includes('…') ? -0.12 : -0.06;
+    candidates.push({ l1, l2, score: balanceDist + delimBonus });
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.score - b.score);
+  return [candidates[0].l1, candidates[0].l2];
+}
+
+function identifyServerCoreLineIndex(line1, line2, u1, u2) {
+  const l1 = String(line1 || '').trim();
+  const l2 = String(line2 || '').trim();
+  const w1 = l1.split(/\s+/).filter(Boolean).length;
+  const w2 = l2.split(/\s+/).filter(Boolean).length;
+  const panIndiaAttributionRe =
+    /(సీఎం|ప్రధాని|మంత్రి|ఎమ్మెల్యే|ఎంపీ|కేంద్రమంత్రి|మాజీ|నిపుణుల|వేదిక|ప్రకటన|హెచ్చరిక|సూచనలు|అధికారులు|రెడ్డి|రావు|నాయుడు|కల్యాణ్|కేసీఆర్|జగన్|మోదీ|షా|ట్రంప్|పవన్|ప్రశంసలు|విమర్శలు|హర్షం|ఆగ్రహం|విజ్ఞప్తి|ఆదేశాలు|मुख्यमंत्री|प्रधानमंत्री|मंत्री|विधायक|सांसद|सरकार|अधिकारी|विशेषज्ञ|चेतावनी|आदेश|अपील|बयान|मोदी|शाह|राहुल|ट्रंप|सीएम|पीएम|முதல்வர்|பிரதமர்|அமைச்சர்|எச்சரிக்கை|அறிவிப்பு|ஆலோசனை|அதிகாரிகள்|ಸಿಎಂ|ಪ್ರಧಾನಿ|ಸಚಿವ|ಎಚ್ಚರಿಕೆ|ಆದೇಶ|ಅಧಿಕಾರಿಗಳು|മുഖ്യമന്ത്രി|പ്രധാനമന്ത്രി|മന്ത്രി|മുന്നറിയിപ്പ്|നിർദേശം|মুখ্যমন্ত্রী|প্রধানমন্ত্রী|মন্ত্রী|সতর্কতা|নির্দেশ|મુખ્યમંત્રી|વડાપ્રધાન|મંત્રી|ચેતવણી|ਮੁੱਖ ਮੰਤਰੀ|ਪ੍ਰਧਾਨ ਮੰਤਰੀ|ਮੰਤਰੀ|ਚੇਤਾਵਨੀ|ମୁଖ୍ୟମନ୍ତ୍ରୀ|ପ୍ରଧାନମନ୍ତ୍ରୀ|ମନ୍ତ୍ରୀ|ଚେତାବନୀ|\b(cm|pm|minister|mp|mla|court|police|experts?|officials?|govt|government|warns?|orders?|says?|urges?|claims?|alert|notice)\b)$/i;
+  const isL2Attribution =
+    /[:]$/.test(l1) &&
+    w2 <= 4 &&
+    (u2 <= u1 * 0.80 || panIndiaAttributionRe.test(l2));
+  if (isL2Attribution) return 0;
+  if (/[?]$/.test(l2) && w2 <= 3 && u1 >= u2 * 1.15) return 0;
+  const panIndiaKickerRe =
+    /(జిల్లాలో|నగరంలో|రాష్ట్రంలో|హైదరాబాద్|విజయవాడ|తిరుమల|విషాదం|దారుణం|కలకలం|ఘటన|షాక్|ఆపరేషన్|ఉత్కంఠ|శుభవార్త|అలర్ట్|కీలక|जिले में|शहर में|राज्य में|हादसा|सनसनी|खुशखबरी|चेतावनी|अलर्ट|बड़ा फैसला|மாவட்டத்தில்|நகரில்|அதிர்ச்சி|சோகம்|அலர்ட்|ಜಿಲ್ಲೆಯಲ್ಲಿ|ನಗರದಲ್ಲಿ|ಆಘಾತ|ದುರಂತ|ജില്ലയിൽ|ദുരന്തം|ഞെട്ടൽ|জেলায়|দুর্ঘটনা|চাঞ্চল্য|સુખદ|દુર્ઘટના|ਦੁਖਾਂਤ|ଦୁର୍ଘଟଣା|\b(breaking|shock|alert|update|tragedy|big news|major|verdict|exclusive|report)\b)/i;
+  const isL1SetupKicker =
+    /(:|\.\.\.?|…)$/.test(l1) &&
+    (u1 <= u2 * 0.94 || w1 <= 4 || panIndiaKickerRe.test(l1));
+  if (isL1SetupKicker) return 1;
+  if (u1 > u2 * 1.22) return 0;
+  return 1;
+}
+
+// Authoritative broadsheet headline font size matrix (350x540mm, 8-column)
+function computeServerBroadsheetHeadlineSize({ role, cols, height, blockIdx = 0, pageNum = 1, isFront = false }) {
+  const c = Math.max(1, Number(cols) || 1);
+  const h = Number(height) || 260;
+  const r = String(role || 'STANDARD').toUpperCase();
+  const cycle = [0, 2, -1, 2.5, 1, -0.5, 1.5];
+  const delta = cycle[(blockIdx + pageNum * 3) % cycle.length];
+
+  let raw = 21;
+  if (r === 'LEAD' && c >= 5) {
+    raw = isFront ? 46 : 39;
+  } else if (c >= 5) {
+    raw = Math.round((36 + delta) * 2) / 2;
+  } else if (c === 4) {
+    raw = Math.round(((r === 'LEAD' ? (isFront ? 42 : 35) : h >= 420 ? 33 : 30) + delta) * 2) / 2;
+  } else if (c === 3) {
+    raw = Math.round(((r === 'SECONDARY_LEAD' ? 31 : h >= 400 ? 29.5 : 27) + delta) * 2) / 2;
+  } else if (c === 2) {
+    raw = Math.round(((r === 'SECONDARY_LEAD' ? 27 : h >= 350 ? 25 : 23) + delta * 0.8) * 2) / 2;
+  } else {
+    raw = h >= 260 ? 20 : 17.5;
+  }
+  if (h > 0 && h < 220) {
+    return Math.min(raw, h < 150 ? 19 : h < 185 ? 23 : 27);
+  }
+  return raw;
+}
+
+// Balanced 1/2/3-line headline splitter & per-line calibrated display sizing
+function computeServerBalancedHeadline({
+  headlineText,
+  availWidthPx,
+  targetFontSizePx,
+  script = 'te',
+  maxLines = 2,
+  role = 'STANDARD',
+  cols = 2,
+}) {
+  const cleanText = String(headlineText || '')
+    .replace(/([?:!])(?=\S)/g, '$1 ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const isIndic = script !== 'en';
+  const safeW = Math.max(90, Number(availWidthPx) || 260);
+  const baseLh = isIndic ? 1.24 : 1.14;
+  if (!cleanText) {
+    return { lines: [''], calibratedFontSizePx: targetFontSizePx, lineFontSizesPx: [targetFontSizePx], lineHeights: [String(baseLh)], coreLineIndex: 0 };
+  }
+
+  const r = String(role || 'STANDARD').toUpperCase();
+  const minFloor =
+    r === 'LEAD' && cols >= 4 ? 30 : cols >= 4 ? 25 : cols === 3 ? 21 : cols === 2 ? 18 : 14.5;
+  const maxCap =
+    r === 'LEAD' && cols >= 4 ? 54 : cols >= 4 ? 46 : cols === 3 ? 36 : cols === 2 ? 30 : 22;
+
+  const totalEm = Math.max(0.5, measureServerHeadlineEm(cleanText, script));
+  const singleLineFitPx = safeW / totalEm;
+  const words = cleanText.split(' ').filter(Boolean);
+
+  // Keep genuinely short punchy titles on 1 bold display line
+  if (
+    maxLines === 1 ||
+    words.length <= 2 ||
+    (singleLineFitPx >= Math.max(minFloor + 4, targetFontSizePx * 0.88) && cleanText.length <= (cols >= 4 ? 28 : cols === 3 ? 22 : 16))
+  ) {
+    const px = Math.round(Math.max(minFloor, Math.min(maxCap, singleLineFitPx * 0.96)) * 10) / 10;
+    return {
+      lines: [cleanText],
+      calibratedFontSizePx: px,
+      lineFontSizesPx: [px],
+      lineHeights: [String(baseLh)],
+      coreLineIndex: 0,
+    };
+  }
+
+  // Split into 2 balanced lines (prefer explicit clause boundary :, .., ?, !, —)
+  let line1 = '';
+  let line2 = '';
+  const explicitPair = detectServerExplicitTwoClauseSplit(cleanText, script);
+  if (explicitPair) {
+    [line1, line2] = explicitPair;
+  } else {
+    let bestScore = Infinity;
+    for (let k = 1; k < words.length; k++) {
+      const a = words.slice(0, k).join(' ');
+      const b = words.slice(k).join(' ');
+      const ua = measureServerHeadlineEm(a, script);
+      const ub = measureServerHeadlineEm(b, script);
+      const r1 = ua / totalEm;
+      let score = Math.abs(r1 - 0.50);
+      if (/(:|\.\.\.?|…|[?!;])$/.test(words[k - 1])) score -= 0.16;
+      if (/,$/.test(words[k - 1])) score += 0.10;
+      if (words.slice(k).length === 1 && ub < ua * 0.28) score += 0.25;
+      if (score < bestScore) {
+        bestScore = score;
+        line1 = a;
+        line2 = b;
+      }
+    }
+  }
+
+  const u1 = Math.max(0.5, measureServerHeadlineEm(line1, script));
+  const u2 = Math.max(0.5, measureServerHeadlineEm(line2, script));
+
+  // If 2 lines would be too cramped for narrow 1-2 col boxes, split into 3 clean lines
+  const est2MaxPx = Math.min(safeW / u1, safeW / u2) * 0.96;
+  if (maxLines >= 3 && words.length >= 5 && est2MaxPx < minFloor + 1.5) {
+    const perLineTarget = totalEm / 3;
+    const tri = [];
+    let cur = '';
+    for (let i = 0; i < words.length; i++) {
+      const cand = cur ? `${cur} ${words[i]}` : words[i];
+      if (cur && tri.length < 2 && measureServerHeadlineEm(cand, script) > perLineTarget * 1.12) {
+        tri.push(cur);
+        cur = words[i];
+      } else {
+        cur = cand;
+      }
+    }
+    if (cur) tri.push(cur);
+    if (tri.length === 3) {
+      const us = tri.map((ln) => Math.max(0.5, measureServerHeadlineEm(ln, script)));
+      const fitPx = Math.round(
+        Math.max(minFloor * 0.90, Math.min(targetFontSizePx, maxCap, Math.min(...us.map((u) => (safeW / u) * 0.96)))) * 10
+      ) / 10;
+      return {
+        lines: tri,
+        calibratedFontSizePx: fitPx,
+        lineFontSizesPx: [fitPx, fitPx, fitPx],
+        lineHeights: [String(baseLh), String(baseLh), String(baseLh)],
+        coreLineIndex: 2,
+      };
+    }
+  }
+
+  const coreIdx = identifyServerCoreLineIndex(line1, line2, u1, u2);
+  const coreU = coreIdx === 0 ? u1 : u2;
+  const subU = coreIdx === 0 ? u2 : u1;
+
+  const coreFitPx = Math.min(maxCap, Math.max(minFloor, (safeW / coreU) * 0.96));
+  const corePx = Math.round(Math.max(minFloor, Math.min(maxCap, Math.max(targetFontSizePx * 0.92, coreFitPx * 0.94))) * 10) / 10;
+  const finalCorePx = Math.round(Math.min(corePx, Math.max(minFloor, (safeW / coreU) * 0.96)) * 10) / 10;
+
+  const subTarget = Math.max(minFloor * 0.80, Math.min(finalCorePx * 0.88, (safeW / subU) * 0.94));
+  const finalSubPx = Math.round(Math.min(maxCap * 0.90, subTarget) * 10) / 10;
+
+  const sizes = coreIdx === 0 ? [finalCorePx, finalSubPx] : [finalSubPx, finalCorePx];
+  const lineHts = sizes.map(() => String(baseLh));
+  return {
+    lines: [line1, line2],
+    calibratedFontSizePx: finalCorePx,
+    lineFontSizesPx: sizes,
+    lineHeights: lineHts,
+    coreLineIndex: coreIdx,
+  };
+}
+
+// Context-aware beat headline style selector (Directive 6: max 1 expressive Page 1, max 2 inside, NO solid reverse banner Page 1)
+function selectServerBeatHeadlineVariant({
+  title,
+  subheadline,
+  category,
+  role,
+  cols,
+  blockIdx = 0,
+  pageNum = 1,
+  isSpecial = false,
+  daySeed = 0,
+  usage = null,
+}) {
+  const isFront = Number(pageNum) === 1;
+  const text = `${category || ''} ${title || ''} ${subheadline || ''}`.trim();
+  const r = String(role || 'STANDARD').toUpperCase();
+  const c = Math.max(1, Number(cols) || 1);
+
+  const expressiveSet = new Set([
+    'traditional_calligraphy', 'reverse_ribbon_banner', 'framed_banner', 'impact_3d_shadow',
+    'outlined_inline', 'slanted_dynamic', 'rounded_sunday_feature', 'brush_crime',
+    'metallic_cinema', 'sports_action', 'classic_editorial_vintage', 'highlighter_marker',
+    'modern_tech_neon', 'festive_ornamental', 'handwritten_script',
+  ]);
+  const highImpactSet = new Set([
+    'reverse_ribbon_banner', 'framed_banner', 'modern_tech_neon', 'impact_3d_shadow',
+    'outlined_inline', 'highlighter_marker', 'metallic_cinema', 'sports_action',
+    'festive_ornamental', 'brush_crime', 'slanted_dynamic',
+  ]);
+  const countIn = (set) => {
+    if (!usage) return 0;
+    let total = 0;
+    for (const [k, v] of usage.entries()) if (set.has(k)) total += v;
+    return total;
+  };
+  const canUse = (v, minCols = 1) => {
+    if (c < minCols) return false;
+    if (isFront && (v === 'framed_banner' || v === 'reverse_ribbon_banner')) return false;
+    if (!usage) return true;
+    if ((usage.get(v) || 0) >= 1 && expressiveSet.has(v)) return false;
+    if (expressiveSet.has(v) && countIn(expressiveSet) >= (isFront ? 1 : 2)) return false;
+    if (highImpactSet.has(v) && countIn(highImpactSet) >= (isFront ? 0 : 1)) return false;
+    return true;
+  };
+
+  // Front-page lead rotates cleanly across authoritative broadsheet open designs
+  if (isFront && r === 'LEAD') {
+    const frontLeadRot = ['classic_banner_double_rule', 'dual_tone_contrast', 'top_double_rule'];
+    return frontLeadRot[daySeed % frontLeadRot.length];
+  }
+  // Inside-page anchor secondary lead gets 1 clean solid reverse banner
+  if (!isFront && r === 'SECONDARY_LEAD' && !isSpecial && c >= 3 && canUse('framed_banner', 3)) {
+    return 'framed_banner';
+  }
+  if (isSpecial) {
+    const specialRot = ['top_double_rule', 'left_accent_rule', 'classic_editorial'];
+    return specialRot[(blockIdx + pageNum + daySeed) % specialRot.length];
+  }
+
+  // Pan-India beat-matched expressive designs (strictly within per-page restraint caps)
+  const beats = [
+    {
+      v: 'reverse_ribbon_banner',
+      minCols: 2,
+      re: /బ్రేకింగ్|సంచలనం|అరెస్ట్|అరెస్టు|షాక్|అత్యవసర|సస్పెండ్|దాడులు|ब्रेकिंग|गिरफ्तार|छापा|सनसनी|आपातकाल|निलंबित|तत्काल|பிரேக்கிங்|கைது|ரெய்டு|அவசர|ಬ್ರೇಕಿಂಗ್|ಬಂಧನ|ದಾಳಿ|ತುರ್ತು|ബ്രേക്കിംഗ്|അറസ്റ്റ്|റെയ്ഡ്|ব্রেকিং|গ্রেপ্তার|অভিযান|બ્રેકિંગ|ધરપકડ|ਬ੍ਰੇਕਿੰਗ|ਗ੍ਰਿਫ਼ਤਾਰ|ବ୍ରେକିଂ|ଗିରଫ|\b(breaking|arrested|raids?|emergency|urgent|suspended|shock|flash)\b/i,
+    },
+    {
+      v: 'brush_crime',
+      minCols: 2,
+      re: /హత్య|నేరం|స్కామ్|కుంభకోణం|మోసం|దొంగతనం|దోపిడీ|డ్రగ్స్|మాఫియా|ఎన్కౌంటర్|దుర్మరణం|అనుమానాస్పద|ఘోర ప్రమాదం|हत्या|अपराध|घोटाला|धोखाधड़ी|साजिश|डकैती|चोरी|माफिया|ड्रग्स|एनकाउंटर|हादसा|கொலை|குற்றம்|மோசடி|திருட்டு|போதை|விபத்து|ಕೊಲೆ|ಅಪರಾಧ|ವಂಚನೆ|ಕಳ್ಳತನ|ಅಪಘಾತ|കൊലപാതകം|കുറ്റകൃത്യം|തട്ടിപ്പ്|അപകടം|হত্যা|অপরাধ|দুর্নীতি|চুরি|দুর্ঘটনা|હત્યા|ગુનો|કૌભાંડ|અકસ્માત|ਕਤਲ|ਅਪਰਾਧ|ਘੋਟਾਲਾ|ਹਾਦਸਾ|ହତ୍ୟା|ଅପରାଧ|ଦୁର୍ନୀତି|ଦୁର୍ଘଟଣା|\b(murder|crime|scam|fraud|theft|drug|mafia|encounter|accident|killed|robbery)\b/i,
+    },
+    {
+      v: 'metallic_cinema',
+      minCols: 2,
+      re: /సినిమా|చిత్రం|బాక్సాఫీస్|హీరో|హీరోయిన్|టీజర్|ట్రైలర్|మూవీ|దర్శకుడు|నటుడు|ఓటీటీ|టాలీవుడ్|सिनेमा|फिल्म|बॉक्स ऑफिस|अभिनेता|अभिनेत्री|ट्रेलर|टीजर|बॉलीवुड|ஓடிடி|திரைப்படம்|சினிமா|நடிகர்|டிரெய்லர்|ಸಿನಿಮಾ|ಚಿತ್ರ|ನಟ|ಟ್ರೇಲರ್|സിനിമ|ചലച്ചിത്രം|നടൻ|സিনেমা|চলচ্চিত্র|অভিনেতা|સિનેમા|ફિલ્મ|ਸਿਨੇਮਾ|ਫਿਲਮ|ସିନେਮਾ|ଚଳଚ୍ଚିତ୍ର|\b(cinema|movie|film|box office|trailer|teaser|actor|actress|ott|bollywood|tollywood|kollywood)\b/i,
+    },
+    {
+      v: 'sports_action',
+      minCols: 2,
+      re: /క్రికెట్|ఐపీఎల్|కోహ్లీ|రోహిత్|బ్యాడ్మింటన్|మ్యాచ్|ఫైనల్|విజయం|పతకం|క్రీడ|क्रिकेट|आईपीएल|कोहली|रोहित|मैच|फाइनल|जीत|पदक|खेल|கிரிக்கெட்|ஐபிஎல்|போட்டி|விளையாட்டு|பதக்கம்|ಕ್ರಿಕೆಟ್|ಐಪಿಎಲ್|ಪಂದ್ಯ|ಕ್ರೀಡೆ|ಪದಕ|ക്രിക്കറ്റ്|ഐപിഎൽ|മത്സരം|കായികം|ক্রিকেট|আইপিএল|ম্যাচ|খেলা|ક્રિકેટ|મેચ|રમત|ਕ੍ਰਿਕਟ|ਮੈਚ|ਖੇਡ|କ୍ରିକେଟ|ମ୍ୟାଚ|କ୍ରୀଡା|\b(cricket|ipl|match|tournament|final|sports?|medal|victory|badminton|football|hockey)\b/i,
+    },
+    {
+      v: 'traditional_calligraphy',
+      minCols: 2,
+      re: /నివాళులు|స్మృతి|జయంతి|వర్ధంతి|ఆలయం|తిరుమల|బ్రహ్మోత్సవాలు|శ్రీశైలం|ఇంద్రకీలాద్రి|ఉత్సవాలు|श्रद्धांजलि|जयंती|पुण्यतिथि|मंदिर|उत्सव|महोत्सव|விழா|கோயில்|அஞ்சலி|ಜಯಂತಿ|ದೇವಾಲಯ|ಉತ್ಸವ|ശ്രദ്ധാഞ്ജലി|ക്ഷേത്രം|ഉത്സവം|শ্রদ্ধাঞ্জলি|মন্দির|উৎসব|શ્રદ્ધાંજલિ|મંદિર|ઉત્સવ|ਸ਼ਰਧਾਂਜਲੀ|ਮੰਦਰ|ଉତ୍ସବ|ମନ୍ଦିର|\b(tribute|memorial|temple|heritage|festival|anniversary|prayer)\b/i,
+    },
+    {
+      v: 'rounded_sunday_feature',
+      minCols: 2,
+      re: /ఆరోగ్యం|నిపుణులు|చిట్కా|స్ఫూర్తి|జీవనశైలి|ప్రొఫైల్|పర్యావరణం|स्वास्थ्य|विशेषज्ञ|प्रेरणा|जीवनशैली|पर्यावरण|ஆரோக்கியம்|சுற்றுச்சூழல்|ಆರೋಗ್ಯ|ಪರಿಸರ|ആരോഗ്യം|പരിസ്ഥിതി|স্বাস্থ্য|পরিবেশ|આરોગ્ય|પર્યાવરણ|ਸਿਹਤ|ਵਾਤਾਵਰਣ|ସ୍ୱାସ୍ଥ୍ୟ|ପରିବେଶ|\b(health|lifestyle|profile|inspiration|sunday|wellness|environment|feature)\b/i,
+    },
+  ];
+  for (const bt of beats) {
+    if (bt.re.test(text) && canUse(bt.v, bt.minCols)) return bt.v;
+  }
+
+  if (r === 'FEATURE') return 'top_double_rule';
+  if (String(title || '').includes(':') && c >= 2) {
+    return (blockIdx + pageNum + daySeed) % 2 === 0 ? 'dual_tone_contrast' : 'strap_punchline';
+  }
+  const cleanRot = ['classic_editorial', 'dual_tone_contrast', 'top_double_rule', 'left_accent_rule', 'strap_punchline'];
+  return cleanRot[(blockIdx + pageNum + daySeed) % cleanRot.length];
+}
+
 // Broadsheet editorial headline variant planner (strict per-page restraint; NO solid reverse banners on Page 1)
 function resolveServerPageHeadlineDesignMap(blocks, pageNum, daySeed = 0) {
   const map = new Map();
@@ -5753,17 +6179,22 @@ function buildServerPrintHtml({
           const blockScript = detectServerScript(blockSample, brandLanguage);
           const isIndic = blockScript !== 'en';
           const bLabels = getServerLocalizedLabels(blockScript);
-          // Retire legacy broken Telugu display fonts (Ramaraja/Gidugu/Sree Krushnadevaraya/Suranna/Mallanna) even if passed in cached placements
+          // Retire legacy broken Telugu display fonts & apply variant-aware bold broadsheet font pairing
           const rawHlFont = b.headlineFontFamily || '';
-          const isExpressiveTeVariant = /calligraphy|crime|handwritten|sunday|festive|vintage|cinema|sports|tech/i.test(b.headlineVariant || '');
+          const effectivePreviewVariant = pageHeadlineDesignMap.get(blockIndex) || b.headlineVariant || 'classic_editorial';
+          const isExpressiveTeVariant = /calligraphy|crime|handwritten|sunday|festive|vintage|cinema|sports|tech/i.test(effectivePreviewVariant);
           const hlFont =
-            blockScript === 'te' && !isExpressiveTeVariant && /Ramaraja|Gidugu|Sree Krushnadevaraya|Suranna|Mallanna/i.test(rawHlFont)
+            blockScript === 'te' && isExpressiveTeVariant
+              ? getServerHeadlineFontForVariant('te', effectivePreviewVariant, blockIndex + pNum * 2)
+              : blockScript === 'te' && /Ramaraja|Gidugu|Sree Krushnadevaraya|Suranna|Mallanna/i.test(rawHlFont)
               ? getServerHeadlineFont('te', blockIndex + pNum * 2)
-              : rawHlFont || getServerHeadlineFont(blockScript, blockIndex + pNum * 2);
+              : rawHlFont || getServerHeadlineFontForVariant(blockScript, effectivePreviewVariant, blockIndex + pNum * 2);
           const hlWeight = !isIndic
             ? 700
             : /Ramabhadra|Akaya|Ponnala|Ravi Prakash|Tenali|Sree|Suranna|Chathura|Lakki|NTR|Mallanna|Dhurjati/i.test(hlFont)
             ? 400
+            : (isLead || b.layoutRole === 'SECONDARY_LEAD' || /Noto Serif Telugu|Anek Telugu/i.test(hlFont))
+            ? 800
             : 700;
           // Strictly enforce Mallanna (11.2px / 1.36) for Telugu body copy and rounded Baloo 2 / Nunito fonts for all other scripts
           const effectiveBodyScript = isIndic ? blockScript : pageScript;
@@ -5890,8 +6321,40 @@ function buildServerPrintHtml({
             </div>`;
           }
 
-          // Headline lines + sizes + two-tone editorial inks (glue lone ':' / leading ':' onto previous line!)
-          const rawHlLines = (Array.isArray(b.headlineLines) && b.headlineLines.length > 0 ? b.headlineLines : [String(b.articleTitle || '')]).map((l) =>
+          // Headline lines + sizes + two-tone editorial inks
+          // Safety net: if a block arrives with NO headlineLines (or 1 overly long unsplit string),
+          // run balanced broadsheet multi-line splitting right here so EVERY newspaper gets bold 2-3 line headings!
+          const rawTitleClean = sanitizeServerForeignScriptGlitches(String(b.articleTitle || ''), blockScript)
+            .replace(/\s+([:?!])/g, '$1')
+            .replace(/([?:!])(?=\S)/g, '$1 ')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+          const hasExplicitLines = Array.isArray(b.headlineLines) && b.headlineLines.filter(Boolean).length > 1;
+          const autoBalancedHl = !hasExplicitLines && rawTitleClean && (rawTitleClean.length >= (cols >= 4 ? 26 : 18) || /[:?!]|\.\.|—/.test(rawTitleClean))
+            ? computeServerBalancedHeadline({
+                headlineText: rawTitleClean,
+                availWidthPx: Math.max(96, bw - 18),
+                targetFontSizePx: computeServerBroadsheetHeadlineSize({
+                  role: b.layoutRole,
+                  cols,
+                  height: bh,
+                  blockIdx: blockIndex,
+                  pageNum: pNum,
+                  isFront: pNum === 1,
+                }),
+                script: blockScript,
+                maxLines: cols <= 2 && rawTitleClean.length >= 38 ? 3 : cols === 1 ? 3 : 2,
+                role: b.layoutRole,
+                cols,
+              })
+            : null;
+          const rawHlLines = (
+            hasExplicitLines
+              ? b.headlineLines
+              : autoBalancedHl
+              ? autoBalancedHl.lines
+              : [rawTitleClean]
+          ).map((l) =>
             sanitizeServerForeignScriptGlitches(l, blockScript)
               .replace(/\s+([:?!])/g, '$1')
               .replace(/([?:!])(?=\S)/g, '$1 ')
@@ -5908,13 +6371,33 @@ function buildServerPrintHtml({
               hlLines.push(rawLine);
             }
           }
-          if (hlLines.length === 0) hlLines.push(String(b.articleTitle || '').trim());
-          const hlSizes = Array.isArray(b.headlineLineSizes) && b.headlineLineSizes.length === hlLines.length
-            ? b.headlineLineSizes
-            : hlLines.map(() => clampNum(b.headlineSize, 12, 60, cols >= 4 ? 32 : cols >= 3 ? 25 : cols === 2 ? 22 : 18));
-          const hlLhs = Array.isArray(b.headlineLineHeights) && b.headlineLineHeights.length === hlLines.length
-            ? b.headlineLineHeights
-            : hlLines.map(() => (isIndic ? '1.28' : '1.15'));
+          if (hlLines.length === 0) hlLines.push(rawTitleClean);
+          const hlSizes =
+            Array.isArray(b.headlineLineSizes) && b.headlineLineSizes.length === hlLines.length
+              ? b.headlineLineSizes
+              : autoBalancedHl && autoBalancedHl.lineFontSizesPx.length === hlLines.length
+              ? autoBalancedHl.lineFontSizesPx
+              : hlLines.map(() =>
+                  clampNum(
+                    b.headlineSize,
+                    14.5,
+                    60,
+                    computeServerBroadsheetHeadlineSize({
+                      role: b.layoutRole,
+                      cols,
+                      height: bh,
+                      blockIdx: blockIndex,
+                      pageNum: pNum,
+                      isFront: pNum === 1,
+                    })
+                  )
+                );
+          const hlLhs =
+            Array.isArray(b.headlineLineHeights) && b.headlineLineHeights.length === hlLines.length
+              ? b.headlineLineHeights
+              : autoBalancedHl && autoBalancedHl.lineHeights.length === hlLines.length
+              ? autoBalancedHl.lineHeights
+              : hlLines.map(() => (isIndic ? '1.24' : '1.14'));
           const rawHlVariant = b.headlineVariant || 'classic_editorial';
           const effectiveHlVariant = pageHeadlineDesignMap.get(blockIndex) || rawHlVariant;
           const isReverseRibbon = !isInvertedBannerBox && effectiveHlVariant === 'reverse_ribbon_banner';
@@ -5988,6 +6471,8 @@ function buildServerPrintHtml({
             b.headlineCoreLineIndex >= 0 &&
             b.headlineCoreLineIndex < hlLines.length
               ? b.headlineCoreLineIndex
+              : autoBalancedHl && autoBalancedHl.coreLineIndex < hlLines.length
+              ? autoBalancedHl.coreLineIndex
               : hlLines.length - 1;
 
           const hlContainerStyle = isInvertedBannerBox
@@ -6034,20 +6519,20 @@ function buildServerPrintHtml({
             ? 'color:#111827;'
             : '';
 
-          const hlWordSpacing = isIndic ? '0.14em' : 'normal';
+          const hlWordSpacing = isIndic ? '0.06em' : 'normal';
           const hlHtmlLines = hlLines
             .map((lineStr, li) => {
               const isSingle = hlLines.length === 1;
               const isCoreLine = li === coreLineIdx;
               const isStrapLine = isStrapPunchline && !isCoreLine;
-              const rawLPx = clampNum(hlSizes[li], 11, 64, 20);
+              const rawLPx = clampNum(hlSizes[li], 13, 64, 22);
               const lPx = isStrapLine
-                ? Math.max(isIndic ? 12 : 10.5, Math.round(rawLPx * 0.72 * 10) / 10)
+                ? Math.max(isIndic ? 14 : 12, Math.round(rawLPx * 0.76 * 10) / 10)
                 : rawLPx;
               const rawLhNum = parseFloat(String(hlLhs[li] || ''));
               const safeLhNum = isIndic
-                ? Math.max(1.28, Number.isFinite(rawLhNum) ? rawLhNum : 1.30)
-                : Math.max(1.14, Number.isFinite(rawLhNum) ? rawLhNum : 1.16);
+                ? Math.max(1.24, Number.isFinite(rawLhNum) ? rawLhNum : 1.26)
+                : Math.max(1.13, Number.isFinite(rawLhNum) ? rawLhNum : 1.15);
               const lLh = String(safeLhNum);
               let innerHtml;
               if (serverTextEffectCss) {
@@ -6377,12 +6862,38 @@ function buildServerPrintHtml({
       const rImg = resolveReserveImgSrc(r?.imageUrl || '');
       const rHasImg = Boolean(rImg);
       const rCaption = filterServerAuthenticCaption(r?.imageCaption || '', rScript);
-      const rHlSize = rSpan >= 2 ? 20 : 16.5;
-      const rHlLh = rIsIndic ? '1.28' : '1.16';
       const rCleanTitle = sanitizeServerForeignScriptGlitches(r?.articleTitle || '', rScript)
         .replace(/([?:!])(?=\S)/g, '$1 ')
         .replace(/\s{2,}/g, ' ')
         .trim();
+      const rHlSize = rSpan >= 3 ? 25 : rSpan >= 2 ? 22.5 : 17.5;
+      const rBalanced = rCleanTitle && (rCleanTitle.length >= (rSpan >= 2 ? 24 : 18) || /[:?!]|\.\.|—/.test(rCleanTitle))
+        ? computeServerBalancedHeadline({
+            headlineText: rCleanTitle,
+            availWidthPx: Math.max(96, rWidthPx - 18),
+            targetFontSizePx: rHlSize,
+            script: rScript,
+            maxLines: rSpan === 1 ? 3 : 2,
+            role: rSpan >= 2 ? 'STANDARD' : 'BRIEF',
+            cols: rSpan,
+          })
+        : null;
+      const rLines = rBalanced ? rBalanced.lines : [rCleanTitle];
+      const rSizes = rBalanced ? rBalanced.lineFontSizesPx : [rHlSize];
+      const rCoreIdx = rBalanced ? rBalanced.coreLineIndex : rLines.length - 1;
+      const rHlLh = rIsIndic ? '1.24' : '1.14';
+      const rInkPair = SERVER_EDITORIAL_INK_PAIRS[rIdx % SERVER_EDITORIAL_INK_PAIRS.length];
+      const rHlLinesHtml = rLines
+        .map((ln, li) => {
+          const isSingle = rLines.length === 1;
+          const isCore = li === rCoreIdx;
+          const sz = rSizes[li] || rHlSize;
+          const color = isCore ? rInkPair[1] : rInkPair[0];
+          return `<div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:${rSpan >= 2 ? 'center' : 'flex-start'};padding:1px 3px 2px 3px;overflow:visible;">
+            <span data-server-headline-line="true" data-single-line="${isSingle ? 'true' : 'false'}" data-core-line="${isCore ? 'true' : 'false'}" data-bottom-main="${isCore ? 'true' : 'false'}" data-base-size="${sz}" style="display:inline-block;white-space:${isSingle ? 'normal' : 'nowrap'};font-family:${escapeHtml(rHlFont)};font-size:${sz}px;line-height:${rHlLh};font-weight:${rHlWeight};word-spacing:${rIsIndic ? '0.06em' : 'normal'};font-synthesis:none;color:${color};">${escapeHtml(ln)}</span>
+          </div>`;
+        })
+        .join('');
       const rDateline = /^[^:]{2,34}:/.test(rFullBody)
         ? ''
         : `<span style="color:#991b1b;margin-right:4px;font-weight:600;">${escapeHtml(rLabels.bureauFallback)}:</span>`;
@@ -6397,10 +6908,8 @@ function buildServerPrintHtml({
         : '';
       const rPayloadJson = JSON.stringify({ prefixHtml: rDateline, bodyText: rFullBody }).replace(/</g, '\\u003c');
       return `<div data-reserve-block="true" data-news-id="${escapeHtml(r?.newsId || `res-${rIdx}`)}" data-script="${escapeHtml(rScript)}" data-indic="${rIsIndic ? 'true' : 'false'}" data-col-start="0" data-col-span="${rSpan}" data-photo-cols="${rHasImg ? rSpan : 0}" data-photo-h="${rHasImg ? 124 : 0}" data-role="${rSpan >= 2 ? 'STANDARD' : 'BRIEF'}" data-is-continuation="false" data-is-locked="false" data-is-special="false" data-body-len="${rRawBody.length}" style="position:absolute;top:0px;left:0px;width:${rWidthPx}px;height:260px;box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;padding:5px 7px;background:#ffffff;font-weight:400;font-synthesis:none;">
-        <div data-server-headline="true" style="width:100%;margin-bottom:${rIsIndic ? '4px' : '3px'};flex-shrink:0;text-align:left;padding-top:1px;padding-bottom:2px;">
-          <div style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:flex-start;padding:1px 3px 2px 3px;overflow:visible;">
-            <span data-server-headline-line="true" data-single-line="true" data-core-line="true" data-bottom-main="true" data-base-size="${rHlSize}" style="display:inline-block;white-space:normal;font-family:${escapeHtml(rHlFont)};font-size:${rHlSize}px;line-height:${rHlLh};font-weight:${rHlWeight};word-spacing:${rIsIndic ? '0.12em' : 'normal'};font-synthesis:none;color:#0f172a;">${escapeHtml(rCleanTitle)}</span>
-          </div>
+        <div data-server-headline="true" style="width:100%;margin-bottom:${rIsIndic ? '4px' : '3px'};flex-shrink:0;text-align:${rSpan >= 2 ? 'center' : 'left'};border-top:2px solid ${rIdx % 2 === 0 ? '#0f172a' : '#8b1d24'};padding-top:3px;padding-bottom:2px;">
+          ${rHlLinesHtml}
         </div>
         ${rSubHtml}
         ${rImgHtml}
@@ -6419,28 +6928,68 @@ function buildServerPrintHtml({
     .slice(0, 14)
     .map((b) => `${b?.articleTitle || ''} ${b?.leadParagraph || ''} ${b?.bodyContent || ''}`)
     .join(' ');
+  const resolvedFillerScript = primaryScript || Array.from(usedScripts)[0] || 'en';
+  const fillerByScript = {
+    te: [
+      { id: 'sv-te-q1', kind: 'quote', title: 'నేటి స్ఫూర్తి', body: '“లేవండి, మేల్కొనండి, గమ్యం చేరేవరకు ఆగకండి.”', attribution: '— వివేకానంద', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-te-n1', kind: 'neeti', title: 'నీతి వాక్యం', body: 'విద్య వినయాన్ని, వినయం యోగ్యతను ఇస్తాయి.', attribution: '— సుభాషితం', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+      { id: 'sv-te-q2', kind: 'quote', title: 'మహనీయుల మాట', body: '“నిద్రపోనివ్వనిదే నిజమైన కల.”', attribution: '— అబ్దుల్ కలాం', accentHex: '#991b1b', bgHex: '#ffffff' },
+      { id: 'sv-te-a1', kind: 'almanac', title: 'ఆరోగ్య చిట్కా', body: 'రోజూ 30 నిమిషాల నడక ఆరోగ్యానికి శ్రీరామరక్ష.', attribution: '— దినచర్య', accentHex: '#0f172a', bgHex: '#f8fafc' },
+      { id: 'sv-te-q3', kind: 'quote', title: 'ఆలోచనామృతం', body: '“దేశమంటే మట్టి కాదోయ్, మనుషులోయ్!”', attribution: '— గురజాడ', accentHex: '#1e3a8a', bgHex: '#ffffff' },
+      { id: 'sv-te-n2', kind: 'neeti', title: 'సుభాషితం', body: 'మాటకంటే చేత గొప్పది; ఓర్పు మిన్న.', attribution: '— నీతి శతకం', accentHex: '#0f172a', bgHex: '#f8fafc' },
+    ],
+    hi: [
+      { id: 'sv-hi-q1', kind: 'quote', title: 'आज का विचार', body: '“उठो, जागो और तब तक मत रुको जब तक लक्ष्य न प्राप्त हो जाए।”', attribution: '— विवेकानंद', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-hi-n1', kind: 'neeti', title: 'सुभाषित', body: 'विद्या विनय देती है, विनय से पात्रता आती है।', attribution: '— नीति वचन', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+      { id: 'sv-hi-q2', kind: 'quote', title: 'प्रेरणा', body: '“सपने वो नहीं जो नींद में आएँ, सपने वो हैं जो नींद न आने दें।”', attribution: '— ए.पी.जे. कलाम', accentHex: '#991b1b', bgHex: '#ffffff' },
+      { id: 'sv-hi-a1', kind: 'almanac', title: 'स्वास्थ्य सूत्र', body: 'रोज़ाना 30 मिनट की सैर स्वस्थ जीवन की कुंजी है।', attribution: '— जनहित', accentHex: '#0f172a', bgHex: '#f8fafc' },
+    ],
+    ta: [
+      { id: 'sv-ta-q1', kind: 'quote', title: 'இன்றைய சிந்தனை', body: '“எழுந்திரு, விழித்திரு, இலக்கை அடையும் வரை நிற்காதே.”', attribution: '— விவேகானந்தர்', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-ta-n1', kind: 'neeti', title: 'குறள் நெறி', body: 'கற்க கசடறக் கற்பவை கற்றபின் நிற்க அதற்குத் தக.', attribution: '— திருவள்ளுவர்', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+      { id: 'sv-ta-a1', kind: 'almanac', title: 'நலக் குறிப்பு', body: 'தினமும் 30 நிமிட நடைப்பயிற்சி உடலுக்கு வலிமை தரும்.', attribution: '— பொதுநலம்', accentHex: '#991b1b', bgHex: '#ffffff' },
+    ],
+    kn: [
+      { id: 'sv-kn-q1', kind: 'quote', title: 'ಇಂದಿನ ಚಿಂತನೆ', body: '“ಏಳಿ, ಎದ್ದೇಳಿ, ಗುರಿ ಮುಟ್ಟುವ ತನಕ ನಿಲ್ಲಬೇಡಿ.”', attribution: '— ವಿವೇಕಾನಂದ', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-kn-n1', kind: 'neeti', title: 'ಸುಭಾಷಿತ', body: 'ಸತ್ಯ ಮತ್ತು ಧರ್ಮ ಎಂದಿಗೂ ಗೆಲ್ಲುತ್ತವೆ.', attribution: '— ನೀತಿ ವಾಕ್ಯ', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+      { id: 'sv-kn-a1', kind: 'almanac', title: 'ಆರೋಗ್ಯ ಸಲಹೆ', body: 'ಪ್ರತಿದಿನ 30 ನಿಮಿಷ ನಡಿಗೆ ಆರೋಗ್ಯಕ್ಕೆ ಉತ್ತಮ.', attribution: '— ದಿನಚರಿ', accentHex: '#991b1b', bgHex: '#ffffff' },
+    ],
+    ml: [
+      { id: 'sv-ml-q1', kind: 'quote', title: 'ഇന്നത്തെ ചിന്ത', body: '“ഉണരുക, ലക്ഷ്യം നേടും വരെ നിൽക്കാതിരിക്കുക.”', attribution: '— വിവേകാനന്ദൻ', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-ml-n1', kind: 'neeti', title: 'സദാചാരം', body: 'സത്യവും നീതിയും എന്നും വിജയിക്കും.', attribution: '— സന്ദേശം', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+    ],
+    bn: [
+      { id: 'sv-bn-q1', kind: 'quote', title: 'আজকের ভাবনা', body: '“ওঠো, জাগো, লক্ষ্যে না পৌঁছানো পর্যন্ত থেমো না।”', attribution: '— বিবেকানন্দ', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-bn-n1', kind: 'neeti', title: 'নীতিবাক্য', body: 'সত্য ও ধৈর্য সর্বদা জয়লাভ করে।', attribution: '— সুভাষিত', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+    ],
+    gu: [
+      { id: 'sv-gu-q1', kind: 'quote', title: 'આજનો સુવિચાર', body: '“ઉઠો, જાગો અને ધ્યેય પ્રાપ્તિ સુધી મંડ્યા રહો.”', attribution: '— વિવેકાનંદ', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-gu-n1', kind: 'neeti', title: 'સદવિચાર', body: 'સત્ય અને ધૈર્ય હંમેશા વિજયી થાય છે.', attribution: '— સુભાષિત', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+    ],
+    pa: [
+      { id: 'sv-pa-q1', kind: 'quote', title: 'ਅੱਜ ਦਾ ਵਿਚਾਰ', body: '“ਉੱਠੋ, ਜਾਗੋ ਅਤੇ ਮੰਜ਼ਿਲ ਪ੍ਰਾਪਤ ਹੋਣ ਤੱਕ ਨਾ ਰੁਕੋ।”', attribution: '— ਵਿਵੇਕਾਨੰਦ', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-pa-n1', kind: 'neeti', title: 'ਸੁਨੇਹਾ', body: 'ਸੱਚਾਈ ਅਤੇ ਮਿਹਨਤ ਹਮੇਸ਼ਾ ਸਫਲ ਹੁੰਦੀ ਹੈ।', attribution: '— ਨੀਤੀ ਵਚਨ', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+    ],
+    or: [
+      { id: 'sv-or-q1', kind: 'quote', title: 'ଆଜିର ଚିନ୍ତା', body: '“ଉଠ, ଜାଗ ଏବଂ ଲକ୍ଷ୍ୟରେ ପହଞ୍ଚିବା ପର୍ଯ୍ୟନ୍ତ ଥମ ନାହିଁ।”', attribution: '— ବିବେକାନନ୍ଦ', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-or-n1', kind: 'neeti', title: 'ସଦୁପଦେଶ', body: 'ସତ୍ୟ ଓ ଧୈର୍ଯ୍ୟ ସର୍ବଦା ବିଜୟୀ ହୁଏ।', attribution: '— ସୁଭାଷିତ', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+    ],
+    en: [
+      { id: 'sv-en-q1', kind: 'quote', title: 'THOUGHT', body: '“Arise, awake, stop not until the goal.”', attribution: '— Vivekananda', accentHex: '#0f172a', bgHex: '#ffffff' },
+      { id: 'sv-en-n1', kind: 'neeti', title: 'CIVIC NOTE', body: 'Verify facts before sharing. Value honest reporting.', attribution: safeTitleForFillers, accentHex: '#1e3a8a', bgHex: '#f8fafc' },
+      { id: 'sv-en-q2', kind: 'quote', title: 'WISDOM', body: '“Dreams are what keep you awake.”', attribution: '— A.P.J. Kalam', accentHex: '#991b1b', bgHex: '#ffffff' },
+    ],
+  };
   const isTeluguEditionGlobal =
     primaryScript === 'te' || usedScripts.has('te') || /[\u0C00-\u0C7F]/.test(editionStorySample);
-  const defaultServerFillers = isTeluguEditionGlobal
-    ? [
-        { id: 'sv-te-q1', kind: 'quote', title: 'నేటి స్ఫూర్తి', body: '“లేవండి, మేల్కొనండి, గమ్యం చేరేవరకు ఆగకండి.”', attribution: '— వివేకానంద', accentHex: '#0f172a', bgHex: '#ffffff' },
-        { id: 'sv-te-n1', kind: 'neeti', title: 'నీతి వాక్యం', body: 'విద్య వినయాన్ని, వినయం యోగ్యతను ఇస్తాయి.', attribution: '— సుభాషితం', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
-        { id: 'sv-te-q2', kind: 'quote', title: 'మహనీయుల మాట', body: '“నిద్రపోనివ్వనిదే నిజమైన కల.”', attribution: '— అబ్దుల్ కలాం', accentHex: '#991b1b', bgHex: '#ffffff' },
-        { id: 'sv-te-a1', kind: 'almanac', title: 'ఆరోగ్య చిట్కా', body: 'రోజూ 30 నిమిషాల నడక ఆరోగ్యానికి శ్రీరామరక్ష.', attribution: '— దినచర్య', accentHex: '#0f172a', bgHex: '#f8fafc' },
-        { id: 'sv-te-q3', kind: 'quote', title: 'ఆలోచనామృతం', body: '“దేశమంటే మట్టి కాదోయ్, మనుషులోయ్!”', attribution: '— గురజాడ', accentHex: '#1e3a8a', bgHex: '#ffffff' },
-        { id: 'sv-te-n2', kind: 'neeti', title: 'సుభాషితం', body: 'మాటకంటే చేత గొప్పది; ఓర్పు మిన్న.', attribution: '— నీతి శతకం', accentHex: '#0f172a', bgHex: '#f8fafc' },
-        { id: 'sv-te-n3', kind: 'neeti', title: 'సద్భావన', body: 'సత్యం, ధర్మం ఎల్లప్పుడూ జయిస్తాయి.', attribution: '— పాఠక మిత్ర', accentHex: '#1e3a8a', bgHex: '#f8fafc' },
-        { id: 'sv-te-a2', kind: 'almanac', title: 'సమాచార సూక్తి', body: 'నిర్ధారణ లేని వదంతులను షేర్ చేయకండి.', attribution: '— సూచన', accentHex: '#334155', bgHex: '#ffffff' },
-      ]
-    : [
-        { id: 'sv-en-q1', kind: 'quote', title: 'THOUGHT', body: '“Arise, awake, stop not until the goal.”', attribution: '— Vivekananda', accentHex: '#0f172a', bgHex: '#ffffff' },
-        { id: 'sv-en-n1', kind: 'neeti', title: 'CIVIC NOTE', body: 'Verify facts before sharing. Value honest reporting.', attribution: safeTitleForFillers, accentHex: '#1e3a8a', bgHex: '#f8fafc' },
-        { id: 'sv-en-q2', kind: 'quote', title: 'WISDOM', body: '“Dreams are what keep you awake.”', attribution: '— A.P.J. Kalam', accentHex: '#991b1b', bgHex: '#ffffff' },
-      ];
+  const fillerKey = isTeluguEditionGlobal ? 'te' : (fillerByScript[resolvedFillerScript] ? resolvedFillerScript : 'en');
+  const defaultServerFillers = fillerByScript[fillerKey];
   const incomingFillers = (Array.isArray(fillerCatalog) ? fillerCatalog : [])
     .filter((f) => {
       if (!f || !f.title || !f.body || f.kind === 'promo') return false;
-      if (isTeluguEditionGlobal && !/[\u0C00-\u0C7F]/.test(`${f.title} ${f.body}`)) return false;
+      const sample = `${f.title} ${f.body}`;
+      if (isTeluguEditionGlobal && !/[\u0C00-\u0C7F]/.test(sample)) return false;
+      if (!isTeluguEditionGlobal && /[\u0C00-\u0C7F]/.test(sample)) return false;
       return true;
     })
     .slice(0, 20);
@@ -7212,6 +7761,4815 @@ exports.expandStoryFit = onRequest(
   }
 );
 
+/**
+ * Single canonical PDF typeset & render engine (v34 full pipeline).
+ * Shared by BOTH manual `renderEditionPdf` AND automated `nightlyEpaperTaskWorker`
+ * so every newspaper enforces identical font loading, v16 face-safe smart cropping,
+ * headline scaling/restraint, 8-column skyline balancing, exact-fit gap filling,
+ * and JPEG baking.
+ */
+async function compileEditionPdfWithFullEngine({
+  brandId = '',
+  tenantId = '',
+  brandName = 'Daily Press Dispatch',
+  brandLanguage = 'en',
+  brandMasthead = null,
+  brandColors = null,
+  editionsList = null,
+  rniNumber = '',
+  editionDate = new Date().toISOString().slice(0, 10),
+  widthMm = 350,
+  heightMm = 540,
+  safePageW = 1323,
+  safePageH = 2041,
+  gridMargins = null,
+  gridColumnCount = 8,
+  gridGutterWidth = 0,
+  pages = [],
+  reserveStories = [],
+  fillerCatalog = [],
+  smartCropFocusMap = {},
+  imprintText = '',
+  fastRender = false,
+  autoFillExactGaps = true,
+  logPrefix = '[renderEditionPdf]',
+  onAfterPdfCapture = null,
+}) {
+  // Automatically expand short/under-filled stories with fact-preserving editorial prose
+  // while keeping locked typography, headline sizes, line heights, and photo ratios intact.
+  try {
+    const expandedStories = await autoExpandBottomGapStoriesInFn(
+      pages,
+      safePageW,
+      safePageH,
+      brandLanguage,
+      gridMargins,
+      imprintText
+    );
+    if (expandedStories > 0) {
+      console.log(`${logPrefix} Auto-expanded ${expandedStories} trailing/under-filled story block(s).`);
+    }
+  } catch (expandErr) {
+    console.warn(`${logPrefix} Auto story expansion skipped:`, expandErr?.message || expandErr);
+  }
+
+  // Pre-fetch all external story & ad images in parallel as CORS-clean data URIs
+  // so Chromium can safely downsample every photo to 72 DPI JPEG via <canvas>
+  const imageDataUriMap = await prefetchPublicImagesAsDataUris(pages, Boolean(fastRender), Array.isArray(reserveStories) ? reserveStories : []);
+
+  const chromiumMod = await import('@sparticuz/chromium');
+  const chromium =
+    typeof chromiumMod?.executablePath === 'function'
+      ? chromiumMod
+      : typeof chromiumMod?.default?.executablePath === 'function'
+        ? chromiumMod.default
+        : typeof chromiumMod?.default?.default?.executablePath === 'function'
+          ? chromiumMod.default.default
+          : chromiumMod?.default || chromiumMod;
+  const puppeteerRaw = require('puppeteer-core');
+  const puppeteer =
+    typeof puppeteerRaw?.launch === 'function'
+      ? puppeteerRaw
+      : puppeteerRaw?.default || puppeteerRaw;
+  const executablePath =
+    typeof chromium?.executablePath === 'function'
+      ? await chromium.executablePath()
+      : chromium?.executablePath;
+  const browser = await puppeteer.launch({
+    args: chromium.args,
+    defaultViewport: { width: safePageW, height: safePageH },
+    executablePath,
+    headless: chromium.headless !== undefined ? chromium.headless : 'shell',
+  });
+
+  try {
+    const page = await browser.newPage();
+
+    // Block non-public, loopback, link-local, metadata, file://, and non-asset subrequests inside Chromium
+    await page.setRequestInterception(true);
+    const allowedResourceTypes = new Set(['document', 'stylesheet', 'font', 'image']);
+    page.on('request', (intercepted) => {
+      if (!allowedResourceTypes.has(intercepted.resourceType())) {
+        return intercepted.abort();
+      }
+      const url = intercepted.url();
+      if (url === 'about:blank' || url.startsWith('data:')) {
+        return intercepted.continue();
+      }
+      try {
+        const parsed = new URL(url);
+        if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !isPrivateOrLocalHostname(parsed.hostname)) {
+          return intercepted.continue();
+        }
+      } catch {
+        // Invalid URL -> abort
+      }
+      return intercepted.abort();
+    });
+
+    const html = buildServerPrintHtml({
+      brandId,
+      tenantId,
+      brandName,
+      brandLanguage,
+      brandMasthead,
+      brandColors,
+      editionsList,
+      rniNumber,
+      editionDate,
+      widthMm,
+      heightMm,
+      pageWidthPx: safePageW,
+      pageHeightPx: safePageH,
+      gridMargins,
+      gridColumnCount,
+      gridGutterWidth,
+      pages,
+      reserveStories: Array.isArray(reserveStories) ? reserveStories : [],
+      fillerCatalog: Array.isArray(fillerCatalog) ? fillerCatalog : [],
+      smartCropFocusMap,
+      imprintText,
+      imageDataUriMap,
+    });
+
+    try {
+      await page.evaluateOnNewDocument(() => {
+        window.__NEWSPRESS_SKIP_INLINE_FIT__ = true;
+      });
+      await page.setContent(html, { waitUntil: 'load', timeout: 20000 });
+    } catch (navErr) {
+      console.warn(`${logPrefix} Proceeding after load wait:`, navErr?.message || navErr);
+    }
+
+    // Measure and typeset using exact PDF print-media metrics (eliminates screen-vs-print 2-line clip drift!)
+    await page.emulateMediaType('print').catch(() => {});
+
+    const evalFallbackScript = detectServerScript(
+      pages
+        .slice(0, 2)
+        .flatMap((p) => (Array.isArray(p?.blocks) ? p.blocks : []))
+        .slice(0, 6)
+        .map((b) => `${b?.articleTitle || ''} ${b?.leadParagraph || ''}`)
+        .join(' '),
+      brandLanguage
+    );
+    const layoutGapReport = await page.evaluate(async (isFastMode, fallbackScript) => {
+      // 1. Guarantee external Google Fonts stylesheets have finished loading BEFORE inspecting document.fonts!
+      //    (Without this, domcontentloaded + document.fonts.ready resolves immediately with 0 @font-face rules,
+      //     causing layout to measure FreeSans/fallback metrics and then clip mid-sentence when Mallanna loads during PDF export!)
+      const styleLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
+      if (styleLinks.length > 0) {
+        await Promise.race([
+          Promise.all(
+            styleLinks.map((lk) =>
+              lk.sheet
+                ? Promise.resolve()
+                : new Promise((resLk) => {
+                    lk.addEventListener('load', resLk, { once: true });
+                    lk.addEventListener('error', resLk, { once: true });
+                  })
+            )
+          ),
+          new Promise((resolve) => setTimeout(resolve, isFastMode ? 4500 : 8000)),
+        ]);
+      }
+
+      if (document.fonts) {
+        const fontLoadTasks = [document.fonts.ready];
+        if (typeof document.fonts.load === 'function') {
+          // Explicitly trigger load for every @font-face family used in the document (ALL pan-India scripts + English)
+          const desiredSpecs = [];
+          const bodySampleText = document.body?.textContent || '';
+          const hasScript = (code, re) => Boolean(document.querySelector(`[data-script="${code}"], [lang="${code}"]`)) || re.test(bodySampleText);
+          if (hasScript('te', /[\u0C00-\u0C7F]/)) {
+            desiredSpecs.push('400 11.2px "Mallanna"', '400 28px "Ramabhadra"', '700 28px "Noto Serif Telugu"', '800 36px "Noto Serif Telugu"', '400 14px "Noto Sans Telugu"', '700 14px "Noto Sans Telugu"');
+          }
+          if (hasScript('hi', /[\u0900-\u097F]/)) {
+            desiredSpecs.push('400 11.2px "Baloo 2"', '400 28px "Rozha One"', '600 24px "Khand"', '400 24px "Noto Serif Devanagari"', '400 14px "Mukta"');
+          }
+          if (hasScript('ta', /[\u0B80-\u0BFF]/)) {
+            desiredSpecs.push('400 11.2px "Baloo Thambi 2"', '600 24px "Catamaran"', '400 28px "Noto Serif Tamil"');
+          }
+          if (hasScript('kn', /[\u0C80-\u0CFF]/)) {
+            desiredSpecs.push('400 11.2px "Baloo Tamma 2"', '400 24px "Noto Sans Kannada"', '400 28px "Noto Serif Kannada"');
+          }
+          if (hasScript('ml', /[\u0D00-\u0D7F]/)) {
+            desiredSpecs.push('400 11.2px "Baloo Chettan 2"', '400 24px "Manjari"', '400 28px "Noto Serif Malayalam"');
+          }
+          if (hasScript('bn', /[\u0980-\u09FF]/)) {
+            desiredSpecs.push('400 11.2px "Baloo Da 2"', '600 24px "Hind Siliguri"', '400 28px "Noto Serif Bengali"');
+          }
+          if (hasScript('gu', /[\u0A80-\u0AFF]/)) {
+            desiredSpecs.push('400 11.2px "Baloo Bhai 2"', '400 28px "Rasa"', '400 24px "Noto Serif Gujarati"');
+          }
+          if (hasScript('pa', /[\u0A00-\u0A7F]/)) {
+            desiredSpecs.push('400 11.2px "Baloo Paaji 2"', '400 24px "Mukta Mahee"', '400 28px "Noto Serif Gurmukhi"');
+          }
+          if (hasScript('or', /[\u0B00-\u0B7F]/)) {
+            desiredSpecs.push('400 11.2px "Baloo Bhaina 2"', '400 24px "Noto Sans Oriya"', '400 28px "Noto Serif Oriya"');
+          }
+          desiredSpecs.push(
+            '400 9.6px "Nunito"',
+            '700 24px "Playfair Display"',
+            '600 44px "Cinzel"',
+            '600 28px "Oswald"'
+          );
+          // Also load every FontFace already registered in document.fonts
+          for (const ff of Array.from(document.fonts)) {
+            if (ff && typeof ff.load === 'function' && ff.status !== 'loaded') {
+              fontLoadTasks.push(ff.load().catch(() => ff));
+            }
+          }
+          for (const spec of desiredSpecs) {
+            fontLoadTasks.push(document.fonts.load(spec).catch(() => []));
+          }
+        }
+        await Promise.race([
+          Promise.all(fontLoadTasks),
+          new Promise((resolve) => setTimeout(resolve, isFastMode ? 5500 : 9500)),
+        ]);
+        await Promise.race([
+          document.fonts.ready,
+          new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
+      }
+      const imgs = Array.from(document.querySelectorAll('img'));
+      await Promise.race([
+        Promise.all(
+          imgs.map((im) =>
+            im.complete
+              ? Promise.resolve()
+              : new Promise((resImg) => {
+                  im.addEventListener('load', resImg, { once: true });
+                  im.addEventListener('error', resImg, { once: true });
+                })
+          )
+        ),
+        new Promise((resolve) => setTimeout(resolve, isFastMode ? 2500 : 4000)),
+      ]);
+
+      // Collapse any broken/unloaded photos cleanly (since inline fit script is skipped)
+      // so zero blank white image rectangles remain on any sheet or reserve block!
+      const loadedCheckImgs = Array.from(document.querySelectorAll('[data-server-photo="true"]'));
+      for (const im of loadedCheckImgs) {
+        if (!im.complete || im.naturalWidth === 0) {
+          const fig = im.closest('[data-server-photo-wrap="true"]');
+          const tz = im.closest('[data-server-twozone="true"]');
+          if (fig) fig.style.display = 'none';
+          if (tz) {
+            const payloadEl = tz.querySelector('[data-tz-payload="true"]');
+            if (payloadEl) {
+              try {
+                const payload = JSON.parse(payloadEl.textContent || '{}');
+                const totalCols = parseInt(tz.dataset.internalCols || '3', 10) || 3;
+                const bodyFont = tz.dataset.bodyFont || '11.2';
+                const bodyLh = tz.dataset.bodyLh || '1.36';
+                const cleanBody = String(payload.fullBody || '').trim();
+                const prefix = String(payload.bulletsHtml || '') + String(payload.datelineHtml || '');
+                const safeHtml = cleanBody
+                  .split(/(?<=[.!?।])\s+/)
+                  .reduce((acc, s, idx) => {
+                    const pIdx = Math.floor(idx / 3);
+                    acc[pIdx] = (acc[pIdx] ? acc[pIdx] + ' ' : '') + s;
+                    return acc;
+                  }, [])
+                  .map((p, idx) => {
+                    const esc = p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                    return `<p style="margin:0 0 3px 0;text-indent:${idx === 0 ? '0' : '1.15em'};">${idx === 0 ? prefix : ''}${esc}</p>`;
+                  })
+                  .join('');
+                tz.style.display = 'block';
+                tz.style.columnCount = String(totalCols);
+                tz.style.columnFill = 'balance';
+                tz.style.columnGap = '10px';
+                tz.style.columnRule = 'none';
+                tz.style.fontFamily = payload.bodyFontFam || 'inherit';
+                tz.style.fontSize = bodyFont + 'px';
+                tz.style.lineHeight = bodyLh;
+                tz.style.color = '#0f172a';
+                tz.style.textAlign = 'justify';
+                tz.style.textAlignLast = 'left';
+                tz.innerHTML = safeHtml;
+                tz.removeAttribute('data-server-twozone');
+                tz.setAttribute('data-server-story-body', 'true');
+              } catch {}
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // v16 FACE-SAFE FULL-FILL SMART CROP + AUTOMATIC LOGO AUTO-FIT ENGINE
+      // 1. Auto-detects solid-border logos / charts -> locks 1:1 natural aspect (0 crop, 0 white bars).
+      // 2. For real photos -> runs Dual-Stage Face & Head Bounding-Box Detector
+      //    (native FaceDetector API + multi-region YCbCr/RGB skin & upper-head cluster detector)
+      //    with generous crown headroom + strict horizontal/vertical face-safe aspect clamp.
+      // 3. Fills 100% edge-to-edge (object-fit: cover, ZERO white top/bottom bars) while
+      //    guaranteeing ZERO faces or heads can EVER be cut!
+      // =========================================================================
+      const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+      const photoMetaMap = new WeakMap();
+
+      const detectLogoPixelsServer = (data, w, h) => {
+        if (w < 16 || h < 16) return false;
+        const getPx = (x, y) => {
+          const i = (y * w + x) * 4;
+          return [data[i], data[i + 1], data[i + 2], data[i + 3]];
+        };
+        const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+        const corners = [getPx(1, 1), getPx(w - 2, 1), getPx(1, h - 2), getPx(w - 2, h - 2)];
+        let transEdge = 0;
+        let edgeTotal = 0;
+        let uniformEdge = 0;
+        const chk = (x, y) => {
+          const px = getPx(x, y);
+          edgeTotal++;
+          if (px[3] < 220) {
+            transEdge++;
+            uniformEdge++;
+            return;
+          }
+          let minD = 9999;
+          for (let ci = 0; ci < 4; ci++) {
+            const d = dist(px, corners[ci]);
+            if (d < minD) minD = d;
+          }
+          if (minD <= 24) uniformEdge++;
+        };
+        for (let x = 0; x < w; x++) {
+          chk(x, 0);
+          chk(x, 1);
+          chk(x, h - 1);
+          chk(x, h - 2);
+        }
+        for (let y = 2; y < h - 2; y++) {
+          chk(0, y);
+          chk(1, y);
+          chk(w - 1, y);
+          chk(w - 2, y);
+        }
+        if (edgeTotal === 0) return false;
+        if (transEdge / edgeTotal >= 0.35) return true;
+        const cornersConsistent =
+          dist(corners[0], corners[1]) <= 26 &&
+          dist(corners[0], corners[2]) <= 26 &&
+          dist(corners[0], corners[3]) <= 26;
+        const edgeUniformity = uniformEdge / edgeTotal;
+        const buckets = new Set();
+        let flatBg = 0;
+        let intTotal = 0;
+        for (let y = 2; y < h - 2; y += 2) {
+          for (let x = 2; x < w - 2; x += 2) {
+            const px = getPx(x, y);
+            intTotal++;
+            buckets.add(((px[0] >> 4) << 8) | ((px[1] >> 4) << 4) | (px[2] >> 4));
+            if (dist(px, corners[0]) <= 24) flatBg++;
+          }
+        }
+        const bgRatio = intTotal > 0 ? flatBg / intTotal : 0;
+        if (cornersConsistent && edgeUniformity >= 0.86 && (buckets.size <= 38 || bgRatio >= 0.42)) return true;
+        if (cornersConsistent && edgeUniformity >= 0.94 && bgRatio >= 0.25) return true;
+        return false;
+      };
+
+      const detectFaceBoundsServer = (data, w, h) => {
+        const cols = 16;
+        const rows = 16;
+        const cellW = w / cols;
+        const cellH = h / rows;
+        const cellSkin = new Float32Array(cols * rows);
+        const cellTot = new Float32Array(cols * rows);
+        let totalSkin = 0;
+        for (let y = 0; y < h; y++) {
+          const gy = Math.min(rows - 1, Math.floor(y / cellH));
+          for (let x = 0; x < w; x++) {
+            const i = (y * w + x) * 4;
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+            const a = data[i + 3];
+            const gx = Math.min(cols - 1, Math.floor(x / cellW));
+            const cIdx = gy * cols + gx;
+            cellTot[cIdx] += 1;
+            if (a < 180) continue;
+            const yVal = 0.299 * r + 0.587 * g + 0.114 * b;
+            const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+            const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+            // Filter out saturated pure red/orange/yellow neon signage (e.g. bright shop banners)
+            const isNeonSign = (g < r * 0.50 && b < 45) || (cr > 166 && b < 48 && r > 185);
+            if (
+              !isNeonSign &&
+              yVal >= 42 &&
+              yVal <= 242 &&
+              cb >= 77 &&
+              cb <= 127 &&
+              cr >= 133 &&
+              cr <= 176 &&
+              r > b + 12 &&
+              r >= g - 4 &&
+              Math.abs(r - g) <= 95
+            ) {
+              cellSkin[cIdx] += 1;
+              totalSkin++;
+            }
+          }
+        }
+        const skinFrac = totalSkin / Math.max(1, w * h);
+        if (skinFrac < 0.008 || skinFrac > 0.48) {
+          return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+        }
+        const active = new Uint8Array(cols * rows);
+        for (let gy = 0; gy <= 12; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            const idx = gy * cols + gx;
+            if (cellSkin[idx] / Math.max(1, cellTot[idx]) >= 0.16) active[idx] = 1;
+          }
+        }
+        const visited = new Uint8Array(cols * rows);
+        const clusters = [];
+        for (let gy = 0; gy <= 12; gy++) {
+          for (let gx = 0; gx < cols; gx++) {
+            const sIdx = gy * cols + gx;
+            if (!active[sIdx] || visited[sIdx]) continue;
+            const q = [sIdx];
+            visited[sIdx] = 1;
+            let mnX = gx, mxX = gx, mnY = gy, mxY = gy, wt = 0, cells = 0;
+            while (q.length > 0) {
+              const cur = q.pop();
+              const cx = cur % cols;
+              const cy = Math.floor(cur / cols);
+              if (cx < mnX) mnX = cx;
+              if (cx > mxX) mxX = cx;
+              if (cy < mnY) mnY = cy;
+              if (cy > mxY) mxY = cy;
+              wt += cellSkin[cur];
+              cells++;
+              for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                  if (dx === 0 && dy === 0) continue;
+                  const nx = cx + dx;
+                  const ny = cy + dy;
+                  if (nx < 0 || nx >= cols || ny < 0 || ny > 12) continue;
+                  const nIdx = ny * cols + nx;
+                  if (active[nIdx] && !visited[nIdx]) {
+                    visited[nIdx] = 1;
+                    q.push(nIdx);
+                  }
+                }
+              }
+            }
+            if (cells <= cols * rows * 0.4 && (cells >= 2 || (mnY <= 7 && wt >= cellTot[sIdx] * 0.28))) {
+              clusters.push({
+                minX: mnX / cols,
+                maxX: (mxX + 1) / cols,
+                minY: mnY / rows,
+                maxY: (mxY + 1) / rows,
+                weight: wt,
+              });
+            }
+          }
+        }
+        if (clusters.length === 0) {
+          return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+        }
+        clusters.sort((a, b) => b.weight * (1.45 - b.minY) - a.weight * (1.45 - a.minY));
+        const primary = clusters[0];
+        const kept = clusters.slice(0, 5).filter((c) => c.weight >= primary.weight * 0.18 && c.minY <= 0.68);
+        if (kept.length === 0) {
+          return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+        }
+        let uMinX = 1, uMaxX = 0, uMinY = 1, uMaxY = 0, topH = 0.16;
+        for (const c of kept) {
+          if (c.minY < uMinY) {
+            uMinY = c.minY;
+            topH = Math.max(0.10, c.maxY - c.minY);
+          }
+          if (c.maxY > uMaxY) uMaxY = c.maxY;
+          if (c.minX < uMinX) uMinX = c.minX;
+          if (c.maxX > uMaxX) uMaxX = c.maxX;
+        }
+        const headroom = clampVal(topH * 0.58, 0.10, 0.20);
+        const minHeadY = clampVal(uMinY - headroom, 0, 0.72);
+        const maxFaceY = clampVal(uMaxY + 0.06, minHeadY + 0.18, 0.96);
+        const minFaceX = clampVal(uMinX - 0.06, 0, 0.80);
+        const maxFaceX = clampVal(uMaxX + 0.06, minFaceX + 0.16, 1);
+        return { hasFaces: true, minHeadY, maxFaceY, minFaceX, maxFaceX };
+      };
+
+      const analyzePhotoElServer = async (imgEl) => {
+        const natW = imgEl?.naturalWidth || 0;
+        const natH = imgEl?.naturalHeight || 0;
+        const fallback = {
+          kind: 'photo',
+          natW: Math.max(1, natW || 16),
+          natH: Math.max(1, natH || 9),
+          natRatio: Math.max(1, natW || 16) / Math.max(1, natH || 9),
+          hasFaces: false,
+          minHeadY: 0.04,
+          maxFaceY: 0.62,
+          minFaceX: 0.16,
+          maxFaceX: 0.84,
+        };
+        if (!imgEl || natW < 16 || natH < 16) return fallback;
+        const natRatio = natW / natH;
+        let kind = 'photo';
+        let faceRes = { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+        try {
+          const sw = 96;
+          const sh = clampVal(Math.round(sw / natRatio), 32, 96);
+          const c = document.createElement('canvas');
+          c.width = sw;
+          c.height = sh;
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          if (ctx) {
+            ctx.drawImage(imgEl, 0, 0, sw, sh);
+            const imgData = ctx.getImageData(0, 0, sw, sh);
+            if (detectLogoPixelsServer(imgData.data, sw, sh)) {
+              kind = 'logo';
+            } else {
+              faceRes = detectFaceBoundsServer(imgData.data, sw, sh);
+            }
+          }
+        } catch {}
+
+        if (kind === 'photo' && typeof window.FaceDetector === 'function') {
+          try {
+            const det = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 8 });
+            const faces = await det.detect(imgEl);
+            if (Array.isArray(faces) && faces.length > 0) {
+              let minHeadY = 1, maxFaceY = 0, minFaceX = 1, maxFaceX = 0;
+              for (const f of faces) {
+                const b = f?.boundingBox;
+                if (!b || b.width <= 0 || b.height <= 0) continue;
+                const fx0 = clampVal(b.x / natW, 0, 1);
+                const fx1 = clampVal((b.x + b.width) / natW, 0, 1);
+                const fy0 = clampVal(b.y / natH, 0, 1);
+                const fy1 = clampVal((b.y + b.height) / natH, 0, 1);
+                const fH = fy1 - fy0;
+                const fW = fx1 - fx0;
+                minHeadY = Math.min(minHeadY, clampVal(fy0 - Math.max(0.08, fH * 0.48), 0, 1));
+                maxFaceY = Math.max(maxFaceY, clampVal(fy1 + Math.max(0.04, fH * 0.18), 0, 1));
+                minFaceX = Math.min(minFaceX, clampVal(fx0 - Math.max(0.04, fW * 0.18), 0, 1));
+                maxFaceX = Math.max(maxFaceX, clampVal(fx1 + Math.max(0.04, fW * 0.18), 0, 1));
+              }
+              if (minHeadY < maxFaceY && minFaceX < maxFaceX) {
+                faceRes = { hasFaces: true, minHeadY, maxFaceY, minFaceX, maxFaceX };
+              }
+            }
+          } catch {}
+        }
+        return { kind, natW, natH, natRatio, ...faceRes };
+      };
+
+      const serverPhotoNodes = Array.from(document.querySelectorAll('[data-server-photo="true"]'));
+      await Promise.all(
+        serverPhotoNodes.map(async (im) => {
+          const meta = await analyzePhotoElServer(im);
+          photoMetaMap.set(im, meta);
+        })
+      );
+
+      const computeFaceSafeFrameServer = (meta, boxW, desiredH, minH, maxH) => {
+        const safeW = Math.max(64, Math.round(boxW));
+        const natW = Math.max(1, meta.natW);
+        const natH = Math.max(1, meta.natH);
+        const natR = meta.natRatio || natW / natH;
+        if (meta.kind === 'logo') {
+          const exactNatH = Math.round(safeW / Math.max(0.25, natR));
+          const clampedH = Math.min(Math.max(minH, maxH), Math.max(56, exactNatH));
+          return {
+            kind: 'logo',
+            objectFit: 'contain',
+            objectPosition: '50% 50%',
+            safeH: clampedH,
+            exactLogoW: clampedH < exactNatH ? Math.min(safeW, Math.max(76, Math.round(clampedH * natR))) : safeW,
+            sx: 0,
+            sy: 0,
+            sw: natW,
+            sh: natH,
+          };
+        }
+
+        const natHAtW = Math.round(safeW / Math.max(0.35, natR));
+        // STRICT ANTI-CROP LAW: Never allow more than 1.28x aspect ratio mismatch on ANY photo
+        // (protects heads, faces, and edge subjects across portraits, group shots, and low-light photos!)
+        const MAX_SAFE_CROP_RATIO = 1.28;
+        const strictMinH = Math.ceil(natHAtW / MAX_SAFE_CROP_RATIO);
+        const strictMaxH = Math.floor(natHAtW * MAX_SAFE_CROP_RATIO);
+        const reqSpanY = meta.hasFaces ? clampVal(meta.maxFaceY - meta.minHeadY + 0.10, 0.72, 0.98) : 0.78;
+        const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.10, 0.72, 0.98) : 0.78;
+
+        let finalH = clampVal(Math.round(desiredH), minH, Math.max(minH, maxH));
+        const minSafeVerticalH = Math.max(strictMinH, Math.ceil(natHAtW * reqSpanY));
+        const maxSafeHorizontalH = Math.min(strictMaxH, Math.floor(safeW / Math.max(0.35, natR * reqSpanX)));
+
+        if (finalH < minSafeVerticalH) {
+          finalH = Math.min(Math.max(maxH, minH), minSafeVerticalH);
+        }
+        if (finalH > maxSafeHorizontalH && maxSafeHorizontalH >= minH) {
+          finalH = Math.max(minH, maxSafeHorizontalH);
+        }
+        // Double-clamp softly inside [strictMinH, strictMaxH] whenever caller headroom allows
+        if (strictMinH <= maxH && finalH < strictMinH) {
+          finalH = strictMinH;
+        }
+        if (strictMaxH >= minH && finalH > strictMaxH) {
+          finalH = strictMaxH;
+        }
+
+        const boxR = safeW / Math.max(1, finalH);
+        let sx = 0, sy = 0, sw = natW, sh = natH;
+        let posX = 50, posY = meta.hasFaces ? Math.round(clampVal(meta.minHeadY * 100 + 8, 6, 36)) : 18;
+
+        if (boxR > natR * 1.005) {
+          const visFracY = clampVal(natR / boxR, 0.2, 1);
+          const maxCropTop = clampVal(meta.minHeadY - 0.015, 0, Math.max(0, 1 - visFracY));
+          const minCropTop = clampVal(meta.maxFaceY - visFracY, 0, Math.max(0, 1 - visFracY));
+          const cropTopFrac =
+            minCropTop <= maxCropTop
+              ? clampVal(meta.minHeadY - 0.04, minCropTop, maxCropTop)
+              : maxCropTop;
+          const safeTop = clampVal(cropTopFrac, 0, Math.max(0, 1 - visFracY));
+          sy = Math.round(safeTop * natH);
+          sh = Math.max(1, Math.min(natH - sy, Math.round(visFracY * natH)));
+          posX = 50;
+          posY = 1 - visFracY > 0.002 ? Math.round(clampVal((safeTop / (1 - visFracY)) * 100, 0, 100)) : 16;
+        } else if (boxR < natR * 0.995) {
+          const visFracX = clampVal(boxR / natR, 0.2, 1);
+          const faceCenterX = (meta.minFaceX + meta.maxFaceX) / 2;
+          let cropLeftFrac = faceCenterX - visFracX / 2;
+          const maxCropLeft = clampVal(meta.minFaceX, 0, Math.max(0, 1 - visFracX));
+          const minCropLeft = clampVal(meta.maxFaceX - visFracX, 0, Math.max(0, 1 - visFracX));
+          if (minCropLeft <= maxCropLeft) {
+            cropLeftFrac = clampVal(cropLeftFrac, minCropLeft, maxCropLeft);
+          } else {
+            cropLeftFrac = clampVal(cropLeftFrac, 0, Math.max(0, 1 - visFracX));
+          }
+          sx = Math.round(cropLeftFrac * natW);
+          sw = Math.max(1, Math.min(natW - sx, Math.round(visFracX * natW)));
+          posX = 1 - visFracX > 0.002 ? Math.round(clampVal((cropLeftFrac / (1 - visFracX)) * 100, 0, 100)) : 50;
+          posY = 18;
+        }
+
+        return {
+          kind: 'photo',
+          objectFit: 'cover',
+          objectPosition: `${posX}% ${posY}%`,
+          safeH: finalH,
+          exactLogoW: safeW,
+          sx,
+          sy,
+          sw,
+          sh,
+        };
+      };
+
+      const getMaxFaceSafePhotoH = (imgEl, availW, hardCap, allowSmartCropGrow) => {
+        const natW = imgEl?.naturalWidth || 0;
+        const natH = imgEl?.naturalHeight || 0;
+        if (natW <= 16 || natH <= 16) return Math.min(hardCap || 360, 220);
+        const meta = photoMetaMap.get(imgEl) || {
+          kind: 'photo',
+          natW,
+          natH,
+          natRatio: natW / natH,
+          hasFaces: false,
+          minHeadY: 0.04,
+          maxFaceY: 0.62,
+          minFaceX: 0.16,
+          maxFaceX: 0.84,
+        };
+        const natR = meta.natRatio || natW / natH;
+        const natHAtW = Math.round(availW / Math.max(0.35, natR));
+        if (meta.kind === 'logo') {
+          return Math.min(hardCap || 360, natHAtW);
+        }
+        const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.10, 0.72, 0.98) : 0.78;
+        const faceSafeHorizMax = Math.floor(availW / Math.max(0.35, natR * reqSpanX));
+        // Default strictly matches natHAtW (zero phantom height!). When POST-PASS B explicitly requests
+        // allowSmartCropGrow=true, allow up to 1.28x vertical portrait growth within the face-safe crop window!
+        const maxAllowed = allowSmartCropGrow ? Math.round(natHAtW * 1.28) : natHAtW;
+        return Math.min(hardCap || 460, maxAllowed, faceSafeHorizMax);
+      };
+
+      const applyUncroppedPhotoSize = (imgEl, maxTargetH, allowSmartCropGrow) => {
+        if (!imgEl) return 0;
+        const natW = imgEl.naturalWidth || 0;
+        const natH = imgEl.naturalHeight || 0;
+        const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
+        const isPortraitSideFig = Boolean(figEl && figEl.closest('[data-portrait-side-row="true"]'));
+        const hostEl = figEl?.parentElement || imgEl.parentElement;
+        const availW = isPortraitSideFig && figEl
+          ? Math.max(84, parseFloat(figEl.style.width || String(figEl.clientWidth || 130)) || 130)
+          : Math.max(80, hostEl?.clientWidth || imgEl.clientWidth || 160);
+        const safeMaxH = Math.max(68, Math.round(maxTargetH || 180));
+
+        if (natW <= 16 || natH <= 16) {
+          if (figEl && !isPortraitSideFig) {
+            figEl.style.width = '100%';
+            figEl.style.marginLeft = '0';
+            figEl.style.marginRight = '0';
+          }
+          imgEl.style.width = '100%';
+          imgEl.style.maxWidth = '100%';
+          imgEl.style.height = safeMaxH + 'px';
+          imgEl.style.maxHeight = safeMaxH + 'px';
+          imgEl.style.objectFit = 'cover';
+          imgEl.style.objectPosition = '50% 18%';
+          return safeMaxH;
+        }
+
+        const meta = photoMetaMap.get(imgEl) || {
+          kind: 'photo',
+          natW,
+          natH,
+          natRatio: natW / natH,
+          hasFaces: false,
+          minHeadY: 0.04,
+          maxFaceY: 0.62,
+          minFaceX: 0.16,
+          maxFaceX: 0.84,
+        };
+
+        // Default desired height matches natural aspect ratio cleanly (or grows up to 1.28x face-safe smart-crop when expanding!)
+        const natHAtW = Math.round((availW * natH) / natW);
+        const desiredH = meta.kind === 'logo'
+          ? Math.min(safeMaxH, natHAtW)
+          : allowSmartCropGrow
+          ? Math.min(safeMaxH, Math.round(natHAtW * 1.28))
+          : Math.min(safeMaxH, Math.max(Math.min(safeMaxH, natHAtW), Math.round(natHAtW / 1.18)));
+
+        const frame = computeFaceSafeFrameServer(meta, availW, desiredH, 68, safeMaxH);
+
+        if (figEl) {
+          if (meta.kind === 'logo' && frame.exactLogoW < availW - 2) {
+            figEl.style.width = frame.exactLogoW + 'px';
+            figEl.style.marginLeft = isPortraitSideFig ? '0' : 'auto';
+            figEl.style.marginRight = isPortraitSideFig ? '0' : 'auto';
+          } else if (!isPortraitSideFig) {
+            figEl.style.width = '100%';
+            figEl.style.marginLeft = '0';
+            figEl.style.marginRight = '0';
+          }
+        }
+
+        imgEl.style.width = '100%';
+        imgEl.style.maxWidth = '100%';
+        imgEl.style.marginLeft = '0';
+        imgEl.style.marginRight = '0';
+        imgEl.style.height = frame.safeH + 'px';
+        imgEl.style.maxHeight = frame.safeH + 'px';
+        imgEl.style.objectFit = frame.objectFit;
+        imgEl.style.objectPosition = frame.objectPosition;
+        imgEl.dataset.framingKind = frame.kind;
+        return frame.safeH;
+      };
+
+      const measureSpanNaturalW = (sp) =>
+        Math.max(sp.scrollWidth || 0, sp.offsetWidth || 0, Math.ceil(sp.getBoundingClientRect().width || 0));
+
+      // Auto-fit Page 1 masthead title so it commands ~90% of center masthead width without clipping
+      const mastTitleEl = document.querySelector('[data-masthead-title="true"]');
+      const mastCenterEl = document.querySelector('[data-masthead-center="true"]');
+      if (mastTitleEl && mastCenterEl) {
+        const targetMastW = Math.max(220, (mastCenterEl.clientWidth || 680) - 24);
+        let mPx = parseFloat(mastTitleEl.style.fontSize || '46');
+        let curMastW = measureSpanNaturalW(mastTitleEl);
+        if (curMastW > 20 && curMastW < targetMastW * 0.88) {
+          mPx = Math.min(68, Math.round(mPx * ((targetMastW * 0.90) / curMastW) * 10) / 10);
+          mastTitleEl.style.fontSize = mPx + 'px';
+          curMastW = measureSpanNaturalW(mastTitleEl);
+        }
+        while (curMastW > targetMastW && mPx > 24) {
+          mPx = Math.max(24, Math.round((mPx - 1) * 10) / 10);
+          mastTitleEl.style.fontSize = mPx + 'px';
+          curMastW = measureSpanNaturalW(mastTitleEl);
+        }
+      }
+
+      const fitSingleHeadlineSpan = (sp, safeMaxW, startPx, minWrapFloorPx) => {
+        const isIndicSpan = /[\u0900-\u0D7F]/.test(sp.textContent || '');
+        const rootBlk = sp.closest('[data-server-block-root="true"]');
+        const blkCols = Math.max(1, parseInt(rootBlk?.dataset?.colSpan || '2', 10) || 2);
+        const blkRole = (rootBlk?.dataset?.role || 'STANDARD').toUpperCase();
+        const blkPageNum = parseInt(rootBlk?.closest('.sheet')?.getAttribute('data-page-num') || '1', 10) || 1;
+        const isCoreLine = sp.dataset.coreLine === 'true' || sp.dataset.singleLine === 'true';
+        // Authoritative broadsheet readability floor: headlines must command authority over body text!
+        const readableFloor =
+          typeof minWrapFloorPx === 'number' && minWrapFloorPx > 0
+            ? minWrapFloorPx
+            : isCoreLine
+            ? blkRole === 'LEAD' && blkPageNum === 1 && blkCols >= 4 ? 34 : blkCols >= 4 ? 26 : blkCols === 3 ? 21 : blkCols === 2 ? 18 : 14.5
+            : blkRole === 'LEAD' && blkPageNum === 1 && blkCols >= 4 ? 28 : blkCols >= 4 ? 22 : blkCols === 3 ? 18 : blkCols === 2 ? 15.5 : 12.5;
+        const minSingleLinePx = Math.min(startPx, readableFloor);
+
+        let finalPx = Math.max(startPx, readableFloor);
+        sp.style.display = 'inline-block';
+        sp.style.width = '';
+        sp.style.maxWidth = '';
+        sp.style.whiteSpace = 'nowrap';
+        sp.style.transform = 'scaleX(1)';
+        sp.style.fontSize = finalPx + 'px';
+        let curW = measureSpanNaturalW(sp);
+        if (curW > safeMaxW) {
+          finalPx = Math.max(minSingleLinePx, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
+          sp.style.fontSize = finalPx + 'px';
+          curW = measureSpanNaturalW(sp);
+          while (curW > safeMaxW && finalPx > minSingleLinePx) {
+            finalPx = Math.max(minSingleLinePx, Math.round((finalPx - 0.5) * 10) / 10);
+            sp.style.fontSize = finalPx + 'px';
+            curW = measureSpanNaturalW(sp);
+          }
+        }
+        // NEVER horizontally crush Telugu/Indic glyphs or shrink headlines to body-text size — wrap cleanly at WORD boundaries!
+        if (curW > safeMaxW && curW > 5) {
+          const neededSx = safeMaxW / curW;
+          if (!isIndicSpan && neededSx >= 0.94) {
+            const sx = Math.floor(neededSx * 1000) / 1000;
+            sp.style.transform = 'scaleX(' + sx + ')';
+          } else {
+            sp.style.display = 'block';
+            sp.style.width = '100%';
+            sp.style.maxWidth = '100%';
+            sp.style.whiteSpace = 'normal';
+            sp.style.wordBreak = 'normal';
+            sp.style.overflowWrap = isIndicSpan ? 'normal' : 'break-word';
+            sp.style.transform = 'scaleX(1)';
+            // Only step below readableFloor if a SINGLE unbreakable word exceeds box width (keep 1-col compact!)
+            const minHardPx = isIndicSpan ? (blkCols <= 1 ? 9.5 : 11.5) : 10.5;
+            if (isIndicSpan) {
+              let guard = 0;
+              while (sp.scrollWidth > safeMaxW + 4 && finalPx > minHardPx && guard < 16) {
+                finalPx = Math.max(minHardPx, Math.round((finalPx - 0.5) * 10) / 10);
+                sp.style.fontSize = finalPx + 'px';
+                guard++;
+              }
+            }
+          }
+        }
+        return finalPx;
+      };
+
+      const fitHeadlineLines = (rootEl) => {
+        const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
+        const rootSafeW = Math.max(40, (rootEl.clientWidth || 0) - 18);
+
+        // Pass 1: Scale the CORE line END-TO-END first
+        let coreFinalPx = 0;
+        for (const sp of spans) {
+          const isSingle = sp.dataset.singleLine === 'true';
+          const isCore = sp.dataset.coreLine === 'true' || isSingle;
+          if (!isCore) continue;
+          const boxEl = sp.parentElement;
+          if (!boxEl) continue;
+          const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
+          sp.style.whiteSpace = 'nowrap';
+          sp.style.transform = 'scaleX(1)';
+          sp.style.fontSize = basePx + 'px';
+          const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
+          const natW = measureSpanNaturalW(sp);
+          if (boxW <= 24 || natW <= 5) continue;
+          const safeMaxW = Math.max(36, boxW - 12);
+          let targetPx = basePx;
+          const targetFillRatio = isSingle ? 0.96 : 0.97;
+          const hlRole = (rootEl.dataset?.role || 'STANDARD').toUpperCase();
+          const hlPageNum = parseInt(rootEl.closest('.sheet')?.getAttribute('data-page-num') || '1', 10) || 1;
+          if (natW < safeMaxW * targetFillRatio) {
+            const maxGrow = isSingle ? 1.28 : 1.42;
+            const roleMaxAbs = hlRole === 'LEAD' && hlPageNum === 1 ? 56 : 48;
+            const maxAbsPx = Math.min(roleMaxAbs, Math.max(basePx * maxGrow, hlRole === 'LEAD' ? 48 : 42));
+            const grow = Math.min(maxGrow, (safeMaxW * targetFillRatio) / natW);
+            targetPx = Math.min(maxAbsPx, Math.round(basePx * grow * 10) / 10);
+          }
+          const finalPx = fitSingleHeadlineSpan(sp, safeMaxW, targetPx);
+          coreFinalPx = Math.max(coreFinalPx, finalPx);
+          sp.dataset.fittedSize = String(finalPx);
+          sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
+          sp.dataset.boxW = String(boxW);
+        }
+
+        // Pass 2: Fit companion / secondary lines cleanly subordinate to Core Line
+        for (const sp of spans) {
+          const isSingle = sp.dataset.singleLine === 'true';
+          const isCore = sp.dataset.coreLine === 'true' || isSingle;
+          if (isCore) continue;
+          const boxEl = sp.parentElement;
+          if (!boxEl) continue;
+          const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
+          const isStrap = sp.dataset.strapLine === 'true';
+          const spIsIndic = /[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F\u0980-\u09FF\u0A80-\u0AFF\u0B00-\u0B7F]/.test(sp.textContent || '');
+          const subRatio = isStrap ? 0.74 : 0.87;
+          const subMinPx = isStrap ? (spIsIndic ? 14 : 12) : (spIsIndic ? 13.5 : 11.5);
+          const subordinateCap = coreFinalPx >= 15 ? Math.max(subMinPx, Math.round(coreFinalPx * subRatio * 10) / 10) : basePx;
+          const targetPx = isStrap ? subordinateCap : Math.min(basePx, subordinateCap);
+          const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
+          if (boxW <= 24) continue;
+          const safeMaxW = Math.max(36, boxW - 14);
+          const finalPx = fitSingleHeadlineSpan(sp, safeMaxW, targetPx, isStrap ? subMinPx : undefined);
+          sp.dataset.fittedSize = String(finalPx);
+          sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
+          sp.dataset.boxW = String(boxW);
+        }
+      };
+
+      const tryCompactHeadlines = (rootEl, fitsFn, floorPx) => {
+        const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
+        if (spans.length === 0) return false;
+        const orig = spans.map((sp) => ({
+          sp,
+          px: parseFloat(sp.dataset.fittedSize || sp.style.fontSize || '18'),
+          tr: sp.dataset.fittedTransform || sp.style.transform || 'scaleX(1)',
+          ws: sp.style.whiteSpace || 'nowrap',
+        }));
+        for (let delta = -1.5; delta >= -6.0; delta -= 1.5) {
+          for (const item of orig) {
+            const nextPx = Math.max(floorPx, Math.round((item.px + delta) * 10) / 10);
+            const boxW = parseFloat(item.sp.dataset.boxW || String(item.sp.parentElement?.clientWidth || 0));
+            const safeMaxW = Math.max(36, boxW - 14);
+            if (boxW > 24) {
+              fitSingleHeadlineSpan(item.sp, safeMaxW, nextPx, floorPx);
+            } else {
+              item.sp.style.fontSize = nextPx + 'px';
+            }
+          }
+          if (fitsFn()) return true;
+        }
+        for (const item of orig) {
+          item.sp.style.fontSize = item.px + 'px';
+          item.sp.style.transform = item.tr;
+          item.sp.style.whiteSpace = item.ws;
+        }
+        return false;
+      };
+
+      const escHtmlDom = (str) =>
+        String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;');
+
+      // Bulletproof multi-column & flex overflow detector using DOM Range client rects (tight print-media tolerance)
+      const fitsColBox = (el) => {
+        if (!el) return true;
+        if (el.style.display === 'none') return true;
+        if (el.clientHeight <= 2 || el.clientWidth <= 2) {
+          return !(el.textContent && el.textContent.trim().length > 0);
+        }
+        if (el.scrollHeight > el.clientHeight + 0.5) return false;
+        if (el.scrollWidth > el.clientWidth + 1.5) return false;
+        if (el.childNodes.length > 0 && el.textContent && el.textContent.trim().length > 0) {
+          try {
+            const elRect = el.getBoundingClientRect();
+            const padBottom = parseFloat(getComputedStyle(el).paddingBottom || '0') || 0;
+            const usableBottom = elRect.bottom - Math.max(0, padBottom - 0.5);
+            const r = document.createRange();
+            r.selectNodeContents(el);
+            const rects = r.getClientRects();
+            for (let i = 0; i < rects.length; i++) {
+              const rc = rects[i];
+              if (rc.width <= 0.5 || rc.height <= 0.5) continue;
+              if (rc.bottom > usableBottom + 0.5) return false;
+              if (rc.right > elRect.right + 1.5) return false;
+            }
+          } catch {}
+        }
+        return true;
+      };
+
+      const splitCompleteSentences = (text) => {
+        const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
+        if (!cleaned) return [];
+        const parts = cleaned.split(/(?<=[.!?।]["'”’)]*)\s+/).map((s) => s.trim()).filter(Boolean);
+        return parts.length > 0 ? parts : [cleaned];
+      };
+
+      const renderParaHtmlDom = (rawText, prefixHtml, indentFirst) => {
+        const normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
+        if (!normalized) return prefixHtml || '';
+        const explicit = normalized.split(/\n{2,}/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+        let paras = explicit;
+        if (explicit.length <= 1) {
+          const sentences = splitCompleteSentences(normalized);
+          if (sentences.length <= 3) {
+            paras = [normalized.replace(/\s+/g, ' ').trim()];
+          } else {
+            paras = [];
+            for (let i = 0; i < sentences.length; i += 3) {
+              paras.push(sentences.slice(i, i + 3).join(' '));
+            }
+            if (paras.length > 1) {
+              const last = paras[paras.length - 1];
+              if (splitCompleteSentences(last).length === 1 && last.length < 130) {
+                paras[paras.length - 2] = paras[paras.length - 2] + ' ' + last;
+                paras.pop();
+              }
+            }
+          }
+        }
+        return paras
+          .map((p, idx) => {
+            if (idx === 0 && !indentFirst) {
+              return (prefixHtml || '') + escHtmlDom(p);
+            }
+            const mt = idx === 0 ? '0' : '3px';
+            const lead = idx === 0 ? prefixHtml || '' : '';
+            return '<span data-story-para="true" style="display:block;text-indent:1.15em;margin-top:' + mt + ';">' + lead + escHtmlDom(p) + '</span>';
+          })
+          .join('');
+      };
+
+      // Absolute last-resort trimmer (ONLY used on the final page if a story literally exceeds all available space)
+      const trimBodyToCompleteSentences = (rootEl, bodyEl) => {
+        if (!bodyEl || fitsColBox(bodyEl)) return;
+        const payloadNode = rootEl.querySelector('[data-body-payload="true"]');
+        let prefixHtml = '';
+        let rawText = '';
+        if (payloadNode) {
+          try {
+            const p = JSON.parse(payloadNode.textContent || '{}');
+            prefixHtml = p.prefixHtml || '';
+            rawText = p.bodyText || '';
+          } catch {}
+        } else {
+          rawText = (bodyEl.textContent || '').trim();
+        }
+        if (!rawText) return;
+        const sentences = splitCompleteSentences(rawText);
+        if (sentences.length > 1) {
+          let lo = 1;
+          let hi = sentences.length - 1;
+          let best = 0;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            bodyEl.innerHTML = renderParaHtmlDom(sentences.slice(0, mid).join(' '), prefixHtml, false);
+            if (fitsColBox(bodyEl)) {
+              best = mid;
+              lo = mid + 1;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          if (best >= 1) {
+            bodyEl.innerHTML = renderParaHtmlDom(sentences.slice(0, best).join(' '), prefixHtml, false);
+            return;
+          }
+          bodyEl.innerHTML = renderParaHtmlDom(sentences[0], prefixHtml, false);
+        }
+      };
+
+      const tryGrowBlockHeadlines = (blk, maxExtraH, pageNum) => {
+        if (!blk || maxExtraH < 10) return 0;
+        const spans = Array.from(blk.querySelectorAll('[data-server-headline-line="true"]'));
+        if (spans.length === 0) return 0;
+        const hlWrap = blk.querySelector('[data-server-headline="true"]');
+        const role = (blk.dataset.role || 'STANDARD').toUpperCase();
+        const spCols = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
+        const isIndicBlk = blk.dataset.indic === 'true';
+        const roleCap =
+          role === 'LEAD'
+            ? pageNum === 1
+              ? 58
+              : 48
+            : role === 'SECONDARY_LEAD'
+            ? 42
+            : role === 'FEATURE'
+            ? 34
+            : role === 'STANDARD'
+            ? spCols >= 3
+              ? 34
+              : spCols === 2
+              ? 30
+              : 23
+            : spCols >= 2
+            ? 25
+            : 20;
+
+        const startBlkH = parseFloat(blk.style.height || String(blk.offsetHeight || 160)) || 160;
+        const maxAllowedBlkH = Math.round(startBlkH + maxExtraH);
+        const savedBlkH = blk.style.height;
+        const savedWrapMb = hlWrap ? hlWrap.style.marginBottom : '';
+        const savedSpans = spans.map((sp) => ({
+          sp,
+          fs: sp.style.fontSize,
+          lh: sp.style.lineHeight,
+          ws: sp.style.whiteSpace,
+          disp: sp.style.display,
+          tr: sp.style.transform,
+          fitted: sp.dataset.fittedSize,
+        }));
+
+        const restoreAll = () => {
+          blk.style.height = savedBlkH;
+          if (hlWrap) hlWrap.style.marginBottom = savedWrapMb;
+          for (const s of savedSpans) {
+            s.sp.style.fontSize = s.fs;
+            s.sp.style.lineHeight = s.lh;
+            s.sp.style.whiteSpace = s.ws;
+            s.sp.style.display = s.disp;
+            s.sp.style.transform = s.tr;
+            if (s.fitted !== undefined) s.sp.dataset.fittedSize = s.fitted;
+          }
+        };
+
+        blk.style.height = maxAllowedBlkH + 'px';
+        let grewAny = false;
+        const startInk = measureActualInkHeight(blk);
+
+        // Stage A: Grow core/single headline line font size while staying inside box width
+        for (const sp of spans) {
+          const isCore = sp.dataset.coreLine === 'true' || sp.dataset.singleLine === 'true' || spans.length === 1;
+          if (!isCore) continue;
+          const boxEl = sp.parentElement;
+          if (!boxEl) continue;
+          const boxW = Math.min(boxEl.clientWidth || blk.clientWidth || 0, blk.clientWidth || 0);
+          if (boxW <= 36) continue;
+          const safeMaxW = boxW - 10;
+          const curPx = parseFloat(sp.style.fontSize || sp.dataset.fittedSize || '18') || 18;
+          const wordCount = (sp.textContent || '').trim().split(/\s+/).filter(Boolean).length;
+          const wasNowrap = sp.style.whiteSpace === 'nowrap';
+
+          // Stage A1: Direct single-line step-up (also safely grows 10.5-15px wrapped single-span headlines up to 2 lines)
+          let bestPx = curPx;
+          if (wasNowrap && curPx < roleCap) {
+            for (let nextPx = Math.floor(curPx + 1); nextPx <= roleCap; nextPx += 1) {
+              sp.style.fontSize = nextPx + 'px';
+              sp.style.transform = 'scaleX(1)';
+              const natW = measureSpanNaturalW(sp);
+              if (natW <= safeMaxW && allTextZonesFit(blk) && measureActualInkHeight(blk) <= maxAllowedBlkH) {
+                bestPx = nextPx;
+                grewAny = true;
+              } else {
+                sp.style.fontSize = bestPx + 'px';
+                break;
+              }
+            }
+          } else if (!wasNowrap && spans.length === 1) {
+            // Let wrapped single-span broadsheet headlines grow boldly up to authoritative display hierarchy
+            const isLongWrap = wordCount >= 10;
+            const capWrapPx = Math.min(
+              roleCap,
+              isLongWrap
+                ? spCols >= 4 ? 34 : spCols === 3 ? 28 : spCols === 2 ? 23 : 16.5
+                : spCols >= 4 ? 40 : spCols === 3 ? 32 : spCols === 2 ? 26 : 18.5
+            );
+            const maxLinesAllowed = spCols <= 1 ? 3.05 : isLongWrap ? (spCols >= 3 ? 3.2 : 4.2) : 3.2;
+            if (curPx < capWrapPx) {
+              for (let nextPx = Math.floor(curPx + 1); nextPx <= capWrapPx; nextPx += 1) {
+                sp.style.fontSize = nextPx + 'px';
+                sp.style.transform = 'scaleX(1)';
+                const spRect = sp.getBoundingClientRect();
+                const maxWrapH = Math.min(spCols <= 1 ? boxW * 1.08 : 9999, nextPx * (isIndicBlk ? 1.28 : 1.18) * maxLinesAllowed + 6);
+                if (
+                  spRect.height <= maxWrapH &&
+                  sp.scrollWidth <= boxW + 2 &&
+                  allTextZonesFit(blk) &&
+                  measureActualInkHeight(blk) <= maxAllowedBlkH
+                ) {
+                  bestPx = nextPx;
+                  grewAny = true;
+                } else {
+                  sp.style.fontSize = bestPx + 'px';
+                  break;
+                }
+              }
+            }
+          }
+
+          // Stage A2: If >= 30px vertical slack remains and a tight single-line headline can wrap into 2 bold lines, expand!
+          // Keep multi-line solid reverse banners sleek (never blow up into tall 3-line poster slabs).
+          const isBannerHl = hlWrap.dataset.hlVariant === 'framed_banner';
+          const remSlack = maxAllowedBlkH - measureActualInkHeight(blk);
+          if (wasNowrap && !(isBannerHl && spans.length >= 2) && remSlack >= 24 && wordCount >= 3 && bestPx < roleCap - 2 && maxExtraH >= 30) {
+            const snapFs = sp.style.fontSize;
+            const snapWs = sp.style.whiteSpace;
+            const snapDisp = sp.style.display;
+            const snapLh = sp.style.lineHeight;
+            const snapTr = sp.style.transform;
+            let bestWrapPx = 0;
+
+            sp.style.whiteSpace = 'normal';
+            sp.style.display = 'inline';
+            sp.style.transform = 'scaleX(1)';
+            sp.style.lineHeight = isIndicBlk ? '1.26' : '1.16';
+            const startTry = Math.min(roleCap, Math.max(bestPx + 2, Math.round(bestPx + 3)));
+            for (let tryPx = startTry; tryPx <= roleCap; tryPx += 2) {
+              sp.style.fontSize = tryPx + 'px';
+              const spRect = sp.getBoundingClientRect();
+              const maxTwoLineH = Math.min(spCols <= 1 ? boxW * 1.08 : 9999, tryPx * (isIndicBlk ? 1.26 : 1.16) * 2.45 + 6);
+              if (
+                spRect.height <= maxTwoLineH &&
+                sp.scrollWidth <= boxW + 2 &&
+                allTextZonesFit(blk) &&
+                measureActualInkHeight(blk) <= maxAllowedBlkH
+              ) {
+                bestWrapPx = tryPx;
+              } else {
+                break;
+              }
+            }
+            if (bestWrapPx >= bestPx + 2) {
+              sp.style.fontSize = bestWrapPx + 'px';
+              sp.dataset.fittedSize = String(bestWrapPx);
+              grewAny = true;
+            } else {
+              sp.style.fontSize = snapFs;
+              sp.style.whiteSpace = snapWs;
+              sp.style.display = snapDisp;
+              sp.style.lineHeight = snapLh;
+              sp.style.transform = snapTr;
+            }
+          } else if (grewAny) {
+            sp.dataset.fittedSize = String(bestPx);
+          }
+        }
+
+        // Stage B: Gentle headline line-height & bottom breathing margin when extra space remains
+        if (maxAllowedBlkH - measureActualInkHeight(blk) >= 14) {
+          for (const sp of spans) {
+            const curLh = parseFloat(sp.style.lineHeight || (isIndicBlk ? '1.28' : '1.15')) || (isIndicBlk ? 1.28 : 1.15);
+            const maxLh = isIndicBlk ? 1.36 : 1.24;
+            if (curLh < maxLh) {
+              const prevLh = sp.style.lineHeight;
+              sp.style.lineHeight = String(Math.min(maxLh, Math.round((curLh + 0.04) * 100) / 100));
+              if (!allTextZonesFit(blk) || measureActualInkHeight(blk) > maxAllowedBlkH) {
+                sp.style.lineHeight = prevLh;
+              } else {
+                grewAny = true;
+              }
+            }
+          }
+          if (hlWrap && maxAllowedBlkH - measureActualInkHeight(blk) >= 10) {
+            const prevMb = hlWrap.style.marginBottom;
+            const curMb = parseFloat(prevMb || '4') || 4;
+            const nextMb = Math.min(12, Math.round(curMb + Math.min(8, (maxAllowedBlkH - measureActualInkHeight(blk)) * 0.25)));
+            if (nextMb > curMb) {
+              hlWrap.style.marginBottom = nextMb + 'px';
+              if (!allTextZonesFit(blk) || measureActualInkHeight(blk) > maxAllowedBlkH) {
+                hlWrap.style.marginBottom = prevMb;
+              } else {
+                grewAny = true;
+              }
+            }
+          }
+        }
+
+        if (!grewAny || !allTextZonesFit(blk)) {
+          restoreAll();
+          return 0;
+        }
+        const endInk = Math.max(startBlkH, Math.min(maxAllowedBlkH, measureActualInkHeight(blk) + 2));
+        blk.style.height = Math.round(endInk) + 'px';
+        if (!allTextZonesFit(blk)) {
+          restoreAll();
+          return 0;
+        }
+        return Math.max(0, Math.round(endInk - startBlkH));
+      };
+
+      const convertTwoZoneToSingleZone = (blk, tz, spanCols) => {
+        if (!blk || !tz) return null;
+        const payloadTag = tz.querySelector('[data-tz-payload="true"]');
+        if (!payloadTag) return null;
+        let payload = null;
+        try {
+          payload = JSON.parse(payloadTag.textContent || '{}');
+        } catch {}
+        if (!payload) return null;
+        const isIndicBlk = blk.dataset.indic === 'true';
+        const safeCols = Math.max(1, spanCols || parseInt(blk.dataset.colSpan || '1', 10) || 1);
+        const bodyFont = tz.dataset.bodyFont || (isIndicBlk ? '11.2' : '9.6');
+        const bodyLh = tz.dataset.bodyLh || (isIndicBlk ? '1.36' : '1.33');
+        const fullText = String(payload.fullBody || (Array.isArray(payload.words) ? payload.words.join(' ') : '')).trim();
+        const prefixHtml = String(payload.bulletsHtml || '') + String(payload.datelineHtml || '');
+        const bodyDiv = document.createElement('div');
+        bodyDiv.setAttribute('data-server-story-body', 'true');
+        bodyDiv.setAttribute('data-base-lh', bodyLh);
+        bodyDiv.setAttribute('data-internal-cols', String(safeCols));
+        bodyDiv.setAttribute('lang', blk.dataset.script || 'en');
+        bodyDiv.style.cssText =
+          `flex:1;min-height:0;padding:0 1px;column-count:${safeCols};column-fill:${safeCols > 1 ? 'balance' : 'auto'};column-gap:10px;column-rule:none;` +
+          `font-family:${payload.bodyFontFam || 'inherit'};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;` +
+          `text-align:justify;text-align-last:left;text-justify:inter-word;-webkit-hyphens:manual;hyphens:manual;` +
+          `word-spacing:0em;word-break:normal;overflow-wrap:normal;font-weight:400;overflow:hidden;`;
+        bodyDiv.innerHTML = renderParaHtmlDom(fullText, prefixHtml, false);
+        const payloadScript = document.createElement('script');
+        payloadScript.type = 'application/json';
+        payloadScript.setAttribute('data-body-payload', 'true');
+        payloadScript.textContent = JSON.stringify({ prefixHtml, bodyText: fullText });
+        const parent = tz.parentNode;
+        if (!parent) return null;
+        parent.insertBefore(bodyDiv, tz);
+        parent.insertBefore(payloadScript, tz);
+        parent.removeChild(tz);
+        return bodyDiv;
+      };
+
+      const trimTwoZoneToCompleteSentences = (blk, tz, widthPx, heightPx, spanCols, photoCapOverride) => {
+        const payloadTag = tz.querySelector('[data-tz-payload="true"]');
+        const sideEl = tz.querySelector('[data-tz-side-col="true"]');
+        const underEl = tz.querySelector('[data-tz-under="true"]');
+        if (!payloadTag || !sideEl || !underEl) return false;
+        let payload = null;
+        try {
+          payload = JSON.parse(payloadTag.textContent || '{}');
+        } catch {}
+        if (!payload || !Array.isArray(payload.words) || payload.words.length === 0) return false;
+        const fullText = payload.words.join(' ');
+        const sentences = splitCompleteSentences(fullText);
+        if (sentences.length <= 1) return false;
+
+        const origJson = payloadTag.textContent;
+        let lo = 1;
+        let hi = sentences.length - 1;
+        let best = 0;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          const candWords = sentences.slice(0, mid).join(' ').split(/\s+/).filter(Boolean);
+          payloadTag.textContent = JSON.stringify({ ...payload, words: candWords });
+          const res = layoutTwoZoneLossless(blk, widthPx, heightPx, spanCols, photoCapOverride);
+          if (res.fits) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        if (best >= 1) {
+          const finalWords = sentences.slice(0, best).join(' ').split(/\s+/).filter(Boolean);
+          payloadTag.textContent = JSON.stringify({ ...payload, words: finalWords });
+          layoutTwoZoneLossless(blk, widthPx, heightPx, spanCols, photoCapOverride);
+          blk.style.height = Math.round(heightPx) + 'px';
+          return true;
+        }
+        payloadTag.textContent = origJson;
+        return false;
+      };
+
+      const getActiveTextZones = (blk) =>
+        Array.from(
+          blk.querySelectorAll('[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]')
+        ).filter((z) => z.style.display !== 'none' && z.textContent && z.textContent.trim().length > 0);
+
+      const allTextZonesFit = (blk) => {
+        const zones = getActiveTextZones(blk);
+        if (zones.length === 0) return true;
+        return zones.every((z) => fitsColBox(z));
+      };
+
+      const measureActualInkHeight = (blk) => {
+        const blkRect = blk.getBoundingClientRect();
+        let maxInkBot = blkRect.top + 36;
+
+        const hlEl = blk.querySelector('[data-server-headline="true"]');
+        if (hlEl) maxInkBot = Math.max(maxInkBot, hlEl.getBoundingClientRect().bottom);
+        const subEl = blk.querySelector('[data-server-subhead="true"]');
+        if (subEl) maxInkBot = Math.max(maxInkBot, subEl.getBoundingClientRect().bottom);
+
+        const figs = blk.querySelectorAll('[data-server-photo-wrap="true"]');
+        for (const fig of figs) {
+          if (fig.style.display === 'none') continue;
+          const fr = fig.getBoundingClientRect();
+          if (fr.height > 2) maxInkBot = Math.max(maxInkBot, fr.bottom);
+        }
+
+        const measureTextNodeBottom = (el) => {
+          if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
+          let maxB = 0;
+          try {
+            const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = tw.nextNode())) {
+              if (!node.nodeValue || !node.nodeValue.trim()) continue;
+              const r = document.createRange();
+              r.selectNodeContents(node);
+              const rects = r.getClientRects();
+              for (let i = 0; i < rects.length; i++) {
+                if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) {
+                  maxB = rects[i].bottom;
+                }
+              }
+            }
+          } catch {}
+          return maxB;
+        };
+
+        const textZones = blk.querySelectorAll(
+          '[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]'
+        );
+        for (const tzEl of textZones) {
+          const tb = measureTextNodeBottom(tzEl);
+          if (tb > maxInkBot) maxInkBot = tb;
+        }
+
+        const hasJump = Boolean(blk.querySelector('[data-jump-badge="true"]'));
+        const cs = window.getComputedStyle(blk);
+        const padBot = parseFloat(cs.paddingBottom || '5') || 5;
+        return Math.ceil(maxInkBot - blkRect.top + padBot + (hasJump ? 18 : 4));
+      };
+
+      // =========================================================================
+      // LOSSLESS TWO-ZONE L-WRAP ENGINE
+      // Preserves 100% of original Telugu words (zero dropped sentences between zones!),
+      // frames photos at exact uncropped natural aspect ratio, and finds exact balanced height.
+      // =========================================================================
+      const layoutTwoZoneLossless = (blk, widthPx, maxAvailH, spanCols, maxPhotoCapOverride) => {
+        const tz = blk.querySelector('[data-server-twozone="true"]');
+        if (!tz) return { fits: false, exactH: 180 };
+        const payloadTag = tz.querySelector('[data-tz-payload="true"]');
+        const photoColEl = tz.querySelector('[data-tz-photo-col="true"]');
+        const sideEl = tz.querySelector('[data-tz-side-col="true"]');
+        const underEl = tz.querySelector('[data-tz-under="true"]');
+        const imgEl = tz.querySelector('[data-server-photo="true"]');
+        if (!payloadTag || !photoColEl || !sideEl || !underEl) {
+          return { fits: false, exactH: 180 };
+        }
+        let payload = null;
+        try {
+          payload = JSON.parse(payloadTag.textContent || '{}');
+        } catch {}
+        if (!payload || !Array.isArray(payload.words) || payload.words.length === 0) {
+          return { fits: false, exactH: 180 };
+        }
+
+        const safeMax = Math.max(120, Math.floor(maxAvailH));
+        const tzSnap = {
+          blkW: blk.style.width,
+          blkH: blk.style.height,
+          photoColW: photoColEl.style.width,
+          sideW: sideEl.style.width,
+          underDisp: underEl.style.display,
+          underColCount: underEl.style.columnCount,
+          sideColCount: sideEl.style.columnCount,
+          underHtml: underEl.innerHTML,
+          sideHtml: sideEl.innerHTML,
+          imgH: imgEl ? imgEl.style.height : '',
+          imgMaxH: imgEl ? imgEl.style.maxHeight : '',
+        };
+        const restoreTzSnap = () => {
+          blk.style.width = tzSnap.blkW;
+          blk.style.height = tzSnap.blkH;
+          photoColEl.style.width = tzSnap.photoColW;
+          sideEl.style.width = tzSnap.sideW;
+          underEl.style.display = tzSnap.underDisp;
+          underEl.style.columnCount = tzSnap.underColCount;
+          sideEl.style.columnCount = tzSnap.sideColCount;
+          underEl.innerHTML = tzSnap.underHtml;
+          sideEl.innerHTML = tzSnap.sideHtml;
+          if (imgEl) {
+            imgEl.style.height = tzSnap.imgH;
+            imgEl.style.maxHeight = tzSnap.imgMaxH;
+          }
+        };
+        blk.style.width = Math.round(widthPx) + 'px';
+        fitHeadlineLines(blk);
+
+        const effSpan = Math.max(3, spanCols || parseInt(blk.dataset.colSpan || '4', 10) || 4);
+        const internalCols = effSpan;
+        const photoCols = effSpan >= 5 ? 3 : effSpan === 4 ? 2 : 2;
+        const sideCols = Math.max(1, internalCols - photoCols);
+        const colGaps = (internalCols - 1) * 10;
+        const photoPctW = photoCols / internalCols;
+        const sidePctW = sideCols / internalCols;
+        photoColEl.style.width = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 10}px)`;
+        sideEl.style.width = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 10}px)`;
+        underEl.style.columnCount = String(photoCols);
+        underEl.style.columnGap = '10px';
+        underEl.style.textAlign = 'justify';
+        underEl.style.hyphens = 'manual';
+        sideEl.style.columnCount = String(sideCols);
+        sideEl.style.columnGap = '10px';
+        sideEl.style.textAlign = 'justify';
+        sideEl.style.hyphens = 'manual';
+
+        if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+          const natRatioTz = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+          const approxPhotoColW = (widthPx - 12) * (photoCols / internalCols);
+          const naturalTzH = Math.round(approxPhotoColW / Math.max(0.45, natRatioTz));
+          const defaultPhotoCap = maxPhotoCapOverride || Math.min(390, Math.max(effSpan >= 5 ? 210 : effSpan === 4 ? 185 : 165, naturalTzH));
+          applyUncroppedPhotoSize(imgEl, Math.min(defaultPhotoCap, Math.max(120, safeMax - 95)));
+        }
+
+        const isRight = Boolean(payload.isRight);
+        const firstEl = isRight ? sideEl : underEl;
+        const secondEl = isRight ? underEl : sideEl;
+        const firstLead = (payload.bulletsHtml || '') + (payload.datelineHtml || '');
+        const allWords = payload.words;
+
+        const setWordsExact = (k, hideUnder) => {
+          if (hideUnder) {
+            underEl.style.display = 'none';
+            underEl.innerHTML = '';
+            sideEl.innerHTML = renderParaHtmlDom(allWords.join(' '), firstLead, false);
+            return;
+          }
+          underEl.style.display = '';
+          const w1 = allWords.slice(0, k).join(' ');
+          const w2 = allWords.slice(k).join(' ');
+          const endedSentence = k > 0 && /[.!?।]["'”’)]*$/.test(allWords[k - 1] || '');
+          firstEl.innerHTML = renderParaHtmlDom(w1, firstLead, false);
+          secondEl.innerHTML = renderParaHtmlDom(w2, '', endedSentence);
+        };
+
+        const tryHeightLossless = (tryH) => {
+          blk.style.height = Math.round(tryH) + 'px';
+          underEl.style.display = '';
+          firstEl.style.columnFill = 'auto';
+          secondEl.style.columnFill = 'auto';
+
+          const underH = underEl.clientHeight || 0;
+          if (underH < 44) {
+            setWordsExact(allWords.length, true);
+            if (fitsColBox(sideEl)) {
+              if (sideCols > 1) {
+                sideEl.style.columnFill = 'balance';
+                if (!fitsColBox(sideEl)) sideEl.style.columnFill = 'auto';
+              }
+              return true;
+            }
+            return false;
+          }
+
+          // Binary-search max words fitting cleanly into firstEl without overflow
+          let lo = 0;
+          let hi = allWords.length;
+          let bestK = 0;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            setWordsExact(mid, false);
+            if (fitsColBox(firstEl)) {
+              bestK = mid;
+              lo = mid + 1;
+            } else {
+              hi = mid - 1;
+            }
+          }
+
+          // Rebalance across both zones proportionally if firstEl took too much leaving secondEl hollow
+          const area1 = Math.max(1, (firstEl.clientWidth || 150) * Math.max(40, firstEl.clientHeight || 100));
+          const area2 = Math.max(1, (secondEl.clientWidth || 150) * Math.max(40, secondEl.clientHeight || 100));
+          const idealShare = Math.max(0.22, Math.min(0.76, area1 / (area1 + area2)));
+          const idealK = Math.round(allWords.length * idealShare);
+          if (bestK > idealK + Math.round(allWords.length * 0.08) && allWords.length >= 20) {
+            const tryK = Math.min(bestK, Math.max(8, idealK));
+            setWordsExact(tryK, false);
+            if (fitsColBox(firstEl) && fitsColBox(secondEl)) {
+              bestK = tryK;
+            } else {
+              setWordsExact(bestK, false);
+            }
+          } else {
+            setWordsExact(bestK, false);
+          }
+
+          if (!fitsColBox(firstEl) || !fitsColBox(secondEl)) return false;
+
+          // Balance multi-columns inside both zones when safe
+          for (const zEl of [firstEl, secondEl]) {
+            const zc = parseInt(zEl.style.columnCount || '1', 10) || 1;
+            if (zc > 1) {
+              zEl.style.columnFill = 'balance';
+              if (!fitsColBox(zEl)) zEl.style.columnFill = 'auto';
+            }
+          }
+          return fitsColBox(firstEl) && fitsColBox(secondEl);
+        };
+
+        // First check if 100% full text fits within safeMax (restore snapshot on failure so zero mid-sentence residue!)
+        if (!tryHeightLossless(safeMax)) {
+          restoreTzSnap();
+          return { fits: false, exactH: safeMax + 40 };
+        }
+
+        // Measure real text-node bottom across sideEl & underEl (excludes empty flex container height)
+        const measureTzTextBottom = (el) => {
+          if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
+          let maxB = 0;
+          try {
+            const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = tw.nextNode())) {
+              if (!node.nodeValue || !node.nodeValue.trim()) continue;
+              const r = document.createRange();
+              r.selectNodeContents(node);
+              const rects = r.getClientRects();
+              for (let i = 0; i < rects.length; i++) {
+                if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
+              }
+            }
+          } catch {}
+          return maxB;
+        };
+
+        // Compute lower bound from header + photo height
+        let blkTop = blk.getBoundingClientRect().top;
+        const figEl = tz.querySelector('[data-server-photo-wrap="true"]');
+        let figBot = figEl ? Math.ceil(figEl.getBoundingClientRect().bottom - blkTop + 14) : 140;
+
+        // If underEl is empty and side text stops > 26px above the photo bottom, proportionally shrink the photo
+        // (zero crop!) so the TZ box never locks in a giant white cavity beside a tall photo!
+        if (!maxPhotoCapOverride && imgEl && figEl && imgEl.complete && imgEl.naturalWidth > 16 && imgEl.naturalHeight > 16) {
+          const underEmpty = underEl.style.display === 'none' || !underEl.textContent || !underEl.textContent.trim();
+          const sideBotRel = Math.ceil(measureTzTextBottom(sideEl) - blkTop);
+          if (underEmpty && sideBotRel >= 90 && figBot > sideBotRel + 26) {
+            const capEl = figEl.querySelector('figcaption');
+            const capH = capEl ? Math.ceil(capEl.getBoundingClientRect().height || 16) : 0;
+            const sideTopRel = Math.floor(sideEl.getBoundingClientRect().top - blkTop);
+            const sideInkH = Math.max(88, sideBotRel - sideTopRel);
+            const curImgHNow = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 160)) || 160;
+            const targetImgH = Math.max(96, Math.round(sideInkH - capH + 4));
+            if (targetImgH < curImgHNow - 10) {
+              applyUncroppedPhotoSize(imgEl, targetImgH);
+              // Also keep exact uncropped natural width inside photoColEl? No — photoColEl stays aligned to grid,
+              // wait: applyUncroppedPhotoSize uses photoColEl width and clamps to natHAtW, so center-shrink figEl width!
+              const natRNow = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+              const shrunkW = Math.max(96, Math.round(targetImgH * natRNow));
+              if (shrunkW < (photoColEl.clientWidth || 999) - 10) {
+                figEl.style.width = shrunkW + 'px';
+                figEl.style.marginLeft = 'auto';
+                figEl.style.marginRight = 'auto';
+                imgEl.style.height = targetImgH + 'px';
+                imgEl.style.maxHeight = targetImgH + 'px';
+              }
+              tryHeightLossless(safeMax);
+              blkTop = blk.getBoundingClientRect().top;
+              figBot = Math.ceil(figEl.getBoundingClientRect().bottom - blkTop + 14);
+            }
+          }
+        }
+
+        let lo = Math.max(116, Math.min(safeMax, figBot));
+        let hi = safeMax;
+
+        // Tighten down to exact balanced height with +6px safety cushion (ZERO bottom-line clips, ZERO trapped gaps!)
+        const inkAtMax = measureActualInkHeight(blk);
+        if (inkAtMax >= lo && inkAtMax + 6 < hi && tryHeightLossless(inkAtMax + 6)) {
+          hi = inkAtMax + 6;
+        }
+        for (let step = 0; step < 7 && hi - lo > 6; step++) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (tryHeightLossless(mid)) {
+            hi = mid;
+          } else {
+            lo = mid + 1;
+          }
+        }
+        let finalTzH = Math.min(safeMax, hi + 3);
+        if (!tryHeightLossless(finalTzH) || !allTextZonesFit(blk)) {
+          let recovered = false;
+          for (let bump = hi + 4; bump <= safeMax; bump += 6) {
+            if (tryHeightLossless(bump) && allTextZonesFit(blk)) {
+              finalTzH = bump;
+              recovered = true;
+              break;
+            }
+          }
+          if (!recovered) {
+            finalTzH = safeMax;
+            tryHeightLossless(safeMax);
+          }
+        }
+        return { fits: allTextZonesFit(blk), exactH: finalTzH };
+      };
+
+      // =========================================================================
+      // PASS 1: NON-DESTRUCTIVE PREPARATION (100% FULL TEXT PRESERVED!)
+      // Restores full story text, fits headlines, converts portrait photos cleanly
+      // into side-by-side rows, and applies exact uncropped natural-aspect photo framing.
+      // NEVER deletes or trims Telugu sentences here!
+      // =========================================================================
+      const allBlocksInit = Array.from(document.querySelectorAll('[data-server-block-root="true"]'));
+      for (const rootEl of allBlocksInit) {
+        // Ensure 100% full story body text is present before layout begins
+        const bodyEl = rootEl.querySelector('[data-server-story-body="true"]');
+        const bodyPayloadTag = rootEl.querySelector('[data-body-payload="true"]');
+        if (bodyEl && bodyPayloadTag) {
+          try {
+            const p = JSON.parse(bodyPayloadTag.textContent || '{}');
+            if (p && typeof p.bodyText === 'string' && p.bodyText.length > 0) {
+              bodyEl.innerHTML = renderParaHtmlDom(p.bodyText, p.prefixHtml || '', false);
+            }
+          } catch {}
+        }
+
+        fitHeadlineLines(rootEl);
+
+        const tz = rootEl.querySelector('[data-server-twozone="true"]');
+        if (tz) {
+          const imgEl = tz.querySelector('[data-server-photo="true"]');
+          if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
+            applyUncroppedPhotoSize(imgEl, 215);
+          }
+          continue;
+        }
+
+        const imgEl = rootEl.querySelector('[data-server-photo="true"]');
+        if (imgEl && bodyEl) {
+          const natW = imgEl.naturalWidth || 0;
+          const natH = imgEl.naturalHeight || 0;
+          const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
+          const rootW = rootEl.clientWidth || parseFloat(rootEl.style.width || '0') || 0;
+          if (
+            natW > 16 &&
+            natH > 16 &&
+            rootW >= 250 &&
+            figEl &&
+            figEl.parentElement === rootEl &&
+            bodyEl.parentElement === rootEl &&
+            (natW / natH < 1.12 || (rootW >= 520 && natW / natH < 1.55))
+          ) {
+            const isWideHeroSide = rootW >= 520 && natW / natH >= 1.12;
+            const sideRow = document.createElement('div');
+            sideRow.setAttribute('data-portrait-side-row', 'true');
+            sideRow.setAttribute('data-wide-hero-side', isWideHeroSide ? 'true' : 'false');
+            sideRow.style.cssText =
+              'flex:1;min-height:0;display:flex;flex-direction:row;gap:10px;align-items:flex-start;overflow:hidden;';
+            rootEl.insertBefore(sideRow, figEl);
+            sideRow.appendChild(figEl);
+            sideRow.appendChild(bodyEl);
+            const origSpan = Math.max(2, parseInt(rootEl.dataset.colSpan || '2', 10) || 2);
+            const photoRatio = natW / natH;
+            const photoColsSide = isWideHeroSide ? Math.min(origSpan - 1, origSpan >= 5 ? 3 : 2) : 1;
+            const singleColW = Math.max(92, Math.round((rootW - 12 - Math.max(0, origSpan - 1) * 10) / origSpan));
+            const targetPhotoW = photoColsSide * singleColW + (photoColsSide - 1) * 10;
+            const exactNatH = Math.round(targetPhotoW / photoRatio);
+            const capSideH = isWideHeroSide ? Math.min(390, exactNatH) : Math.min(250, exactNatH);
+            const finalPhotoW = capSideH < exactNatH ? Math.max(88, Math.round(capSideH * photoRatio)) : targetPhotoW;
+            figEl.style.width = finalPhotoW + 'px';
+            figEl.style.flexShrink = '0';
+            figEl.style.margin = '0';
+            applyUncroppedPhotoSize(imgEl, capSideH);
+            bodyEl.style.flex = '1';
+            bodyEl.style.minWidth = '0';
+            bodyEl.style.height = '100%';
+            const sideCols = Math.max(1, origSpan - photoColsSide);
+            bodyEl.style.columnCount = String(sideCols);
+            bodyEl.style.columnGap = '10px';
+            bodyEl.style.columnFill = sideCols > 1 ? 'balance' : 'auto';
+            bodyEl.style.columnRule = 'none';
+            bodyEl.style.textAlign = 'justify';
+            bodyEl.style.hyphens = 'manual';
+          } else {
+            const natR = natW > 16 && natH > 16 ? natW / natH : 1.5;
+            const natHAtW = Math.round((Math.max(120, rootW - 12)) / Math.max(0.5, natR));
+            const proportionalCap = Math.min(440, Math.max(185, Math.round(natHAtW * 0.96)));
+            applyUncroppedPhotoSize(imgEl, proportionalCap);
+          }
+        }
+      }
+
+      // =========================================================================
+      // PASS 2: FULL-TEXT LIVE SEQUENTIAL DTP 8-COLUMN SKYLINE TYPESETTER
+      // 1. Cross-Page Total-Area Load Balancer (prevents sparse Page 8!)
+      // 2. Live 8-column skyline placement with ZERO-CHUTE margin hugging
+      // 3. Horizontal Chute Closer (absorbs empty Col 1 / Col 8 voids)
+      // 4. Strict Uniform Broadsheet Column Widths (internalCols === colSpan ALWAYS!)
+      // 5. Exact Continuation Page-Number Badge Sync
+      // =========================================================================
+      const refitSingleZoneAtWidth = (blk, newW, spanCols, photoCapOverride) => {
+        blk.style.width = Math.round(newW) + 'px';
+        fitHeadlineLines(blk);
+
+        const safeSpan = Math.max(1, spanCols || parseInt(blk.dataset.colSpan || '1', 10) || 1);
+        const bodyEl = blk.querySelector('[data-server-story-body="true"]');
+        const imgEl = blk.querySelector('[data-server-photo="true"]');
+        const sideRow = blk.querySelector('[data-portrait-side-row="true"]');
+        const isPortraitSide = Boolean(sideRow && imgEl);
+
+        if (isPortraitSide && imgEl && bodyEl) {
+          const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
+          const natW = imgEl.naturalWidth || 3;
+          const natH = imgEl.naturalHeight || 4;
+          const natR = natW / Math.max(1, natH);
+          if ((safeSpan <= 1 || newW < 235) && figEl) {
+            // Unwrap portrait side row cleanly in 1-col width so text isn't squished
+            blk.insertBefore(figEl, sideRow);
+            blk.insertBefore(bodyEl, sideRow);
+            sideRow.remove();
+            figEl.style.margin = '0 0 5px 0';
+            bodyEl.style.flex = '1';
+            bodyEl.style.height = '';
+            bodyEl.style.columnCount = String(safeSpan);
+            bodyEl.style.columnGap = '10px';
+            bodyEl.style.columnFill = safeSpan > 1 ? 'balance' : 'auto';
+            bodyEl.style.textAlign = 'justify';
+            bodyEl.style.hyphens = 'manual';
+            applyUncroppedPhotoSize(imgEl, photoCapOverride || 175);
+          } else if (figEl) {
+            // Strict grid alignment: portrait = 1 col, wide hero side = 2..3 cols matching natural aspect
+            const isWideHeroSide = sideRow.getAttribute('data-wide-hero-side') === 'true' && safeSpan >= 4;
+            const photoColsSide = isWideHeroSide ? Math.min(safeSpan - 1, safeSpan >= 5 ? 3 : 2) : 1;
+            const singleColW = Math.max(92, Math.round((newW - 12 - Math.max(0, safeSpan - 1) * 10) / safeSpan));
+            const targetPhotoW = photoColsSide * singleColW + (photoColsSide - 1) * 10;
+            const maxH = photoCapOverride || (isWideHeroSide ? 390 : 250);
+            const natHAtW = Math.round(targetPhotoW / Math.max(0.4, natR));
+            const resH = Math.min(maxH, natHAtW);
+            const resW = resH < natHAtW ? Math.max(84, Math.round(resH * natR)) : targetPhotoW;
+            figEl.style.width = resW + 'px';
+            applyUncroppedPhotoSize(imgEl, resH);
+            const sideCols = Math.max(1, safeSpan - photoColsSide);
+            bodyEl.style.columnCount = String(sideCols);
+            bodyEl.style.columnGap = '10px';
+            bodyEl.style.columnFill = sideCols > 1 ? 'balance' : 'auto';
+            bodyEl.style.textAlign = 'justify';
+            bodyEl.style.hyphens = 'manual';
+          }
+          return;
+        }
+
+        // STRICT UNIFORM BROADSHEET COLUMN WIDTH LAW:
+        // A K-column story ALWAYS flows in K uniform broadsheet columns (never collapsing 2->1 or 3->2!).
+        if (bodyEl) {
+          bodyEl.style.columnCount = String(safeSpan);
+          bodyEl.style.columnGap = '10px';
+          bodyEl.style.columnFill = safeSpan > 1 ? 'balance' : 'auto';
+          bodyEl.style.textAlign = 'justify';
+          bodyEl.style.hyphens = 'manual';
+        }
+        if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
+          const natR = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+          const innerW = Math.max(100, newW - 12);
+          const natHAtW = Math.round(innerW / Math.max(0.5, natR));
+          // Scale photo cap proportionally to natural aspect ratio so ZERO wide hero photos become 2.98:1 slivers!
+          const minUnclippedH = Math.round(natHAtW / 1.24);
+          const capH = photoCapOverride
+            ? Math.max(photoCapOverride, Math.min(430, minUnclippedH))
+            : Math.min(440, Math.max(165, Math.round(natHAtW * 0.96)));
+          applyUncroppedPhotoSize(imgEl, capH);
+        }
+      };
+
+      const measureExactFitHeight = (blk, maxAvailH, spanCols) => {
+        const safeMax = Math.max(84, Math.floor(maxAvailH));
+        const tz = blk.querySelector('[data-server-twozone="true"]');
+        if (tz) {
+          const w = parseFloat(blk.style.width || String(blk.offsetWidth || 450)) || 450;
+          return layoutTwoZoneLossless(blk, w, safeMax, spanCols);
+        }
+
+        const prevH = parseFloat(blk.style.height || String(blk.offsetHeight || 160)) || 160;
+        const bodyEl = blk.querySelector('[data-server-story-body="true"]');
+        if (bodyEl) {
+          const cols = parseInt(bodyEl.style.columnCount || '1', 10) || 1;
+          bodyEl.style.columnFill = cols > 1 ? 'balance' : 'auto';
+        }
+
+        blk.style.height = safeMax + 'px';
+        if (!allTextZonesFit(blk)) {
+          blk.style.height = prevH + 'px';
+          return { fits: false, exactH: safeMax + 40 };
+        }
+
+        const inkAtMax = Math.max(76, measureActualInkHeight(blk));
+        let hi = Math.min(safeMax, Math.max(inkAtMax + 4, 80));
+        blk.style.height = hi + 'px';
+        if (!allTextZonesFit(blk)) {
+          hi = safeMax;
+          blk.style.height = hi + 'px';
+        }
+
+        let lo = Math.max(74, Math.min(hi, inkAtMax - 36));
+        for (let iter = 0; iter < 6 && hi - lo > 4; iter++) {
+          const mid = Math.floor((lo + hi) / 2);
+          blk.style.height = mid + 'px';
+          if (allTextZonesFit(blk)) {
+            hi = mid;
+          } else {
+            lo = mid + 1;
+          }
+        }
+        blk.style.height = hi + 'px';
+        const finalInk = measureActualInkHeight(blk);
+        if (finalInk >= 74 && finalInk < hi - 4) {
+          blk.style.height = finalInk + 'px';
+          if (allTextZonesFit(blk)) {
+            hi = finalInk;
+          } else {
+            blk.style.height = hi + 'px';
+          }
+        }
+        return { fits: allTextZonesFit(blk) && hi <= safeMax, exactH: hi };
+      };
+
+      const getGeom = (el) => ({
+        el,
+        top: parseFloat(el.style.top || '0') || 0,
+        left: parseFloat(el.style.left || '0') || 0,
+        width: parseFloat(el.style.width || String(el.offsetWidth || 0)) || 0,
+        height: parseFloat(el.style.height || String(el.offsetHeight || 0)) || 0,
+      });
+      const horizOverlaps = (a, b) => a.left < b.left + b.width - 3 && a.left + a.width > b.left + 3;
+
+      const updateBlockGridBorders = (blk, colStart, colSpan, colCount, bottomY, sheetEndY) => {
+        const isSpecial = blk.dataset.isSpecial === 'true';
+        if (isSpecial) return;
+        const hasRight = colStart + colSpan < colCount;
+        const hasBottom = bottomY < sheetEndY - 14;
+        blk.style.borderRight = hasRight ? '1px solid #cbd5e1' : 'none';
+        blk.style.borderBottom = hasBottom ? '1px solid #94a3b8' : 'none';
+      };
+
+      const sheets = Array.from(document.querySelectorAll('.sheet'));
+
+      // =========================================================================
+      // PRE-PASS 2: CROSS-PAGE CONTENT AREA BALANCER
+      // Prevents Page 8 (or any later page) from being starved with 45% blank space
+      // while earlier inner pages are over-packed!
+      // =========================================================================
+      const estimateBlockArea = (blk) => {
+        const txtLen = (blk.textContent || '').trim().length;
+        const isIndicBlk = blk.dataset.indic === 'true';
+        const hasPhoto = Boolean(blk.querySelector('[data-server-photo="true"]'));
+        const imgWrap = blk.querySelector('[data-server-photo-wrap="true"]');
+        const photoVisible = hasPhoto && (!imgWrap || imgWrap.style.display !== 'none');
+        const isLead = blk.dataset.role === 'LEAD';
+        const span = Math.max(1, parseInt(blk.dataset.colSpan || '2', 10) || 2);
+        const hlArea = span * 155 * (isLead ? 74 : 48);
+        const pCols = Math.max(1, Math.min(span, parseInt(blk.dataset.photoCols || String(Math.min(span, 2)), 10) || Math.min(span, 2)));
+        const pH = parseFloat(blk.dataset.photoH || '0') || (pCols >= 3 ? 168 : 138);
+        const photoArea = photoVisible ? pCols * 155 * Math.min(240, Math.max(96, pH)) : 0;
+        // Calibrated for Mallanna 11.2px / 1.36 (~58 px²/char Indic) & Nunito 9.6px / 1.33 (~44 px²/char Latin)
+        const textArea = Math.max(16000, txtLen * (isIndicBlk ? 58 : 44));
+        return hlArea + photoArea + textArea;
+      };
+
+      const getSheetUsableArea = (sheet) => {
+        const sStart = parseFloat(sheet.dataset.sheetStartY || '70') || 70;
+        const sEnd = parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
+        const cW = parseFloat(sheet.dataset.contentW || '1251') || 1251;
+        const adsArea = Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).reduce((sum, a) => {
+          const g = getGeom(a);
+          return sum + g.width * g.height;
+        }, 0);
+        return Math.max(200000, cW * Math.max(400, sEnd - sStart) - adsArea);
+      };
+
+      if (sheets.length >= 2) {
+        const usableAreas = sheets.map(getSheetUsableArea);
+        const totalUsable = usableAreas.reduce((a, b) => a + b, 0);
+        const sheetContentArea = (s) =>
+          Array.from(s.querySelectorAll('[data-server-block-root="true"]')).reduce(
+            (sum, b) => sum + estimateBlockArea(b),
+            0
+          );
+        const totalContent = sheets.reduce((sum, s) => sum + sheetContentArea(s), 0);
+        const avgRatio = totalContent / Math.max(1, totalUsable);
+
+        // Track newsId -> continuation page index so we NEVER move a main story past its continuation!
+        const contSheetIdxByNewsId = new Map();
+        sheets.forEach((s, idx) => {
+          for (const b of s.querySelectorAll('[data-server-block-root="true"]')) {
+            if (b.dataset.isContinuation === 'true' && b.dataset.newsId) {
+              contSheetIdxByNewsId.set(b.dataset.newsId, idx);
+            }
+          }
+        });
+
+        for (let round = 0; round < 28; round++) {
+          const ratios = sheets.map((s, i) => sheetContentArea(s) / usableAreas[i]);
+          let starvedIdx = -1;
+          let minRatio = Infinity;
+          for (let i = 1; i < sheets.length; i++) {
+            if (ratios[i] < minRatio) {
+              minRatio = ratios[i];
+              starvedIdx = i;
+            }
+          }
+          if (starvedIdx < 0 || minRatio >= Math.min(0.96, avgRatio * 0.96)) break;
+
+          // Pick richest donor page (prefer inner pages first, only touch Page 1 if overloaded)
+          let donorIdx = -1;
+          let maxRatio = -1;
+          for (let i = 0; i < sheets.length; i++) {
+            if (i === starvedIdx) continue;
+            const minRequired =
+              i === 0
+                ? Math.max(1.00, avgRatio * 1.06, minRatio + 0.12)
+                : Math.max(avgRatio * 0.99, minRatio + 0.08);
+            if (ratios[i] > minRequired && ratios[i] > maxRatio) {
+              const movable = Array.from(sheets[i].querySelectorAll('[data-server-block-root="true"]')).filter((b) => {
+                if (b.dataset.role === 'LEAD' || b.dataset.isContinuation === 'true' || b.dataset.isLocked === 'true') return false;
+                const cid = b.dataset.newsId;
+                if (cid && contSheetIdxByNewsId.has(cid) && contSheetIdxByNewsId.get(cid) <= starvedIdx) return false;
+                return true;
+              });
+              if (movable.length >= 1) {
+                maxRatio = ratios[i];
+                donorIdx = i;
+              }
+            }
+          }
+          if (donorIdx < 0) break;
+
+          const donorMovables = Array.from(sheets[donorIdx].querySelectorAll('[data-server-block-root="true"]'))
+            .filter((b) => {
+              if (b.dataset.role === 'LEAD' || b.dataset.isContinuation === 'true' || b.dataset.isLocked === 'true') return false;
+              const cid = b.dataset.newsId;
+              if (cid && contSheetIdxByNewsId.has(cid) && contSheetIdxByNewsId.get(cid) <= starvedIdx) return false;
+              return true;
+            })
+            .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
+
+          if (donorMovables.length === 0) break;
+          sheets[starvedIdx].appendChild(donorMovables[0]);
+        }
+      }
+
+      const sheetStates = new Map();
+      let spilloverFromPrev = [];
+
+      for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+        const sheet = sheets[sIdx];
+        const sheetStartY = parseFloat(sheet.dataset.sheetStartY || '70') || 70;
+        const sheetEndY = parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
+        const marginL = parseFloat(sheet.dataset.marginL || '36') || 36;
+        const contentW = parseFloat(sheet.dataset.contentW || '1251') || 1251;
+        const colCount = Math.max(4, parseInt(sheet.dataset.colCount || '8', 10) || 8);
+        const gutterW = Math.max(0, parseFloat(sheet.dataset.gutterW || '0') || 0);
+        const colW = (contentW - (colCount - 1) * gutterW) / colCount;
+        const colX = (c) => Math.round(marginL + c * (colW + gutterW));
+        const spanW = (span) => Math.round(span * colW + (span - 1) * gutterW);
+
+        const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).map(getGeom);
+        const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]'));
+        const nativeBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+
+        for (const spilledBlk of spilloverFromPrev) {
+          sheet.appendChild(spilledBlk);
+        }
+        const incomingSpill = spilloverFromPrev;
+        spilloverFromPrev = [];
+
+        const colY = new Array(colCount).fill(sheetStartY);
+
+        const resolveSlotGeometry = (c, span) => {
+          let slotY = sheetStartY;
+          for (let k = c; k < c + span; k++) {
+            if (colY[k] > slotY) slotY = colY[k];
+          }
+          const boxLeft = colX(c);
+          const boxW = spanW(span);
+          const testBox = { left: boxLeft, width: boxW };
+
+          let stepped = true;
+          let guard = 0;
+          while (stepped && guard < 6) {
+            stepped = false;
+            guard++;
+            for (const ad of sheetAds) {
+              if (!horizOverlaps(testBox, ad)) continue;
+              if (slotY >= ad.top - 2 && slotY < ad.top + ad.height - 2) {
+                slotY = Math.round(ad.top + ad.height);
+                stepped = true;
+              }
+            }
+          }
+
+          let clearanceBottom = sheetEndY;
+          for (const ad of sheetAds) {
+            if (!horizOverlaps(testBox, ad)) continue;
+            if (ad.top >= slotY - 2 && ad.top < clearanceBottom) {
+              clearanceBottom = Math.round(ad.top);
+            }
+          }
+
+          let stepGap = 0;
+          for (let k = c; k < c + span; k++) {
+            stepGap += Math.max(0, slotY - colY[k]);
+          }
+
+          return {
+            c,
+            span,
+            left: boxLeft,
+            width: boxW,
+            slotY: Math.round(slotY),
+            clearanceBottom: Math.round(clearanceBottom),
+            availH: Math.round(clearanceBottom - slotY),
+            stepGap,
+          };
+        };
+
+        // Reserve locked blocks first
+        const lockedBlocks = nativeBlocks.filter((b) => b.dataset.isLocked === 'true');
+        for (const lb of lockedBlocks) {
+          const g = getGeom(lb);
+          const c0 = Math.max(0, Math.min(colCount - 1, Math.round((g.left - marginL) / Math.max(40, colW + gutterW))));
+          const sp = Math.max(1, Math.min(colCount - c0, parseInt(lb.dataset.colSpan || '2', 10) || 2));
+          const bot = Math.round(g.top + g.height);
+          for (let k = c0; k < c0 + sp; k++) {
+            if (bot > colY[k]) colY[k] = bot;
+          }
+        }
+
+        const unlockedNative = nativeBlocks
+          .filter((b) => b.dataset.isLocked !== 'true')
+          .map((b, idx) => ({
+            el: b,
+            idx,
+            top: parseFloat(b.style.top || '0') || 0,
+            left: parseFloat(b.style.left || '0') || 0,
+            isLead: b.dataset.role === 'LEAD',
+            isCont: b.dataset.isContinuation === 'true',
+          }))
+          .sort((a, b) => {
+            if (a.isLead !== b.isLead) return a.isLead ? -1 : 1;
+            if (a.isCont !== b.isCont) return a.isCont ? -1 : 1;
+            if (Math.abs(a.top - b.top) > 18) return a.top - b.top;
+            return a.left - b.left;
+          })
+          .map((item) => item.el);
+
+        const leadNative = unlockedNative.filter((b) => b.dataset.role === 'LEAD');
+        const nonLeadNative = unlockedNative.filter((b) => b.dataset.role !== 'LEAD');
+        const placementQueue = [...leadNative, ...incomingSpill, ...nonLeadNative];
+
+        const placedOnSheet = [...lockedBlocks];
+
+        // Core Live Sequential DTP Placement with ZERO-CHUTE Margin Hugging
+        const tryPlaceStoryOnSkyline = (blk, allowWidthAdapt) => {
+          const isTwoZone = Boolean(blk.querySelector('[data-server-twozone="true"]'));
+          const isPortraitSide = Boolean(blk.querySelector('[data-portrait-side-row="true"]'));
+          const origSpan = Math.max(1, Math.min(colCount, parseInt(blk.dataset.colSpan || '2', 10) || 2));
+          const origColStart = Math.max(0, Math.min(colCount - origSpan, parseInt(blk.dataset.colStart || '0', 10) || 0));
+          const isLead = blk.dataset.role === 'LEAD';
+
+          const spanCandidates = !allowWidthAdapt
+            ? [origSpan]
+            : isTwoZone
+            ? Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(3, origSpan - 1)])).filter((s) => s >= 3 && s <= colCount)
+            : isPortraitSide
+            ? Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(2, origSpan - 1), Math.min(colCount, origSpan + 2), 1])).filter((s) => s >= 1 && s <= colCount)
+            : Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(1, origSpan - 1), Math.min(colCount, origSpan + 2), 2, 1, 3])).filter((s) => s >= 1 && s <= colCount);
+
+          const candidates = [];
+          for (const candSpan of spanCandidates) {
+            for (let c = 0; c <= colCount - candSpan; c++) {
+              const slot = resolveSlotGeometry(c, candSpan);
+              if (slot.availH < 84) continue;
+
+              const spanDiffPenalty = Math.abs(candSpan - origSpan) * (isLead ? 70 : 34);
+              const colDiffPenalty = Math.abs(c - origColStart) * (isLead ? 12 : 2);
+              const stepPenalty = slot.stepGap * 0.45;
+
+              // ZERO-CHUTE RULE: strongly penalize leaving an isolated 1-col empty margin chute at Col 0 or Col 7!
+              let chutePenalty = 0;
+              if (c === 1 && colY[0] < slot.slotY + 30 && sheetEndY - colY[0] > 180) {
+                chutePenalty += 95;
+              }
+              if (c + candSpan === colCount - 1 && colY[colCount - 1] < slot.slotY + 30 && sheetEndY - colY[colCount - 1] > 180) {
+                chutePenalty += 95;
+              }
+              // Reward flushing cleanly into trailing Col 0 or Col 7
+              if ((c === 0 || c + candSpan === colCount) && slot.slotY <= Math.min(...colY) + 28) {
+                chutePenalty -= 18;
+              }
+
+              const score = slot.slotY + stepPenalty + spanDiffPenalty + colDiffPenalty + chutePenalty;
+              candidates.push({ ...slot, score });
+            }
+          }
+          candidates.sort((a, b) => a.score - b.score);
+
+          const savedW = blk.style.width;
+          const savedH = blk.style.height;
+          const savedTop = blk.style.top;
+          const savedLeft = blk.style.left;
+
+          for (const cand of candidates.slice(0, 14)) {
+            blk.style.left = cand.left + 'px';
+            blk.style.top = cand.slotY + 'px';
+            if (!isTwoZone) {
+              refitSingleZoneAtWidth(blk, cand.width, cand.span);
+            } else {
+              blk.style.width = cand.width + 'px';
+            }
+
+            let fitRes = measureExactFitHeight(blk, cand.availH, cand.span);
+            // If slightly taller than availH and has a photo, try gently scaling uncropped photo (78%)
+            if (!fitRes.fits && blk.querySelector('[data-server-photo="true"]') && cand.availH >= 130) {
+              if (isTwoZone) {
+                fitRes = layoutTwoZoneLossless(blk, cand.width, cand.availH, cand.span, 155);
+              } else {
+                refitSingleZoneAtWidth(blk, cand.width, cand.span, 145);
+                fitRes = measureExactFitHeight(blk, cand.availH, cand.span);
+              }
+            }
+
+            if (fitRes.fits && fitRes.exactH <= cand.availH) {
+              blk.style.height = fitRes.exactH + 'px';
+              blk.dataset.colStart = String(cand.c);
+              blk.dataset.colSpan = String(cand.span);
+              const newBot = Math.round(cand.slotY + fitRes.exactH);
+              for (let k = cand.c; k < cand.c + cand.span; k++) {
+                colY[k] = newBot;
+              }
+              updateBlockGridBorders(blk, cand.c, cand.span, colCount, newBot, sheetEndY);
+              const jb = blk.querySelector('[data-jump-badge="true"]');
+              if (jb) {
+                jb.style.top = 'auto';
+                jb.style.bottom = '2px';
+              }
+              return true;
+            }
+          }
+
+          blk.style.width = savedW;
+          blk.style.height = savedH;
+          blk.style.top = savedTop;
+          blk.style.left = savedLeft;
+          if (isTwoZone) {
+            layoutTwoZoneLossless(
+              blk,
+              parseFloat(savedW) || 320,
+              parseFloat(savedH) || 260,
+              parseInt(blk.dataset.colSpan || '3', 10) || 3
+            );
+          } else {
+            fitHeadlineLines(blk);
+          }
+          return false;
+        };
+
+        for (const blk of placementQueue) {
+          const placed = tryPlaceStoryOnSkyline(blk, true);
+          if (placed) {
+            placedOnSheet.push(blk);
+          } else if (sIdx + 1 < sheets.length) {
+            spilloverFromPrev.push(blk);
+          } else {
+            // Last page fallback: pick widest/deepest open slot and fit cleanly without cropping photos or breaking two-zone geometry!
+            let bestSlot = null;
+            const isTzFallback = Boolean(blk.querySelector('[data-server-twozone="true"]'));
+            const origSpan = Math.max(1, Math.min(colCount, parseInt(blk.dataset.colSpan || '2', 10) || 2));
+            const trySpans = isTzFallback
+              ? Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), 4, 3, 2, 1])).filter((s) => s >= 1 && s <= colCount)
+              : Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(1, origSpan - 1), 2, 1])).filter((s) => s >= 1 && s <= colCount);
+            for (const sp of trySpans) {
+              for (let c = 0; c <= colCount - sp; c++) {
+                const sl = resolveSlotGeometry(c, sp);
+                if (!bestSlot || sl.availH * sl.width > bestSlot.availH * bestSlot.width) {
+                  bestSlot = sl;
+                }
+              }
+            }
+            if (bestSlot && bestSlot.availH >= 74) {
+              blk.style.left = bestSlot.left + 'px';
+              blk.style.top = bestSlot.slotY + 'px';
+              const tzNode = blk.querySelector('[data-server-twozone="true"]');
+              if (tzNode && bestSlot.span >= 3) {
+                layoutTwoZoneLossless(blk, bestSlot.width, bestSlot.availH, bestSlot.span, 130);
+              } else {
+                if (tzNode) convertTwoZoneToSingleZone(blk, tzNode, bestSlot.span);
+                refitSingleZoneAtWidth(blk, bestSlot.width, bestSlot.span, 130);
+              }
+              const finalH = Math.max(74, bestSlot.availH);
+              blk.style.height = finalH + 'px';
+              blk.dataset.colStart = String(bestSlot.c);
+              blk.dataset.colSpan = String(bestSlot.span);
+              for (let k = bestSlot.c; k < bestSlot.c + bestSlot.span; k++) {
+                colY[k] = Math.round(bestSlot.slotY + finalH);
+              }
+              updateBlockGridBorders(blk, bestSlot.c, bestSlot.span, colCount, bestSlot.slotY + finalH, sheetEndY);
+              placedOnSheet.push(blk);
+            }
+          }
+        }
+
+        // BALANCED CROSS-PAGE PULLBACK: only pull into open pockets when remaining pages stay >= 84% loaded!
+        if (sIdx + 1 < sheets.length) {
+          const nextSheet = sheets[sIdx + 1];
+          let pulledCount = 0;
+          while (pulledCount < 3) {
+            const maxOpenGap = Math.max(...colY.map((y) => sheetEndY - y));
+            if (maxOpenGap < 160) break;
+
+            // Check BOTH nextSheet AND total remaining future load so Page 8 is NEVER starved!
+            let futureContent = spilloverFromPrev.reduce((sum, b) => sum + estimateBlockArea(b), 0);
+            let futureUsable = 0;
+            for (let f = sIdx + 1; f < sheets.length; f++) {
+              futureUsable += getSheetUsableArea(sheets[f]);
+              for (const fb of sheets[f].querySelectorAll('[data-server-block-root="true"]')) {
+                futureContent += estimateBlockArea(fb);
+              }
+            }
+            const nextSheetContent = Array.from(nextSheet.querySelectorAll('[data-server-block-root="true"]')).reduce(
+              (sum, fb) => sum + estimateBlockArea(fb),
+              0
+            );
+            const nextSheetRatio = nextSheetContent / Math.max(1, getSheetUsableArea(nextSheet));
+            if (futureContent / Math.max(1, futureUsable) < 0.88 || nextSheetRatio < 0.94) break;
+
+            const nextCandidates = Array.from(nextSheet.querySelectorAll('[data-server-block-root="true"]')).filter(
+              (b) =>
+                b.dataset.role !== 'LEAD' &&
+                b.dataset.isContinuation !== 'true' &&
+                b.dataset.isLocked !== 'true'
+            );
+            const totalNextStories = nextSheet.querySelectorAll('[data-server-block-root="true"]').length + spilloverFromPrev.length;
+            if (totalNextStories <= 5 || nextCandidates.length === 0) break;
+
+            const sortedPool = nextCandidates
+              .slice()
+              .sort((a, b) => {
+                const aTz = a.querySelector('[data-server-twozone="true"]') ? 1 : 0;
+                const bTz = b.querySelector('[data-server-twozone="true"]') ? 1 : 0;
+                if (aTz !== bTz) return aTz - bTz;
+                return (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0);
+              });
+
+            let pulledOne = false;
+            for (const candBlk of sortedPool.slice(0, 6)) {
+              sheet.appendChild(candBlk);
+              if (tryPlaceStoryOnSkyline(candBlk, true)) {
+                placedOnSheet.push(candBlk);
+                pulledCount++;
+                pulledOne = true;
+                break;
+              } else {
+                nextSheet.appendChild(candBlk);
+              }
+            }
+            if (!pulledOne) break;
+          }
+        }
+
+        // Place fillers into genuine open pockets >= 76px tall (or hide if page is full)
+        for (const fillerEl of sheetFillers) {
+          const fg = getGeom(fillerEl);
+          const fSpan = Math.max(1, Math.min(colCount, Math.round(fg.width / Math.max(40, colW + gutterW))));
+          let bestPocket = null;
+          for (let c = 0; c <= colCount - fSpan; c++) {
+            const sl = resolveSlotGeometry(c, fSpan);
+            if (sl.availH >= 74 && (!bestPocket || sl.availH > bestPocket.availH)) {
+              bestPocket = sl;
+            }
+          }
+          if (bestPocket && bestPocket.availH >= 74) {
+            const fh = Math.min(Math.max(74, Math.round(fg.height)), bestPocket.availH);
+            fillerEl.style.left = bestPocket.left + 'px';
+            fillerEl.style.top = bestPocket.slotY + 'px';
+            fillerEl.style.width = bestPocket.width + 'px';
+            fillerEl.style.height = fh + 'px';
+            for (let k = bestPocket.c; k < bestPocket.c + bestPocket.span; k++) {
+              colY[k] = Math.round(bestPocket.slotY + fh);
+            }
+          } else {
+            fillerEl.style.display = 'none';
+          }
+        }
+
+        sheetStates.set(sheet, { sheetStartY, sheetEndY, colCount, colW, gutterW, marginL, colX, spanW });
+      }
+
+      // =========================================================================
+      // PASS 2B: REAL-HEIGHT CROSS-PAGE NEWS REBALANCE
+      // Uses ACTUAL measured Chromium column heights (not area guesses!) so if
+      // Page 8 or any later page still has >200px average bottom void while an
+      // earlier page is densely packed, real news stories shift cleanly to fill it!
+      // =========================================================================
+      if (sheets.length >= 2) {
+        const measureSheetGapMetrics = (sheet) => {
+          const st = sheetStates.get(sheet);
+          if (!st) return { avgGap: 0, maxColGap: 0 };
+          const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+          const colBot = new Array(colCount).fill(sheetStartY);
+          for (const b of sheet.querySelectorAll('[data-server-block-root="true"]')) {
+            const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
+            const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
+            const bot = (parseFloat(b.style.top || '0') || 0) + (parseFloat(b.style.height || '0') || 0);
+            for (let k = c0; k < Math.min(colCount, c0 + sp); k++) {
+              if (bot > colBot[k]) colBot[k] = bot;
+            }
+          }
+          const fillerObs = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+            (f) => f.style.display !== 'none'
+          );
+          for (const obs of [...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')), ...fillerObs].map(getGeom)) {
+            for (let k = 0; k < colCount; k++) {
+              const cx = colX(k);
+              const cw = spanW(1);
+              if (obs.left < cx + cw - 3 && obs.left + obs.width > cx + 3) {
+                if (obs.top + obs.height > colBot[k]) colBot[k] = obs.top + obs.height;
+              }
+            }
+          }
+          const colGaps = colBot.map((y) => Math.max(0, sheetEndY - y));
+          const avgGap = colGaps.reduce((acc, g) => acc + g, 0) / Math.max(1, colCount);
+          const maxColGap = Math.max(0, ...colGaps);
+          return { avgGap, maxColGap };
+        };
+
+        const tryAppendToSheetOpenSkyline = (sheet, blk) => {
+          const st = sheetStates.get(sheet);
+          if (!st) return false;
+          const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+          const colBot = new Array(colCount).fill(sheetStartY);
+          const sheetAds = [
+            ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+            ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+              (f) => f.style.display !== 'none'
+            ),
+          ].map(getGeom);
+          for (const b of sheet.querySelectorAll('[data-server-block-root="true"]')) {
+            if (b === blk) continue;
+            const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
+            const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
+            const bot = (parseFloat(b.style.top || '0') || 0) + (parseFloat(b.style.height || '0') || 0);
+            for (let k = c0; k < Math.min(colCount, c0 + sp); k++) {
+              if (bot > colBot[k]) colBot[k] = bot;
+            }
+          }
+          const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
+          const origSp = Math.max(1, Math.min(colCount, parseInt(blk.dataset.colSpan || '2', 10) || 2));
+          const trySpans = isTz
+            ? Array.from(new Set([origSp, 4, 3])).filter((s) => s >= 3 && s <= colCount)
+            : Array.from(new Set([origSp, Math.min(colCount, origSp + 1), Math.max(1, origSp - 1), 2, 3, 1])).filter((s) => s >= 1 && s <= colCount);
+
+          let bestCand = null;
+          for (const sp of trySpans) {
+            for (let c = 0; c <= colCount - sp; c++) {
+              let slotY = sheetStartY;
+              for (let k = c; k < c + sp; k++) {
+                if (colBot[k] > slotY) slotY = colBot[k];
+              }
+              const boxLeft = colX(c);
+              const boxW = spanW(sp);
+              const testBox = { left: boxLeft, width: boxW };
+              let clearBot = sheetEndY;
+              for (const ad of sheetAds) {
+                if (!horizOverlaps(testBox, ad)) continue;
+                if (slotY >= ad.top - 2 && slotY < ad.top + ad.height - 2) {
+                  slotY = Math.round(ad.top + ad.height);
+                } else if (ad.top >= slotY - 2 && ad.top < clearBot) {
+                  clearBot = Math.round(ad.top);
+                }
+              }
+              const availH = Math.round(clearBot - slotY);
+              if (availH < 105) continue;
+              const score = slotY + Math.abs(sp - origSp) * 28;
+              if (!bestCand || score < bestCand.score) {
+                bestCand = { c, sp, left: boxLeft, width: boxW, slotY: Math.round(slotY), availH, score };
+              }
+            }
+          }
+          if (!bestCand) return false;
+
+          sheet.appendChild(blk);
+          blk.style.left = bestCand.left + 'px';
+          blk.style.top = bestCand.slotY + 'px';
+          if (isTz) {
+            blk.style.width = bestCand.width + 'px';
+          } else {
+            refitSingleZoneAtWidth(blk, bestCand.width, bestCand.sp);
+          }
+          const fitRes = measureExactFitHeight(blk, bestCand.availH, bestCand.sp);
+          if (fitRes.fits && fitRes.exactH <= bestCand.availH) {
+            blk.style.height = fitRes.exactH + 'px';
+            blk.dataset.colStart = String(bestCand.c);
+            blk.dataset.colSpan = String(bestCand.sp);
+            updateBlockGridBorders(blk, bestCand.c, bestCand.sp, colCount, bestCand.slotY + fitRes.exactH, sheetEndY);
+            return true;
+          }
+          return false;
+        };
+
+        const contMapReal = new Map();
+        sheets.forEach((s, idx) => {
+          for (const b of s.querySelectorAll('[data-server-block-root="true"]')) {
+            if (b.dataset.isContinuation === 'true' && b.dataset.newsId) {
+              contMapReal.set(b.dataset.newsId, idx);
+            }
+          }
+        });
+
+        for (let rbRound = 0; rbRound < 12; rbRound++) {
+          const metrics = sheets.map(measureSheetGapMetrics);
+          let starvedIdx = -1;
+          let starvedScore = 0;
+          let starvedAvg = 0;
+          for (let i = 1; i < sheets.length; i++) {
+            const m = metrics[i];
+            const isStarved = m.avgGap > 105 || m.maxColGap >= 150;
+            const score = m.avgGap + m.maxColGap * 0.45;
+            if (isStarved && score > starvedScore) {
+              starvedScore = score;
+              starvedAvg = m.avgGap;
+              starvedIdx = i;
+            }
+          }
+          if (starvedIdx < 0) break;
+
+          let donorIdx = -1;
+          let minDonorGap = Math.max(125, starvedAvg - 55);
+          for (let i = 1; i < sheets.length; i++) {
+            if (i === starvedIdx) continue;
+            const blks = sheets[i].querySelectorAll('[data-server-block-root="true"]').length;
+            if (blks >= 5 && metrics[i].avgGap < minDonorGap && metrics[i].avgGap < starvedAvg - 35) {
+              minDonorGap = metrics[i].avgGap;
+              donorIdx = i;
+            }
+          }
+          if (donorIdx < 0) break;
+
+          const donorBlks = Array.from(sheets[donorIdx].querySelectorAll('[data-server-block-root="true"]'))
+            .filter((b) => {
+              if (b.dataset.role === 'LEAD' || b.dataset.isContinuation === 'true' || b.dataset.isLocked === 'true') return false;
+              const nid = b.dataset.newsId;
+              if (nid && contMapReal.has(nid) && contMapReal.get(nid) <= starvedIdx) return false;
+              return true;
+            })
+            .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
+
+          let movedAny = false;
+          for (const cand of donorBlks.slice(0, 10)) {
+            const savedState = {
+              left: cand.style.left,
+              top: cand.style.top,
+              width: cand.style.width,
+              height: cand.style.height,
+              colStart: cand.dataset.colStart,
+              colSpan: cand.dataset.colSpan,
+            };
+            if (tryAppendToSheetOpenSkyline(sheets[starvedIdx], cand)) {
+              movedAny = true;
+              break;
+            } else {
+              sheets[donorIdx].appendChild(cand);
+              cand.style.left = savedState.left;
+              cand.style.top = savedState.top;
+              cand.style.width = savedState.width;
+              cand.style.height = savedState.height;
+              cand.dataset.colStart = savedState.colStart || '0';
+              cand.dataset.colSpan = savedState.colSpan || '2';
+              const spRestore = parseInt(cand.dataset.colSpan || '2', 10) || 2;
+              if (cand.querySelector('[data-server-twozone="true"]')) {
+                layoutTwoZoneLossless(cand, parseFloat(savedState.width) || 320, parseFloat(savedState.height) || 260, spRestore);
+              } else {
+                refitSingleZoneAtWidth(cand, parseFloat(savedState.width) || 320, spRestore);
+              }
+            }
+          }
+          if (!movedAny) break;
+        }
+      }
+
+      // =========================================================================
+      // POST-PASS A: HORIZONTAL CHUTE CLOSER
+      // Eliminates empty Col 1 / Col 8 (or interior) vertical chutes by expanding
+      // adjacent stories horizontally into empty neighboring columns!
+      // =========================================================================
+      for (const sheet of sheets) {
+        const st = sheetStates.get(sheet);
+        if (!st) continue;
+        const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+        const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).map(getGeom);
+        const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+          (f) => f.style.display !== 'none'
+        ).map(getGeom);
+
+        for (let pass = 0; pass < 4; pass++) {
+          const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+          const colBot = new Array(colCount).fill(sheetStartY);
+          for (const b of sheetBlocks) {
+            const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
+            const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
+            const bot = (parseFloat(b.style.top || '0') || 0) + (parseFloat(b.style.height || '0') || 0);
+            for (let k = c0; k < Math.min(colCount, c0 + sp); k++) {
+              if (bot > colBot[k]) colBot[k] = bot;
+            }
+          }
+          for (const obs of [...sheetAds, ...sheetFillers]) {
+            for (let k = 0; k < colCount; k++) {
+              const cx = colX(k);
+              const cw = spanW(1);
+              if (obs.left < cx + cw - 3 && obs.left + obs.width > cx + 3) {
+                const bot = obs.top + obs.height;
+                if (bot > colBot[k]) colBot[k] = bot;
+              }
+            }
+          }
+
+          let closedAny = false;
+          // Inspect columns from largest empty chute first
+          const emptyCols = Array.from({ length: colCount }, (_, c) => ({ c, gap: sheetEndY - colBot[c] }))
+            .filter((x) => x.gap > 110)
+            .sort((a, b) => b.gap - a.gap);
+
+          for (const { c } of emptyCols) {
+            const cLeft = colX(c);
+            const cRight = cLeft + spanW(1);
+            const allObstacles = [...sheetBlocks.map(getGeom), ...sheetAds, ...sheetFillers];
+
+            // Find adjacent unlocked block whose vertical span sits completely inside the empty zone of column c
+            const adjBlocks = sheetBlocks
+              .filter((b) => {
+                if (b.dataset.isLocked === 'true') return false;
+                const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
+                const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
+                const touchesLeft = c0 + sp === c;
+                const touchesRight = c0 === c + 1;
+                if (!touchesLeft && !touchesRight) return false;
+                const g = getGeom(b);
+                if (g.top < colBot[c] - 8) return false;
+                // Verify zero collision in column c across [g.top .. g.top + g.height]
+                for (const obs of allObstacles) {
+                  if (obs.el === b) continue;
+                  if (obs.left < cRight - 3 && obs.left + obs.width > cLeft + 3) {
+                    if (obs.top < g.top + g.height - 2 && obs.top + obs.height > g.top + 2) {
+                      return false;
+                    }
+                  }
+                }
+                return true;
+              })
+              .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
+
+            for (const blk of adjBlocks) {
+              const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
+              const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
+              const newC = Math.min(c0, c);
+              const newSp = sp + 1;
+              const newLeft = colX(newC);
+              const newW = spanW(newSp);
+              const g = getGeom(blk);
+
+              // Compute exact clearance below g.top across [newC .. newC + newSp - 1]
+              let clearBot = sheetEndY;
+              const testRect = { left: newLeft, width: newW };
+              for (const obs of allObstacles) {
+                if (obs.el === blk) continue;
+                if (horizOverlaps(testRect, obs) && obs.top >= g.top + g.height - 1.5) {
+                  clearBot = Math.min(clearBot, Math.floor(obs.top));
+                }
+              }
+              const availH = Math.round(clearBot - g.top);
+              if (availH < 84) continue;
+
+              const savedLeft = blk.style.left;
+              const savedW = blk.style.width;
+              const savedH = blk.style.height;
+              const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
+
+              blk.style.left = newLeft + 'px';
+              if (isTz) {
+                blk.style.width = newW + 'px';
+              } else {
+                refitSingleZoneAtWidth(blk, newW, newSp);
+              }
+              const fitRes = measureExactFitHeight(blk, availH, newSp);
+              if (fitRes.fits && fitRes.exactH <= availH) {
+                blk.style.height = fitRes.exactH + 'px';
+                blk.dataset.colStart = String(newC);
+                blk.dataset.colSpan = String(newSp);
+                updateBlockGridBorders(blk, newC, newSp, colCount, g.top + fitRes.exactH, sheetEndY);
+                closedAny = true;
+                break;
+              } else {
+                blk.style.left = savedLeft;
+                blk.style.width = savedW;
+                blk.style.height = savedH;
+                if (isTz) {
+                  layoutTwoZoneLossless(blk, parseFloat(savedW) || g.width, parseFloat(savedH) || g.height, sp);
+                } else {
+                  refitSingleZoneAtWidth(blk, parseFloat(savedW) || g.width, sp);
+                }
+              }
+            }
+            if (closedAny) break;
+          }
+          if (!closedAny) break;
+        }
+      }
+
+      // =========================================================================
+      // PASS 2C: RESERVE SHORT-NEWS POCKET FILLER
+      // Scans real open rectangular column pockets (>= 92px) across all sheets
+      // and drops genuine short/unused stories from #server-reserve-pool BEFORE
+      // stretching boxes or placing editorial almanac/quote snippets!
+      // =========================================================================
+      const collectFreePocketsOnSheet = (sheet, minH) => {
+        const st = sheetStates.get(sheet);
+        if (!st) return [];
+        const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+        const items = [
+          ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
+          ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+          ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
+        ].map(getGeom);
+        const intervals = [];
+        for (let c = 0; c < colCount; c++) {
+          const cx = colX(c);
+          const cw = spanW(1);
+          const occ = [];
+          for (const r of items) {
+            if (r.left < cx + cw - 3 && r.left + r.width > cx + 3) {
+              occ.push([Math.max(sheetStartY, r.top), Math.min(sheetEndY, r.top + r.height)]);
+            }
+          }
+          occ.sort((a, b) => a[0] - b[0]);
+          let cur = sheetStartY;
+          for (const [oTop, oBot] of occ) {
+            if (oTop - cur >= minH) intervals.push({ col: c, top: Math.round(cur), bot: Math.round(oTop) });
+            if (oBot > cur) cur = oBot;
+          }
+          if (sheetEndY - cur >= minH) intervals.push({ col: c, top: Math.round(cur), bot: Math.round(sheetEndY) });
+        }
+        intervals.sort((a, b) => a.top - b.top || a.col - b.col);
+        const used = new Array(intervals.length).fill(false);
+        const pockets = [];
+        for (let i = 0; i < intervals.length; i++) {
+          if (used[i]) continue;
+          used[i] = true;
+          let colStart = intervals[i].col;
+          let colEnd = colStart;
+          let top = intervals[i].top;
+          let bot = intervals[i].bot;
+          let extended = true;
+          while (extended) {
+            extended = false;
+            for (let j = 0; j < intervals.length; j++) {
+              if (used[j]) continue;
+              if (intervals[j].col === colEnd + 1 && Math.abs(intervals[j].top - top) <= 14 && Math.abs(intervals[j].bot - bot) <= 14) {
+                used[j] = true;
+                colEnd = intervals[j].col;
+                top = Math.max(top, intervals[j].top);
+                bot = Math.min(bot, intervals[j].bot);
+                extended = true;
+              }
+            }
+          }
+          if (bot - top >= minH) {
+            pockets.push({ colStart, colSpan: colEnd - colStart + 1, top, bot });
+          }
+        }
+        pockets.sort((a, b) => (b.bot - b.top) * b.colSpan - (a.bot - a.top) * a.colSpan);
+        return pockets;
+      };
+
+      // =========================================================================
+      // PASS 2B-COMPACT: TRUE UPWARD GRAVITY COMPACTION
+      // Eliminates trapped white slack BELOW/BETWEEN stacked stories (e.g. Page 4
+      // Amruth/Gutta Jwala, Page 8 every box) by tightening each unlocked block
+      // strictly to its real HarfBuzz ink height (+6px) and sliding blocks upward
+      // so all freed space consolidates into clean fillable bottom pockets!
+      // =========================================================================
+      // Helper: eliminate huge white side voids in portrait/wide-hero side-photo blocks
+      // (e.g. Page 7 Tirumala/DSC/PV Sindhu, Page 8 Fertility Control Room!)
+      // Chooses the uncropped photo column span (3 -> 2 -> 1) that minimizes |figH - textH|
+      // and never crops faces or logos.
+      const balanceSidePhotoToText = (blk) => {
+        const sideRow = blk.querySelector('[data-portrait-side-row="true"]');
+        if (!sideRow) return false;
+        const figEl = sideRow.querySelector('[data-server-photo-wrap="true"]');
+        const imgEl = figEl ? figEl.querySelector('[data-server-photo="true"]') : null;
+        const bodyEl = sideRow.querySelector('[data-server-story-body="true"]');
+        if (!figEl || !imgEl || !bodyEl || !imgEl.complete || imgEl.naturalWidth <= 16 || imgEl.naturalHeight <= 16) return false;
+        if (blk.dataset.isLocked === 'true') return false;
+
+        const spanCols = Math.max(2, parseInt(blk.dataset.colSpan || '2', 10) || 2);
+        const blkW = blk.clientWidth || parseFloat(blk.style.width || '0') || 0;
+        if (blkW < 230) return false;
+        const photoRatio = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+        const singleColW = Math.max(92, Math.round((blkW - 12 - Math.max(0, spanCols - 1) * 10) / spanCols));
+        const captionEl = figEl.querySelector('figcaption');
+        const captionH = captionEl ? Math.ceil(captionEl.getBoundingClientRect().height || 16) : 0;
+
+        const measureBodyH = () => {
+          let top = bodyEl.getBoundingClientRect().top;
+          let maxB = top;
+          try {
+            const tw = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = tw.nextNode())) {
+              if (!node.nodeValue || !node.nodeValue.trim()) continue;
+              const r = document.createRange();
+              r.selectNodeContents(node);
+              const rects = r.getClientRects();
+              for (let i = 0; i < rects.length; i++) {
+                if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
+              }
+            }
+          } catch {}
+          return Math.ceil(maxB - top);
+        };
+
+        const savedH = blk.style.height;
+        const maxProbeH = Math.max(parseFloat(savedH || '600') || 600, 760);
+        blk.style.height = maxProbeH + 'px';
+        bodyEl.style.height = 'auto';
+
+        const maxTryCols = Math.min(spanCols - 1, spanCols >= 5 ? 3 : spanCols >= 3 ? 2 : 1);
+        let bestChoice = null;
+        for (let pCols = maxTryCols; pCols >= 1; pCols--) {
+          const sCols = Math.max(1, spanCols - pCols);
+          const targetW = pCols * singleColW + (pCols - 1) * 10;
+          const natH = Math.round(targetW / Math.max(0.4, photoRatio));
+          const capH = pCols >= 2 ? Math.min(340, natH) : Math.min(250, natH);
+          const effW = capH < natH ? Math.max(84, Math.round(capH * photoRatio)) : targetW;
+          figEl.style.width = effW + 'px';
+          applyUncroppedPhotoSize(imgEl, capH);
+          bodyEl.style.columnCount = String(sCols);
+          bodyEl.style.columnGap = '10px';
+          bodyEl.style.columnFill = sCols > 1 ? 'balance' : 'auto';
+          bodyEl.style.textAlign = 'justify';
+          bodyEl.style.hyphens = 'manual';
+          const txtH = measureBodyH();
+          const figH = capH + captionH;
+          const totalRowH = Math.max(figH, txtH);
+          const voidPx = Math.abs(figH - txtH);
+          // Prefer compact row height AND low empty void beside photo
+          const score = totalRowH + voidPx * 0.45;
+          if (!bestChoice || score < bestChoice.score) {
+            bestChoice = { pCols, sCols, effW, capH, txtH, figH, totalRowH, voidPx, score };
+          }
+        }
+
+        if (bestChoice) {
+          let finalCapH = bestChoice.capH;
+          let finalW = bestChoice.effW;
+          // If even 1-col photo is still > 32px taller than text, shrink proportionally (0 crop!)
+          if (bestChoice.figH > bestChoice.txtH + 32 && bestChoice.txtH >= 78) {
+            const targetImgH = Math.max(96, Math.round(bestChoice.txtH - captionH + 8));
+            if (targetImgH < finalCapH) {
+              finalCapH = targetImgH;
+              finalW = Math.max(84, Math.round(finalCapH * photoRatio));
+            }
+          }
+          figEl.style.width = finalW + 'px';
+          applyUncroppedPhotoSize(imgEl, finalCapH);
+          bodyEl.style.columnCount = String(bestChoice.sCols);
+          bodyEl.style.columnGap = '10px';
+          bodyEl.style.columnFill = bestChoice.sCols > 1 ? 'balance' : 'auto';
+          bodyEl.style.textAlign = 'justify';
+          bodyEl.style.hyphens = 'manual';
+          bodyEl.style.height = '100%';
+        }
+        blk.style.height = savedH;
+        // Re-tighten cleanly only if shrinking photo reduced total ink below current box height
+        const newInk = Math.max(74, Math.ceil(measureActualInkHeight(blk) + 2));
+        const curH = parseFloat(savedH || String(blk.offsetHeight || 0)) || 0;
+        if (newInk < curH - 6) {
+          blk.style.height = newInk + 'px';
+          if (!allTextZonesFit(blk)) {
+            blk.style.height = savedH;
+          } else {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      // Helper: eliminate empty cavities inside TWO-ZONE (TZ) blocks where underEl is empty
+      // and side text finishes far above the photo bottom (e.g. 5-col / 4-col TZ blocks).
+      // Shrinks photo proportionally (zero crop!) and tightens box height to real ink.
+      const rebalanceTwoZoneToText = (blk) => {
+        const tz = blk.querySelector('[data-server-twozone="true"]');
+        if (!tz || blk.dataset.isLocked === 'true') return false;
+        const figEl = tz.querySelector('[data-server-photo-wrap="true"]');
+        const imgEl = tz.querySelector('[data-server-photo="true"]');
+        const sideEl = tz.querySelector('[data-tz-side-col="true"]');
+        const underEl = tz.querySelector('[data-tz-under="true"]');
+        const photoColEl = tz.querySelector('[data-tz-photo-col="true"]');
+        if (!figEl || !imgEl || !sideEl || !underEl || !photoColEl) return false;
+        if (!imgEl.complete || imgEl.naturalWidth <= 16 || imgEl.naturalHeight <= 16) return false;
+
+        const measureZoneBot = (el) => {
+          if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
+          let maxB = 0;
+          try {
+            const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = tw.nextNode())) {
+              if (!node.nodeValue || !node.nodeValue.trim()) continue;
+              const r = document.createRange();
+              r.selectNodeContents(node);
+              const rects = r.getClientRects();
+              for (let i = 0; i < rects.length; i++) {
+                if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
+              }
+            }
+          } catch {}
+          return maxB;
+        };
+
+        const underEmpty = underEl.style.display === 'none' || !underEl.textContent || !underEl.textContent.trim();
+        if (!underEmpty) return false;
+        const sideBot = measureZoneBot(sideEl);
+        const figBot = figEl.getBoundingClientRect().bottom;
+        if (sideBot <= 0 || figBot <= sideBot + 26) return false;
+
+        const curImgH = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 180)) || 180;
+        const capEl = figEl.querySelector('figcaption');
+        const capH = capEl ? Math.ceil(capEl.getBoundingClientRect().height || 16) : 0;
+        const sideTop = sideEl.getBoundingClientRect().top;
+        const sideInkH = Math.max(96, Math.ceil(sideBot - sideTop));
+        const targetImgH = Math.max(96, Math.round(sideInkH - capH + 6));
+        if (targetImgH >= curImgH - 8) return false;
+
+        const prevH = blk.style.height;
+        const prevFigW = figEl.style.width;
+        const prevFigMl = figEl.style.marginLeft;
+        const prevFigMr = figEl.style.marginRight;
+        const prevImgH = imgEl.style.height;
+        const prevImgMaxH = imgEl.style.maxHeight;
+
+        const natR = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
+        const colW = photoColEl.clientWidth || parseFloat(photoColEl.style.width || '0') || 260;
+        const newW = Math.min(colW, Math.max(96, Math.round(targetImgH * natR)));
+        figEl.style.width = newW < colW - 4 ? newW + 'px' : '100%';
+        figEl.style.marginLeft = newW < colW - 4 ? 'auto' : '0';
+        figEl.style.marginRight = newW < colW - 4 ? 'auto' : '0';
+        imgEl.style.height = targetImgH + 'px';
+        imgEl.style.maxHeight = targetImgH + 'px';
+        imgEl.style.objectFit = 'cover';
+
+        const newInk = Math.max(82, Math.ceil(measureActualInkHeight(blk) + 2));
+        const curH = parseFloat(prevH || String(blk.offsetHeight || 0)) || 0;
+        if (newInk < curH - 6) {
+          blk.style.height = newInk + 'px';
+          if (allTextZonesFit(blk)) return true;
+        }
+        blk.style.height = prevH;
+        figEl.style.width = prevFigW;
+        figEl.style.marginLeft = prevFigMl;
+        figEl.style.marginRight = prevFigMr;
+        imgEl.style.height = prevImgH;
+        imgEl.style.maxHeight = prevImgMaxH;
+        return false;
+      };
+
+      const compactSheetUpward = (sheet, lightPass) => {
+        const st = sheetStates.get(sheet);
+        if (!st) return;
+        const { sheetStartY, sheetEndY, colCount } = st;
+        const fixedItems = [
+          ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+          ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
+        ];
+        const maxPasses = lightPass ? 1 : 2;
+        for (let cPass = 0; cPass < maxPasses; cPass++) {
+          const blocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+          // Step 0: Balance oversized side photos & two-zone cavities against adjacent text height (zero crop!)
+          for (const blk of blocks) {
+            if (blk.dataset.isLocked === 'true' || blk.dataset.isContinuation === 'true') continue;
+            if (!lightPass && blk.querySelector('[data-portrait-side-row="true"]')) {
+              balanceSidePhotoToText(blk);
+            } else if (blk.querySelector('[data-server-twozone="true"]')) {
+              rebalanceTwoZoneToText(blk);
+            }
+          }
+          // Step 1: Tighten each unlocked block vertically to its true ink height (+2px crisp clearance)
+          for (const blk of blocks) {
+            if (blk.dataset.isLocked === 'true') continue;
+            const curH = parseFloat(blk.style.height || String(blk.offsetHeight || 0)) || 0;
+            if (curH <= 82) continue;
+            const tightH = Math.max(74, Math.ceil(measureActualInkHeight(blk) + 2));
+            if (tightH < curH - 8) {
+              const prevH = blk.style.height;
+              blk.style.height = tightH + 'px';
+              if (!allTextZonesFit(blk)) {
+                // Step back gently in +6px increments so zero text clips
+                let safeH = curH;
+                for (let tryH = tightH + 6; tryH < curH; tryH += 6) {
+                  blk.style.height = tryH + 'px';
+                  if (allTextZonesFit(blk)) {
+                    safeH = tryH;
+                    break;
+                  }
+                }
+                blk.style.height = safeH < curH ? safeH + 'px' : prevH;
+              }
+            }
+          }
+
+          // Step 2: Slide every unlocked block strictly upward to eliminate inter-story gaps
+          const ordered = blocks
+            .slice()
+            .sort((a, b) => (parseFloat(a.style.top || '0') || 0) - (parseFloat(b.style.top || '0') || 0));
+          const placedGeoms = fixedItems.map(getGeom);
+          for (const blk of ordered) {
+            const g = getGeom(blk);
+            if (blk.dataset.isLocked === 'true') {
+              placedGeoms.push(g);
+              continue;
+            }
+            let ceilingY = sheetStartY;
+            for (const ob of placedGeoms) {
+              if (ob.el === blk) continue;
+              if (horizOverlaps(g, ob) && ob.top + ob.height <= g.top + 3) {
+                ceilingY = Math.max(ceilingY, Math.ceil(ob.top + ob.height));
+              }
+            }
+            if (g.top - ceilingY >= 6) {
+              const newTop = Math.max(sheetStartY, Math.round(ceilingY));
+              blk.style.top = newTop + 'px';
+              const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
+              const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
+              updateBlockGridBorders(blk, c0, sp, colCount, newTop + g.height, sheetEndY);
+              placedGeoms.push(getGeom(blk));
+            } else {
+              placedGeoms.push(g);
+            }
+          }
+        }
+      };
+      for (const sheet of sheets) {
+        compactSheetUpward(sheet);
+      }
+
+      const reservePoolEl = document.getElementById('server-reserve-pool');
+      if (reservePoolEl) {
+        const svStop = new Set(['the','and','for','with','from','that','this','into','over','after','amid','news','report','state','india','govt','minister','chief','police','today','మరియు','నుంచి','నుండి','కోసం','మీద','ద్వారా','వద్ద','వ్యాఖ్యలు','సంచలన','ప్రకటన','విడుదల','ఏర్పాట్లు','విషయాలు','జిల్లాలో','రాష్ట్రంలో','భారీ','కొత్త','సమీక్ష','ప్రభుత్వ','ప్రభుత్వం','అధికారులు','నాయకులు','మంత్రులు','పోలీసులు','నివేదిక','కథనం','వార్త','కేసు','ఘటన','ఆందోళన','సమావేశం','విమర్శలు','ఆరోపణలు','నిర్ణయం','తెలంగాణ','ఆంధ్రప్రదేశ్','హైదరాబాద్','విజయవాడ','అమరావతి','తిరుపతి','విశాఖ','గుంటూరు','వరంగల్','కడప','నెల్లూరు','కర్నూలు','అనంతపురం','సీఎం','మంత్రి','ఎమ్మెల్యే','ఎంపీ','ప్రధాని','కేంద్ర','రాష్ట్ర']);
+        const svStrip = (t) => t.replace(/\p{M}+/gu, '');
+        const svSkel = (t) =>
+          t.replace(/\p{M}+/gu, '')
+            .replace(/[\u0C00-\u0C04\u0C3E-\u0C56\u0C62\u0C63\u0900-\u0903\u093A-\u094F]/g, '')
+            .replace(/ష/g, 'శ').replace(/ణ/g, 'న').replace(/ళ/g, 'ల')
+            .replace(/ఖ/g, 'క').replace(/ఘ/g, 'గ').replace(/ఛ/g, 'చ').replace(/ఝ/g, 'జ')
+            .replace(/ఠ/g, 'ట').replace(/ఢ/g, 'డ').replace(/థ/g, 'త').replace(/ధ/g, 'ద')
+            .replace(/ఫ/g, 'ప').replace(/భ/g, 'బ').replace(/య(?=[మనరలవ])/g, '');
+        const svAcronymMap = {
+          'బీసీసీఐ': 'bcci', 'ఐపీఎల్': 'ipl', 'ఏపీఎస్ఆర్టీసీ': 'apsrtc', 'ఆర్టీసీ': 'apsrtc',
+          'ఏపీపీఎస్సీ': 'appsc', 'డీఎస్సీ': 'dsc', 'టీడీపీ': 'tdp', 'వైఎస్సార్సీపీ': 'ysrcp',
+          'వైఎస్ఆర్సీపీ': 'ysrcp', 'బీఆర్ఎస్': 'brs', 'బీజేపీ': 'bjp', 'ఆర్బీఐ': 'rbi',
+          'సెబీ': 'sebi', 'ఇస్రో': 'isro', 'జీఎస్టీ': 'gst', 'యూపీఐ': 'upi',
+          'ఎన్టీఆర్': 'ntr', 'సీబీఐ': 'cbi', 'ఎన్ఐఏ': 'nia', 'ఓటీటీ': 'ott',
+          'ఎన్‌సీపీసీఆర్': 'ncpcr', 'ఎన్సీపీసీఆర్': 'ncpcr', 'ఐవీఎఫ్': 'ivf',
+        };
+        const svTok = (el) => {
+          const hl = (el.querySelector('[data-server-headline="true"]')?.textContent || '').toLowerCase().normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ');
+          return Array.from(new Set(hl.split(/\s+/).map((w) => svAcronymMap[w] || w).filter((w) => w && !svStop.has(w) && (svStrip(w).length >= 2 && w.length >= 3 || /^\d{2,}$/.test(w)))));
+        };
+        const svTokMatch = (a, b) => {
+          if (a === b) return true;
+          if (/[\u0900-\u0D7F]/.test(a) && /[\u0900-\u0D7F]/.test(b)) {
+            const ba = svStrip(a), bb = svStrip(b);
+            if (Math.min(ba.length, bb.length) >= 3 && (ba === bb || (Math.abs(ba.length - bb.length) <= 3 && (a.startsWith(b) || b.startsWith(a) || ba.startsWith(bb) || bb.startsWith(ba))))) return true;
+            const sa = svSkel(a), sb = svSkel(b);
+            if (Math.min(sa.length, sb.length) >= 2 && Math.abs(sa.length - sb.length) <= 2 && (sa === sb || (Math.min(sa.length, sb.length) >= 3 && (sa.startsWith(sb) || sb.startsWith(sa))))) return true;
+            if (Math.min(sa.length, sb.length) >= 4 && sa.slice(0, 4) === sb.slice(0, 4)) return true;
+            return false;
+          }
+          const ml = Math.min(a.length, b.length);
+          return ml >= 5 && a.slice(0, ml >= 6 ? 5 : ml) === b.slice(0, ml >= 6 ? 5 : ml);
+        };
+        const svAcronymSet = new Set(Object.values(svAcronymMap));
+        const svIsTopicDup = (toks, existingSets) => {
+          if (toks.length < 2) return false;
+          return existingSets.some((ex) => {
+            if (ex.length < 2) return false;
+            const exExp = [...ex];
+            for (let i = 0; i < ex.length - 1; i++) exExp.push(ex[i] + ex[i + 1]);
+            let shared = 0, longShared = 0, numShared = 0, acrShared = 0;
+            for (const ta of toks) {
+              if (exExp.some((tb) => svTokMatch(ta, tb))) {
+                shared++;
+                if (/^\d{2,}$/.test(ta)) numShared++;
+                const isAcr = svAcronymSet.has(ta);
+                if (isAcr) acrShared++;
+                if (ta.length >= 5 || isAcr || (/[\u0900-\u0D7F]/.test(ta) && svStrip(ta).length >= 3)) longShared++;
+              }
+            }
+            if (shared < 2) {
+              const tExp = [];
+              for (let i = 0; i < toks.length - 1; i++) tExp.push(toks[i] + toks[i + 1]);
+              if (tExp.some((bg) => ex.some((tb) => svTokMatch(bg, tb)))) {
+                shared += 2;
+                longShared += 1;
+              }
+            }
+            if (shared < 2) return false;
+            const overlap = shared / Math.max(1, Math.min(toks.length, ex.length));
+            const jacc = shared / Math.max(1, toks.length + ex.length - shared);
+            return shared >= 3 || (shared >= 2 && longShared >= 2 && (overlap >= 0.36 || jacc >= 0.25)) || (shared >= 2 && numShared >= 1 && longShared >= 1) || (acrShared >= 1 && shared >= 2);
+          });
+        };
+
+        const placedNewsIdsNow = new Set(
+          Array.from(document.querySelectorAll('[data-server-block-root="true"]'))
+            .map((b) => (b.dataset.newsId || '').trim())
+            .filter(Boolean)
+        );
+        const placedTopicSetsNow = Array.from(document.querySelectorAll('[data-server-block-root="true"]'))
+          .map(svTok)
+          .filter((t) => t.length >= 2);
+        const availReserve = Array.from(reservePoolEl.querySelectorAll('[data-reserve-block="true"]'))
+          .filter((el) => {
+            if (placedNewsIdsNow.has((el.dataset.newsId || '').trim())) return false;
+            const toks = svTok(el);
+            return !svIsTopicDup(toks, placedTopicSetsNow);
+          });
+
+        // =========================================================================
+        // PASS 2C-v2: TRUE 2-PASS GLOBAL WORST-GAP-FIRST SKYLINE NEWS FILLER
+        // Always selects the sheet with the largest remaining bottom/open gap first
+        // so Pages 1-4 never starve Pages 5-8. Combines exact interior pockets with
+        // skyline bottom bands (tolerating staggered column bottoms) and picks the
+        // best-sized unused unique story using real loaded font metrics.
+        // =========================================================================
+        const measureSheetSkyline = (sheet) => {
+          const st = sheetStates.get(sheet);
+          if (!st) return null;
+          const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+          const obstacles = [
+            ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
+            ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+            ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
+          ].map(getGeom);
+
+          const colBot = new Array(colCount).fill(sheetStartY);
+          const colLeftX = [];
+          const colRightX = [];
+          for (let c = 0; c < colCount; c++) {
+            const lx = colX(c);
+            colLeftX.push(lx);
+            colRightX.push(lx + spanW(1));
+          }
+          for (const ob of obstacles) {
+            const obR = ob.left + ob.width;
+            const obB = ob.top + ob.height;
+            for (let c = 0; c < colCount; c++) {
+              if (obR > colLeftX[c] + 3 && ob.left < colRightX[c] - 3) {
+                if (obB > colBot[c]) colBot[c] = Math.min(sheetEndY, Math.round(obB));
+              }
+            }
+          }
+          const colGaps = colBot.map((b) => Math.max(0, Math.round(sheetEndY - b)));
+          const avgGap = colGaps.reduce((s, v) => s + v, 0) / Math.max(1, colCount);
+          const maxGap = Math.max(...colGaps, 0);
+
+          // Build candidate skyline bottom slots (avoid skipping huge single-column holes!)
+          const skylineSlots = [];
+          const seenSlotKeys = new Set();
+          const pushSlot = (c, span, top, bot, isBottom) => {
+            const h = Math.round(bot - top);
+            if (h < 72 || span < 1) return;
+            const key = `${c}:${span}:${Math.round(top / 8)}:${Math.round(bot / 8)}`;
+            if (seenSlotKeys.has(key)) return;
+            seenSlotKeys.add(key);
+            skylineSlots.push({ c, span, top: Math.round(top), bot: Math.round(bot), h, isBottom });
+          };
+
+          for (let c = 0; c < colCount; c++) {
+            for (const sp of [3, 2, 1]) {
+              if (c + sp > colCount) continue;
+              const botsSlice = colBot.slice(c, c + sp);
+              const minB = Math.min(...botsSlice);
+              const maxB = Math.max(...botsSlice);
+              const stagger = maxB - minB;
+              if (sp > 1 && stagger > 88) continue;
+              const availH = sheetEndY - maxB;
+              if (availH < 72) continue;
+              // Confirm clear rectangle against obstacles
+              const slL = colX(c);
+              const slR = slL + spanW(sp);
+              let blocked = false;
+              for (const ob of obstacles) {
+                if (ob.left + ob.width > slL + 3 && ob.left < slR - 3 && ob.top + ob.height > maxB + 2 && ob.top < sheetEndY - 2) {
+                  blocked = true;
+                  break;
+                }
+              }
+              if (!blocked) {
+                pushSlot(c, sp, maxB, sheetEndY, true);
+              }
+            }
+          }
+
+          // Also include exact interior pockets (e.g. above ads or between boxes)
+          const pockets = collectFreePocketsOnSheet(sheet, 72);
+          for (const pk of pockets) {
+            let cCur = pk.colStart;
+            let remC = pk.colSpan;
+            if (remC <= 3) {
+              pushSlot(cCur, remC, pk.top, pk.bot, pk.bot >= sheetEndY - 12);
+            } else {
+              while (remC > 0) {
+                const take = remC >= 6 ? 3 : remC === 5 ? 3 : remC === 4 ? 2 : remC;
+                pushSlot(cCur, take, pk.top, pk.bot, pk.bot >= sheetEndY - 12);
+                cCur += take;
+                remC -= take;
+              }
+            }
+          }
+
+          // Prefer deeper/wider open slots first (lower stagger, larger fillable area)
+          skylineSlots.sort((a, b) => {
+            const scoreA = a.h * a.span + (a.isBottom ? 45 : 0) - a.top * 0.08 + (a.span === 2 ? 40 : a.span === 3 ? 65 : 0);
+            const scoreB = b.h * b.span + (b.isBottom ? 45 : 0) - b.top * 0.08 + (b.span === 2 ? 40 : b.span === 3 ? 65 : 0);
+            return scoreB - scoreA;
+          });
+
+          const bestSlot = skylineSlots[0] || null;
+          const totalFreePx = colGaps.reduce((s, v) => s + v, 0);
+          return { avgGap, maxGap, totalFreePx, skylineSlots, bestSlot };
+        };
+
+        const usedReserveEls = new Set();
+        const exhaustedSheets = new Set();
+        const sheetAddedCount = new Map();
+        const maxGlobalRounds = Math.min(availReserve.length + 12, 64);
+
+        for (let gRound = 0; gRound < maxGlobalRounds; gRound++) {
+          // Rank all non-exhausted sheets by largest remaining blank space (worst-gap-first)
+          const ranked = [];
+          for (const sheet of sheets) {
+            if (exhaustedSheets.has(sheet)) continue;
+            const prof = measureSheetSkyline(sheet);
+            if (!prof || prof.skylineSlots.length === 0) {
+              exhaustedSheets.add(sheet);
+              continue;
+            }
+            const hasInteriorLarge = prof.skylineSlots.some((sl) => !sl.isBottom && sl.h >= 96);
+            if (prof.avgGap <= 40 && prof.maxGap <= 96 && !hasInteriorLarge) {
+              exhaustedSheets.add(sheet);
+              continue;
+            }
+            ranked.push({ sheet, prof, added: sheetAddedCount.get(sheet) || 0 });
+          }
+          if (ranked.length === 0) break;
+
+          ranked.sort((a, b) => {
+            const diffAvg = b.prof.avgGap - a.prof.avgGap;
+            if (Math.abs(diffAvg) > 16) return diffAvg;
+            const diffMax = b.prof.maxGap - a.prof.maxGap;
+            if (Math.abs(diffMax) > 20) return diffMax;
+            return a.added - b.added;
+          });
+
+          const target = ranked[0];
+          const { sheet, prof } = target;
+          const st = sheetStates.get(sheet);
+          const { sheetEndY, colCount, colX, spanW } = st;
+          let placedOnTarget = false;
+
+          for (const sl of prof.skylineSlots.slice(0, 5)) {
+            const slLeft = colX(sl.c);
+            const slW = spanW(sl.span);
+            const idealBodyLen =
+              sl.h >= 380 && sl.span >= 2
+                ? Math.min(2000, Math.round(sl.h * sl.span * 1.15))
+                : sl.h >= 210
+                ? Math.min(1250, Math.round(sl.h * sl.span * 0.95))
+                : Math.min(520, Math.round(sl.h * sl.span * 0.85));
+
+            const candidates = availReserve
+              .filter((el) => {
+                if (usedReserveEls.has(el)) return false;
+                const toks = svTok(el);
+                return !svIsTopicDup(toks, placedTopicSetsNow);
+              })
+              .map((el) => {
+                const bLen = parseInt(el.dataset.bodyLen || '600', 10) || 600;
+                const hasPhoto = Boolean(el.querySelector('[data-server-photo-wrap="true"]'));
+                const dist = Math.abs(bLen - idealBodyLen) - (hasPhoto && sl.h >= 210 && sl.span >= 2 ? 180 : 0);
+                return { el, dist, bLen };
+              })
+              .sort((a, b) => a.dist - b.dist)
+              .slice(0, 8);
+
+            let bestChoice = null;
+            for (const cand of candidates) {
+              const resEl = cand.el;
+              const figEl = resEl.querySelector('[data-server-photo-wrap="true"]');
+              const origFigDisp = figEl ? figEl.style.display : 'none';
+              const photoCapForSlot = Math.min(190, Math.max(104, Math.round(sl.h * 0.38)));
+              const tryPhotoModes = figEl && origFigDisp !== 'none' && sl.h >= 200 && sl.span >= 2 ? [true, false] : [false];
+
+              for (const keepPhoto of tryPhotoModes) {
+                if (figEl) figEl.style.display = keepPhoto ? '' : 'none';
+                sheet.appendChild(resEl);
+                resEl.style.left = slLeft + 'px';
+                resEl.style.top = sl.top + 'px';
+                refitSingleZoneAtWidth(resEl, slW, sl.span, keepPhoto ? photoCapForSlot : undefined);
+                const fitRes = measureExactFitHeight(resEl, sl.h, sl.span);
+                // Always detach after trial measurement; we commit only the best choice
+                reservePoolEl.appendChild(resEl);
+                if (figEl) figEl.style.display = origFigDisp;
+
+                if (fitRes.fits && fitRes.exactH <= sl.h) {
+                  const score = fitRes.exactH + (keepPhoto ? 34 : 0);
+                  if (!bestChoice || score > bestChoice.score) {
+                    bestChoice = { resEl, keepPhoto, photoCapForSlot, exactH: fitRes.exactH, score };
+                  }
+                  // Early accept if this story fills >= 82% of the slot height!
+                  if (fitRes.exactH >= sl.h * 0.82) break;
+                }
+              }
+              if (bestChoice && bestChoice.exactH >= sl.h * 0.82) break;
+            }
+
+            if (bestChoice) {
+              const { resEl, keepPhoto, photoCapForSlot } = bestChoice;
+              const figEl = resEl.querySelector('[data-server-photo-wrap="true"]');
+              if (figEl) figEl.style.display = keepPhoto ? '' : 'none';
+              sheet.appendChild(resEl);
+              resEl.style.left = slLeft + 'px';
+              resEl.style.top = sl.top + 'px';
+              refitSingleZoneAtWidth(resEl, slW, sl.span, keepPhoto ? photoCapForSlot : undefined);
+              let commitH = Math.min(sl.h, bestChoice.exactH);
+              resEl.style.height = commitH + 'px';
+              if (!allTextZonesFit(resEl)) {
+                const finalFit = measureExactFitHeight(resEl, sl.h, sl.span);
+                commitH = finalFit.fits ? Math.min(sl.h, finalFit.exactH) : sl.h;
+                resEl.style.height = commitH + 'px';
+              }
+              resEl.dataset.colStart = String(sl.c);
+              resEl.dataset.colSpan = String(sl.span);
+              resEl.removeAttribute('data-reserve-block');
+              resEl.setAttribute('data-server-block-root', 'true');
+              updateBlockGridBorders(resEl, sl.c, sl.span, colCount, sl.top + commitH, sheetEndY);
+              usedReserveEls.add(resEl);
+              placedNewsIdsNow.add((resEl.dataset.newsId || '').trim());
+              const resToksNow = svTok(resEl);
+              if (resToksNow.length >= 2) placedTopicSetsNow.push(resToksNow);
+              sheetAddedCount.set(sheet, (sheetAddedCount.get(sheet) || 0) + 1);
+              placedOnTarget = true;
+              break;
+            }
+          }
+
+          if (!placedOnTarget) {
+            exhaustedSheets.add(sheet);
+          }
+        }
+      }
+
+      // =========================================================================
+      // PASS 2D-WIDER-EXPAND: UPWARD-ONLY 2-COL -> 3-COL / 1-COL -> 2-COL EXPANSION
+      // When no more reserve stories fit, widen adjacent unlocked photo/text blocks
+      // into open neighboring vertical column strips (NEVER shrinking column spans!).
+      // Gives landscape photos 50% more face-safe height and eliminates side chutes.
+      // =========================================================================
+      for (const sheet of sheets) {
+        const st = sheetStates.get(sheet);
+        if (!st) continue;
+        const { sheetEndY, colCount, colX, spanW } = st;
+        for (let wPass = 0; wPass < 3; wPass++) {
+          const pockets = collectFreePocketsOnSheet(sheet, 96).filter((pk) => pk.colSpan === 1);
+          if (pockets.length === 0) break;
+          const blocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+          const ads = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
+          const fillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none');
+          const allObs = [...blocks, ...ads, ...fillers].map(getGeom);
+          let widenedAny = false;
+          for (const pk of pockets) {
+            const adj = blocks
+              .filter((b) => {
+                if (b.dataset.isLocked === 'true' || b.dataset.isContinuation === 'true') return false;
+                const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
+                const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
+                if (sp >= 3) return false;
+                const rightEdge = c0 + sp;
+                if (!(rightEdge === pk.colStart || c0 === pk.colStart + 1)) return false;
+                const g = getGeom(b);
+                if (g.top < pk.top - 12 || g.top + g.height > pk.bot + 12) return false;
+                const testL = colX(pk.colStart);
+                const testR = testL + spanW(1);
+                for (const obs of allObs) {
+                  if (obs.el === b) continue;
+                  if (obs.left < testR - 3 && obs.left + obs.width > testL + 3 && obs.top < g.top + g.height - 2 && obs.top + obs.height > g.top + 2) {
+                    return false;
+                  }
+                }
+                return true;
+              })
+              .sort((a, b) => (parseInt(b.dataset.colSpan || '1', 10) || 1) - (parseInt(a.dataset.colSpan || '1', 10) || 1));
+
+            for (const blk of adj) {
+              const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
+              const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
+              const newC = Math.min(c0, pk.colStart);
+              const newSp = sp + 1;
+              const newLeft = colX(newC);
+              const newW = spanW(newSp);
+              const g = getGeom(blk);
+              let clearBot = sheetEndY;
+              const testRect = { left: newLeft, width: newW };
+              for (const obs of allObs) {
+                if (obs.el === blk) continue;
+                if (horizOverlaps(testRect, obs) && obs.top >= g.top + g.height - 1.5) {
+                  clearBot = Math.min(clearBot, Math.floor(obs.top));
+                }
+              }
+              const availH = Math.round(clearBot - g.top);
+              if (availH < 84) continue;
+
+              const savedLeft = blk.style.left;
+              const savedW = blk.style.width;
+              const savedH = blk.style.height;
+              const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
+              blk.style.left = newLeft + 'px';
+              if (isTz) {
+                blk.style.width = newW + 'px';
+              } else {
+                refitSingleZoneAtWidth(blk, newW, newSp);
+              }
+              const fitRes = measureExactFitHeight(blk, availH, newSp);
+              if (fitRes.fits && fitRes.exactH <= availH) {
+                blk.style.height = fitRes.exactH + 'px';
+                blk.dataset.colStart = String(newC);
+                blk.dataset.colSpan = String(newSp);
+                updateBlockGridBorders(blk, newC, newSp, colCount, g.top + fitRes.exactH, sheetEndY);
+                widenedAny = true;
+                break;
+              } else {
+                blk.style.left = savedLeft;
+                blk.style.width = savedW;
+                blk.style.height = savedH;
+                if (isTz) {
+                  layoutTwoZoneLossless(blk, parseFloat(savedW) || g.width, parseFloat(savedH) || g.height, sp);
+                } else {
+                  refitSingleZoneAtWidth(blk, parseFloat(savedW) || g.width, sp);
+                }
+              }
+            }
+            if (widenedAny) break;
+          }
+          if (!widenedAny) break;
+        }
+      }
+
+      // =========================================================================
+      // POST-PASS B: UNIFORM-COLUMN BOTTOM-FLUSH EQUALIZATION
+      // 1) Headline size growth (single-line scale-up OR crisp 2-line wrap!)
+      // 2) Face-safe full-fill photo expansion
+      // 3) Body line-height / paragraph margin rhythm
+      // 4) Balanced bottom-flush snap (up to 165px) preserving uniform columns
+      // =========================================================================
+      for (const sheet of sheets) {
+        const st = sheetStates.get(sheet);
+        if (!st) continue;
+        const sheetPageNum = parseInt(sheet.dataset.pageNum || '1', 10) || 1;
+        const { sheetEndY, colCount } = st;
+        const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
+        const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+          (f) => f.style.display !== 'none'
+        );
+
+        for (let eqPass = 0; eqPass < 3; eqPass++) {
+          const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'))
+            .sort((a, b) => {
+              const ga = getGeom(a);
+              const gb = getGeom(b);
+              return (gb.top + gb.height) - (ga.top + ga.height);
+            });
+          const allItems = [...sheetBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
+
+          for (const blk of sheetBlocks) {
+            if (blk.dataset.isLocked === 'true') continue;
+            const g = getGeom(blk);
+            const blkBottom = g.top + g.height;
+            let limitY = sheetEndY;
+            for (const other of allItems) {
+              if (other.el === blk) continue;
+              if (horizOverlaps(g, other) && other.top >= blkBottom - 1.5) {
+                limitY = Math.min(limitY, Math.floor(other.top));
+              }
+            }
+            let gapBelow = Math.round(limitY - blkBottom);
+            if (gapBelow < 8) continue;
+
+            const bodyEl = blk.querySelector('[data-server-story-body="true"]');
+            const tzEl = blk.querySelector('[data-server-twozone="true"]');
+            const imgEl = blk.querySelector('[data-server-photo="true"]');
+            const isPortraitSide = Boolean(imgEl && imgEl.closest('[data-portrait-side-row="true"]'));
+            const blkColSpan = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
+
+            // Preserve STRICT uniform broadsheet column width (NEVER step down columnCount into giant single columns!)
+
+            // Strategy 1 (Image First!): Expand photo inside its strict Face-Safe Smart-Crop Envelope (up to 1.28x vertical, ZERO cut faces, ZERO phantom air!)
+            if (imgEl && !isPortraitSide && gapBelow >= 12 && imgEl.complete && imgEl.naturalWidth > 16 && imgEl.naturalHeight > 16) {
+              const curG = getGeom(blk);
+              const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
+              const hostEl = figEl?.parentElement || imgEl.parentElement;
+              const hostW = hostEl?.clientWidth || curG.width - 12;
+              const curImgH = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 130)) || 130;
+              const photoHardCap = blkColSpan >= 5 ? 540 : blkColSpan >= 3 ? 490 : 460;
+              const maxSafePhotoH = getMaxFaceSafePhotoH(imgEl, hostW, photoHardCap, true);
+              const targetAdd = Math.min(gapBelow, Math.max(0, maxSafePhotoH - curImgH));
+              if (targetAdd >= 8) {
+                const prevH = curG.height;
+                const maxBoxH = Math.floor(limitY - curG.top);
+                if (tzEl) {
+                  const sp = parseInt(blk.dataset.colSpan || '4', 10) || 4;
+                  const prevImgH = curImgH;
+                  const res = layoutTwoZoneLossless(blk, curG.width, maxBoxH, sp, curImgH + targetAdd);
+                  const postInk = measureActualInkHeight(blk);
+                  const postH = parseFloat(blk.style.height || String(res.exactH || prevH)) || prevH;
+                  const newImgHNow = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || prevImgH)) || prevImgH;
+                  if (!res.fits || res.exactH > maxBoxH || newImgHNow <= prevImgH + 2 || postH - postInk > 14) {
+                    layoutTwoZoneLossless(blk, curG.width, prevH, sp, prevImgH);
+                  }
+                } else {
+                  const tryBoxH = Math.min(maxBoxH, Math.round(prevH + targetAdd));
+                  blk.style.height = tryBoxH + 'px';
+                  const actualImgH = applyUncroppedPhotoSize(imgEl, curImgH + targetAdd, true);
+                  if (actualImgH <= curImgH + 2 || !allTextZonesFit(blk)) {
+                    blk.style.height = prevH + 'px';
+                    applyUncroppedPhotoSize(imgEl, curImgH, false);
+                  } else {
+                    const newInk = measureActualInkHeight(blk);
+                    const snapH = Math.min(maxBoxH, Math.max(prevH, newInk + 2));
+                    blk.style.height = snapH + 'px';
+                    if (!allTextZonesFit(blk)) {
+                      // Never dump tryBoxH as an inflated white cavity — revert cleanly!
+                      blk.style.height = prevH + 'px';
+                      applyUncroppedPhotoSize(imgEl, curImgH, false);
+                    }
+                  }
+                }
+              }
+            }
+
+            // Strategy 2 (Headline Second!): Grow Headline Size slightly (single-line step-up or crisp 2-line wrap) if slack remains!
+            const afterImgG = getGeom(blk);
+            gapBelow = Math.round(limitY - (afterImgG.top + afterImgG.height));
+            if (gapBelow >= 12) {
+              const maxHlExtra = Math.min(gapBelow, Math.max(0, Math.floor(limitY - (afterImgG.top + afterImgG.height))));
+              if (maxHlExtra >= 12) {
+                tryGrowBlockHeadlines(blk, maxHlExtra, sheetPageNum);
+                // Hard clamp against limitY so ZERO overlap is mathematically possible
+                const postHlG = getGeom(blk);
+                if (postHlG.top + postHlG.height > limitY) {
+                  blk.style.height = Math.max(74, Math.floor(limitY - postHlG.top)) + 'px';
+                }
+              }
+            }
+
+            // Strategy 3: STRICTLY LOCKED body line-height (zero per-box line-spacing drift!)
+            // Only allow gentle paragraph/top-bottom micro-balance padding (<= 24px total) to align cleanly with neighbors.
+            const afterG = getGeom(blk);
+            gapBelow = Math.round(limitY - (afterG.top + afterG.height));
+            if (gapBelow >= 6 && gapBelow <= 180) {
+              const prevH = afterG.height;
+              const maxBoxH = Math.floor(limitY - afterG.top);
+              const inkNow = measureActualInkHeight(blk);
+              const maxTightFlushH = Math.min(maxBoxH, Math.round(inkNow + 8));
+              if (maxTightFlushH > prevH) {
+                blk.style.height = maxTightFlushH + 'px';
+                const leftoverAir = Math.max(0, maxTightFlushH - inkNow);
+                if (leftoverAir >= 8) {
+                  const padTopExtra = Math.min(5, Math.round(leftoverAir * 0.35));
+                  const padBotExtra = Math.min(5, Math.round(leftoverAir * 0.35));
+                  const curPadTop = parseFloat(window.getComputedStyle(blk).paddingTop || '5') || 5;
+                  const curPadBot = parseFloat(window.getComputedStyle(blk).paddingBottom || '5') || 5;
+                  blk.style.paddingTop = Math.round(curPadTop + padTopExtra) + 'px';
+                  blk.style.paddingBottom = Math.round(curPadBot + padBotExtra) + 'px';
+                  if (!allTextZonesFit(blk)) {
+                    blk.style.paddingTop = Math.round(curPadTop) + 'px';
+                    blk.style.paddingBottom = Math.round(curPadBot) + 'px';
+                  }
+                }
+              }
+              const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
+              const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
+              const endG = getGeom(blk);
+              updateBlockGridBorders(blk, c0, sp, colCount, endG.top + endG.height, sheetEndY);
+            }
+          }
+        }
+
+        // Vertical Stack Cascade: if a bottom block still leaves >55px open to footer/ad,
+        // allow unlocked upper blocks inside the exact same horizontal column band to grow
+        // cleanly (column step-down, uncropped photo growth, gentle leading) and shift the
+        // lower stack down by addH so columns land flush with zero white voids.
+        for (let cascPass = 0; cascPass < 2; cascPass++) {
+          const curBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
+          const curAll = [...curBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
+          const bottomCandidates = curBlocks
+            .filter((b) => b.dataset.isLocked !== 'true')
+            .sort((a, b) => {
+              const ga = getGeom(a);
+              const gb = getGeom(b);
+              return (gb.top + gb.height) - (ga.top + ga.height);
+            });
+
+          for (const botBlk of bottomCandidates) {
+            const bg = getGeom(botBlk);
+            const botEnd = bg.top + bg.height;
+            let limitY = sheetEndY;
+            for (const other of curAll) {
+              if (other.el === botBlk) continue;
+              if (horizOverlaps(bg, other) && other.top >= botEnd - 1.5) {
+                limitY = Math.min(limitY, Math.floor(other.top));
+              }
+            }
+            let remGap = Math.round(limitY - botEnd);
+            if (remGap <= 55) continue;
+
+            // Find unlocked blocks strictly above botBlk contained inside botBlk's horizontal band
+            const upperBand = curBlocks
+              .filter((u) => {
+                if (u === botBlk || u.dataset.isLocked === 'true') return false;
+                const ug = getGeom(u);
+                return (
+                  ug.top + ug.height <= bg.top + 6 &&
+                  ug.left >= bg.left - 4 &&
+                  ug.left + ug.width <= bg.left + bg.width + 4
+                );
+              })
+              .sort((a, b) => getGeom(b).top - getGeom(a).top);
+
+            for (const upBlk of upperBand) {
+              if (remGap <= 28) break;
+              const ug = getGeom(upBlk);
+              // Ensure shifting everything under upBlk inside ug's band won't collide with outside blocks/ads
+              const dependents = curBlocks.filter((d) => {
+                if (d === upBlk) return false;
+                const dg = getGeom(d);
+                return dg.top >= ug.top + ug.height - 1.5 && horizOverlaps(ug, dg);
+              });
+              // Only cascade if every dependent lies completely within ug's horizontal band and isn't locked
+              const safeCascade =
+                dependents.length > 0 &&
+                dependents.every((d) => {
+                  if (d.dataset.isLocked === 'true') return false;
+                  const dg = getGeom(d);
+                  return dg.left >= ug.left - 4 && dg.left + dg.width <= ug.left + ug.width + 4;
+                });
+              if (!safeCascade) continue;
+
+              // Compute tightest clearance below the lowest dependent
+              let stackClearance = remGap;
+              for (const d of dependents) {
+                const dg = getGeom(d);
+                const dEnd = dg.top + dg.height;
+                let dLimit = sheetEndY;
+                for (const o of curAll) {
+                  if (o.el === d || dependents.includes(o.el) || o.el === upBlk) continue;
+                  if (horizOverlaps(dg, o) && o.top >= dEnd - 1.5) {
+                    dLimit = Math.min(dLimit, Math.floor(o.top));
+                  }
+                }
+                stackClearance = Math.min(stackClearance, Math.round(dLimit - dEnd));
+              }
+              if (stackClearance <= 24) continue;
+
+              const prevUpH = ug.height;
+              const upBody = upBlk.querySelector('[data-server-story-body="true"]');
+              const upTz = upBlk.querySelector('[data-server-twozone="true"]');
+              const upImg = upBlk.querySelector('[data-server-photo="true"]');
+              const upIsPSide = Boolean(upImg && upImg.closest('[data-portrait-side-row="true"]'));
+
+              // Grow upper block cleanly: ONLY real uncropped photo/headline growth snapped strictly to true ink!
+              // NEVER inflate upBlk.style.height with phantom addPhoto air!
+              let grownH = prevUpH;
+              if (upImg && !upIsPSide && !upTz && upImg.complete && upImg.naturalWidth > 16 && upImg.naturalHeight > 16) {
+                const figEl = upImg.closest('[data-server-photo-wrap="true"]');
+                const hostW = (figEl?.parentElement || upImg.parentElement)?.clientWidth || ug.width - 12;
+                const curImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || 120)) || 120;
+                const maxSafeUpH = getMaxFaceSafePhotoH(upImg, hostW, 460);
+                const addPhoto = Math.min(stackClearance, Math.max(0, maxSafeUpH - curImgH));
+                if (addPhoto >= 10) {
+                  upBlk.style.height = Math.round(prevUpH + addPhoto) + 'px';
+                  const actualImgH = applyUncroppedPhotoSize(upImg, Math.round(curImgH + addPhoto));
+                  if (actualImgH > curImgH + 2 && allTextZonesFit(upBlk)) {
+                    const inkAfter = Math.min(Math.round(prevUpH + stackClearance), Math.max(prevUpH, measureActualInkHeight(upBlk) + 2));
+                    upBlk.style.height = inkAfter + 'px';
+                    if (allTextZonesFit(upBlk) && inkAfter > prevUpH + 2) {
+                      grownH = inkAfter;
+                    } else {
+                      applyUncroppedPhotoSize(upImg, Math.round(curImgH));
+                      upBlk.style.height = prevUpH + 'px';
+                    }
+                  } else {
+                    applyUncroppedPhotoSize(upImg, Math.round(curImgH));
+                    upBlk.style.height = prevUpH + 'px';
+                  }
+                }
+              } else if (upTz && upImg && upImg.complete && upImg.naturalWidth > 16 && upImg.naturalHeight > 16) {
+                const figEl = upImg.closest('[data-server-photo-wrap="true"]');
+                const hostW = (figEl?.parentElement || upImg.parentElement)?.clientWidth || Math.round(ug.width * 0.5);
+                const curImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || 150)) || 150;
+                const maxSafeUpH = getMaxFaceSafePhotoH(upImg, hostW, 460);
+                const addPhoto = Math.min(stackClearance, Math.max(0, maxSafeUpH - curImgH));
+                if (addPhoto >= 10) {
+                  const upSp = parseInt(upBlk.dataset.colSpan || '4', 10) || 4;
+                  const maxTryTzH = Math.round(prevUpH + stackClearance);
+                  const res = layoutTwoZoneLossless(upBlk, ug.width, maxTryTzH, upSp, Math.round(curImgH + addPhoto));
+                  const postImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || curImgH)) || curImgH;
+                  const postInk = measureActualInkHeight(upBlk);
+                  const postH = Math.round(getGeom(upBlk).height);
+                  if (res.fits && postImgH > curImgH + 2 && postH > prevUpH + 2 && postH <= maxTryTzH && postH - postInk <= 14) {
+                    grownH = postH;
+                  } else {
+                    layoutTwoZoneLossless(upBlk, ug.width, prevUpH, upSp, curImgH);
+                  }
+                }
+              }
+              if (grownH === prevUpH && stackClearance >= 18) {
+                tryGrowBlockHeadlines(upBlk, stackClearance, sheetPageNum);
+                const postHlInk = Math.min(Math.round(prevUpH + stackClearance), Math.max(prevUpH, measureActualInkHeight(upBlk) + 2));
+                const postHlH = Math.round(getGeom(upBlk).height);
+                if (postHlH > postHlInk + 4) {
+                  upBlk.style.height = postHlInk + 'px';
+                }
+                const finalHlH = Math.round(getGeom(upBlk).height);
+                if (finalHlH > prevUpH && finalHlH - prevUpH <= stackClearance && allTextZonesFit(upBlk)) {
+                  grownH = finalHlH;
+                } else if (finalHlH > prevUpH + stackClearance) {
+                  upBlk.style.height = Math.round(prevUpH + stackClearance) + 'px';
+                  grownH = Math.round(prevUpH + stackClearance);
+                }
+              }
+
+              const deltaH = Math.round(grownH - prevUpH);
+              if (deltaH > 0 && deltaH <= stackClearance) {
+                for (const d of dependents) {
+                  const dg = getGeom(d);
+                  d.style.top = Math.round(dg.top + deltaH) + 'px';
+                  const dc0 = parseInt(d.dataset.colStart || '0', 10) || 0;
+                  const dsp = parseInt(d.dataset.colSpan || '1', 10) || 1;
+                  updateBlockGridBorders(d, dc0, dsp, colCount, dg.top + deltaH + dg.height, sheetEndY);
+                }
+                remGap -= deltaH;
+              }
+            }
+          }
+        }
+
+        // Hard zero-overlap invariant: clamp any block whose bottom crept past a neighbor's top
+        {
+          const postAll = [
+            ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
+            ...sheetFillers,
+            ...sheetAds,
+          ].map(getGeom);
+          for (const a of postAll) {
+            if (a.el.dataset.isLocked === 'true' || a.el.getAttribute('data-server-block-root') !== 'true') continue;
+            let ceiling = sheetEndY;
+            for (const b of postAll) {
+              if (b.el === a.el) continue;
+              if (horizOverlaps(a, b) && b.top > a.top + 8) {
+                ceiling = Math.min(ceiling, Math.floor(b.top));
+              }
+            }
+            if (a.top + a.height > ceiling) {
+              a.el.style.height = Math.max(74, Math.floor(ceiling - a.top)) + 'px';
+              a.height = Math.max(74, Math.floor(ceiling - a.top));
+            }
+          }
+        }
+
+        // Final Zero-IntraBox-Gap Sweep (lightweight 1-pass): guarantee NO block on any sheet retains > ~10px white void
+        // above its bottom rule (rebalances TZ cavities & slides freed air cleanly to page bottom!)
+        compactSheetUpward(sheet, true);
+      }
+
+      // =========================================================================
+      // PASS 2E: STRICT 2 CM x 1 COL MICRO-FILLER SEAL (MAX 76px x 1 COLUMN!)
+      // Large/medium spaces (> 76px or >= 2 cols) NEVER receive neeti vakyalu or
+      // quotes — they are filled strictly by real news, headline growth, photos,
+      // and clean bottom-flush alignment above. Only tiny <= 76px x 1-col pockets
+      // may hold a crisp 1-2 line proverb/maxim in the edition's true script!
+      // =========================================================================
+      {
+        const MAX_MICRO_FILLER_H_PX = 76;
+        let fillerCatalogList = [];
+        const catNode = document.getElementById('server-filler-catalog');
+        if (catNode) {
+          try {
+            fillerCatalogList = JSON.parse(catNode.textContent || '[]').filter(
+              (f) => f && f.title && f.body && f.kind !== 'promo'
+            );
+          } catch {}
+        }
+        if (fillerCatalogList.length > 0) {
+          const editionUsedFillerTitles = new Set();
+          sheets.forEach((sheet, sIdx) => {
+            const st = sheetStates.get(sheet);
+            if (!st) return;
+            const { colX, spanW } = st;
+            const existingFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+              (f) => f.style.display !== 'none'
+            );
+            let placedFillerCount = existingFillers.length;
+            if (placedFillerCount >= 2) return;
+            const usedTitles = new Set(
+              existingFillers.map((el) => (el.dataset.fillerTitle || '').trim()).filter(Boolean)
+            );
+            for (const t of usedTitles) editionUsedFillerTitles.add(t);
+            const isIndicSheet = Boolean(sheet.querySelector('[data-server-block-root="true"][data-indic="true"]'));
+            const folioFontFam = isIndicSheet
+              ? "'Ramabhadra', 'Noto Sans Telugu', sans-serif"
+              : "'Georgia', 'Times New Roman', serif";
+            const bodyFontFallback = isIndicSheet
+              ? "'Mallanna', sans-serif"
+              : "'Nunito', sans-serif";
+
+            const pockets = collectFreePocketsOnSheet(sheet, 46);
+            for (const pk of pockets) {
+              if (placedFillerCount >= 2) break;
+              const pkH = pk.bot - pk.top;
+              // STRICT USER RULE: NEVER place neeti vakyalu/quotes in medium or large spaces (> 2cm or >= 2 cols)!
+              if (pk.colSpan !== 1 || pkH < 46 || pkH > 84) continue;
+
+              let pick = null;
+              const startIdx = (sIdx * 2 + placedFillerCount) % fillerCatalogList.length;
+              for (let att = 0; att < fillerCatalogList.length; att++) {
+                const cand = fillerCatalogList[(startIdx + att) % fillerCatalogList.length];
+                if (!usedTitles.has(cand.title) && !editionUsedFillerTitles.has(cand.title)) {
+                  pick = cand;
+                  break;
+                }
+              }
+              if (!pick) {
+                for (let att = 0; att < fillerCatalogList.length; att++) {
+                  const cand = fillerCatalogList[(startIdx + att) % fillerCatalogList.length];
+                  if (!usedTitles.has(cand.title)) {
+                    pick = cand;
+                    break;
+                  }
+                }
+              }
+              if (!pick) pick = fillerCatalogList[startIdx];
+              usedTitles.add(pick.title);
+              editionUsedFillerTitles.add(pick.title);
+
+              const fx = colX(pk.colStart);
+              const fw = spanW(1);
+              const fh = Math.min(MAX_MICRO_FILLER_H_PX, Math.max(46, Math.round(pkH)));
+              const accent =
+                pick.accentHex && /^#(0f172a|991b1b|1e3a8a|334155|7f1d1d)$/i.test(pick.accentHex)
+                  ? pick.accentHex
+                  : '#0f172a';
+              const bgSurface = pick.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
+
+              const div = document.createElement('div');
+              div.setAttribute('data-server-filler', 'true');
+              div.setAttribute('data-filler-title', pick.title);
+              div.style.cssText = `position:absolute;top:${Math.round(pk.top)}px;left:${Math.round(fx)}px;width:${Math.round(fw)}px;height:${Math.round(fh)}px;box-sizing:border-box;border:1px solid #0f172a;border-top:2px solid ${accent};background:${bgSurface};display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:${bodyFontFallback};`;
+
+              const hdr = document.createElement('div');
+              hdr.style.cssText = `background:#ffffff;color:${accent};font-family:${folioFontFam};font-size:8.5px;font-weight:700;letter-spacing:0.01em;text-align:center;padding:2px 5px;line-height:1.18;border-bottom:0.75px solid #cbd5e1;flex-shrink:0;white-space:nowrap;overflow:hidden;`;
+              hdr.textContent = pick.title;
+              div.appendChild(hdr);
+
+              const rawMicroBody = String(pick.shortBody || pick.body || '').trim();
+              const hasInlineDashAttr = /\s*[—–]\s*\S+/.test(rawMicroBody);
+              const cleanMicroBody = pick.attribution && hasInlineDashAttr
+                ? rawMicroBody.replace(/\s*[—–]\s*[^—–]+$/, '').trim()
+                : rawMicroBody;
+              const bd = document.createElement('div');
+              bd.style.cssText = `flex:1;min-height:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:2.5px 6px;font-size:${fh >= 64 ? '9.1px' : '8.5px'};line-height:1.22;color:#0f172a;font-weight:400;overflow:hidden;`;
+              bd.textContent = cleanMicroBody || rawMicroBody;
+              div.appendChild(bd);
+
+              if (pick.attribution && fh >= 70 && (cleanMicroBody || !hasInlineDashAttr)) {
+                const attEl = document.createElement('div');
+                attEl.style.cssText = 'font-size:7.4px;color:#475569;text-align:right;padding:1px 5px;border-top:0.5px solid #e2e8f0;background:#ffffff;flex-shrink:0;line-height:1.15;';
+                attEl.textContent = pick.attribution;
+                div.appendChild(attEl);
+              }
+              sheet.appendChild(div);
+              // Shrink body slightly if tight inside <= 76px box; drop rather than clipping!
+              if (bd.scrollHeight > bd.clientHeight + 2) {
+                bd.style.fontSize = '8px';
+                bd.style.lineHeight = '1.16';
+              }
+              if (bd.scrollHeight > bd.clientHeight + 3) {
+                sheet.removeChild(div);
+              } else {
+                placedFillerCount++;
+              }
+            }
+          });
+        }
+      }
+
+      // Always remove hidden reserve pool before overflow checks, JPEG baking & PDF export
+      const deadReserveNode = document.getElementById('server-reserve-pool');
+      if (deadReserveNode && deadReserveNode.parentNode) {
+        deadReserveNode.parentNode.removeChild(deadReserveNode);
+      }
+
+      // =========================================================================
+      // POST-PASS C: OVERFLOW-FIRST BOX EXPANSION & ZERO MID-SENTENCE CLIPPING
+      // Priority 1: Expand box into open space below (or shift unlocked stack down)
+      //             so 100% of hidden trailing Telugu lines render WITHOUT trimming!
+      // Priority 2: Handle BOTH single-zone and two-zone stories cleanly.
+      // Priority 3: Only if physically locked against footer/ad with 0px clearance,
+      //             gently compact photo/headline/leading before sentence-safe trim.
+      // =========================================================================
+      for (const sheet of sheets) {
+        const st = sheetStates.get(sheet);
+        const sheetEndY = st ? st.sheetEndY : parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
+        const colCount = st ? st.colCount : Math.max(4, parseInt(sheet.dataset.colCount || '8', 10) || 8);
+        const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
+        const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
+          (f) => f.style.display !== 'none'
+        );
+        const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'))
+          .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
+
+        const hasTzFlexOverflow = (b) => {
+          const tzC = b.querySelector('[data-server-twozone="true"]');
+          if (!tzC) return false;
+          const pc = tzC.querySelector('[data-tz-photo-col="true"]');
+          const un = tzC.querySelector('[data-tz-under="true"]');
+          const fg = tzC.querySelector('[data-server-photo-wrap="true"]');
+          if (!pc || !un || un.style.display === 'none' || !fg) return false;
+          return fg.offsetHeight + un.scrollHeight > pc.clientHeight + 1;
+        };
+
+        for (const blk of sheetBlocks) {
+          if (allTextZonesFit(blk) && !hasTzFlexOverflow(blk)) continue;
+
+          const bodyEl = blk.querySelector('[data-server-story-body="true"]');
+          const tzEl = blk.querySelector('[data-server-twozone="true"]');
+          const imgEl = blk.querySelector('[data-server-photo="true"]');
+          const g = getGeom(blk);
+          const blkBottom = g.top + g.height;
+          const sp = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
+          const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
+
+          // Measure exact open vertical clearance directly below blk
+          const allObstacles = [...sheetBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
+          let limitY = sheetEndY;
+          for (const other of allObstacles) {
+            if (other.el === blk) continue;
+            if (horizOverlaps(g, other) && other.top >= blkBottom - 1.5) {
+              limitY = Math.min(limitY, Math.floor(other.top));
+            }
+          }
+          let gapBelow = Math.round(limitY - blkBottom);
+
+          // Priority 1A: Expand directly into open gap below (simultaneously fixes truncation + bottom gap!)
+          if (gapBelow >= 6 && blk.dataset.isLocked !== 'true') {
+            if (tzEl) {
+              const expanded = layoutTwoZoneLossless(blk, g.width, g.height + gapBelow, sp);
+              if (expanded.fits && expanded.exactH <= g.height + gapBelow) {
+                blk.style.height = expanded.exactH + 'px';
+                updateBlockGridBorders(blk, c0, sp, colCount, g.top + expanded.exactH, sheetEndY);
+              }
+            } else {
+              const maxExpH = Math.round(g.height + gapBelow);
+              blk.style.height = maxExpH + 'px';
+              if (allTextZonesFit(blk)) {
+                const exactInk = Math.max(g.height, measureActualInkHeight(blk) + 4);
+                const snapH = Math.min(maxExpH, exactInk);
+                blk.style.height = snapH + 'px';
+                if (!allTextZonesFit(blk)) blk.style.height = maxExpH + 'px';
+                updateBlockGridBorders(blk, c0, sp, colCount, g.top + parseFloat(blk.style.height), sheetEndY);
+              }
+            }
+          }
+
+          // Priority 1B: If still overflowing and unlocked blocks sit underneath with footer clearance, shift stack down!
+          if (!allTextZonesFit(blk) && blk.dataset.isLocked !== 'true') {
+            const curG = getGeom(blk);
+            const curBot = curG.top + curG.height;
+            const dependents = sheetBlocks.filter((d) => {
+              if (d === blk) return false;
+              const dg = getGeom(d);
+              return dg.top >= curBot - 1.5 && horizOverlaps(curG, dg);
+            });
+            const canShiftStack =
+              dependents.length > 0 &&
+              dependents.every((d) => {
+                if (d.dataset.isLocked === 'true') return false;
+                const dg = getGeom(d);
+                return dg.left >= curG.left - 4 && dg.left + dg.width <= curG.left + curG.width + 4;
+              });
+            if (canShiftStack) {
+              const latestAll = [...sheetBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
+              let stackClearance = sheetEndY;
+              for (const d of dependents) {
+                const dg = getGeom(d);
+                const dEnd = dg.top + dg.height;
+                let dLimit = sheetEndY;
+                for (const o of latestAll) {
+                  if (o.el === d || dependents.includes(o.el) || o.el === blk) continue;
+                  if (horizOverlaps(dg, o) && o.top >= dEnd - 1.5) {
+                    dLimit = Math.min(dLimit, Math.floor(o.top));
+                  }
+                }
+                stackClearance = Math.min(stackClearance, Math.round(dLimit - dEnd));
+              }
+              if (stackClearance >= 14) {
+                const prevH = curG.height;
+                const tryMax = Math.round(prevH + stackClearance);
+                let neededH = prevH;
+                if (tzEl) {
+                  const res = layoutTwoZoneLossless(blk, curG.width, tryMax, sp);
+                  if (res.fits && res.exactH > prevH && res.exactH <= tryMax) {
+                    neededH = res.exactH;
+                  } else {
+                    layoutTwoZoneLossless(blk, curG.width, prevH, sp);
+                  }
+                } else {
+                  blk.style.height = tryMax + 'px';
+                  if (allTextZonesFit(blk)) {
+                    const inkH = Math.min(tryMax, Math.max(prevH + 6, measureActualInkHeight(blk) + 4));
+                    blk.style.height = inkH + 'px';
+                    neededH = allTextZonesFit(blk) ? inkH : tryMax;
+                    blk.style.height = neededH + 'px';
+                  } else {
+                    blk.style.height = prevH + 'px';
+                  }
+                }
+                const addDelta = Math.round(neededH - prevH);
+                if (addDelta >= 4 && addDelta <= stackClearance) {
+                  for (const d of dependents) {
+                    const dg = getGeom(d);
+                    d.style.top = Math.round(dg.top + addDelta) + 'px';
+                    const dc0 = parseInt(d.dataset.colStart || '0', 10) || 0;
+                    const dsp = parseInt(d.dataset.colSpan || '1', 10) || 1;
+                    updateBlockGridBorders(d, dc0, dsp, colCount, dg.top + addDelta + dg.height, sheetEndY);
+                  }
+                  updateBlockGridBorders(blk, c0, sp, colCount, curG.top + neededH, sheetEndY);
+                }
+              }
+            }
+          }
+
+          if (allTextZonesFit(blk) && !hasTzFlexOverflow(blk)) continue;
+
+          // Priority 3: Physically bounded fallback (never cuts faces, never distorts locked body line-height!)
+          if (bodyEl && !tzEl) {
+            if (imgEl && !imgEl.closest('[data-portrait-side-row="true"]')) {
+              const curH = parseFloat(imgEl.style.height || '140') || 140;
+              for (const scale of [0.90, 0.82]) {
+                applyUncroppedPhotoSize(imgEl, Math.max(82, Math.round(curH * scale)));
+                if (fitsColBox(bodyEl)) break;
+              }
+            }
+            if (!fitsColBox(bodyEl)) {
+              tryCompactHeadlines(blk, () => fitsColBox(bodyEl), 13.5);
+            }
+            if (!fitsColBox(bodyEl)) {
+              bodyEl.style.columnFill = 'auto';
+            }
+            if (!fitsColBox(bodyEl)) {
+              trimBodyToCompleteSentences(blk, bodyEl);
+            }
+          } else if (tzEl) {
+            const curG = getGeom(blk);
+            const curImgH = imgEl ? parseFloat(imgEl.style.height || '165') || 165 : 150;
+            for (const scale of [0.88, 0.80]) {
+              const res = layoutTwoZoneLossless(blk, curG.width, curG.height, sp, Math.max(92, Math.round(curImgH * scale)));
+              if (res.fits && !hasTzFlexOverflow(blk)) break;
+            }
+            if (!allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
+              tryCompactHeadlines(
+                blk,
+                () =>
+                  layoutTwoZoneLossless(blk, curG.width, curG.height, sp, Math.max(92, Math.round(curImgH * 0.80))).fits &&
+                  !hasTzFlexOverflow(blk),
+                13.5
+              );
+            }
+            const compactPhotoCap = Math.max(92, Math.round(curImgH * 0.80));
+            if (!allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
+              const trimmedOk = trimTwoZoneToCompleteSentences(blk, tzEl, curG.width, curG.height, sp, compactPhotoCap);
+              if (!trimmedOk || !allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
+                // Emergency zero-overflow fallback: convert to clean text-only single-zone & trim to complete sentences!
+                const fallbackBody = convertTwoZoneToSingleZone(blk, tzEl, sp);
+                if (fallbackBody && !fitsColBox(fallbackBody)) {
+                  fallbackBody.style.columnFill = 'auto';
+                  trimBodyToCompleteSentences(blk, fallbackBody);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // POST-PASS D: EXACT CONTINUATION PAGE-NUMBER BADGE SYNC
+      // Guarantees 100% accurate "Continued on Page X" / "Continued from Page Y"
+      // after all cross-page balancing, spillover, and pullback!
+      // =========================================================================
+      const formatContOn = (script, pNum) => {
+        if (script === 'te') return `${pNum}వ పేజీలో... ▸`;
+        if (script === 'hi') return `पृष्ठ ${pNum} पर... ▸`;
+        return `Page ${pNum} ▸`;
+      };
+      const formatContFrom = (script, pNum) => {
+        if (script === 'te') return `${pNum}వ పేజీ తరువాయి`;
+        if (script === 'hi') return `पृष्ठ ${pNum} से आगे`;
+        return `Continued from Page ${pNum}`;
+      };
+
+      const storySheetMap = new Map();
+      sheets.forEach((sheet, idx) => {
+        const pNum = idx + 1;
+        for (const blk of sheet.querySelectorAll('[data-server-block-root="true"]')) {
+          const nid = (blk.dataset.newsId || '').trim();
+          if (!nid) continue;
+          if (!storySheetMap.has(nid)) storySheetMap.set(nid, { main: null, cont: null });
+          const entry = storySheetMap.get(nid);
+          if (blk.dataset.isContinuation === 'true') {
+            entry.cont = { blk, pNum };
+          } else {
+            entry.main = { blk, pNum };
+          }
+        }
+      });
+
+      for (const entry of storySheetMap.values()) {
+        if (entry.main && entry.cont) {
+          const mainScript = entry.main.blk.dataset.script || 'te';
+          const contScript = entry.cont.blk.dataset.script || mainScript;
+          const jumpBadge = entry.main.blk.querySelector('[data-jump-badge="true"]');
+          const contBadge = entry.cont.blk.querySelector('[data-cont-from-badge="true"]');
+          if (entry.main.pNum === entry.cont.pNum) {
+            if (jumpBadge) jumpBadge.style.display = 'none';
+            if (contBadge) contBadge.style.display = 'none';
+          } else {
+            if (jumpBadge) {
+              jumpBadge.style.display = 'flex';
+              const spEl = jumpBadge.querySelector('span') || jumpBadge;
+              spEl.textContent = formatContOn(mainScript, entry.cont.pNum);
+            }
+            if (contBadge) {
+              contBadge.style.display = '';
+              contBadge.textContent = formatContFrom(contScript, entry.main.pNum);
+            }
+          }
+        } else if (entry.main && !entry.cont) {
+          const jumpBadge = entry.main.blk.querySelector('[data-jump-badge="true"]');
+          if (jumpBadge) jumpBadge.style.display = 'none';
+        }
+      }
+
+      // Collect genuinely remaining stubborn white gaps for Option B exact-fit briefs
+      const remainingSlots = [];
+      const placedNewsIdsFinal = [];
+      for (const sheet of sheets) {
+        for (const blk of sheet.querySelectorAll('[data-server-block-root="true"]')) {
+          const nid = (blk.dataset.newsId || '').trim();
+          if (nid) placedNewsIdsFinal.push(nid);
+        }
+      }
+      const candidateSlotsAll = [];
+      sheets.forEach((sheet, sIdx) => {
+        const st = sheetStates.get(sheet);
+        if (!st) return;
+        const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
+        const obstacles = [
+          ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
+          ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
+          ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
+        ].map(getGeom);
+
+        const colBot = new Array(colCount).fill(sheetStartY);
+        const colLeftX = [];
+        const colRightX = [];
+        for (let c = 0; c < colCount; c++) {
+          const lx = colX(c);
+          colLeftX.push(lx);
+          colRightX.push(lx + spanW(1));
+        }
+        for (const ob of obstacles) {
+          const obR = ob.left + ob.width;
+          const obB = ob.top + ob.height;
+          for (let c = 0; c < colCount; c++) {
+            if (obR > colLeftX[c] + 3 && ob.left < colRightX[c] - 3) {
+              if (obB > colBot[c]) colBot[c] = Math.min(sheetEndY, Math.round(obB));
+            }
+          }
+        }
+
+        const localSlots = [];
+        const seenL = new Set();
+        const tryPush = (c, sp, top, bot) => {
+          const h = Math.round(bot - top);
+          if (h < 82 || sp < 1 || sp > 3) return;
+          const left = Math.round(colX(c));
+          const width = Math.round(spanW(sp));
+          const key = `${c}:${sp}:${Math.round(top / 10)}`;
+          if (seenL.has(key)) return;
+          seenL.add(key);
+          localSlots.push({
+            pageIndex: sIdx,
+            pageNumber: sIdx + 1,
+            colStart: c,
+            colSpan: sp,
+            colCount,
+            left,
+            top: Math.round(top),
+            width,
+            height: h,
+            bottom: Math.round(bot),
+            sheetEndY: Math.round(sheetEndY),
+            area: h * sp,
+          });
+        };
+
+        // Bottom skyline spans (prefer wider uniform gaps up to 3 cols)
+        let c = 0;
+        while (c < colCount) {
+          const avail = sheetEndY - colBot[c];
+          if (avail < 82) {
+            c++;
+            continue;
+          }
+          let runEnd = c;
+          while (
+            runEnd + 1 < colCount &&
+            runEnd - c + 1 < 3 &&
+            sheetEndY - colBot[runEnd + 1] >= 82 &&
+            Math.abs(colBot[runEnd + 1] - colBot[c]) <= 28
+          ) {
+            runEnd++;
+          }
+          const sp = runEnd - c + 1;
+          const maxB = Math.max(...colBot.slice(c, runEnd + 1));
+          if (sheetEndY - maxB >= 82) {
+            tryPush(c, sp, maxB, sheetEndY);
+          }
+          c = runEnd + 1;
+        }
+
+        // Also check interior pockets (non-overlapping with bottom slots above)
+        const pockets = collectFreePocketsOnSheet(sheet, 82);
+        for (const pk of pockets) {
+          let cCur = pk.colStart;
+          let remC = pk.colSpan;
+          while (remC > 0) {
+            const take = remC >= 3 ? 3 : remC;
+            const candL = Math.round(colX(cCur));
+            const candR = candL + Math.round(spanW(take));
+            const overlapsLocal = localSlots.some(
+              (ex) =>
+                ex.left + ex.width > candL + 4 &&
+                ex.left < candR - 4 &&
+                ex.top + ex.height > pk.top + 4 &&
+                ex.top < pk.bot - 4
+            );
+            if (!overlapsLocal) {
+              tryPush(cCur, take, pk.top, pk.bot);
+            }
+            cCur += take;
+            remC -= take;
+          }
+        }
+
+        for (const sl of localSlots) candidateSlotsAll.push(sl);
+      });
+
+      // Round-robin by page so every page with blank space gets filled before any single page takes extra slots
+      const slotsByPage = new Map();
+      for (const sl of candidateSlotsAll) {
+        if (!slotsByPage.has(sl.pageIndex)) slotsByPage.set(sl.pageIndex, []);
+        slotsByPage.get(sl.pageIndex).push(sl);
+      }
+      for (const arr of slotsByPage.values()) {
+        arr.sort((a, b) => b.area - a.area);
+      }
+      const fairOrderedSlots = [];
+      const pageKeys = Array.from(slotsByPage.keys()).sort((a, b) => a - b);
+      const maxSlotsPerPage = Math.max(0, ...pageKeys.map((pk) => slotsByPage.get(pk).length));
+      for (let round = 0; round < maxSlotsPerPage && fairOrderedSlots.length < 32; round++) {
+        for (const pk of pageKeys) {
+          if (fairOrderedSlots.length >= 32) break;
+          const arr = slotsByPage.get(pk);
+          if (round < arr.length) fairOrderedSlots.push(arr[round]);
+        }
+      }
+      for (const sl of fairOrderedSlots) {
+        const slotScript =
+          sheets[sl.pageIndex]?.querySelector('[data-server-block-root="true"]')?.dataset?.script ||
+          fallbackScript ||
+          'en';
+        const isIndicSlot = slotScript !== 'en';
+        const hlReserveH = sl.colSpan >= 2 ? 32 : 42;
+        const bodyAvailH = Math.max(26, sl.height - hlReserveH - 22);
+        const lineH = isIndicSlot ? 15.23 : 12.77;
+        const linesPerCol = Math.max(2, Math.floor(bodyAvailH / lineH));
+        const colW = (sl.width - (sl.colSpan - 1) * 10) / sl.colSpan;
+        const wordsPerLine = isIndicSlot ? Math.max(2.4, colW / 37) : Math.max(4.4, colW / 24);
+        const targetWords = Math.max(20, Math.min(460, Math.round(linesPerCol * sl.colSpan * wordsPerLine * 1.06)));
+        remainingSlots.push({
+          ...sl,
+          slotId: `gap-p${sl.pageNumber}-c${sl.colStart}-t${sl.top}`,
+          script: slotScript,
+          targetWords,
+        });
+      }
+
+      window.__npPhotoMetaMap = photoMetaMap;
+      window.__npComputeFaceSafeFrameServer = computeFaceSafeFrameServer;
+      return { remainingSlots, placedNewsIds: placedNewsIdsFinal };
+    }, Boolean(fastRender), evalFallbackScript);
+
+    // =========================================================================
+    // OPTION B: EXACT-FIT GAP BRIEF DESK (Priority 1: Real Reserve News Condense,
+    // Priority 2: Evergreen Public-Interest Brief — zero fake breaking news!)
+    // =========================================================================
+    let injectedBriefs = [];
+    const detectedEditionScript = detectServerScript(
+      pages
+        .slice(0, 2)
+        .flatMap((p) => (Array.isArray(p?.blocks) ? p.blocks : []))
+        .slice(0, 6)
+        .map((b) => `${b?.articleTitle || ''} ${b?.leadParagraph || ''}`)
+        .join(' '),
+      brandLanguage
+    );
+
+    if (autoFillExactGaps && Array.isArray(layoutGapReport?.remainingSlots) && layoutGapReport.remainingSlots.length > 0) {
+      const placedSet = new Set(layoutGapReport.placedNewsIds || []);
+      const unusedReserve = (Array.isArray(reserveStories) ? reserveStories : [])
+        .filter((r) => {
+          const rid = String(r?.newsId || r?.id || '').trim();
+          const bodyLen = String(r?.bodyContent || r?.leadParagraph || '').trim().length;
+          return rid && !placedSet.has(rid) && r?.articleTitle && bodyLen >= 100;
+        })
+        .map((r) => ({
+          newsId: String(r?.newsId || r?.id || '').trim(),
+          articleTitle: String(r?.articleTitle || '').trim(),
+          bodyContent: mergeServerLeadAndBody(r?.leadParagraph || '', r?.bodyContent || '', detectedEditionScript),
+          wordCount: String(r?.bodyContent || r?.leadParagraph || '').trim().split(/\s+/).filter(Boolean).length,
+        }));
+
+      const usedReserveIdsForCondense = new Set();
+      const usedTopicIndexes = new Set();
+      const dateDigits = String(editionDate || '').replace(/\D/g, '');
+      const topicSeed = dateDigits
+        ? Number(dateDigits.slice(-3)) % EVERGREEN_PUBLIC_INTEREST_TOPICS.length
+        : 0;
+      let topicCursor = 0;
+      const pickUniqueTopic = () => {
+        const total = EVERGREEN_PUBLIC_INTEREST_TOPICS.length;
+        for (let att = 0; att < total; att++) {
+          const ti = (topicSeed + topicCursor + att) % total;
+          if (!usedTopicIndexes.has(ti)) {
+            usedTopicIndexes.add(ti);
+            topicCursor += att + 1;
+            return EVERGREEN_PUBLIC_INTEREST_TOPICS[ti];
+          }
+        }
+        const fallbackIdx = (topicSeed + topicCursor++) % total;
+        return EVERGREEN_PUBLIC_INTEREST_TOPICS[fallbackIdx];
+      };
+
+      const batchRequests = layoutGapReport.remainingSlots.map((sl) => {
+        // Pick best unused real reserve story closest to (and preferably >=) targetWords
+        let chosen = null;
+        let bestScore = Infinity;
+        for (const cand of unusedReserve) {
+          if (usedReserveIdsForCondense.has(cand.newsId)) continue;
+          const diff = cand.wordCount - sl.targetWords;
+          const score = diff >= 0 ? diff : Math.abs(diff) * 2.5 + 120;
+          if (score < bestScore) {
+            bestScore = score;
+            chosen = cand;
+          }
+        }
+        if (chosen) {
+          usedReserveIdsForCondense.add(chosen.newsId);
+          return {
+            slotId: sl.slotId,
+            mode: 'condense',
+            targetWords: sl.targetWords,
+            sourceNewsId: chosen.newsId,
+            sourceHeadline: chosen.articleTitle,
+            sourceBody: chosen.bodyContent,
+            slot: sl,
+          };
+        }
+        return {
+          slotId: sl.slotId,
+          mode: 'public_interest',
+          targetWords: sl.targetWords,
+          topic: pickUniqueTopic(),
+          slot: sl,
+        };
+      });
+
+      // Batch into parallel chunks of up to 8 slots so large multi-page editions fill fast without token truncation
+      const reqChunks = [];
+      for (let i = 0; i < batchRequests.length; i += 8) {
+        reqChunks.push(batchRequests.slice(i, i + 8));
+      }
+      const chunkResults = await Promise.all(
+        reqChunks.map((chunk) =>
+          generateExactFitGapBriefs(chunk, brandLanguage, detectedEditionScript)
+        )
+      );
+      const aiResults = chunkResults.flat();
+      const resultById = new Map(aiResults.map((x) => [x.slotId, x]));
+      const usedBriefHeadlines = new Set();
+      injectedBriefs = batchRequests
+        .map((reqItem) => {
+          const resItem = resultById.get(reqItem.slotId);
+          if (!resItem) return null;
+          const cleanHl = sanitizeServerForeignScriptGlitches(resItem.headline, reqItem.slot.script || detectedEditionScript);
+          const hlNorm = String(cleanHl || '').toLowerCase().replace(/\s+/g, ' ').trim();
+          if (reqItem.mode === 'public_interest' && hlNorm && usedBriefHeadlines.has(hlNorm)) {
+            return null;
+          }
+          if (hlNorm) usedBriefHeadlines.add(hlNorm);
+          const slScript = reqItem.slot.script || detectedEditionScript;
+          const isIndicSlot = slScript !== 'en';
+          return {
+            slot: reqItem.slot,
+            mode: reqItem.mode,
+            sourceNewsId: reqItem.sourceNewsId || '',
+            script: slScript,
+            isIndic: isIndicSlot,
+            eyebrow: reqItem.mode === 'public_interest' ? getServerBriefEyebrow(slScript) : '',
+            headline: cleanHl,
+            headlineFont: getServerHeadlineFont(slScript, reqItem.slot.pageNumber + reqItem.slot.colStart),
+            bodyFont: getServerBodyFont(slScript),
+            bodyHtml: formatServerParagraphsHtml(
+              hyphenateServerTextForJustify(
+                sanitizeServerForeignScriptGlitches(resItem.body, slScript)
+              ),
+              '',
+              false
+            ),
+            rawBody: hyphenateServerTextForJustify(
+              sanitizeServerForeignScriptGlitches(resItem.body, slScript)
+            ),
+          };
+        })
+        .filter(Boolean);
+    }
+
+    // Inject Option B exact-fit briefs (with loaded-font fit/fill balancing) + JPEG bake pass
+    const injectSummary = await page.evaluate(async (briefsToInject) => {
+      const photoMetaMap = window.__npPhotoMetaMap || new WeakMap();
+      const computeFaceSafeFrameServer = window.__npComputeFaceSafeFrameServer || null;
+      const escLocal = (s) =>
+        String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      const sheets = Array.from(document.querySelectorAll('.sheet'));
+      let injectedCount = 0;
+      const trimToCompleteSentencesLocal = (bodyEl) => {
+        if (!bodyEl) return;
+        const raw = (bodyEl.innerText || bodyEl.textContent || '').replace(/\s+/g, ' ').trim();
+        const parts = raw.split(/(?<=[.!?।])\s+/).filter(Boolean);
+        if (parts.length <= 1) return;
+        let kept = parts.length;
+        while (
+          kept > 1 &&
+          (bodyEl.scrollHeight > bodyEl.clientHeight + 2 || bodyEl.scrollWidth > bodyEl.clientWidth + 2)
+        ) {
+          kept--;
+          bodyEl.textContent = parts.slice(0, kept).join(' ');
+        }
+      };
+
+      for (const br of Array.isArray(briefsToInject) ? briefsToInject : []) {
+        const sheet =
+          sheets[br.slot.pageIndex] ||
+          document.querySelector(`.sheet[data-page-num="${br.slot.pageNumber}"]`);
+        if (!sheet) continue;
+        injectedCount++;
+        const sl = br.slot;
+        const card = document.createElement('div');
+        card.setAttribute('data-server-block-root', 'true');
+        card.setAttribute('data-exact-fit-brief', 'true');
+        card.setAttribute('data-brief-mode', br.mode);
+        card.setAttribute('data-news-id', br.sourceNewsId || br.slot.slotId);
+        card.setAttribute('data-script', br.script);
+        card.setAttribute('data-col-start', String(sl.colStart));
+        card.setAttribute('data-col-span', String(sl.colSpan));
+        card.setAttribute('data-is-continuation', 'false');
+        card.setAttribute('data-role', 'BRIEF');
+
+        const isRightEdge = sl.colStart + sl.colSpan >= sl.colCount;
+        const isBottom = sl.bottom >= sl.sheetEndY - 6;
+        card.style.cssText = [
+          'position:absolute',
+          `left:${sl.left}px`,
+          `top:${sl.top}px`,
+          `width:${sl.width}px`,
+          `height:${sl.height}px`,
+          'box-sizing:border-box',
+          'display:flex',
+          'flex-direction:column',
+          'overflow:hidden',
+          'padding:5px 7px 4px',
+          'background:#ffffff',
+          `border-top:1px solid ${br.mode === 'public_interest' ? '#1e3a8a' : '#94a3b8'}`,
+          `border-right:${isRightEdge ? 'none' : '1px solid #cbd5e1'}`,
+          `border-bottom:${isBottom ? 'none' : '1px solid #cbd5e1'}`,
+          'font-weight:400',
+          'font-synthesis:none',
+        ].join(';');
+
+        const hlWeight = !br.isIndic ? 700 : /Ramabhadra/i.test(br.headlineFont) ? 400 : 700;
+        let hlSize = sl.colSpan >= 2 ? 17.5 : 14.5;
+        const bodySize = br.isIndic ? 11.2 : 9.6;
+        const bodyLh = br.isIndic ? 1.36 : 1.33;
+
+        const eyebrowHtml = br.eyebrow
+          ? `<div style="font-family:${escLocal(br.bodyFont)};font-size:${br.isIndic ? '8.5px' : '7.5px'};line-height:1.15;font-weight:700;letter-spacing:${br.isIndic ? '0.02em' : '0.08em'};text-transform:${br.isIndic ? 'none' : 'uppercase'};color:#1e3a8a;margin-bottom:2px;flex-shrink:0;">${escLocal(br.eyebrow)}</div>`
+          : '';
+
+        card.innerHTML =
+          eyebrowHtml +
+          `<div data-server-headline="true" style="width:100%;margin-bottom:${br.isIndic ? '3px' : '2px'};flex-shrink:0;text-align:left;padding:0 1px 1px;">` +
+          `<span data-exact-hl="true" style="display:block;font-family:${escLocal(br.headlineFont)};font-size:${hlSize}px;line-height:${br.isIndic ? '1.26' : '1.15'};font-weight:${hlWeight};color:#0f172a;font-synthesis:none;">${escLocal(br.headline)}</span>` +
+          `</div>` +
+          `<div data-server-story-body="true" lang="${escLocal(br.script)}" style="flex:1;min-height:0;column-count:${sl.colSpan};column-fill:balance;column-gap:10px;font-family:${escLocal(br.bodyFont)};font-size:${bodySize}px;line-height:${bodyLh};color:#0f172a;text-align:justify;text-align-last:left;text-justify:inter-word;word-spacing:0em;word-break:normal;overflow-wrap:normal;-webkit-hyphens:manual;hyphens:manual;overflow:hidden;">${br.bodyHtml}</div>`;
+
+        sheet.appendChild(card);
+
+        const hlEl = card.querySelector('[data-exact-hl="true"]');
+        const bodyEl = card.querySelector('[data-server-story-body="true"]');
+        if (hlEl && bodyEl) {
+          const measureInkSlack = () => {
+            const bRect = bodyEl.getBoundingClientRect();
+            let maxInkBot = bRect.top;
+            const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+              if (!node.nodeValue || !node.nodeValue.trim()) continue;
+              const rg = document.createRange();
+              rg.selectNodeContents(node);
+              const rects = rg.getClientRects();
+              for (let ri = 0; ri < rects.length; ri++) {
+                const rc = rects[ri];
+                if (rc.height > 2 && rc.bottom > maxInkBot) maxInkBot = rc.bottom;
+              }
+            }
+            return bRect.bottom - maxInkBot;
+          };
+
+          const briefOverflows = (tol = 1) =>
+            bodyEl.scrollHeight > bodyEl.clientHeight + tol ||
+            bodyEl.scrollWidth > bodyEl.clientWidth + tol;
+
+          // Step 1: If overflowing, gently shrink headline first, then switch to auto-fill & trim at sentence boundary
+          while (hlSize > 11.5 && briefOverflows(2)) {
+            hlSize -= 0.75;
+            hlEl.style.fontSize = hlSize + 'px';
+          }
+          if (briefOverflows(2)) {
+            bodyEl.style.columnFill = 'auto';
+            trimToCompleteSentencesLocal(bodyEl);
+          }
+
+          // Step 2: If slightly short, gently bump headline to absorb slack cleanly
+          const maxHl = sl.colSpan >= 2 ? 22 : 18;
+          while (hlSize < maxHl) {
+            const slack = measureInkSlack();
+            if (slack < 14) break;
+            const nextHl = Math.min(maxHl, hlSize + 1.0);
+            hlEl.style.fontSize = nextHl + 'px';
+            if (briefOverflows(1)) {
+              hlEl.style.fontSize = hlSize + 'px';
+              break;
+            }
+            hlSize = nextHl;
+          }
+
+          // Step 3: Strictly inside exact-fit brief cards only (never touching real news stories),
+          // ease line-height & paragraph gap gently if noticeable bottom slack remains.
+          let curLh = bodyLh;
+          const maxBriefLh = br.isIndic ? 1.58 : 1.52;
+          while (curLh < maxBriefLh && measureInkSlack() >= 16) {
+            const nextLh = Math.min(maxBriefLh, Math.round((curLh + 0.03) * 100) / 100);
+            bodyEl.style.lineHeight = String(nextLh);
+            if (briefOverflows(1)) {
+              bodyEl.style.lineHeight = String(curLh);
+              break;
+            }
+            curLh = nextLh;
+          }
+          const briefParas = Array.from(bodyEl.querySelectorAll('p'));
+          if (briefParas.length > 1 && measureInkSlack() >= 16) {
+            let curGap = 3;
+            while (curGap < 7 && measureInkSlack() >= 14) {
+              const nextGap = curGap + 1;
+              briefParas.forEach((pEl, pi) => {
+                if (pi < briefParas.length - 1) pEl.style.marginBottom = nextGap + 'px';
+              });
+              if (briefOverflows(1)) {
+                briefParas.forEach((pEl, pi) => {
+                  if (pi < briefParas.length - 1) pEl.style.marginBottom = curGap + 'px';
+                });
+                break;
+              }
+              curGap = nextGap;
+            }
+          }
+        }
+      }
+
+      // =========================================================================
+      // AUTOMATIC 120 DPI FACE-SAFE FULL-BLEED JPEG BAKE PASS
+      // - Photos: bakes the EXACT face-safe crop window (sx, sy, sw, sh) directly
+      //   to the display aspect ratio (dispW x dispH) -> 100% edge-to-edge full fill,
+      //   ZERO white top/bottom/side bars, ZERO sliced faces/heads!
+      // - Logos / Graphics / Ads: draws 100% uncropped natural aspect -> ZERO slicing!
+      // =========================================================================
+      const allImgs = Array.from(document.querySelectorAll('img'));
+      const redecodePromises = [];
+      for (const im of allImgs) {
+        try {
+          if (!im.complete || !im.naturalWidth || !im.naturalHeight) continue;
+          const srcStr = String(im.getAttribute('src') || '');
+          if (srcStr.startsWith('data:image/svg+xml')) continue;
+          const rect = im.getBoundingClientRect();
+          const dispW = Math.max(1, rect.width || im.clientWidth || 0);
+          const dispH = Math.max(1, rect.height || im.clientHeight || 0);
+          if (dispW < 12 || dispH < 12) continue;
+
+          const natW = im.naturalWidth;
+          const natH = im.naturalHeight;
+          const isServerPhoto = im.getAttribute('data-server-photo') === 'true';
+          const meta = isServerPhoto ? photoMetaMap.get(im) : null;
+          const isCoverPhoto = isServerPhoto && (!meta || meta.kind !== 'logo');
+
+          let targetW, targetH, sx = 0, sy = 0, sw = natW, sh = natH;
+          if (isCoverPhoto) {
+            const frame = computeFaceSafeFrameServer(
+              meta || {
+                kind: 'photo',
+                natW,
+                natH,
+                natRatio: natW / natH,
+                hasFaces: false,
+                minHeadY: 0.04,
+                maxFaceY: 0.62,
+                minFaceX: 0.16,
+                maxFaceX: 0.84,
+              },
+              dispW,
+              dispH,
+              Math.round(dispH),
+              Math.round(dispH)
+            );
+            sx = frame.sx;
+            sy = frame.sy;
+            sw = frame.sw;
+            sh = frame.sh;
+            const dpiScale = Math.min(1.45, Math.min(960 / Math.max(1, dispW), 960 / Math.max(1, dispH)));
+            targetW = Math.max(48, Math.round(dispW * dpiScale));
+            targetH = Math.max(48, Math.round(dispH * dpiScale));
+          } else {
+            const maxSide = Math.min(960, Math.max(Math.round(dispW * 1.35), Math.round(dispH * 1.35), 240));
+            const scaleDown = Math.min(1, maxSide / Math.max(natW, natH));
+            targetW = Math.max(48, Math.round(natW * scaleDown));
+            targetH = Math.max(48, Math.round(natH * scaleDown));
+          }
+
+          const canvas = document.createElement('canvas');
+          canvas.width = targetW;
+          canvas.height = targetH;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) continue;
+
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, targetW, targetH);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(im, sx, sy, sw, sh, 0, 0, targetW, targetH);
+
+          const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+          if (jpegDataUrl && jpegDataUrl.startsWith('data:image/jpeg;base64,')) {
+            im.style.objectFit = isCoverPhoto ? 'cover' : 'contain';
+            im.style.objectPosition = '50% 50%';
+            im.src = jpegDataUrl;
+            redecodePromises.push(
+              typeof im.decode === 'function'
+                ? im.decode().catch(() => {})
+                : new Promise((resDec) => {
+                    im.addEventListener('load', resDec, { once: true });
+                    im.addEventListener('error', resDec, { once: true });
+                  })
+            );
+          }
+        } catch {
+          // Keep original image if canvas draw fails
+        }
+      }
+      if (redecodePromises.length > 0) {
+        await Promise.race([
+          Promise.all(redecodePromises),
+          new Promise((resolve) => setTimeout(resolve, 2000)),
+        ]);
+      }
+      return { sheetsCount: sheets.length, injectedCount };
+    }, injectedBriefs);
+    console.log(
+      `${logPrefix} Exact-fit gap desk injected ${injectSummary?.injectedCount || 0}/${injectedBriefs.length} briefs onto ${injectSummary?.sheetsCount || 0} sheets`
+    );
+
+    // Auto-map exact article clip bounding boxes from live DOM before PDF capture
+    let extractedPageClipMap = [];
+    try {
+      extractedPageClipMap = await page.evaluate(() => {
+        const sheetEls = Array.from(document.querySelectorAll('.sheet[data-page-num]'));
+        return sheetEls.map((sheetEl, sIdx) => {
+          const pageNum = Number(sheetEl.getAttribute('data-page-num')) || sIdx + 1;
+          const sRect = sheetEl.getBoundingClientRect();
+          const sw = Math.max(1, sRect.width);
+          const sh = Math.max(1, sRect.height);
+          const blocks = Array.from(sheetEl.querySelectorAll('[data-server-block-root="true"]'));
+          const clips = blocks
+            .map((blk, bIdx) => {
+              const r = blk.getBoundingClientRect();
+              const x = r.left - sRect.left;
+              const y = r.top - sRect.top;
+              if (r.width < 32 || r.height < 32) return null;
+              const hlSpans = Array.from(blk.querySelectorAll('[data-server-headline-line="true"]'))
+                .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim())
+                .filter(Boolean);
+              const rawHeadline =
+                blk.getAttribute('data-headline') ||
+                (hlSpans.length > 0 ? hlSpans.join(' ') : '') ||
+                (blk.querySelector('[data-server-headline="true"], [data-cont-headline="true"], h1, h2, h3')?.textContent || '').trim() ||
+                (blk.textContent || '').trim().split(/\n+/)[0] ||
+                `Story ${bIdx + 1}`;
+              const cleanHeadline = rawHeadline.replace(/\s+/g, ' ').trim().slice(0, 200);
+              const rawNewsId = String(blk.getAttribute('data-news-id') || '').trim();
+              const summaryText = (
+                blk.querySelector('[data-server-subhead="true"]')?.textContent ||
+                blk.querySelector('[data-server-story-body="true"]')?.textContent ||
+                ''
+              )
+                .replace(/\s+/g, ' ')
+                .trim()
+                .slice(0, 280);
+              const xPct = Math.max(0, Math.min(99, (x / sw) * 100));
+              const yPct = Math.max(0, Math.min(99, (y / sh) * 100));
+              const wPct = Math.max(1, Math.min(100 - xPct, (r.width / sw) * 100));
+              const hPct = Math.max(1, Math.min(100 - yPct, (r.height / sh) * 100));
+              return {
+                clipId: `p${pageNum}-s${bIdx + 1}`,
+                pageNum,
+                newsId: rawNewsId || undefined,
+                headline: cleanHeadline,
+                summary: summaryText || undefined,
+                layoutRole: blk.getAttribute('data-role') || 'STANDARD',
+                isContinuation: blk.getAttribute('data-is-continuation') === 'true',
+                bbox: {
+                  xPct: Number(xPct.toFixed(3)),
+                  yPct: Number(yPct.toFixed(3)),
+                  wPct: Number(wPct.toFixed(3)),
+                  hPct: Number(hPct.toFixed(3)),
+                },
+              };
+            })
+            .filter(Boolean);
+          return {
+            pageNum,
+            width: Math.round(sw),
+            height: Math.round(sh),
+            clips,
+          };
+        });
+      });
+    } catch (mapErr) {
+      console.warn(`${logPrefix} Auto clip map extraction skipped:`, mapErr?.message || mapErr);
+    }
+
+    const pdfUint8 = await page.pdf({
+      printBackground: true,
+      preferCSSPageSize: true,
+    });
+    const pdfBuffer = Buffer.from(pdfUint8);
+
+    let thumbBuffer = null;
+    try {
+      const shot = await page.screenshot({
+        type: 'jpeg',
+        quality: 74,
+        clip: {
+          x: 0,
+          y: 0,
+          width: safePageW,
+          height: Math.min(safePageH, Math.round(safePageW * 1.15)),
+        },
+      });
+      thumbBuffer = Buffer.from(shot);
+    } catch (thumbErr) {
+      console.warn(`${logPrefix} Front-page thumbnail capture skipped:`, thumbErr?.message || thumbErr);
+    }
+
+    let afterCaptureResult = null;
+    if (typeof onAfterPdfCapture === 'function') {
+      afterCaptureResult = await onAfterPdfCapture({
+        page,
+        extractedPageClipMap,
+        pdfBuffer,
+        thumbBuffer,
+      });
+    }
+
+    return {
+      pdfBuffer,
+      thumbBuffer,
+      extractedPageClipMap,
+      injectSummary,
+      afterCaptureResult,
+    };
+  } finally {
+    await browser.close();
+  }
+}
+
 exports.renderEditionPdf = onRequest(
   {
     region: 'asia-south1',
@@ -7365,4985 +12723,304 @@ exports.renderEditionPdf = onRequest(
           }
         }
 
-        // Automatically expand short/under-filled stories with fact-preserving editorial prose
-        // while keeping locked typography, headline sizes, line heights, and photo ratios intact.
-        try {
-          const expandedStories = await autoExpandBottomGapStoriesInFn(
-            pages,
-            safePageW,
-            safePageH,
-            brandLanguage,
-            gridMargins,
-            imprintText
-          );
-          if (expandedStories > 0) {
-            console.log(`[renderEditionPdf] Auto-expanded ${expandedStories} trailing/under-filled story block(s).`);
-          }
-        } catch (expandErr) {
-          console.warn('[renderEditionPdf] Auto story expansion skipped:', expandErr?.message || expandErr);
-        }
+        let pdfUrl = '';
+        let thumbnailUrl = '';
+        let portalPublishedMeta = null;
 
-        // Pre-fetch all external story & ad images in parallel as CORS-clean data URIs
-        // so Chromium can safely downsample every photo to 72 DPI JPEG via <canvas>
-        const imageDataUriMap = await prefetchPublicImagesAsDataUris(pages, Boolean(fastRender), Array.isArray(reserveStories) ? reserveStories : []);
-
-        const chromiumMod = await import('@sparticuz/chromium');
-        const chromium =
-          typeof chromiumMod?.executablePath === 'function'
-            ? chromiumMod
-            : typeof chromiumMod?.default?.executablePath === 'function'
-              ? chromiumMod.default
-              : typeof chromiumMod?.default?.default?.executablePath === 'function'
-                ? chromiumMod.default.default
-                : chromiumMod?.default || chromiumMod;
-        const puppeteerRaw = require('puppeteer-core');
-        const puppeteer =
-          typeof puppeteerRaw?.launch === 'function'
-            ? puppeteerRaw
-            : puppeteerRaw?.default || puppeteerRaw;
-        const executablePath =
-          typeof chromium?.executablePath === 'function'
-            ? await chromium.executablePath()
-            : chromium?.executablePath;
-        const browser = await puppeteer.launch({
-          args: chromium.args,
-          defaultViewport: { width: safePageW, height: safePageH },
-          executablePath,
-          headless: chromium.headless !== undefined ? chromium.headless : 'shell',
-        });
-
-        try {
-          const page = await browser.newPage();
-
-          // Block non-public, loopback, link-local, metadata, file://, and non-asset subrequests inside Chromium
-          await page.setRequestInterception(true);
-          const allowedResourceTypes = new Set(['document', 'stylesheet', 'font', 'image']);
-          page.on('request', (intercepted) => {
-            if (!allowedResourceTypes.has(intercepted.resourceType())) {
-              return intercepted.abort();
-            }
-            const url = intercepted.url();
-            if (url === 'about:blank' || url.startsWith('data:')) {
-              return intercepted.continue();
-            }
+        const renderOut = await compileEditionPdfWithFullEngine({
+          brandId: String(req.body?.brandId || ''),
+          tenantId: String(req.body?.tenantId || pdfGuard.caller?.uid || ''),
+          brandName,
+          brandLanguage,
+          brandMasthead,
+          brandColors,
+          editionsList,
+          rniNumber,
+          editionDate,
+          widthMm,
+          heightMm,
+          safePageW,
+          safePageH,
+          gridMargins,
+          gridColumnCount,
+          gridGutterWidth,
+          pages,
+          reserveStories: Array.isArray(reserveStories) ? reserveStories : [],
+          fillerCatalog: Array.isArray(fillerCatalog) ? fillerCatalog : [],
+          smartCropFocusMap,
+          imprintText,
+          fastRender: Boolean(fastRender),
+          autoFillExactGaps: Boolean(autoFillExactGaps),
+          logPrefix: '[renderEditionPdf]',
+          onAfterPdfCapture: async ({ page, extractedPageClipMap, pdfBuffer, thumbBuffer }) => {
             try {
-              const parsed = new URL(url);
-              if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !isPrivateOrLocalHostname(parsed.hostname)) {
-                return intercepted.continue();
-              }
+              const downloadToken = crypto.randomUUID();
+              await file.save(pdfBuffer, {
+                contentType: 'application/pdf',
+                metadata: {
+                  cacheControl: 'public, max-age=604800, immutable',
+                  metadata: {
+                    firebaseStorageDownloadTokens: downloadToken,
+                  },
+                },
+              });
+              pdfUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${downloadToken}`;
             } catch {
-              // Invalid URL -> abort
-            }
-            return intercepted.abort();
-          });
-
-          const html = buildServerPrintHtml({
-            brandName,
-            brandLanguage,
-            brandMasthead,
-            brandColors,
-            editionsList,
-            rniNumber,
-            editionDate,
-            widthMm,
-            heightMm,
-            pageWidthPx: safePageW,
-            pageHeightPx: safePageH,
-            gridMargins,
-            gridColumnCount,
-            gridGutterWidth,
-            pages,
-            reserveStories: Array.isArray(reserveStories) ? reserveStories : [],
-            fillerCatalog: Array.isArray(fillerCatalog) ? fillerCatalog : [],
-            smartCropFocusMap,
-            imprintText,
-            imageDataUriMap,
-          });
-
-          try {
-            await page.evaluateOnNewDocument(() => {
-              window.__NEWSPRESS_SKIP_INLINE_FIT__ = true;
-            });
-            await page.setContent(html, { waitUntil: 'load', timeout: 20000 });
-          } catch (navErr) {
-            console.warn('[renderEditionPdf] Proceeding after load wait:', navErr?.message || navErr);
-          }
-
-          // Measure and typeset using exact PDF print-media metrics (eliminates screen-vs-print 2-line clip drift!)
-          await page.emulateMediaType('print').catch(() => {});
-
-          const layoutGapReport = await page.evaluate(async (isFastMode) => {
-            // 1. Guarantee external Google Fonts stylesheets have finished loading BEFORE inspecting document.fonts!
-            //    (Without this, domcontentloaded + document.fonts.ready resolves immediately with 0 @font-face rules,
-            //     causing layout to measure FreeSans/fallback metrics and then clip mid-sentence when Mallanna loads during PDF export!)
-            const styleLinks = Array.from(document.querySelectorAll('link[rel="stylesheet"]'));
-            if (styleLinks.length > 0) {
-              await Promise.race([
-                Promise.all(
-                  styleLinks.map((lk) =>
-                    lk.sheet
-                      ? Promise.resolve()
-                      : new Promise((resLk) => {
-                          lk.addEventListener('load', resLk, { once: true });
-                          lk.addEventListener('error', resLk, { once: true });
-                        })
-                  )
-                ),
-                new Promise((resolve) => setTimeout(resolve, isFastMode ? 4500 : 8000)),
-              ]);
+              // Non-fatal if bucket write fails
             }
 
-            if (document.fonts) {
-              const fontLoadTasks = [document.fonts.ready];
-              if (typeof document.fonts.load === 'function') {
-                // Explicitly trigger load for every @font-face family used in the document (body + display + serif)
-                const desiredSpecs = [];
-                const pageHasTe = Boolean(document.querySelector('[data-script="te"], [lang="te"]')) || /[\u0C00-\u0C7F]/.test(document.body?.textContent || '');
-                if (pageHasTe) {
-                  desiredSpecs.push(
-                    '400 11.2px "Mallanna"',
-                    '400 28px "Ramabhadra"',
-                    '700 28px "Noto Serif Telugu"',
-                    '600 24px "Noto Serif Telugu"',
-                    '400 14px "Noto Sans Telugu"',
-                    '700 14px "Noto Sans Telugu"'
-                  );
-                }
-                desiredSpecs.push(
-                  '400 9.6px "Nunito"',
-                  '700 24px "Playfair Display"',
-                  '600 44px "Cinzel"'
-                );
-                // Also load every FontFace already registered in document.fonts
-                for (const ff of Array.from(document.fonts)) {
-                  if (ff && typeof ff.load === 'function' && ff.status !== 'loaded') {
-                    fontLoadTasks.push(ff.load().catch(() => ff));
-                  }
-                }
-                for (const spec of desiredSpecs) {
-                  fontLoadTasks.push(document.fonts.load(spec).catch(() => []));
-                }
-              }
-              await Promise.race([
-                Promise.all(fontLoadTasks),
-                new Promise((resolve) => setTimeout(resolve, isFastMode ? 5500 : 9500)),
-              ]);
-              await Promise.race([
-                document.fonts.ready,
-                new Promise((resolve) => setTimeout(resolve, 2000)),
-              ]);
-            }
-            const imgs = Array.from(document.querySelectorAll('img'));
-            await Promise.race([
-              Promise.all(
-                imgs.map((im) =>
-                  im.complete
-                    ? Promise.resolve()
-                    : new Promise((resImg) => {
-                        im.addEventListener('load', resImg, { once: true });
-                        im.addEventListener('error', resImg, { once: true });
-                      })
-                )
-              ),
-              new Promise((resolve) => setTimeout(resolve, isFastMode ? 2500 : 4000)),
-            ]);
-
-            // Collapse any broken/unloaded photos cleanly (since inline fit script is skipped)
-            // so zero blank white image rectangles remain on any sheet or reserve block!
-            const loadedCheckImgs = Array.from(document.querySelectorAll('[data-server-photo="true"]'));
-            for (const im of loadedCheckImgs) {
-              if (!im.complete || im.naturalWidth === 0) {
-                const fig = im.closest('[data-server-photo-wrap="true"]');
-                const tz = im.closest('[data-server-twozone="true"]');
-                if (fig) fig.style.display = 'none';
-                if (tz) {
-                  const payloadEl = tz.querySelector('[data-tz-payload="true"]');
-                  if (payloadEl) {
-                    try {
-                      const payload = JSON.parse(payloadEl.textContent || '{}');
-                      const totalCols = parseInt(tz.dataset.internalCols || '3', 10) || 3;
-                      const bodyFont = tz.dataset.bodyFont || '11.2';
-                      const bodyLh = tz.dataset.bodyLh || '1.36';
-                      const cleanBody = String(payload.fullBody || '').trim();
-                      const prefix = String(payload.bulletsHtml || '') + String(payload.datelineHtml || '');
-                      const safeHtml = cleanBody
-                        .split(/(?<=[.!?।])\s+/)
-                        .reduce((acc, s, idx) => {
-                          const pIdx = Math.floor(idx / 3);
-                          acc[pIdx] = (acc[pIdx] ? acc[pIdx] + ' ' : '') + s;
-                          return acc;
-                        }, [])
-                        .map((p, idx) => {
-                          const esc = p.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                          return `<p style="margin:0 0 3px 0;text-indent:${idx === 0 ? '0' : '1.15em'};">${idx === 0 ? prefix : ''}${esc}</p>`;
-                        })
-                        .join('');
-                      tz.style.display = 'block';
-                      tz.style.columnCount = String(totalCols);
-                      tz.style.columnFill = 'balance';
-                      tz.style.columnGap = '10px';
-                      tz.style.columnRule = 'none';
-                      tz.style.fontFamily = payload.bodyFontFam || 'inherit';
-                      tz.style.fontSize = bodyFont + 'px';
-                      tz.style.lineHeight = bodyLh;
-                      tz.style.color = '#0f172a';
-                      tz.style.textAlign = 'justify';
-                      tz.style.textAlignLast = 'left';
-                      tz.innerHTML = safeHtml;
-                      tz.removeAttribute('data-server-twozone');
-                      tz.setAttribute('data-server-story-body', 'true');
-                    } catch {}
-                  }
-                }
-              }
-            }
-
-            // =========================================================================
-            // v16 FACE-SAFE FULL-FILL SMART CROP + AUTOMATIC LOGO AUTO-FIT ENGINE
-            // 1. Auto-detects solid-border logos / charts -> locks 1:1 natural aspect (0 crop, 0 white bars).
-            // 2. For real photos -> runs Dual-Stage Face & Head Bounding-Box Detector
-            //    (native FaceDetector API + multi-region YCbCr/RGB skin & upper-head cluster detector)
-            //    with generous crown headroom + strict horizontal/vertical face-safe aspect clamp.
-            // 3. Fills 100% edge-to-edge (object-fit: cover, ZERO white top/bottom bars) while
-            //    guaranteeing ZERO faces or heads can EVER be cut!
-            // =========================================================================
-            const clampVal = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-            const photoMetaMap = new WeakMap();
-
-            const detectLogoPixelsServer = (data, w, h) => {
-              if (w < 16 || h < 16) return false;
-              const getPx = (x, y) => {
-                const i = (y * w + x) * 4;
-                return [data[i], data[i + 1], data[i + 2], data[i + 3]];
-              };
-              const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
-              const corners = [getPx(1, 1), getPx(w - 2, 1), getPx(1, h - 2), getPx(w - 2, h - 2)];
-              let transEdge = 0;
-              let edgeTotal = 0;
-              let uniformEdge = 0;
-              const chk = (x, y) => {
-                const px = getPx(x, y);
-                edgeTotal++;
-                if (px[3] < 220) {
-                  transEdge++;
-                  uniformEdge++;
-                  return;
-                }
-                let minD = 9999;
-                for (let ci = 0; ci < 4; ci++) {
-                  const d = dist(px, corners[ci]);
-                  if (d < minD) minD = d;
-                }
-                if (minD <= 24) uniformEdge++;
-              };
-              for (let x = 0; x < w; x++) {
-                chk(x, 0);
-                chk(x, 1);
-                chk(x, h - 1);
-                chk(x, h - 2);
-              }
-              for (let y = 2; y < h - 2; y++) {
-                chk(0, y);
-                chk(1, y);
-                chk(w - 1, y);
-                chk(w - 2, y);
-              }
-              if (edgeTotal === 0) return false;
-              if (transEdge / edgeTotal >= 0.35) return true;
-              const cornersConsistent =
-                dist(corners[0], corners[1]) <= 26 &&
-                dist(corners[0], corners[2]) <= 26 &&
-                dist(corners[0], corners[3]) <= 26;
-              const edgeUniformity = uniformEdge / edgeTotal;
-              const buckets = new Set();
-              let flatBg = 0;
-              let intTotal = 0;
-              for (let y = 2; y < h - 2; y += 2) {
-                for (let x = 2; x < w - 2; x += 2) {
-                  const px = getPx(x, y);
-                  intTotal++;
-                  buckets.add(((px[0] >> 4) << 8) | ((px[1] >> 4) << 4) | (px[2] >> 4));
-                  if (dist(px, corners[0]) <= 24) flatBg++;
-                }
-              }
-              const bgRatio = intTotal > 0 ? flatBg / intTotal : 0;
-              if (cornersConsistent && edgeUniformity >= 0.86 && (buckets.size <= 38 || bgRatio >= 0.42)) return true;
-              if (cornersConsistent && edgeUniformity >= 0.94 && bgRatio >= 0.25) return true;
-              return false;
-            };
-
-            const detectFaceBoundsServer = (data, w, h) => {
-              const cols = 16;
-              const rows = 16;
-              const cellW = w / cols;
-              const cellH = h / rows;
-              const cellSkin = new Float32Array(cols * rows);
-              const cellTot = new Float32Array(cols * rows);
-              let totalSkin = 0;
-              for (let y = 0; y < h; y++) {
-                const gy = Math.min(rows - 1, Math.floor(y / cellH));
-                for (let x = 0; x < w; x++) {
-                  const i = (y * w + x) * 4;
-                  const r = data[i];
-                  const g = data[i + 1];
-                  const b = data[i + 2];
-                  const a = data[i + 3];
-                  const gx = Math.min(cols - 1, Math.floor(x / cellW));
-                  const cIdx = gy * cols + gx;
-                  cellTot[cIdx] += 1;
-                  if (a < 180) continue;
-                  const yVal = 0.299 * r + 0.587 * g + 0.114 * b;
-                  const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-                  const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-                  // Filter out saturated pure red/orange/yellow neon signage (e.g. bright shop banners)
-                  const isNeonSign = (g < r * 0.50 && b < 45) || (cr > 166 && b < 48 && r > 185);
-                  if (
-                    !isNeonSign &&
-                    yVal >= 42 &&
-                    yVal <= 242 &&
-                    cb >= 77 &&
-                    cb <= 127 &&
-                    cr >= 133 &&
-                    cr <= 176 &&
-                    r > b + 12 &&
-                    r >= g - 4 &&
-                    Math.abs(r - g) <= 95
-                  ) {
-                    cellSkin[cIdx] += 1;
-                    totalSkin++;
-                  }
-                }
-              }
-              const skinFrac = totalSkin / Math.max(1, w * h);
-              if (skinFrac < 0.008 || skinFrac > 0.48) {
-                return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
-              }
-              const active = new Uint8Array(cols * rows);
-              for (let gy = 0; gy <= 12; gy++) {
-                for (let gx = 0; gx < cols; gx++) {
-                  const idx = gy * cols + gx;
-                  if (cellSkin[idx] / Math.max(1, cellTot[idx]) >= 0.16) active[idx] = 1;
-                }
-              }
-              const visited = new Uint8Array(cols * rows);
-              const clusters = [];
-              for (let gy = 0; gy <= 12; gy++) {
-                for (let gx = 0; gx < cols; gx++) {
-                  const sIdx = gy * cols + gx;
-                  if (!active[sIdx] || visited[sIdx]) continue;
-                  const q = [sIdx];
-                  visited[sIdx] = 1;
-                  let mnX = gx, mxX = gx, mnY = gy, mxY = gy, wt = 0, cells = 0;
-                  while (q.length > 0) {
-                    const cur = q.pop();
-                    const cx = cur % cols;
-                    const cy = Math.floor(cur / cols);
-                    if (cx < mnX) mnX = cx;
-                    if (cx > mxX) mxX = cx;
-                    if (cy < mnY) mnY = cy;
-                    if (cy > mxY) mxY = cy;
-                    wt += cellSkin[cur];
-                    cells++;
-                    for (let dy = -1; dy <= 1; dy++) {
-                      for (let dx = -1; dx <= 1; dx++) {
-                        if (dx === 0 && dy === 0) continue;
-                        const nx = cx + dx;
-                        const ny = cy + dy;
-                        if (nx < 0 || nx >= cols || ny < 0 || ny > 12) continue;
-                        const nIdx = ny * cols + nx;
-                        if (active[nIdx] && !visited[nIdx]) {
-                          visited[nIdx] = 1;
-                          q.push(nIdx);
-                        }
-                      }
-                    }
-                  }
-                  if (cells <= cols * rows * 0.4 && (cells >= 2 || (mnY <= 7 && wt >= cellTot[sIdx] * 0.28))) {
-                    clusters.push({
-                      minX: mnX / cols,
-                      maxX: (mxX + 1) / cols,
-                      minY: mnY / rows,
-                      maxY: (mxY + 1) / rows,
-                      weight: wt,
-                    });
-                  }
-                }
-              }
-              if (clusters.length === 0) {
-                return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
-              }
-              clusters.sort((a, b) => b.weight * (1.45 - b.minY) - a.weight * (1.45 - a.minY));
-              const primary = clusters[0];
-              const kept = clusters.slice(0, 5).filter((c) => c.weight >= primary.weight * 0.18 && c.minY <= 0.68);
-              if (kept.length === 0) {
-                return { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
-              }
-              let uMinX = 1, uMaxX = 0, uMinY = 1, uMaxY = 0, topH = 0.16;
-              for (const c of kept) {
-                if (c.minY < uMinY) {
-                  uMinY = c.minY;
-                  topH = Math.max(0.10, c.maxY - c.minY);
-                }
-                if (c.maxY > uMaxY) uMaxY = c.maxY;
-                if (c.minX < uMinX) uMinX = c.minX;
-                if (c.maxX > uMaxX) uMaxX = c.maxX;
-              }
-              const headroom = clampVal(topH * 0.58, 0.10, 0.20);
-              const minHeadY = clampVal(uMinY - headroom, 0, 0.72);
-              const maxFaceY = clampVal(uMaxY + 0.06, minHeadY + 0.18, 0.96);
-              const minFaceX = clampVal(uMinX - 0.06, 0, 0.80);
-              const maxFaceX = clampVal(uMaxX + 0.06, minFaceX + 0.16, 1);
-              return { hasFaces: true, minHeadY, maxFaceY, minFaceX, maxFaceX };
-            };
-
-            const analyzePhotoElServer = async (imgEl) => {
-              const natW = imgEl?.naturalWidth || 0;
-              const natH = imgEl?.naturalHeight || 0;
-              const fallback = {
-                kind: 'photo',
-                natW: Math.max(1, natW || 16),
-                natH: Math.max(1, natH || 9),
-                natRatio: Math.max(1, natW || 16) / Math.max(1, natH || 9),
-                hasFaces: false,
-                minHeadY: 0.04,
-                maxFaceY: 0.62,
-                minFaceX: 0.16,
-                maxFaceX: 0.84,
-              };
-              if (!imgEl || natW < 16 || natH < 16) return fallback;
-              const natRatio = natW / natH;
-              let kind = 'photo';
-              let faceRes = { hasFaces: false, minHeadY: 0.04, maxFaceY: 0.62, minFaceX: 0.16, maxFaceX: 0.84 };
+            if (thumbBuffer && thumbBuffer.byteLength > 0) {
               try {
-                const sw = 96;
-                const sh = clampVal(Math.round(sw / natRatio), 32, 96);
-                const c = document.createElement('canvas');
-                c.width = sw;
-                c.height = sh;
-                const ctx = c.getContext('2d', { willReadFrequently: true });
-                if (ctx) {
-                  ctx.drawImage(imgEl, 0, 0, sw, sh);
-                  const imgData = ctx.getImageData(0, 0, sw, sh);
-                  if (detectLogoPixelsServer(imgData.data, sw, sh)) {
-                    kind = 'logo';
-                  } else {
-                    faceRes = detectFaceBoundsServer(imgData.data, sw, sh);
-                  }
-                }
-              } catch {}
-
-              if (kind === 'photo' && typeof window.FaceDetector === 'function') {
-                try {
-                  const det = new window.FaceDetector({ fastMode: true, maxDetectedFaces: 8 });
-                  const faces = await det.detect(imgEl);
-                  if (Array.isArray(faces) && faces.length > 0) {
-                    let minHeadY = 1, maxFaceY = 0, minFaceX = 1, maxFaceX = 0;
-                    for (const f of faces) {
-                      const b = f?.boundingBox;
-                      if (!b || b.width <= 0 || b.height <= 0) continue;
-                      const fx0 = clampVal(b.x / natW, 0, 1);
-                      const fx1 = clampVal((b.x + b.width) / natW, 0, 1);
-                      const fy0 = clampVal(b.y / natH, 0, 1);
-                      const fy1 = clampVal((b.y + b.height) / natH, 0, 1);
-                      const fH = fy1 - fy0;
-                      const fW = fx1 - fx0;
-                      minHeadY = Math.min(minHeadY, clampVal(fy0 - Math.max(0.08, fH * 0.48), 0, 1));
-                      maxFaceY = Math.max(maxFaceY, clampVal(fy1 + Math.max(0.04, fH * 0.18), 0, 1));
-                      minFaceX = Math.min(minFaceX, clampVal(fx0 - Math.max(0.04, fW * 0.18), 0, 1));
-                      maxFaceX = Math.max(maxFaceX, clampVal(fx1 + Math.max(0.04, fW * 0.18), 0, 1));
-                    }
-                    if (minHeadY < maxFaceY && minFaceX < maxFaceX) {
-                      faceRes = { hasFaces: true, minHeadY, maxFaceY, minFaceX, maxFaceX };
-                    }
-                  }
-                } catch {}
-              }
-              return { kind, natW, natH, natRatio, ...faceRes };
-            };
-
-            const serverPhotoNodes = Array.from(document.querySelectorAll('[data-server-photo="true"]'));
-            await Promise.all(
-              serverPhotoNodes.map(async (im) => {
-                const meta = await analyzePhotoElServer(im);
-                photoMetaMap.set(im, meta);
-              })
-            );
-
-            const computeFaceSafeFrameServer = (meta, boxW, desiredH, minH, maxH) => {
-              const safeW = Math.max(64, Math.round(boxW));
-              const natW = Math.max(1, meta.natW);
-              const natH = Math.max(1, meta.natH);
-              const natR = meta.natRatio || natW / natH;
-              if (meta.kind === 'logo') {
-                const exactNatH = Math.round(safeW / Math.max(0.25, natR));
-                const clampedH = Math.min(Math.max(minH, maxH), Math.max(56, exactNatH));
-                return {
-                  kind: 'logo',
-                  objectFit: 'contain',
-                  objectPosition: '50% 50%',
-                  safeH: clampedH,
-                  exactLogoW: clampedH < exactNatH ? Math.min(safeW, Math.max(76, Math.round(clampedH * natR))) : safeW,
-                  sx: 0,
-                  sy: 0,
-                  sw: natW,
-                  sh: natH,
-                };
-              }
-
-              const natHAtW = Math.round(safeW / Math.max(0.35, natR));
-              // STRICT ANTI-CROP LAW: Never allow more than 1.28x aspect ratio mismatch on ANY photo
-              // (protects heads, faces, and edge subjects across portraits, group shots, and low-light photos!)
-              const MAX_SAFE_CROP_RATIO = 1.28;
-              const strictMinH = Math.ceil(natHAtW / MAX_SAFE_CROP_RATIO);
-              const strictMaxH = Math.floor(natHAtW * MAX_SAFE_CROP_RATIO);
-              const reqSpanY = meta.hasFaces ? clampVal(meta.maxFaceY - meta.minHeadY + 0.10, 0.72, 0.98) : 0.78;
-              const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.10, 0.72, 0.98) : 0.78;
-
-              let finalH = clampVal(Math.round(desiredH), minH, Math.max(minH, maxH));
-              const minSafeVerticalH = Math.max(strictMinH, Math.ceil(natHAtW * reqSpanY));
-              const maxSafeHorizontalH = Math.min(strictMaxH, Math.floor(safeW / Math.max(0.35, natR * reqSpanX)));
-
-              if (finalH < minSafeVerticalH) {
-                finalH = Math.min(Math.max(maxH, minH), minSafeVerticalH);
-              }
-              if (finalH > maxSafeHorizontalH && maxSafeHorizontalH >= minH) {
-                finalH = Math.max(minH, maxSafeHorizontalH);
-              }
-              // Double-clamp softly inside [strictMinH, strictMaxH] whenever caller headroom allows
-              if (strictMinH <= maxH && finalH < strictMinH) {
-                finalH = strictMinH;
-              }
-              if (strictMaxH >= minH && finalH > strictMaxH) {
-                finalH = strictMaxH;
-              }
-
-              const boxR = safeW / Math.max(1, finalH);
-              let sx = 0, sy = 0, sw = natW, sh = natH;
-              let posX = 50, posY = meta.hasFaces ? Math.round(clampVal(meta.minHeadY * 100 + 8, 6, 36)) : 18;
-
-              if (boxR > natR * 1.005) {
-                const visFracY = clampVal(natR / boxR, 0.2, 1);
-                const maxCropTop = clampVal(meta.minHeadY - 0.015, 0, Math.max(0, 1 - visFracY));
-                const minCropTop = clampVal(meta.maxFaceY - visFracY, 0, Math.max(0, 1 - visFracY));
-                const cropTopFrac =
-                  minCropTop <= maxCropTop
-                    ? clampVal(meta.minHeadY - 0.04, minCropTop, maxCropTop)
-                    : maxCropTop;
-                const safeTop = clampVal(cropTopFrac, 0, Math.max(0, 1 - visFracY));
-                sy = Math.round(safeTop * natH);
-                sh = Math.max(1, Math.min(natH - sy, Math.round(visFracY * natH)));
-                posX = 50;
-                posY = 1 - visFracY > 0.002 ? Math.round(clampVal((safeTop / (1 - visFracY)) * 100, 0, 100)) : 16;
-              } else if (boxR < natR * 0.995) {
-                const visFracX = clampVal(boxR / natR, 0.2, 1);
-                const faceCenterX = (meta.minFaceX + meta.maxFaceX) / 2;
-                let cropLeftFrac = faceCenterX - visFracX / 2;
-                const maxCropLeft = clampVal(meta.minFaceX, 0, Math.max(0, 1 - visFracX));
-                const minCropLeft = clampVal(meta.maxFaceX - visFracX, 0, Math.max(0, 1 - visFracX));
-                if (minCropLeft <= maxCropLeft) {
-                  cropLeftFrac = clampVal(cropLeftFrac, minCropLeft, maxCropLeft);
-                } else {
-                  cropLeftFrac = clampVal(cropLeftFrac, 0, Math.max(0, 1 - visFracX));
-                }
-                sx = Math.round(cropLeftFrac * natW);
-                sw = Math.max(1, Math.min(natW - sx, Math.round(visFracX * natW)));
-                posX = 1 - visFracX > 0.002 ? Math.round(clampVal((cropLeftFrac / (1 - visFracX)) * 100, 0, 100)) : 50;
-                posY = 18;
-              }
-
-              return {
-                kind: 'photo',
-                objectFit: 'cover',
-                objectPosition: `${posX}% ${posY}%`,
-                safeH: finalH,
-                exactLogoW: safeW,
-                sx,
-                sy,
-                sw,
-                sh,
-              };
-            };
-
-            const getMaxFaceSafePhotoH = (imgEl, availW, hardCap, allowSmartCropGrow) => {
-              const natW = imgEl?.naturalWidth || 0;
-              const natH = imgEl?.naturalHeight || 0;
-              if (natW <= 16 || natH <= 16) return Math.min(hardCap || 360, 220);
-              const meta = photoMetaMap.get(imgEl) || {
-                kind: 'photo',
-                natW,
-                natH,
-                natRatio: natW / natH,
-                hasFaces: false,
-                minHeadY: 0.04,
-                maxFaceY: 0.62,
-                minFaceX: 0.16,
-                maxFaceX: 0.84,
-              };
-              const natR = meta.natRatio || natW / natH;
-              const natHAtW = Math.round(availW / Math.max(0.35, natR));
-              if (meta.kind === 'logo') {
-                return Math.min(hardCap || 360, natHAtW);
-              }
-              const reqSpanX = meta.hasFaces ? clampVal(meta.maxFaceX - meta.minFaceX + 0.10, 0.72, 0.98) : 0.78;
-              const faceSafeHorizMax = Math.floor(availW / Math.max(0.35, natR * reqSpanX));
-              // Default strictly matches natHAtW (zero phantom height!). When POST-PASS B explicitly requests
-              // allowSmartCropGrow=true, allow up to 1.28x vertical portrait growth within the face-safe crop window!
-              const maxAllowed = allowSmartCropGrow ? Math.round(natHAtW * 1.28) : natHAtW;
-              return Math.min(hardCap || 460, maxAllowed, faceSafeHorizMax);
-            };
-
-            const applyUncroppedPhotoSize = (imgEl, maxTargetH, allowSmartCropGrow) => {
-              if (!imgEl) return 0;
-              const natW = imgEl.naturalWidth || 0;
-              const natH = imgEl.naturalHeight || 0;
-              const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
-              const isPortraitSideFig = Boolean(figEl && figEl.closest('[data-portrait-side-row="true"]'));
-              const hostEl = figEl?.parentElement || imgEl.parentElement;
-              const availW = isPortraitSideFig && figEl
-                ? Math.max(84, parseFloat(figEl.style.width || String(figEl.clientWidth || 130)) || 130)
-                : Math.max(80, hostEl?.clientWidth || imgEl.clientWidth || 160);
-              const safeMaxH = Math.max(68, Math.round(maxTargetH || 180));
-
-              if (natW <= 16 || natH <= 16) {
-                if (figEl && !isPortraitSideFig) {
-                  figEl.style.width = '100%';
-                  figEl.style.marginLeft = '0';
-                  figEl.style.marginRight = '0';
-                }
-                imgEl.style.width = '100%';
-                imgEl.style.maxWidth = '100%';
-                imgEl.style.height = safeMaxH + 'px';
-                imgEl.style.maxHeight = safeMaxH + 'px';
-                imgEl.style.objectFit = 'cover';
-                imgEl.style.objectPosition = '50% 18%';
-                return safeMaxH;
-              }
-
-              const meta = photoMetaMap.get(imgEl) || {
-                kind: 'photo',
-                natW,
-                natH,
-                natRatio: natW / natH,
-                hasFaces: false,
-                minHeadY: 0.04,
-                maxFaceY: 0.62,
-                minFaceX: 0.16,
-                maxFaceX: 0.84,
-              };
-
-              // Default desired height matches natural aspect ratio cleanly (or grows up to 1.28x face-safe smart-crop when expanding!)
-              const natHAtW = Math.round((availW * natH) / natW);
-              const desiredH = meta.kind === 'logo'
-                ? Math.min(safeMaxH, natHAtW)
-                : allowSmartCropGrow
-                ? Math.min(safeMaxH, Math.round(natHAtW * 1.28))
-                : Math.min(safeMaxH, Math.max(Math.min(safeMaxH, natHAtW), Math.round(natHAtW / 1.18)));
-
-              const frame = computeFaceSafeFrameServer(meta, availW, desiredH, 68, safeMaxH);
-
-              if (figEl) {
-                if (meta.kind === 'logo' && frame.exactLogoW < availW - 2) {
-                  figEl.style.width = frame.exactLogoW + 'px';
-                  figEl.style.marginLeft = isPortraitSideFig ? '0' : 'auto';
-                  figEl.style.marginRight = isPortraitSideFig ? '0' : 'auto';
-                } else if (!isPortraitSideFig) {
-                  figEl.style.width = '100%';
-                  figEl.style.marginLeft = '0';
-                  figEl.style.marginRight = '0';
-                }
-              }
-
-              imgEl.style.width = '100%';
-              imgEl.style.maxWidth = '100%';
-              imgEl.style.marginLeft = '0';
-              imgEl.style.marginRight = '0';
-              imgEl.style.height = frame.safeH + 'px';
-              imgEl.style.maxHeight = frame.safeH + 'px';
-              imgEl.style.objectFit = frame.objectFit;
-              imgEl.style.objectPosition = frame.objectPosition;
-              imgEl.dataset.framingKind = frame.kind;
-              return frame.safeH;
-            };
-
-            const measureSpanNaturalW = (sp) =>
-              Math.max(sp.scrollWidth || 0, sp.offsetWidth || 0, Math.ceil(sp.getBoundingClientRect().width || 0));
-
-            // Auto-fit Page 1 masthead title so it commands ~90% of center masthead width without clipping
-            const mastTitleEl = document.querySelector('[data-masthead-title="true"]');
-            const mastCenterEl = document.querySelector('[data-masthead-center="true"]');
-            if (mastTitleEl && mastCenterEl) {
-              const targetMastW = Math.max(220, (mastCenterEl.clientWidth || 680) - 24);
-              let mPx = parseFloat(mastTitleEl.style.fontSize || '46');
-              let curMastW = measureSpanNaturalW(mastTitleEl);
-              if (curMastW > 20 && curMastW < targetMastW * 0.88) {
-                mPx = Math.min(68, Math.round(mPx * ((targetMastW * 0.90) / curMastW) * 10) / 10);
-                mastTitleEl.style.fontSize = mPx + 'px';
-                curMastW = measureSpanNaturalW(mastTitleEl);
-              }
-              while (curMastW > targetMastW && mPx > 24) {
-                mPx = Math.max(24, Math.round((mPx - 1) * 10) / 10);
-                mastTitleEl.style.fontSize = mPx + 'px';
-                curMastW = measureSpanNaturalW(mastTitleEl);
-              }
-            }
-
-            const fitSingleHeadlineSpan = (sp, safeMaxW, startPx, minWrapFloorPx) => {
-              const isIndicSpan = /[\u0900-\u0D7F]/.test(sp.textContent || '');
-              const rootBlk = sp.closest('[data-server-block-root="true"]');
-              const blkCols = Math.max(1, parseInt(rootBlk?.dataset?.colSpan || '2', 10) || 2);
-              const isCoreLine = sp.dataset.coreLine === 'true' || sp.dataset.singleLine === 'true';
-              // Broadsheet readability floor: NEVER crush a story headline down to 10.5px body-text size!
-              // Wrap cleanly at word boundaries onto 2-3 crisp bold lines instead.
-              const readableFloor =
-                typeof minWrapFloorPx === 'number' && minWrapFloorPx > 0
-                  ? minWrapFloorPx
-                  : isCoreLine
-                  ? blkCols >= 4 ? 22 : blkCols === 3 ? 18 : blkCols === 2 ? 15.5 : 10.5
-                  : blkCols >= 4 ? 19 : blkCols === 3 ? 16 : blkCols === 2 ? 14 : 10.5;
-              const minSingleLinePx = Math.min(startPx, readableFloor);
-
-              let finalPx = Math.max(startPx, readableFloor);
-              sp.style.display = 'inline-block';
-              sp.style.width = '';
-              sp.style.maxWidth = '';
-              sp.style.whiteSpace = 'nowrap';
-              sp.style.transform = 'scaleX(1)';
-              sp.style.fontSize = finalPx + 'px';
-              let curW = measureSpanNaturalW(sp);
-              if (curW > safeMaxW) {
-                finalPx = Math.max(minSingleLinePx, Math.floor(finalPx * (safeMaxW / curW) * 10) / 10);
-                sp.style.fontSize = finalPx + 'px';
-                curW = measureSpanNaturalW(sp);
-                while (curW > safeMaxW && finalPx > minSingleLinePx) {
-                  finalPx = Math.max(minSingleLinePx, Math.round((finalPx - 0.5) * 10) / 10);
-                  sp.style.fontSize = finalPx + 'px';
-                  curW = measureSpanNaturalW(sp);
-                }
-              }
-              // NEVER horizontally crush Telugu/Indic glyphs or shrink headlines to body-text size — wrap cleanly at WORD boundaries!
-              if (curW > safeMaxW && curW > 5) {
-                const neededSx = safeMaxW / curW;
-                if (!isIndicSpan && neededSx >= 0.94) {
-                  const sx = Math.floor(neededSx * 1000) / 1000;
-                  sp.style.transform = 'scaleX(' + sx + ')';
-                } else {
-                  sp.style.display = 'block';
-                  sp.style.width = '100%';
-                  sp.style.maxWidth = '100%';
-                  sp.style.whiteSpace = 'normal';
-                  sp.style.wordBreak = 'normal';
-                  sp.style.overflowWrap = isIndicSpan ? 'normal' : 'break-word';
-                  sp.style.transform = 'scaleX(1)';
-                  // Only step below readableFloor if a SINGLE unbreakable word exceeds box width (keep 1-col compact!)
-                  const minHardPx = isIndicSpan ? (blkCols <= 1 ? 9.5 : 11.5) : 10.5;
-                  if (isIndicSpan) {
-                    let guard = 0;
-                    while (sp.scrollWidth > safeMaxW + 4 && finalPx > minHardPx && guard < 16) {
-                      finalPx = Math.max(minHardPx, Math.round((finalPx - 0.5) * 10) / 10);
-                      sp.style.fontSize = finalPx + 'px';
-                      guard++;
-                    }
-                  }
-                }
-              }
-              return finalPx;
-            };
-
-            const fitHeadlineLines = (rootEl) => {
-              const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
-              const rootSafeW = Math.max(40, (rootEl.clientWidth || 0) - 18);
-
-              // Pass 1: Scale the CORE line END-TO-END first
-              let coreFinalPx = 0;
-              for (const sp of spans) {
-                const isSingle = sp.dataset.singleLine === 'true';
-                const isCore = sp.dataset.coreLine === 'true' || isSingle;
-                if (!isCore) continue;
-                const boxEl = sp.parentElement;
-                if (!boxEl) continue;
-                const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
-                sp.style.whiteSpace = 'nowrap';
-                sp.style.transform = 'scaleX(1)';
-                sp.style.fontSize = basePx + 'px';
-                const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
-                const natW = measureSpanNaturalW(sp);
-                if (boxW <= 24 || natW <= 5) continue;
-                const safeMaxW = Math.max(36, boxW - 12);
-                let targetPx = basePx;
-                const targetFillRatio = isSingle ? 0.95 : 0.96;
-                if (natW < safeMaxW * targetFillRatio) {
-                  const maxGrow = isSingle ? 1.22 : 1.36;
-                  const maxAbsPx = Math.min(50, Math.max(basePx * maxGrow, 40));
-                  const grow = Math.min(maxGrow, (safeMaxW * targetFillRatio) / natW);
-                  targetPx = Math.min(maxAbsPx, Math.round(basePx * grow * 10) / 10);
-                }
-                const finalPx = fitSingleHeadlineSpan(sp, safeMaxW, targetPx);
-                coreFinalPx = Math.max(coreFinalPx, finalPx);
-                sp.dataset.fittedSize = String(finalPx);
-                sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
-                sp.dataset.boxW = String(boxW);
-              }
-
-              // Pass 2: Fit companion / secondary lines cleanly subordinate to Core Line
-              for (const sp of spans) {
-                const isSingle = sp.dataset.singleLine === 'true';
-                const isCore = sp.dataset.coreLine === 'true' || isSingle;
-                if (isCore) continue;
-                const boxEl = sp.parentElement;
-                if (!boxEl) continue;
-                const basePx = parseFloat(sp.dataset.baseSize || sp.style.fontSize || '18');
-                const isStrap = sp.dataset.strapLine === 'true';
-                const spIsIndic = /[\u0C00-\u0C7F\u0900-\u097F\u0B80-\u0BFF\u0C80-\u0CFF\u0D00-\u0D7F\u0980-\u09FF\u0A80-\u0AFF\u0B00-\u0B7F]/.test(sp.textContent || '');
-                const subRatio = isStrap ? 0.72 : 0.86;
-                const subMinPx = isStrap ? (spIsIndic ? 12 : 10.5) : 11.5;
-                const subordinateCap = coreFinalPx >= 15 ? Math.max(subMinPx, Math.round(coreFinalPx * subRatio * 10) / 10) : basePx;
-                const targetPx = isStrap ? subordinateCap : Math.min(basePx, subordinateCap);
-                const boxW = Math.min(boxEl.clientWidth || rootSafeW, rootSafeW);
-                if (boxW <= 24) continue;
-                const safeMaxW = Math.max(36, boxW - 14);
-                const finalPx = fitSingleHeadlineSpan(sp, safeMaxW, targetPx, isStrap ? subMinPx : undefined);
-                sp.dataset.fittedSize = String(finalPx);
-                sp.dataset.fittedTransform = sp.style.transform || 'scaleX(1)';
-                sp.dataset.boxW = String(boxW);
-              }
-            };
-
-            const tryCompactHeadlines = (rootEl, fitsFn, floorPx) => {
-              const spans = Array.from(rootEl.querySelectorAll('[data-server-headline-line="true"]'));
-              if (spans.length === 0) return false;
-              const orig = spans.map((sp) => ({
-                sp,
-                px: parseFloat(sp.dataset.fittedSize || sp.style.fontSize || '18'),
-                tr: sp.dataset.fittedTransform || sp.style.transform || 'scaleX(1)',
-                ws: sp.style.whiteSpace || 'nowrap',
-              }));
-              for (let delta = -1.5; delta >= -6.0; delta -= 1.5) {
-                for (const item of orig) {
-                  const nextPx = Math.max(floorPx, Math.round((item.px + delta) * 10) / 10);
-                  const boxW = parseFloat(item.sp.dataset.boxW || String(item.sp.parentElement?.clientWidth || 0));
-                  const safeMaxW = Math.max(36, boxW - 14);
-                  if (boxW > 24) {
-                    fitSingleHeadlineSpan(item.sp, safeMaxW, nextPx, floorPx);
-                  } else {
-                    item.sp.style.fontSize = nextPx + 'px';
-                  }
-                }
-                if (fitsFn()) return true;
-              }
-              for (const item of orig) {
-                item.sp.style.fontSize = item.px + 'px';
-                item.sp.style.transform = item.tr;
-                item.sp.style.whiteSpace = item.ws;
-              }
-              return false;
-            };
-
-            const escHtmlDom = (str) =>
-              String(str || '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;');
-
-            // Bulletproof multi-column & flex overflow detector using DOM Range client rects (tight print-media tolerance)
-            const fitsColBox = (el) => {
-              if (!el) return true;
-              if (el.style.display === 'none') return true;
-              if (el.clientHeight <= 2 || el.clientWidth <= 2) {
-                return !(el.textContent && el.textContent.trim().length > 0);
-              }
-              if (el.scrollHeight > el.clientHeight + 0.5) return false;
-              if (el.scrollWidth > el.clientWidth + 1.5) return false;
-              if (el.childNodes.length > 0 && el.textContent && el.textContent.trim().length > 0) {
-                try {
-                  const elRect = el.getBoundingClientRect();
-                  const padBottom = parseFloat(getComputedStyle(el).paddingBottom || '0') || 0;
-                  const usableBottom = elRect.bottom - Math.max(0, padBottom - 0.5);
-                  const r = document.createRange();
-                  r.selectNodeContents(el);
-                  const rects = r.getClientRects();
-                  for (let i = 0; i < rects.length; i++) {
-                    const rc = rects[i];
-                    if (rc.width <= 0.5 || rc.height <= 0.5) continue;
-                    if (rc.bottom > usableBottom + 0.5) return false;
-                    if (rc.right > elRect.right + 1.5) return false;
-                  }
-                } catch {}
-              }
-              return true;
-            };
-
-            const splitCompleteSentences = (text) => {
-              const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
-              if (!cleaned) return [];
-              const parts = cleaned.split(/(?<=[.!?।]["'”’)]*)\s+/).map((s) => s.trim()).filter(Boolean);
-              return parts.length > 0 ? parts : [cleaned];
-            };
-
-            const renderParaHtmlDom = (rawText, prefixHtml, indentFirst) => {
-              const normalized = String(rawText || '').replace(/\r\n/g, '\n').trim();
-              if (!normalized) return prefixHtml || '';
-              const explicit = normalized.split(/\n{2,}/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
-              let paras = explicit;
-              if (explicit.length <= 1) {
-                const sentences = splitCompleteSentences(normalized);
-                if (sentences.length <= 3) {
-                  paras = [normalized.replace(/\s+/g, ' ').trim()];
-                } else {
-                  paras = [];
-                  for (let i = 0; i < sentences.length; i += 3) {
-                    paras.push(sentences.slice(i, i + 3).join(' '));
-                  }
-                  if (paras.length > 1) {
-                    const last = paras[paras.length - 1];
-                    if (splitCompleteSentences(last).length === 1 && last.length < 130) {
-                      paras[paras.length - 2] = paras[paras.length - 2] + ' ' + last;
-                      paras.pop();
-                    }
-                  }
-                }
-              }
-              return paras
-                .map((p, idx) => {
-                  if (idx === 0 && !indentFirst) {
-                    return (prefixHtml || '') + escHtmlDom(p);
-                  }
-                  const mt = idx === 0 ? '0' : '3px';
-                  const lead = idx === 0 ? prefixHtml || '' : '';
-                  return '<span data-story-para="true" style="display:block;text-indent:1.15em;margin-top:' + mt + ';">' + lead + escHtmlDom(p) + '</span>';
-                })
-                .join('');
-            };
-
-            // Absolute last-resort trimmer (ONLY used on the final page if a story literally exceeds all available space)
-            const trimBodyToCompleteSentences = (rootEl, bodyEl) => {
-              if (!bodyEl || fitsColBox(bodyEl)) return;
-              const payloadNode = rootEl.querySelector('[data-body-payload="true"]');
-              let prefixHtml = '';
-              let rawText = '';
-              if (payloadNode) {
-                try {
-                  const p = JSON.parse(payloadNode.textContent || '{}');
-                  prefixHtml = p.prefixHtml || '';
-                  rawText = p.bodyText || '';
-                } catch {}
-              } else {
-                rawText = (bodyEl.textContent || '').trim();
-              }
-              if (!rawText) return;
-              const sentences = splitCompleteSentences(rawText);
-              if (sentences.length > 1) {
-                let lo = 1;
-                let hi = sentences.length - 1;
-                let best = 0;
-                while (lo <= hi) {
-                  const mid = (lo + hi) >> 1;
-                  bodyEl.innerHTML = renderParaHtmlDom(sentences.slice(0, mid).join(' '), prefixHtml, false);
-                  if (fitsColBox(bodyEl)) {
-                    best = mid;
-                    lo = mid + 1;
-                  } else {
-                    hi = mid - 1;
-                  }
-                }
-                if (best >= 1) {
-                  bodyEl.innerHTML = renderParaHtmlDom(sentences.slice(0, best).join(' '), prefixHtml, false);
-                  return;
-                }
-                bodyEl.innerHTML = renderParaHtmlDom(sentences[0], prefixHtml, false);
-              }
-            };
-
-            const tryGrowBlockHeadlines = (blk, maxExtraH, pageNum) => {
-              if (!blk || maxExtraH < 10) return 0;
-              const spans = Array.from(blk.querySelectorAll('[data-server-headline-line="true"]'));
-              if (spans.length === 0) return 0;
-              const hlWrap = blk.querySelector('[data-server-headline="true"]');
-              const role = (blk.dataset.role || 'STANDARD').toUpperCase();
-              const spCols = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
-              const isIndicBlk = blk.dataset.indic === 'true';
-              const roleCap =
-                role === 'LEAD'
-                  ? pageNum === 1
-                    ? 58
-                    : 48
-                  : role === 'SECONDARY_LEAD'
-                  ? 42
-                  : role === 'FEATURE'
-                  ? 34
-                  : role === 'STANDARD'
-                  ? spCols >= 3
-                    ? 34
-                    : spCols === 2
-                    ? 30
-                    : 23
-                  : spCols >= 2
-                  ? 25
-                  : 20;
-
-              const startBlkH = parseFloat(blk.style.height || String(blk.offsetHeight || 160)) || 160;
-              const maxAllowedBlkH = Math.round(startBlkH + maxExtraH);
-              const savedBlkH = blk.style.height;
-              const savedWrapMb = hlWrap ? hlWrap.style.marginBottom : '';
-              const savedSpans = spans.map((sp) => ({
-                sp,
-                fs: sp.style.fontSize,
-                lh: sp.style.lineHeight,
-                ws: sp.style.whiteSpace,
-                disp: sp.style.display,
-                tr: sp.style.transform,
-                fitted: sp.dataset.fittedSize,
-              }));
-
-              const restoreAll = () => {
-                blk.style.height = savedBlkH;
-                if (hlWrap) hlWrap.style.marginBottom = savedWrapMb;
-                for (const s of savedSpans) {
-                  s.sp.style.fontSize = s.fs;
-                  s.sp.style.lineHeight = s.lh;
-                  s.sp.style.whiteSpace = s.ws;
-                  s.sp.style.display = s.disp;
-                  s.sp.style.transform = s.tr;
-                  if (s.fitted !== undefined) s.sp.dataset.fittedSize = s.fitted;
-                }
-              };
-
-              blk.style.height = maxAllowedBlkH + 'px';
-              let grewAny = false;
-              const startInk = measureActualInkHeight(blk);
-
-              // Stage A: Grow core/single headline line font size while staying inside box width
-              for (const sp of spans) {
-                const isCore = sp.dataset.coreLine === 'true' || sp.dataset.singleLine === 'true' || spans.length === 1;
-                if (!isCore) continue;
-                const boxEl = sp.parentElement;
-                if (!boxEl) continue;
-                const boxW = Math.min(boxEl.clientWidth || blk.clientWidth || 0, blk.clientWidth || 0);
-                if (boxW <= 36) continue;
-                const safeMaxW = boxW - 10;
-                const curPx = parseFloat(sp.style.fontSize || sp.dataset.fittedSize || '18') || 18;
-                const wordCount = (sp.textContent || '').trim().split(/\s+/).filter(Boolean).length;
-                const wasNowrap = sp.style.whiteSpace === 'nowrap';
-
-                // Stage A1: Direct single-line step-up (also safely grows 10.5-15px wrapped single-span headlines up to 2 lines)
-                let bestPx = curPx;
-                if (wasNowrap && curPx < roleCap) {
-                  for (let nextPx = Math.floor(curPx + 1); nextPx <= roleCap; nextPx += 1) {
-                    sp.style.fontSize = nextPx + 'px';
-                    sp.style.transform = 'scaleX(1)';
-                    const natW = measureSpanNaturalW(sp);
-                    if (natW <= safeMaxW && allTextZonesFit(blk) && measureActualInkHeight(blk) <= maxAllowedBlkH) {
-                      bestPx = nextPx;
-                      grewAny = true;
-                    } else {
-                      sp.style.fontSize = bestPx + 'px';
-                      break;
-                    }
-                  }
-                } else if (!wasNowrap && spans.length === 1) {
-                  // Keep multi-line wrapped headlines crisp & balanced (never ballooning 10-word titles to 6 poster lines!)
-                  const isLongWrap = wordCount >= 9;
-                  const capWrapPx = Math.min(
-                    roleCap,
-                    isLongWrap
-                      ? spCols >= 4 ? 26 : spCols === 3 ? 22 : spCols === 2 ? 19.5 : 13.5
-                      : spCols >= 4 ? 30 : spCols === 3 ? 26 : spCols === 2 ? 23 : 15
-                  );
-                  const maxLinesAllowed = spCols <= 1 ? 3.05 : isLongWrap ? (spCols >= 3 ? 3.2 : 4.2) : 3.2;
-                  if (curPx < capWrapPx) {
-                    for (let nextPx = Math.floor(curPx + 1); nextPx <= capWrapPx; nextPx += 1) {
-                      sp.style.fontSize = nextPx + 'px';
-                      sp.style.transform = 'scaleX(1)';
-                      const spRect = sp.getBoundingClientRect();
-                      const maxWrapH = Math.min(spCols <= 1 ? boxW * 1.08 : 9999, nextPx * (isIndicBlk ? 1.28 : 1.18) * maxLinesAllowed + 6);
-                      if (
-                        spRect.height <= maxWrapH &&
-                        sp.scrollWidth <= boxW + 2 &&
-                        allTextZonesFit(blk) &&
-                        measureActualInkHeight(blk) <= maxAllowedBlkH
-                      ) {
-                        bestPx = nextPx;
-                        grewAny = true;
-                      } else {
-                        sp.style.fontSize = bestPx + 'px';
-                        break;
-                      }
-                    }
-                  }
-                }
-
-                // Stage A2: If >= 30px vertical slack remains and a tight single-line headline can wrap into 2 bold lines, expand!
-                // Keep multi-line solid reverse banners sleek (never blow up into tall 3-line poster slabs).
-                const isBannerHl = hlWrap.dataset.hlVariant === 'framed_banner';
-                const remSlack = maxAllowedBlkH - measureActualInkHeight(blk);
-                if (wasNowrap && !(isBannerHl && spans.length >= 2) && remSlack >= 24 && wordCount >= 3 && bestPx < roleCap - 2 && maxExtraH >= 30) {
-                  const snapFs = sp.style.fontSize;
-                  const snapWs = sp.style.whiteSpace;
-                  const snapDisp = sp.style.display;
-                  const snapLh = sp.style.lineHeight;
-                  const snapTr = sp.style.transform;
-                  let bestWrapPx = 0;
-
-                  sp.style.whiteSpace = 'normal';
-                  sp.style.display = 'inline';
-                  sp.style.transform = 'scaleX(1)';
-                  sp.style.lineHeight = isIndicBlk ? '1.26' : '1.16';
-                  const startTry = Math.min(roleCap, Math.max(bestPx + 2, Math.round(bestPx + 3)));
-                  for (let tryPx = startTry; tryPx <= roleCap; tryPx += 2) {
-                    sp.style.fontSize = tryPx + 'px';
-                    const spRect = sp.getBoundingClientRect();
-                    const maxTwoLineH = Math.min(spCols <= 1 ? boxW * 1.08 : 9999, tryPx * (isIndicBlk ? 1.26 : 1.16) * 2.45 + 6);
-                    if (
-                      spRect.height <= maxTwoLineH &&
-                      sp.scrollWidth <= boxW + 2 &&
-                      allTextZonesFit(blk) &&
-                      measureActualInkHeight(blk) <= maxAllowedBlkH
-                    ) {
-                      bestWrapPx = tryPx;
-                    } else {
-                      break;
-                    }
-                  }
-                  if (bestWrapPx >= bestPx + 2) {
-                    sp.style.fontSize = bestWrapPx + 'px';
-                    sp.dataset.fittedSize = String(bestWrapPx);
-                    grewAny = true;
-                  } else {
-                    sp.style.fontSize = snapFs;
-                    sp.style.whiteSpace = snapWs;
-                    sp.style.display = snapDisp;
-                    sp.style.lineHeight = snapLh;
-                    sp.style.transform = snapTr;
-                  }
-                } else if (grewAny) {
-                  sp.dataset.fittedSize = String(bestPx);
-                }
-              }
-
-              // Stage B: Gentle headline line-height & bottom breathing margin when extra space remains
-              if (maxAllowedBlkH - measureActualInkHeight(blk) >= 14) {
-                for (const sp of spans) {
-                  const curLh = parseFloat(sp.style.lineHeight || (isIndicBlk ? '1.28' : '1.15')) || (isIndicBlk ? 1.28 : 1.15);
-                  const maxLh = isIndicBlk ? 1.36 : 1.24;
-                  if (curLh < maxLh) {
-                    const prevLh = sp.style.lineHeight;
-                    sp.style.lineHeight = String(Math.min(maxLh, Math.round((curLh + 0.04) * 100) / 100));
-                    if (!allTextZonesFit(blk) || measureActualInkHeight(blk) > maxAllowedBlkH) {
-                      sp.style.lineHeight = prevLh;
-                    } else {
-                      grewAny = true;
-                    }
-                  }
-                }
-                if (hlWrap && maxAllowedBlkH - measureActualInkHeight(blk) >= 10) {
-                  const prevMb = hlWrap.style.marginBottom;
-                  const curMb = parseFloat(prevMb || '4') || 4;
-                  const nextMb = Math.min(12, Math.round(curMb + Math.min(8, (maxAllowedBlkH - measureActualInkHeight(blk)) * 0.25)));
-                  if (nextMb > curMb) {
-                    hlWrap.style.marginBottom = nextMb + 'px';
-                    if (!allTextZonesFit(blk) || measureActualInkHeight(blk) > maxAllowedBlkH) {
-                      hlWrap.style.marginBottom = prevMb;
-                    } else {
-                      grewAny = true;
-                    }
-                  }
-                }
-              }
-
-              if (!grewAny || !allTextZonesFit(blk)) {
-                restoreAll();
-                return 0;
-              }
-              const endInk = Math.max(startBlkH, Math.min(maxAllowedBlkH, measureActualInkHeight(blk) + 2));
-              blk.style.height = Math.round(endInk) + 'px';
-              if (!allTextZonesFit(blk)) {
-                restoreAll();
-                return 0;
-              }
-              return Math.max(0, Math.round(endInk - startBlkH));
-            };
-
-            const convertTwoZoneToSingleZone = (blk, tz, spanCols) => {
-              if (!blk || !tz) return null;
-              const payloadTag = tz.querySelector('[data-tz-payload="true"]');
-              if (!payloadTag) return null;
-              let payload = null;
-              try {
-                payload = JSON.parse(payloadTag.textContent || '{}');
-              } catch {}
-              if (!payload) return null;
-              const isIndicBlk = blk.dataset.indic === 'true';
-              const safeCols = Math.max(1, spanCols || parseInt(blk.dataset.colSpan || '1', 10) || 1);
-              const bodyFont = tz.dataset.bodyFont || (isIndicBlk ? '11.2' : '9.6');
-              const bodyLh = tz.dataset.bodyLh || (isIndicBlk ? '1.36' : '1.33');
-              const fullText = String(payload.fullBody || (Array.isArray(payload.words) ? payload.words.join(' ') : '')).trim();
-              const prefixHtml = String(payload.bulletsHtml || '') + String(payload.datelineHtml || '');
-              const bodyDiv = document.createElement('div');
-              bodyDiv.setAttribute('data-server-story-body', 'true');
-              bodyDiv.setAttribute('data-base-lh', bodyLh);
-              bodyDiv.setAttribute('data-internal-cols', String(safeCols));
-              bodyDiv.setAttribute('lang', blk.dataset.script || 'en');
-              bodyDiv.style.cssText =
-                `flex:1;min-height:0;padding:0 1px;column-count:${safeCols};column-fill:${safeCols > 1 ? 'balance' : 'auto'};column-gap:10px;column-rule:none;` +
-                `font-family:${payload.bodyFontFam || 'inherit'};font-size:${bodyFont}px;line-height:${bodyLh};color:#0f172a;` +
-                `text-align:justify;text-align-last:left;text-justify:inter-word;-webkit-hyphens:manual;hyphens:manual;` +
-                `word-spacing:0em;word-break:normal;overflow-wrap:normal;font-weight:400;overflow:hidden;`;
-              bodyDiv.innerHTML = renderParaHtmlDom(fullText, prefixHtml, false);
-              const payloadScript = document.createElement('script');
-              payloadScript.type = 'application/json';
-              payloadScript.setAttribute('data-body-payload', 'true');
-              payloadScript.textContent = JSON.stringify({ prefixHtml, bodyText: fullText });
-              const parent = tz.parentNode;
-              if (!parent) return null;
-              parent.insertBefore(bodyDiv, tz);
-              parent.insertBefore(payloadScript, tz);
-              parent.removeChild(tz);
-              return bodyDiv;
-            };
-
-            const trimTwoZoneToCompleteSentences = (blk, tz, widthPx, heightPx, spanCols, photoCapOverride) => {
-              const payloadTag = tz.querySelector('[data-tz-payload="true"]');
-              const sideEl = tz.querySelector('[data-tz-side-col="true"]');
-              const underEl = tz.querySelector('[data-tz-under="true"]');
-              if (!payloadTag || !sideEl || !underEl) return false;
-              let payload = null;
-              try {
-                payload = JSON.parse(payloadTag.textContent || '{}');
-              } catch {}
-              if (!payload || !Array.isArray(payload.words) || payload.words.length === 0) return false;
-              const fullText = payload.words.join(' ');
-              const sentences = splitCompleteSentences(fullText);
-              if (sentences.length <= 1) return false;
-
-              const origJson = payloadTag.textContent;
-              let lo = 1;
-              let hi = sentences.length - 1;
-              let best = 0;
-              while (lo <= hi) {
-                const mid = (lo + hi) >> 1;
-                const candWords = sentences.slice(0, mid).join(' ').split(/\s+/).filter(Boolean);
-                payloadTag.textContent = JSON.stringify({ ...payload, words: candWords });
-                const res = layoutTwoZoneLossless(blk, widthPx, heightPx, spanCols, photoCapOverride);
-                if (res.fits) {
-                  best = mid;
-                  lo = mid + 1;
-                } else {
-                  hi = mid - 1;
-                }
-              }
-              if (best >= 1) {
-                const finalWords = sentences.slice(0, best).join(' ').split(/\s+/).filter(Boolean);
-                payloadTag.textContent = JSON.stringify({ ...payload, words: finalWords });
-                layoutTwoZoneLossless(blk, widthPx, heightPx, spanCols, photoCapOverride);
-                blk.style.height = Math.round(heightPx) + 'px';
-                return true;
-              }
-              payloadTag.textContent = origJson;
-              return false;
-            };
-
-            const getActiveTextZones = (blk) =>
-              Array.from(
-                blk.querySelectorAll('[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]')
-              ).filter((z) => z.style.display !== 'none' && z.textContent && z.textContent.trim().length > 0);
-
-            const allTextZonesFit = (blk) => {
-              const zones = getActiveTextZones(blk);
-              if (zones.length === 0) return true;
-              return zones.every((z) => fitsColBox(z));
-            };
-
-            const measureActualInkHeight = (blk) => {
-              const blkRect = blk.getBoundingClientRect();
-              let maxInkBot = blkRect.top + 36;
-
-              const hlEl = blk.querySelector('[data-server-headline="true"]');
-              if (hlEl) maxInkBot = Math.max(maxInkBot, hlEl.getBoundingClientRect().bottom);
-              const subEl = blk.querySelector('[data-server-subhead="true"]');
-              if (subEl) maxInkBot = Math.max(maxInkBot, subEl.getBoundingClientRect().bottom);
-
-              const figs = blk.querySelectorAll('[data-server-photo-wrap="true"]');
-              for (const fig of figs) {
-                if (fig.style.display === 'none') continue;
-                const fr = fig.getBoundingClientRect();
-                if (fr.height > 2) maxInkBot = Math.max(maxInkBot, fr.bottom);
-              }
-
-              const measureTextNodeBottom = (el) => {
-                if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
-                let maxB = 0;
-                try {
-                  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-                  let node;
-                  while ((node = tw.nextNode())) {
-                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                    const r = document.createRange();
-                    r.selectNodeContents(node);
-                    const rects = r.getClientRects();
-                    for (let i = 0; i < rects.length; i++) {
-                      if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) {
-                        maxB = rects[i].bottom;
-                      }
-                    }
-                  }
-                } catch {}
-                return maxB;
-              };
-
-              const textZones = blk.querySelectorAll(
-                '[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]'
-              );
-              for (const tzEl of textZones) {
-                const tb = measureTextNodeBottom(tzEl);
-                if (tb > maxInkBot) maxInkBot = tb;
-              }
-
-              const hasJump = Boolean(blk.querySelector('[data-jump-badge="true"]'));
-              const cs = window.getComputedStyle(blk);
-              const padBot = parseFloat(cs.paddingBottom || '5') || 5;
-              return Math.ceil(maxInkBot - blkRect.top + padBot + (hasJump ? 18 : 4));
-            };
-
-            // =========================================================================
-            // LOSSLESS TWO-ZONE L-WRAP ENGINE
-            // Preserves 100% of original Telugu words (zero dropped sentences between zones!),
-            // frames photos at exact uncropped natural aspect ratio, and finds exact balanced height.
-            // =========================================================================
-            const layoutTwoZoneLossless = (blk, widthPx, maxAvailH, spanCols, maxPhotoCapOverride) => {
-              const tz = blk.querySelector('[data-server-twozone="true"]');
-              if (!tz) return { fits: false, exactH: 180 };
-              const payloadTag = tz.querySelector('[data-tz-payload="true"]');
-              const photoColEl = tz.querySelector('[data-tz-photo-col="true"]');
-              const sideEl = tz.querySelector('[data-tz-side-col="true"]');
-              const underEl = tz.querySelector('[data-tz-under="true"]');
-              const imgEl = tz.querySelector('[data-server-photo="true"]');
-              if (!payloadTag || !photoColEl || !sideEl || !underEl) {
-                return { fits: false, exactH: 180 };
-              }
-              let payload = null;
-              try {
-                payload = JSON.parse(payloadTag.textContent || '{}');
-              } catch {}
-              if (!payload || !Array.isArray(payload.words) || payload.words.length === 0) {
-                return { fits: false, exactH: 180 };
-              }
-
-              const safeMax = Math.max(120, Math.floor(maxAvailH));
-              const tzSnap = {
-                blkW: blk.style.width,
-                blkH: blk.style.height,
-                photoColW: photoColEl.style.width,
-                sideW: sideEl.style.width,
-                underDisp: underEl.style.display,
-                underColCount: underEl.style.columnCount,
-                sideColCount: sideEl.style.columnCount,
-                underHtml: underEl.innerHTML,
-                sideHtml: sideEl.innerHTML,
-                imgH: imgEl ? imgEl.style.height : '',
-                imgMaxH: imgEl ? imgEl.style.maxHeight : '',
-              };
-              const restoreTzSnap = () => {
-                blk.style.width = tzSnap.blkW;
-                blk.style.height = tzSnap.blkH;
-                photoColEl.style.width = tzSnap.photoColW;
-                sideEl.style.width = tzSnap.sideW;
-                underEl.style.display = tzSnap.underDisp;
-                underEl.style.columnCount = tzSnap.underColCount;
-                sideEl.style.columnCount = tzSnap.sideColCount;
-                underEl.innerHTML = tzSnap.underHtml;
-                sideEl.innerHTML = tzSnap.sideHtml;
-                if (imgEl) {
-                  imgEl.style.height = tzSnap.imgH;
-                  imgEl.style.maxHeight = tzSnap.imgMaxH;
-                }
-              };
-              blk.style.width = Math.round(widthPx) + 'px';
-              fitHeadlineLines(blk);
-
-              const effSpan = Math.max(3, spanCols || parseInt(blk.dataset.colSpan || '4', 10) || 4);
-              const internalCols = effSpan;
-              const photoCols = effSpan >= 5 ? 3 : effSpan === 4 ? 2 : 2;
-              const sideCols = Math.max(1, internalCols - photoCols);
-              const colGaps = (internalCols - 1) * 10;
-              const photoPctW = photoCols / internalCols;
-              const sidePctW = sideCols / internalCols;
-              photoColEl.style.width = `calc((100% - ${colGaps}px) * ${photoPctW.toFixed(4)} + ${(photoCols - 1) * 10}px)`;
-              sideEl.style.width = `calc((100% - ${colGaps}px) * ${sidePctW.toFixed(4)} + ${(sideCols - 1) * 10}px)`;
-              underEl.style.columnCount = String(photoCols);
-              underEl.style.columnGap = '10px';
-              underEl.style.textAlign = 'justify';
-              underEl.style.hyphens = 'manual';
-              sideEl.style.columnCount = String(sideCols);
-              sideEl.style.columnGap = '10px';
-              sideEl.style.textAlign = 'justify';
-              sideEl.style.hyphens = 'manual';
-
-              if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-                const natRatioTz = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
-                const approxPhotoColW = (widthPx - 12) * (photoCols / internalCols);
-                const naturalTzH = Math.round(approxPhotoColW / Math.max(0.45, natRatioTz));
-                const defaultPhotoCap = maxPhotoCapOverride || Math.min(390, Math.max(effSpan >= 5 ? 210 : effSpan === 4 ? 185 : 165, naturalTzH));
-                applyUncroppedPhotoSize(imgEl, Math.min(defaultPhotoCap, Math.max(120, safeMax - 95)));
-              }
-
-              const isRight = Boolean(payload.isRight);
-              const firstEl = isRight ? sideEl : underEl;
-              const secondEl = isRight ? underEl : sideEl;
-              const firstLead = (payload.bulletsHtml || '') + (payload.datelineHtml || '');
-              const allWords = payload.words;
-
-              const setWordsExact = (k, hideUnder) => {
-                if (hideUnder) {
-                  underEl.style.display = 'none';
-                  underEl.innerHTML = '';
-                  sideEl.innerHTML = renderParaHtmlDom(allWords.join(' '), firstLead, false);
-                  return;
-                }
-                underEl.style.display = '';
-                const w1 = allWords.slice(0, k).join(' ');
-                const w2 = allWords.slice(k).join(' ');
-                const endedSentence = k > 0 && /[.!?।]["'”’)]*$/.test(allWords[k - 1] || '');
-                firstEl.innerHTML = renderParaHtmlDom(w1, firstLead, false);
-                secondEl.innerHTML = renderParaHtmlDom(w2, '', endedSentence);
-              };
-
-              const tryHeightLossless = (tryH) => {
-                blk.style.height = Math.round(tryH) + 'px';
-                underEl.style.display = '';
-                firstEl.style.columnFill = 'auto';
-                secondEl.style.columnFill = 'auto';
-
-                const underH = underEl.clientHeight || 0;
-                if (underH < 44) {
-                  setWordsExact(allWords.length, true);
-                  if (fitsColBox(sideEl)) {
-                    if (sideCols > 1) {
-                      sideEl.style.columnFill = 'balance';
-                      if (!fitsColBox(sideEl)) sideEl.style.columnFill = 'auto';
-                    }
-                    return true;
-                  }
-                  return false;
-                }
-
-                // Binary-search max words fitting cleanly into firstEl without overflow
-                let lo = 0;
-                let hi = allWords.length;
-                let bestK = 0;
-                while (lo <= hi) {
-                  const mid = (lo + hi) >> 1;
-                  setWordsExact(mid, false);
-                  if (fitsColBox(firstEl)) {
-                    bestK = mid;
-                    lo = mid + 1;
-                  } else {
-                    hi = mid - 1;
-                  }
-                }
-
-                // Rebalance across both zones proportionally if firstEl took too much leaving secondEl hollow
-                const area1 = Math.max(1, (firstEl.clientWidth || 150) * Math.max(40, firstEl.clientHeight || 100));
-                const area2 = Math.max(1, (secondEl.clientWidth || 150) * Math.max(40, secondEl.clientHeight || 100));
-                const idealShare = Math.max(0.22, Math.min(0.76, area1 / (area1 + area2)));
-                const idealK = Math.round(allWords.length * idealShare);
-                if (bestK > idealK + Math.round(allWords.length * 0.08) && allWords.length >= 20) {
-                  const tryK = Math.min(bestK, Math.max(8, idealK));
-                  setWordsExact(tryK, false);
-                  if (fitsColBox(firstEl) && fitsColBox(secondEl)) {
-                    bestK = tryK;
-                  } else {
-                    setWordsExact(bestK, false);
-                  }
-                } else {
-                  setWordsExact(bestK, false);
-                }
-
-                if (!fitsColBox(firstEl) || !fitsColBox(secondEl)) return false;
-
-                // Balance multi-columns inside both zones when safe
-                for (const zEl of [firstEl, secondEl]) {
-                  const zc = parseInt(zEl.style.columnCount || '1', 10) || 1;
-                  if (zc > 1) {
-                    zEl.style.columnFill = 'balance';
-                    if (!fitsColBox(zEl)) zEl.style.columnFill = 'auto';
-                  }
-                }
-                return fitsColBox(firstEl) && fitsColBox(secondEl);
-              };
-
-              // First check if 100% full text fits within safeMax (restore snapshot on failure so zero mid-sentence residue!)
-              if (!tryHeightLossless(safeMax)) {
-                restoreTzSnap();
-                return { fits: false, exactH: safeMax + 40 };
-              }
-
-              // Measure real text-node bottom across sideEl & underEl (excludes empty flex container height)
-              const measureTzTextBottom = (el) => {
-                if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
-                let maxB = 0;
-                try {
-                  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-                  let node;
-                  while ((node = tw.nextNode())) {
-                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                    const r = document.createRange();
-                    r.selectNodeContents(node);
-                    const rects = r.getClientRects();
-                    for (let i = 0; i < rects.length; i++) {
-                      if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
-                    }
-                  }
-                } catch {}
-                return maxB;
-              };
-
-              // Compute lower bound from header + photo height
-              let blkTop = blk.getBoundingClientRect().top;
-              const figEl = tz.querySelector('[data-server-photo-wrap="true"]');
-              let figBot = figEl ? Math.ceil(figEl.getBoundingClientRect().bottom - blkTop + 14) : 140;
-
-              // If underEl is empty and side text stops > 26px above the photo bottom, proportionally shrink the photo
-              // (zero crop!) so the TZ box never locks in a giant white cavity beside a tall photo!
-              if (!maxPhotoCapOverride && imgEl && figEl && imgEl.complete && imgEl.naturalWidth > 16 && imgEl.naturalHeight > 16) {
-                const underEmpty = underEl.style.display === 'none' || !underEl.textContent || !underEl.textContent.trim();
-                const sideBotRel = Math.ceil(measureTzTextBottom(sideEl) - blkTop);
-                if (underEmpty && sideBotRel >= 90 && figBot > sideBotRel + 26) {
-                  const capEl = figEl.querySelector('figcaption');
-                  const capH = capEl ? Math.ceil(capEl.getBoundingClientRect().height || 16) : 0;
-                  const sideTopRel = Math.floor(sideEl.getBoundingClientRect().top - blkTop);
-                  const sideInkH = Math.max(88, sideBotRel - sideTopRel);
-                  const curImgHNow = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 160)) || 160;
-                  const targetImgH = Math.max(96, Math.round(sideInkH - capH + 4));
-                  if (targetImgH < curImgHNow - 10) {
-                    applyUncroppedPhotoSize(imgEl, targetImgH);
-                    // Also keep exact uncropped natural width inside photoColEl? No — photoColEl stays aligned to grid,
-                    // wait: applyUncroppedPhotoSize uses photoColEl width and clamps to natHAtW, so center-shrink figEl width!
-                    const natRNow = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
-                    const shrunkW = Math.max(96, Math.round(targetImgH * natRNow));
-                    if (shrunkW < (photoColEl.clientWidth || 999) - 10) {
-                      figEl.style.width = shrunkW + 'px';
-                      figEl.style.marginLeft = 'auto';
-                      figEl.style.marginRight = 'auto';
-                      imgEl.style.height = targetImgH + 'px';
-                      imgEl.style.maxHeight = targetImgH + 'px';
-                    }
-                    tryHeightLossless(safeMax);
-                    blkTop = blk.getBoundingClientRect().top;
-                    figBot = Math.ceil(figEl.getBoundingClientRect().bottom - blkTop + 14);
-                  }
-                }
-              }
-
-              let lo = Math.max(116, Math.min(safeMax, figBot));
-              let hi = safeMax;
-
-              // Tighten down to exact balanced height with +6px safety cushion (ZERO bottom-line clips, ZERO trapped gaps!)
-              const inkAtMax = measureActualInkHeight(blk);
-              if (inkAtMax >= lo && inkAtMax + 6 < hi && tryHeightLossless(inkAtMax + 6)) {
-                hi = inkAtMax + 6;
-              }
-              for (let step = 0; step < 7 && hi - lo > 6; step++) {
-                const mid = Math.floor((lo + hi) / 2);
-                if (tryHeightLossless(mid)) {
-                  hi = mid;
-                } else {
-                  lo = mid + 1;
-                }
-              }
-              let finalTzH = Math.min(safeMax, hi + 3);
-              if (!tryHeightLossless(finalTzH) || !allTextZonesFit(blk)) {
-                let recovered = false;
-                for (let bump = hi + 4; bump <= safeMax; bump += 6) {
-                  if (tryHeightLossless(bump) && allTextZonesFit(blk)) {
-                    finalTzH = bump;
-                    recovered = true;
-                    break;
-                  }
-                }
-                if (!recovered) {
-                  finalTzH = safeMax;
-                  tryHeightLossless(safeMax);
-                }
-              }
-              return { fits: allTextZonesFit(blk), exactH: finalTzH };
-            };
-
-            // =========================================================================
-            // PASS 1: NON-DESTRUCTIVE PREPARATION (100% FULL TEXT PRESERVED!)
-            // Restores full story text, fits headlines, converts portrait photos cleanly
-            // into side-by-side rows, and applies exact uncropped natural-aspect photo framing.
-            // NEVER deletes or trims Telugu sentences here!
-            // =========================================================================
-            const allBlocksInit = Array.from(document.querySelectorAll('[data-server-block-root="true"]'));
-            for (const rootEl of allBlocksInit) {
-              // Ensure 100% full story body text is present before layout begins
-              const bodyEl = rootEl.querySelector('[data-server-story-body="true"]');
-              const bodyPayloadTag = rootEl.querySelector('[data-body-payload="true"]');
-              if (bodyEl && bodyPayloadTag) {
-                try {
-                  const p = JSON.parse(bodyPayloadTag.textContent || '{}');
-                  if (p && typeof p.bodyText === 'string' && p.bodyText.length > 0) {
-                    bodyEl.innerHTML = renderParaHtmlDom(p.bodyText, p.prefixHtml || '', false);
-                  }
-                } catch {}
-              }
-
-              fitHeadlineLines(rootEl);
-
-              const tz = rootEl.querySelector('[data-server-twozone="true"]');
-              if (tz) {
-                const imgEl = tz.querySelector('[data-server-photo="true"]');
-                if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
-                  applyUncroppedPhotoSize(imgEl, 215);
-                }
-                continue;
-              }
-
-              const imgEl = rootEl.querySelector('[data-server-photo="true"]');
-              if (imgEl && bodyEl) {
-                const natW = imgEl.naturalWidth || 0;
-                const natH = imgEl.naturalHeight || 0;
-                const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
-                const rootW = rootEl.clientWidth || parseFloat(rootEl.style.width || '0') || 0;
-                if (
-                  natW > 16 &&
-                  natH > 16 &&
-                  rootW >= 250 &&
-                  figEl &&
-                  figEl.parentElement === rootEl &&
-                  bodyEl.parentElement === rootEl &&
-                  (natW / natH < 1.12 || (rootW >= 520 && natW / natH < 1.55))
-                ) {
-                  const isWideHeroSide = rootW >= 520 && natW / natH >= 1.12;
-                  const sideRow = document.createElement('div');
-                  sideRow.setAttribute('data-portrait-side-row', 'true');
-                  sideRow.setAttribute('data-wide-hero-side', isWideHeroSide ? 'true' : 'false');
-                  sideRow.style.cssText =
-                    'flex:1;min-height:0;display:flex;flex-direction:row;gap:10px;align-items:flex-start;overflow:hidden;';
-                  rootEl.insertBefore(sideRow, figEl);
-                  sideRow.appendChild(figEl);
-                  sideRow.appendChild(bodyEl);
-                  const origSpan = Math.max(2, parseInt(rootEl.dataset.colSpan || '2', 10) || 2);
-                  const photoRatio = natW / natH;
-                  const photoColsSide = isWideHeroSide ? Math.min(origSpan - 1, origSpan >= 5 ? 3 : 2) : 1;
-                  const singleColW = Math.max(92, Math.round((rootW - 12 - Math.max(0, origSpan - 1) * 10) / origSpan));
-                  const targetPhotoW = photoColsSide * singleColW + (photoColsSide - 1) * 10;
-                  const exactNatH = Math.round(targetPhotoW / photoRatio);
-                  const capSideH = isWideHeroSide ? Math.min(390, exactNatH) : Math.min(250, exactNatH);
-                  const finalPhotoW = capSideH < exactNatH ? Math.max(88, Math.round(capSideH * photoRatio)) : targetPhotoW;
-                  figEl.style.width = finalPhotoW + 'px';
-                  figEl.style.flexShrink = '0';
-                  figEl.style.margin = '0';
-                  applyUncroppedPhotoSize(imgEl, capSideH);
-                  bodyEl.style.flex = '1';
-                  bodyEl.style.minWidth = '0';
-                  bodyEl.style.height = '100%';
-                  const sideCols = Math.max(1, origSpan - photoColsSide);
-                  bodyEl.style.columnCount = String(sideCols);
-                  bodyEl.style.columnGap = '10px';
-                  bodyEl.style.columnFill = sideCols > 1 ? 'balance' : 'auto';
-                  bodyEl.style.columnRule = 'none';
-                  bodyEl.style.textAlign = 'justify';
-                  bodyEl.style.hyphens = 'manual';
-                } else {
-                  const natR = natW > 16 && natH > 16 ? natW / natH : 1.5;
-                  const natHAtW = Math.round((Math.max(120, rootW - 12)) / Math.max(0.5, natR));
-                  const proportionalCap = Math.min(440, Math.max(185, Math.round(natHAtW * 0.96)));
-                  applyUncroppedPhotoSize(imgEl, proportionalCap);
-                }
-              }
-            }
-
-            // =========================================================================
-            // PASS 2: FULL-TEXT LIVE SEQUENTIAL DTP 8-COLUMN SKYLINE TYPESETTER
-            // 1. Cross-Page Total-Area Load Balancer (prevents sparse Page 8!)
-            // 2. Live 8-column skyline placement with ZERO-CHUTE margin hugging
-            // 3. Horizontal Chute Closer (absorbs empty Col 1 / Col 8 voids)
-            // 4. Strict Uniform Broadsheet Column Widths (internalCols === colSpan ALWAYS!)
-            // 5. Exact Continuation Page-Number Badge Sync
-            // =========================================================================
-            const refitSingleZoneAtWidth = (blk, newW, spanCols, photoCapOverride) => {
-              blk.style.width = Math.round(newW) + 'px';
-              fitHeadlineLines(blk);
-
-              const safeSpan = Math.max(1, spanCols || parseInt(blk.dataset.colSpan || '1', 10) || 1);
-              const bodyEl = blk.querySelector('[data-server-story-body="true"]');
-              const imgEl = blk.querySelector('[data-server-photo="true"]');
-              const sideRow = blk.querySelector('[data-portrait-side-row="true"]');
-              const isPortraitSide = Boolean(sideRow && imgEl);
-
-              if (isPortraitSide && imgEl && bodyEl) {
-                const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
-                const natW = imgEl.naturalWidth || 3;
-                const natH = imgEl.naturalHeight || 4;
-                const natR = natW / Math.max(1, natH);
-                if ((safeSpan <= 1 || newW < 235) && figEl) {
-                  // Unwrap portrait side row cleanly in 1-col width so text isn't squished
-                  blk.insertBefore(figEl, sideRow);
-                  blk.insertBefore(bodyEl, sideRow);
-                  sideRow.remove();
-                  figEl.style.margin = '0 0 5px 0';
-                  bodyEl.style.flex = '1';
-                  bodyEl.style.height = '';
-                  bodyEl.style.columnCount = String(safeSpan);
-                  bodyEl.style.columnGap = '10px';
-                  bodyEl.style.columnFill = safeSpan > 1 ? 'balance' : 'auto';
-                  bodyEl.style.textAlign = 'justify';
-                  bodyEl.style.hyphens = 'manual';
-                  applyUncroppedPhotoSize(imgEl, photoCapOverride || 175);
-                } else if (figEl) {
-                  // Strict grid alignment: portrait = 1 col, wide hero side = 2..3 cols matching natural aspect
-                  const isWideHeroSide = sideRow.getAttribute('data-wide-hero-side') === 'true' && safeSpan >= 4;
-                  const photoColsSide = isWideHeroSide ? Math.min(safeSpan - 1, safeSpan >= 5 ? 3 : 2) : 1;
-                  const singleColW = Math.max(92, Math.round((newW - 12 - Math.max(0, safeSpan - 1) * 10) / safeSpan));
-                  const targetPhotoW = photoColsSide * singleColW + (photoColsSide - 1) * 10;
-                  const maxH = photoCapOverride || (isWideHeroSide ? 390 : 250);
-                  const natHAtW = Math.round(targetPhotoW / Math.max(0.4, natR));
-                  const resH = Math.min(maxH, natHAtW);
-                  const resW = resH < natHAtW ? Math.max(84, Math.round(resH * natR)) : targetPhotoW;
-                  figEl.style.width = resW + 'px';
-                  applyUncroppedPhotoSize(imgEl, resH);
-                  const sideCols = Math.max(1, safeSpan - photoColsSide);
-                  bodyEl.style.columnCount = String(sideCols);
-                  bodyEl.style.columnGap = '10px';
-                  bodyEl.style.columnFill = sideCols > 1 ? 'balance' : 'auto';
-                  bodyEl.style.textAlign = 'justify';
-                  bodyEl.style.hyphens = 'manual';
-                }
-                return;
-              }
-
-              // STRICT UNIFORM BROADSHEET COLUMN WIDTH LAW:
-              // A K-column story ALWAYS flows in K uniform broadsheet columns (never collapsing 2->1 or 3->2!).
-              if (bodyEl) {
-                bodyEl.style.columnCount = String(safeSpan);
-                bodyEl.style.columnGap = '10px';
-                bodyEl.style.columnFill = safeSpan > 1 ? 'balance' : 'auto';
-                bodyEl.style.textAlign = 'justify';
-                bodyEl.style.hyphens = 'manual';
-              }
-              if (imgEl && imgEl.complete && imgEl.naturalWidth > 0 && imgEl.naturalHeight > 0) {
-                const natR = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
-                const innerW = Math.max(100, newW - 12);
-                const natHAtW = Math.round(innerW / Math.max(0.5, natR));
-                // Scale photo cap proportionally to natural aspect ratio so ZERO wide hero photos become 2.98:1 slivers!
-                const minUnclippedH = Math.round(natHAtW / 1.24);
-                const capH = photoCapOverride
-                  ? Math.max(photoCapOverride, Math.min(430, minUnclippedH))
-                  : Math.min(440, Math.max(165, Math.round(natHAtW * 0.96)));
-                applyUncroppedPhotoSize(imgEl, capH);
-              }
-            };
-
-            const measureExactFitHeight = (blk, maxAvailH, spanCols) => {
-              const safeMax = Math.max(84, Math.floor(maxAvailH));
-              const tz = blk.querySelector('[data-server-twozone="true"]');
-              if (tz) {
-                const w = parseFloat(blk.style.width || String(blk.offsetWidth || 450)) || 450;
-                return layoutTwoZoneLossless(blk, w, safeMax, spanCols);
-              }
-
-              const prevH = parseFloat(blk.style.height || String(blk.offsetHeight || 160)) || 160;
-              const bodyEl = blk.querySelector('[data-server-story-body="true"]');
-              if (bodyEl) {
-                const cols = parseInt(bodyEl.style.columnCount || '1', 10) || 1;
-                bodyEl.style.columnFill = cols > 1 ? 'balance' : 'auto';
-              }
-
-              blk.style.height = safeMax + 'px';
-              if (!allTextZonesFit(blk)) {
-                blk.style.height = prevH + 'px';
-                return { fits: false, exactH: safeMax + 40 };
-              }
-
-              const inkAtMax = Math.max(76, measureActualInkHeight(blk));
-              let hi = Math.min(safeMax, Math.max(inkAtMax + 4, 80));
-              blk.style.height = hi + 'px';
-              if (!allTextZonesFit(blk)) {
-                hi = safeMax;
-                blk.style.height = hi + 'px';
-              }
-
-              let lo = Math.max(74, Math.min(hi, inkAtMax - 36));
-              for (let iter = 0; iter < 6 && hi - lo > 4; iter++) {
-                const mid = Math.floor((lo + hi) / 2);
-                blk.style.height = mid + 'px';
-                if (allTextZonesFit(blk)) {
-                  hi = mid;
-                } else {
-                  lo = mid + 1;
-                }
-              }
-              blk.style.height = hi + 'px';
-              const finalInk = measureActualInkHeight(blk);
-              if (finalInk >= 74 && finalInk < hi - 4) {
-                blk.style.height = finalInk + 'px';
-                if (allTextZonesFit(blk)) {
-                  hi = finalInk;
-                } else {
-                  blk.style.height = hi + 'px';
-                }
-              }
-              return { fits: allTextZonesFit(blk) && hi <= safeMax, exactH: hi };
-            };
-
-            const getGeom = (el) => ({
-              el,
-              top: parseFloat(el.style.top || '0') || 0,
-              left: parseFloat(el.style.left || '0') || 0,
-              width: parseFloat(el.style.width || String(el.offsetWidth || 0)) || 0,
-              height: parseFloat(el.style.height || String(el.offsetHeight || 0)) || 0,
-            });
-            const horizOverlaps = (a, b) => a.left < b.left + b.width - 3 && a.left + a.width > b.left + 3;
-
-            const updateBlockGridBorders = (blk, colStart, colSpan, colCount, bottomY, sheetEndY) => {
-              const isSpecial = blk.dataset.isSpecial === 'true';
-              if (isSpecial) return;
-              const hasRight = colStart + colSpan < colCount;
-              const hasBottom = bottomY < sheetEndY - 14;
-              blk.style.borderRight = hasRight ? '1px solid #cbd5e1' : 'none';
-              blk.style.borderBottom = hasBottom ? '1px solid #94a3b8' : 'none';
-            };
-
-            const sheets = Array.from(document.querySelectorAll('.sheet'));
-
-            // =========================================================================
-            // PRE-PASS 2: CROSS-PAGE CONTENT AREA BALANCER
-            // Prevents Page 8 (or any later page) from being starved with 45% blank space
-            // while earlier inner pages are over-packed!
-            // =========================================================================
-            const estimateBlockArea = (blk) => {
-              const txtLen = (blk.textContent || '').trim().length;
-              const isIndicBlk = blk.dataset.indic === 'true';
-              const hasPhoto = Boolean(blk.querySelector('[data-server-photo="true"]'));
-              const imgWrap = blk.querySelector('[data-server-photo-wrap="true"]');
-              const photoVisible = hasPhoto && (!imgWrap || imgWrap.style.display !== 'none');
-              const isLead = blk.dataset.role === 'LEAD';
-              const span = Math.max(1, parseInt(blk.dataset.colSpan || '2', 10) || 2);
-              const hlArea = span * 155 * (isLead ? 74 : 48);
-              const pCols = Math.max(1, Math.min(span, parseInt(blk.dataset.photoCols || String(Math.min(span, 2)), 10) || Math.min(span, 2)));
-              const pH = parseFloat(blk.dataset.photoH || '0') || (pCols >= 3 ? 168 : 138);
-              const photoArea = photoVisible ? pCols * 155 * Math.min(240, Math.max(96, pH)) : 0;
-              // Calibrated for Mallanna 11.2px / 1.36 (~58 px²/char Indic) & Nunito 9.6px / 1.33 (~44 px²/char Latin)
-              const textArea = Math.max(16000, txtLen * (isIndicBlk ? 58 : 44));
-              return hlArea + photoArea + textArea;
-            };
-
-            const getSheetUsableArea = (sheet) => {
-              const sStart = parseFloat(sheet.dataset.sheetStartY || '70') || 70;
-              const sEnd = parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
-              const cW = parseFloat(sheet.dataset.contentW || '1251') || 1251;
-              const adsArea = Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).reduce((sum, a) => {
-                const g = getGeom(a);
-                return sum + g.width * g.height;
-              }, 0);
-              return Math.max(200000, cW * Math.max(400, sEnd - sStart) - adsArea);
-            };
-
-            if (sheets.length >= 2) {
-              const usableAreas = sheets.map(getSheetUsableArea);
-              const totalUsable = usableAreas.reduce((a, b) => a + b, 0);
-              const sheetContentArea = (s) =>
-                Array.from(s.querySelectorAll('[data-server-block-root="true"]')).reduce(
-                  (sum, b) => sum + estimateBlockArea(b),
-                  0
-                );
-              const totalContent = sheets.reduce((sum, s) => sum + sheetContentArea(s), 0);
-              const avgRatio = totalContent / Math.max(1, totalUsable);
-
-              // Track newsId -> continuation page index so we NEVER move a main story past its continuation!
-              const contSheetIdxByNewsId = new Map();
-              sheets.forEach((s, idx) => {
-                for (const b of s.querySelectorAll('[data-server-block-root="true"]')) {
-                  if (b.dataset.isContinuation === 'true' && b.dataset.newsId) {
-                    contSheetIdxByNewsId.set(b.dataset.newsId, idx);
-                  }
-                }
-              });
-
-              for (let round = 0; round < 28; round++) {
-                const ratios = sheets.map((s, i) => sheetContentArea(s) / usableAreas[i]);
-                let starvedIdx = -1;
-                let minRatio = Infinity;
-                for (let i = 1; i < sheets.length; i++) {
-                  if (ratios[i] < minRatio) {
-                    minRatio = ratios[i];
-                    starvedIdx = i;
-                  }
-                }
-                if (starvedIdx < 0 || minRatio >= Math.min(0.96, avgRatio * 0.96)) break;
-
-                // Pick richest donor page (prefer inner pages first, only touch Page 1 if overloaded)
-                let donorIdx = -1;
-                let maxRatio = -1;
-                for (let i = 0; i < sheets.length; i++) {
-                  if (i === starvedIdx) continue;
-                  const minRequired =
-                    i === 0
-                      ? Math.max(1.00, avgRatio * 1.06, minRatio + 0.12)
-                      : Math.max(avgRatio * 0.99, minRatio + 0.08);
-                  if (ratios[i] > minRequired && ratios[i] > maxRatio) {
-                    const movable = Array.from(sheets[i].querySelectorAll('[data-server-block-root="true"]')).filter((b) => {
-                      if (b.dataset.role === 'LEAD' || b.dataset.isContinuation === 'true' || b.dataset.isLocked === 'true') return false;
-                      const cid = b.dataset.newsId;
-                      if (cid && contSheetIdxByNewsId.has(cid) && contSheetIdxByNewsId.get(cid) <= starvedIdx) return false;
-                      return true;
-                    });
-                    if (movable.length >= 1) {
-                      maxRatio = ratios[i];
-                      donorIdx = i;
-                    }
-                  }
-                }
-                if (donorIdx < 0) break;
-
-                const donorMovables = Array.from(sheets[donorIdx].querySelectorAll('[data-server-block-root="true"]'))
-                  .filter((b) => {
-                    if (b.dataset.role === 'LEAD' || b.dataset.isContinuation === 'true' || b.dataset.isLocked === 'true') return false;
-                    const cid = b.dataset.newsId;
-                    if (cid && contSheetIdxByNewsId.has(cid) && contSheetIdxByNewsId.get(cid) <= starvedIdx) return false;
-                    return true;
-                  })
-                  .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
-
-                if (donorMovables.length === 0) break;
-                sheets[starvedIdx].appendChild(donorMovables[0]);
-              }
-            }
-
-            const sheetStates = new Map();
-            let spilloverFromPrev = [];
-
-            for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
-              const sheet = sheets[sIdx];
-              const sheetStartY = parseFloat(sheet.dataset.sheetStartY || '70') || 70;
-              const sheetEndY = parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
-              const marginL = parseFloat(sheet.dataset.marginL || '36') || 36;
-              const contentW = parseFloat(sheet.dataset.contentW || '1251') || 1251;
-              const colCount = Math.max(4, parseInt(sheet.dataset.colCount || '8', 10) || 8);
-              const gutterW = Math.max(0, parseFloat(sheet.dataset.gutterW || '0') || 0);
-              const colW = (contentW - (colCount - 1) * gutterW) / colCount;
-              const colX = (c) => Math.round(marginL + c * (colW + gutterW));
-              const spanW = (span) => Math.round(span * colW + (span - 1) * gutterW);
-
-              const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).map(getGeom);
-              const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]'));
-              const nativeBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
-
-              for (const spilledBlk of spilloverFromPrev) {
-                sheet.appendChild(spilledBlk);
-              }
-              const incomingSpill = spilloverFromPrev;
-              spilloverFromPrev = [];
-
-              const colY = new Array(colCount).fill(sheetStartY);
-
-              const resolveSlotGeometry = (c, span) => {
-                let slotY = sheetStartY;
-                for (let k = c; k < c + span; k++) {
-                  if (colY[k] > slotY) slotY = colY[k];
-                }
-                const boxLeft = colX(c);
-                const boxW = spanW(span);
-                const testBox = { left: boxLeft, width: boxW };
-
-                let stepped = true;
-                let guard = 0;
-                while (stepped && guard < 6) {
-                  stepped = false;
-                  guard++;
-                  for (const ad of sheetAds) {
-                    if (!horizOverlaps(testBox, ad)) continue;
-                    if (slotY >= ad.top - 2 && slotY < ad.top + ad.height - 2) {
-                      slotY = Math.round(ad.top + ad.height);
-                      stepped = true;
-                    }
-                  }
-                }
-
-                let clearanceBottom = sheetEndY;
-                for (const ad of sheetAds) {
-                  if (!horizOverlaps(testBox, ad)) continue;
-                  if (ad.top >= slotY - 2 && ad.top < clearanceBottom) {
-                    clearanceBottom = Math.round(ad.top);
-                  }
-                }
-
-                let stepGap = 0;
-                for (let k = c; k < c + span; k++) {
-                  stepGap += Math.max(0, slotY - colY[k]);
-                }
-
-                return {
-                  c,
-                  span,
-                  left: boxLeft,
-                  width: boxW,
-                  slotY: Math.round(slotY),
-                  clearanceBottom: Math.round(clearanceBottom),
-                  availH: Math.round(clearanceBottom - slotY),
-                  stepGap,
-                };
-              };
-
-              // Reserve locked blocks first
-              const lockedBlocks = nativeBlocks.filter((b) => b.dataset.isLocked === 'true');
-              for (const lb of lockedBlocks) {
-                const g = getGeom(lb);
-                const c0 = Math.max(0, Math.min(colCount - 1, Math.round((g.left - marginL) / Math.max(40, colW + gutterW))));
-                const sp = Math.max(1, Math.min(colCount - c0, parseInt(lb.dataset.colSpan || '2', 10) || 2));
-                const bot = Math.round(g.top + g.height);
-                for (let k = c0; k < c0 + sp; k++) {
-                  if (bot > colY[k]) colY[k] = bot;
-                }
-              }
-
-              const unlockedNative = nativeBlocks
-                .filter((b) => b.dataset.isLocked !== 'true')
-                .map((b, idx) => ({
-                  el: b,
-                  idx,
-                  top: parseFloat(b.style.top || '0') || 0,
-                  left: parseFloat(b.style.left || '0') || 0,
-                  isLead: b.dataset.role === 'LEAD',
-                  isCont: b.dataset.isContinuation === 'true',
-                }))
-                .sort((a, b) => {
-                  if (a.isLead !== b.isLead) return a.isLead ? -1 : 1;
-                  if (a.isCont !== b.isCont) return a.isCont ? -1 : 1;
-                  if (Math.abs(a.top - b.top) > 18) return a.top - b.top;
-                  return a.left - b.left;
-                })
-                .map((item) => item.el);
-
-              const leadNative = unlockedNative.filter((b) => b.dataset.role === 'LEAD');
-              const nonLeadNative = unlockedNative.filter((b) => b.dataset.role !== 'LEAD');
-              const placementQueue = [...leadNative, ...incomingSpill, ...nonLeadNative];
-
-              const placedOnSheet = [...lockedBlocks];
-
-              // Core Live Sequential DTP Placement with ZERO-CHUTE Margin Hugging
-              const tryPlaceStoryOnSkyline = (blk, allowWidthAdapt) => {
-                const isTwoZone = Boolean(blk.querySelector('[data-server-twozone="true"]'));
-                const isPortraitSide = Boolean(blk.querySelector('[data-portrait-side-row="true"]'));
-                const origSpan = Math.max(1, Math.min(colCount, parseInt(blk.dataset.colSpan || '2', 10) || 2));
-                const origColStart = Math.max(0, Math.min(colCount - origSpan, parseInt(blk.dataset.colStart || '0', 10) || 0));
-                const isLead = blk.dataset.role === 'LEAD';
-
-                const spanCandidates = !allowWidthAdapt
-                  ? [origSpan]
-                  : isTwoZone
-                  ? Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(3, origSpan - 1)])).filter((s) => s >= 3 && s <= colCount)
-                  : isPortraitSide
-                  ? Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(2, origSpan - 1), Math.min(colCount, origSpan + 2), 1])).filter((s) => s >= 1 && s <= colCount)
-                  : Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(1, origSpan - 1), Math.min(colCount, origSpan + 2), 2, 1, 3])).filter((s) => s >= 1 && s <= colCount);
-
-                const candidates = [];
-                for (const candSpan of spanCandidates) {
-                  for (let c = 0; c <= colCount - candSpan; c++) {
-                    const slot = resolveSlotGeometry(c, candSpan);
-                    if (slot.availH < 84) continue;
-
-                    const spanDiffPenalty = Math.abs(candSpan - origSpan) * (isLead ? 70 : 34);
-                    const colDiffPenalty = Math.abs(c - origColStart) * (isLead ? 12 : 2);
-                    const stepPenalty = slot.stepGap * 0.45;
-
-                    // ZERO-CHUTE RULE: strongly penalize leaving an isolated 1-col empty margin chute at Col 0 or Col 7!
-                    let chutePenalty = 0;
-                    if (c === 1 && colY[0] < slot.slotY + 30 && sheetEndY - colY[0] > 180) {
-                      chutePenalty += 95;
-                    }
-                    if (c + candSpan === colCount - 1 && colY[colCount - 1] < slot.slotY + 30 && sheetEndY - colY[colCount - 1] > 180) {
-                      chutePenalty += 95;
-                    }
-                    // Reward flushing cleanly into trailing Col 0 or Col 7
-                    if ((c === 0 || c + candSpan === colCount) && slot.slotY <= Math.min(...colY) + 28) {
-                      chutePenalty -= 18;
-                    }
-
-                    const score = slot.slotY + stepPenalty + spanDiffPenalty + colDiffPenalty + chutePenalty;
-                    candidates.push({ ...slot, score });
-                  }
-                }
-                candidates.sort((a, b) => a.score - b.score);
-
-                const savedW = blk.style.width;
-                const savedH = blk.style.height;
-                const savedTop = blk.style.top;
-                const savedLeft = blk.style.left;
-
-                for (const cand of candidates.slice(0, 14)) {
-                  blk.style.left = cand.left + 'px';
-                  blk.style.top = cand.slotY + 'px';
-                  if (!isTwoZone) {
-                    refitSingleZoneAtWidth(blk, cand.width, cand.span);
-                  } else {
-                    blk.style.width = cand.width + 'px';
-                  }
-
-                  let fitRes = measureExactFitHeight(blk, cand.availH, cand.span);
-                  // If slightly taller than availH and has a photo, try gently scaling uncropped photo (78%)
-                  if (!fitRes.fits && blk.querySelector('[data-server-photo="true"]') && cand.availH >= 130) {
-                    if (isTwoZone) {
-                      fitRes = layoutTwoZoneLossless(blk, cand.width, cand.availH, cand.span, 155);
-                    } else {
-                      refitSingleZoneAtWidth(blk, cand.width, cand.span, 145);
-                      fitRes = measureExactFitHeight(blk, cand.availH, cand.span);
-                    }
-                  }
-
-                  if (fitRes.fits && fitRes.exactH <= cand.availH) {
-                    blk.style.height = fitRes.exactH + 'px';
-                    blk.dataset.colStart = String(cand.c);
-                    blk.dataset.colSpan = String(cand.span);
-                    const newBot = Math.round(cand.slotY + fitRes.exactH);
-                    for (let k = cand.c; k < cand.c + cand.span; k++) {
-                      colY[k] = newBot;
-                    }
-                    updateBlockGridBorders(blk, cand.c, cand.span, colCount, newBot, sheetEndY);
-                    const jb = blk.querySelector('[data-jump-badge="true"]');
-                    if (jb) {
-                      jb.style.top = 'auto';
-                      jb.style.bottom = '2px';
-                    }
-                    return true;
-                  }
-                }
-
-                blk.style.width = savedW;
-                blk.style.height = savedH;
-                blk.style.top = savedTop;
-                blk.style.left = savedLeft;
-                if (isTwoZone) {
-                  layoutTwoZoneLossless(
-                    blk,
-                    parseFloat(savedW) || 320,
-                    parseFloat(savedH) || 260,
-                    parseInt(blk.dataset.colSpan || '3', 10) || 3
-                  );
-                } else {
-                  fitHeadlineLines(blk);
-                }
-                return false;
-              };
-
-              for (const blk of placementQueue) {
-                const placed = tryPlaceStoryOnSkyline(blk, true);
-                if (placed) {
-                  placedOnSheet.push(blk);
-                } else if (sIdx + 1 < sheets.length) {
-                  spilloverFromPrev.push(blk);
-                } else {
-                  // Last page fallback: pick widest/deepest open slot and fit cleanly without cropping photos or breaking two-zone geometry!
-                  let bestSlot = null;
-                  const isTzFallback = Boolean(blk.querySelector('[data-server-twozone="true"]'));
-                  const origSpan = Math.max(1, Math.min(colCount, parseInt(blk.dataset.colSpan || '2', 10) || 2));
-                  const trySpans = isTzFallback
-                    ? Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), 4, 3, 2, 1])).filter((s) => s >= 1 && s <= colCount)
-                    : Array.from(new Set([origSpan, Math.min(colCount, origSpan + 1), Math.max(1, origSpan - 1), 2, 1])).filter((s) => s >= 1 && s <= colCount);
-                  for (const sp of trySpans) {
-                    for (let c = 0; c <= colCount - sp; c++) {
-                      const sl = resolveSlotGeometry(c, sp);
-                      if (!bestSlot || sl.availH * sl.width > bestSlot.availH * bestSlot.width) {
-                        bestSlot = sl;
-                      }
-                    }
-                  }
-                  if (bestSlot && bestSlot.availH >= 74) {
-                    blk.style.left = bestSlot.left + 'px';
-                    blk.style.top = bestSlot.slotY + 'px';
-                    const tzNode = blk.querySelector('[data-server-twozone="true"]');
-                    if (tzNode && bestSlot.span >= 3) {
-                      layoutTwoZoneLossless(blk, bestSlot.width, bestSlot.availH, bestSlot.span, 130);
-                    } else {
-                      if (tzNode) convertTwoZoneToSingleZone(blk, tzNode, bestSlot.span);
-                      refitSingleZoneAtWidth(blk, bestSlot.width, bestSlot.span, 130);
-                    }
-                    const finalH = Math.max(74, bestSlot.availH);
-                    blk.style.height = finalH + 'px';
-                    blk.dataset.colStart = String(bestSlot.c);
-                    blk.dataset.colSpan = String(bestSlot.span);
-                    for (let k = bestSlot.c; k < bestSlot.c + bestSlot.span; k++) {
-                      colY[k] = Math.round(bestSlot.slotY + finalH);
-                    }
-                    updateBlockGridBorders(blk, bestSlot.c, bestSlot.span, colCount, bestSlot.slotY + finalH, sheetEndY);
-                    placedOnSheet.push(blk);
-                  }
-                }
-              }
-
-              // BALANCED CROSS-PAGE PULLBACK: only pull into open pockets when remaining pages stay >= 84% loaded!
-              if (sIdx + 1 < sheets.length) {
-                const nextSheet = sheets[sIdx + 1];
-                let pulledCount = 0;
-                while (pulledCount < 3) {
-                  const maxOpenGap = Math.max(...colY.map((y) => sheetEndY - y));
-                  if (maxOpenGap < 160) break;
-
-                  // Check BOTH nextSheet AND total remaining future load so Page 8 is NEVER starved!
-                  let futureContent = spilloverFromPrev.reduce((sum, b) => sum + estimateBlockArea(b), 0);
-                  let futureUsable = 0;
-                  for (let f = sIdx + 1; f < sheets.length; f++) {
-                    futureUsable += getSheetUsableArea(sheets[f]);
-                    for (const fb of sheets[f].querySelectorAll('[data-server-block-root="true"]')) {
-                      futureContent += estimateBlockArea(fb);
-                    }
-                  }
-                  const nextSheetContent = Array.from(nextSheet.querySelectorAll('[data-server-block-root="true"]')).reduce(
-                    (sum, fb) => sum + estimateBlockArea(fb),
-                    0
-                  );
-                  const nextSheetRatio = nextSheetContent / Math.max(1, getSheetUsableArea(nextSheet));
-                  if (futureContent / Math.max(1, futureUsable) < 0.88 || nextSheetRatio < 0.94) break;
-
-                  const nextCandidates = Array.from(nextSheet.querySelectorAll('[data-server-block-root="true"]')).filter(
-                    (b) =>
-                      b.dataset.role !== 'LEAD' &&
-                      b.dataset.isContinuation !== 'true' &&
-                      b.dataset.isLocked !== 'true'
-                  );
-                  const totalNextStories = nextSheet.querySelectorAll('[data-server-block-root="true"]').length + spilloverFromPrev.length;
-                  if (totalNextStories <= 5 || nextCandidates.length === 0) break;
-
-                  const sortedPool = nextCandidates
-                    .slice()
-                    .sort((a, b) => {
-                      const aTz = a.querySelector('[data-server-twozone="true"]') ? 1 : 0;
-                      const bTz = b.querySelector('[data-server-twozone="true"]') ? 1 : 0;
-                      if (aTz !== bTz) return aTz - bTz;
-                      return (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0);
-                    });
-
-                  let pulledOne = false;
-                  for (const candBlk of sortedPool.slice(0, 6)) {
-                    sheet.appendChild(candBlk);
-                    if (tryPlaceStoryOnSkyline(candBlk, true)) {
-                      placedOnSheet.push(candBlk);
-                      pulledCount++;
-                      pulledOne = true;
-                      break;
-                    } else {
-                      nextSheet.appendChild(candBlk);
-                    }
-                  }
-                  if (!pulledOne) break;
-                }
-              }
-
-              // Place fillers into genuine open pockets >= 76px tall (or hide if page is full)
-              for (const fillerEl of sheetFillers) {
-                const fg = getGeom(fillerEl);
-                const fSpan = Math.max(1, Math.min(colCount, Math.round(fg.width / Math.max(40, colW + gutterW))));
-                let bestPocket = null;
-                for (let c = 0; c <= colCount - fSpan; c++) {
-                  const sl = resolveSlotGeometry(c, fSpan);
-                  if (sl.availH >= 74 && (!bestPocket || sl.availH > bestPocket.availH)) {
-                    bestPocket = sl;
-                  }
-                }
-                if (bestPocket && bestPocket.availH >= 74) {
-                  const fh = Math.min(Math.max(74, Math.round(fg.height)), bestPocket.availH);
-                  fillerEl.style.left = bestPocket.left + 'px';
-                  fillerEl.style.top = bestPocket.slotY + 'px';
-                  fillerEl.style.width = bestPocket.width + 'px';
-                  fillerEl.style.height = fh + 'px';
-                  for (let k = bestPocket.c; k < bestPocket.c + bestPocket.span; k++) {
-                    colY[k] = Math.round(bestPocket.slotY + fh);
-                  }
-                } else {
-                  fillerEl.style.display = 'none';
-                }
-              }
-
-              sheetStates.set(sheet, { sheetStartY, sheetEndY, colCount, colW, gutterW, marginL, colX, spanW });
-            }
-
-            // =========================================================================
-            // PASS 2B: REAL-HEIGHT CROSS-PAGE NEWS REBALANCE
-            // Uses ACTUAL measured Chromium column heights (not area guesses!) so if
-            // Page 8 or any later page still has >200px average bottom void while an
-            // earlier page is densely packed, real news stories shift cleanly to fill it!
-            // =========================================================================
-            if (sheets.length >= 2) {
-              const measureSheetGapMetrics = (sheet) => {
-                const st = sheetStates.get(sheet);
-                if (!st) return { avgGap: 0, maxColGap: 0 };
-                const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
-                const colBot = new Array(colCount).fill(sheetStartY);
-                for (const b of sheet.querySelectorAll('[data-server-block-root="true"]')) {
-                  const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
-                  const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
-                  const bot = (parseFloat(b.style.top || '0') || 0) + (parseFloat(b.style.height || '0') || 0);
-                  for (let k = c0; k < Math.min(colCount, c0 + sp); k++) {
-                    if (bot > colBot[k]) colBot[k] = bot;
-                  }
-                }
-                const fillerObs = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
-                  (f) => f.style.display !== 'none'
-                );
-                for (const obs of [...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')), ...fillerObs].map(getGeom)) {
-                  for (let k = 0; k < colCount; k++) {
-                    const cx = colX(k);
-                    const cw = spanW(1);
-                    if (obs.left < cx + cw - 3 && obs.left + obs.width > cx + 3) {
-                      if (obs.top + obs.height > colBot[k]) colBot[k] = obs.top + obs.height;
-                    }
-                  }
-                }
-                const colGaps = colBot.map((y) => Math.max(0, sheetEndY - y));
-                const avgGap = colGaps.reduce((acc, g) => acc + g, 0) / Math.max(1, colCount);
-                const maxColGap = Math.max(0, ...colGaps);
-                return { avgGap, maxColGap };
-              };
-
-              const tryAppendToSheetOpenSkyline = (sheet, blk) => {
-                const st = sheetStates.get(sheet);
-                if (!st) return false;
-                const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
-                const colBot = new Array(colCount).fill(sheetStartY);
-                const sheetAds = [
-                  ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
-                  ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
-                    (f) => f.style.display !== 'none'
-                  ),
-                ].map(getGeom);
-                for (const b of sheet.querySelectorAll('[data-server-block-root="true"]')) {
-                  if (b === blk) continue;
-                  const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
-                  const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
-                  const bot = (parseFloat(b.style.top || '0') || 0) + (parseFloat(b.style.height || '0') || 0);
-                  for (let k = c0; k < Math.min(colCount, c0 + sp); k++) {
-                    if (bot > colBot[k]) colBot[k] = bot;
-                  }
-                }
-                const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
-                const origSp = Math.max(1, Math.min(colCount, parseInt(blk.dataset.colSpan || '2', 10) || 2));
-                const trySpans = isTz
-                  ? Array.from(new Set([origSp, 4, 3])).filter((s) => s >= 3 && s <= colCount)
-                  : Array.from(new Set([origSp, Math.min(colCount, origSp + 1), Math.max(1, origSp - 1), 2, 3, 1])).filter((s) => s >= 1 && s <= colCount);
-
-                let bestCand = null;
-                for (const sp of trySpans) {
-                  for (let c = 0; c <= colCount - sp; c++) {
-                    let slotY = sheetStartY;
-                    for (let k = c; k < c + sp; k++) {
-                      if (colBot[k] > slotY) slotY = colBot[k];
-                    }
-                    const boxLeft = colX(c);
-                    const boxW = spanW(sp);
-                    const testBox = { left: boxLeft, width: boxW };
-                    let clearBot = sheetEndY;
-                    for (const ad of sheetAds) {
-                      if (!horizOverlaps(testBox, ad)) continue;
-                      if (slotY >= ad.top - 2 && slotY < ad.top + ad.height - 2) {
-                        slotY = Math.round(ad.top + ad.height);
-                      } else if (ad.top >= slotY - 2 && ad.top < clearBot) {
-                        clearBot = Math.round(ad.top);
-                      }
-                    }
-                    const availH = Math.round(clearBot - slotY);
-                    if (availH < 105) continue;
-                    const score = slotY + Math.abs(sp - origSp) * 28;
-                    if (!bestCand || score < bestCand.score) {
-                      bestCand = { c, sp, left: boxLeft, width: boxW, slotY: Math.round(slotY), availH, score };
-                    }
-                  }
-                }
-                if (!bestCand) return false;
-
-                sheet.appendChild(blk);
-                blk.style.left = bestCand.left + 'px';
-                blk.style.top = bestCand.slotY + 'px';
-                if (isTz) {
-                  blk.style.width = bestCand.width + 'px';
-                } else {
-                  refitSingleZoneAtWidth(blk, bestCand.width, bestCand.sp);
-                }
-                const fitRes = measureExactFitHeight(blk, bestCand.availH, bestCand.sp);
-                if (fitRes.fits && fitRes.exactH <= bestCand.availH) {
-                  blk.style.height = fitRes.exactH + 'px';
-                  blk.dataset.colStart = String(bestCand.c);
-                  blk.dataset.colSpan = String(bestCand.sp);
-                  updateBlockGridBorders(blk, bestCand.c, bestCand.sp, colCount, bestCand.slotY + fitRes.exactH, sheetEndY);
-                  return true;
-                }
-                return false;
-              };
-
-              const contMapReal = new Map();
-              sheets.forEach((s, idx) => {
-                for (const b of s.querySelectorAll('[data-server-block-root="true"]')) {
-                  if (b.dataset.isContinuation === 'true' && b.dataset.newsId) {
-                    contMapReal.set(b.dataset.newsId, idx);
-                  }
-                }
-              });
-
-              for (let rbRound = 0; rbRound < 12; rbRound++) {
-                const metrics = sheets.map(measureSheetGapMetrics);
-                let starvedIdx = -1;
-                let starvedScore = 0;
-                let starvedAvg = 0;
-                for (let i = 1; i < sheets.length; i++) {
-                  const m = metrics[i];
-                  const isStarved = m.avgGap > 105 || m.maxColGap >= 150;
-                  const score = m.avgGap + m.maxColGap * 0.45;
-                  if (isStarved && score > starvedScore) {
-                    starvedScore = score;
-                    starvedAvg = m.avgGap;
-                    starvedIdx = i;
-                  }
-                }
-                if (starvedIdx < 0) break;
-
-                let donorIdx = -1;
-                let minDonorGap = Math.max(125, starvedAvg - 55);
-                for (let i = 1; i < sheets.length; i++) {
-                  if (i === starvedIdx) continue;
-                  const blks = sheets[i].querySelectorAll('[data-server-block-root="true"]').length;
-                  if (blks >= 5 && metrics[i].avgGap < minDonorGap && metrics[i].avgGap < starvedAvg - 35) {
-                    minDonorGap = metrics[i].avgGap;
-                    donorIdx = i;
-                  }
-                }
-                if (donorIdx < 0) break;
-
-                const donorBlks = Array.from(sheets[donorIdx].querySelectorAll('[data-server-block-root="true"]'))
-                  .filter((b) => {
-                    if (b.dataset.role === 'LEAD' || b.dataset.isContinuation === 'true' || b.dataset.isLocked === 'true') return false;
-                    const nid = b.dataset.newsId;
-                    if (nid && contMapReal.has(nid) && contMapReal.get(nid) <= starvedIdx) return false;
-                    return true;
-                  })
-                  .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
-
-                let movedAny = false;
-                for (const cand of donorBlks.slice(0, 10)) {
-                  const savedState = {
-                    left: cand.style.left,
-                    top: cand.style.top,
-                    width: cand.style.width,
-                    height: cand.style.height,
-                    colStart: cand.dataset.colStart,
-                    colSpan: cand.dataset.colSpan,
-                  };
-                  if (tryAppendToSheetOpenSkyline(sheets[starvedIdx], cand)) {
-                    movedAny = true;
-                    break;
-                  } else {
-                    sheets[donorIdx].appendChild(cand);
-                    cand.style.left = savedState.left;
-                    cand.style.top = savedState.top;
-                    cand.style.width = savedState.width;
-                    cand.style.height = savedState.height;
-                    cand.dataset.colStart = savedState.colStart || '0';
-                    cand.dataset.colSpan = savedState.colSpan || '2';
-                    const spRestore = parseInt(cand.dataset.colSpan || '2', 10) || 2;
-                    if (cand.querySelector('[data-server-twozone="true"]')) {
-                      layoutTwoZoneLossless(cand, parseFloat(savedState.width) || 320, parseFloat(savedState.height) || 260, spRestore);
-                    } else {
-                      refitSingleZoneAtWidth(cand, parseFloat(savedState.width) || 320, spRestore);
-                    }
-                  }
-                }
-                if (!movedAny) break;
-              }
-            }
-
-            // =========================================================================
-            // POST-PASS A: HORIZONTAL CHUTE CLOSER
-            // Eliminates empty Col 1 / Col 8 (or interior) vertical chutes by expanding
-            // adjacent stories horizontally into empty neighboring columns!
-            // =========================================================================
-            for (const sheet of sheets) {
-              const st = sheetStates.get(sheet);
-              if (!st) continue;
-              const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
-              const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]')).map(getGeom);
-              const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
-                (f) => f.style.display !== 'none'
-              ).map(getGeom);
-
-              for (let pass = 0; pass < 4; pass++) {
-                const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
-                const colBot = new Array(colCount).fill(sheetStartY);
-                for (const b of sheetBlocks) {
-                  const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
-                  const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
-                  const bot = (parseFloat(b.style.top || '0') || 0) + (parseFloat(b.style.height || '0') || 0);
-                  for (let k = c0; k < Math.min(colCount, c0 + sp); k++) {
-                    if (bot > colBot[k]) colBot[k] = bot;
-                  }
-                }
-                for (const obs of [...sheetAds, ...sheetFillers]) {
-                  for (let k = 0; k < colCount; k++) {
-                    const cx = colX(k);
-                    const cw = spanW(1);
-                    if (obs.left < cx + cw - 3 && obs.left + obs.width > cx + 3) {
-                      const bot = obs.top + obs.height;
-                      if (bot > colBot[k]) colBot[k] = bot;
-                    }
-                  }
-                }
-
-                let closedAny = false;
-                // Inspect columns from largest empty chute first
-                const emptyCols = Array.from({ length: colCount }, (_, c) => ({ c, gap: sheetEndY - colBot[c] }))
-                  .filter((x) => x.gap > 110)
-                  .sort((a, b) => b.gap - a.gap);
-
-                for (const { c } of emptyCols) {
-                  const cLeft = colX(c);
-                  const cRight = cLeft + spanW(1);
-                  const allObstacles = [...sheetBlocks.map(getGeom), ...sheetAds, ...sheetFillers];
-
-                  // Find adjacent unlocked block whose vertical span sits completely inside the empty zone of column c
-                  const adjBlocks = sheetBlocks
-                    .filter((b) => {
-                      if (b.dataset.isLocked === 'true') return false;
-                      const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
-                      const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
-                      const touchesLeft = c0 + sp === c;
-                      const touchesRight = c0 === c + 1;
-                      if (!touchesLeft && !touchesRight) return false;
-                      const g = getGeom(b);
-                      if (g.top < colBot[c] - 8) return false;
-                      // Verify zero collision in column c across [g.top .. g.top + g.height]
-                      for (const obs of allObstacles) {
-                        if (obs.el === b) continue;
-                        if (obs.left < cRight - 3 && obs.left + obs.width > cLeft + 3) {
-                          if (obs.top < g.top + g.height - 2 && obs.top + obs.height > g.top + 2) {
-                            return false;
-                          }
-                        }
-                      }
-                      return true;
-                    })
-                    .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
-
-                  for (const blk of adjBlocks) {
-                    const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
-                    const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
-                    const newC = Math.min(c0, c);
-                    const newSp = sp + 1;
-                    const newLeft = colX(newC);
-                    const newW = spanW(newSp);
-                    const g = getGeom(blk);
-
-                    // Compute exact clearance below g.top across [newC .. newC + newSp - 1]
-                    let clearBot = sheetEndY;
-                    const testRect = { left: newLeft, width: newW };
-                    for (const obs of allObstacles) {
-                      if (obs.el === blk) continue;
-                      if (horizOverlaps(testRect, obs) && obs.top >= g.top + g.height - 1.5) {
-                        clearBot = Math.min(clearBot, Math.floor(obs.top));
-                      }
-                    }
-                    const availH = Math.round(clearBot - g.top);
-                    if (availH < 84) continue;
-
-                    const savedLeft = blk.style.left;
-                    const savedW = blk.style.width;
-                    const savedH = blk.style.height;
-                    const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
-
-                    blk.style.left = newLeft + 'px';
-                    if (isTz) {
-                      blk.style.width = newW + 'px';
-                    } else {
-                      refitSingleZoneAtWidth(blk, newW, newSp);
-                    }
-                    const fitRes = measureExactFitHeight(blk, availH, newSp);
-                    if (fitRes.fits && fitRes.exactH <= availH) {
-                      blk.style.height = fitRes.exactH + 'px';
-                      blk.dataset.colStart = String(newC);
-                      blk.dataset.colSpan = String(newSp);
-                      updateBlockGridBorders(blk, newC, newSp, colCount, g.top + fitRes.exactH, sheetEndY);
-                      closedAny = true;
-                      break;
-                    } else {
-                      blk.style.left = savedLeft;
-                      blk.style.width = savedW;
-                      blk.style.height = savedH;
-                      if (isTz) {
-                        layoutTwoZoneLossless(blk, parseFloat(savedW) || g.width, parseFloat(savedH) || g.height, sp);
-                      } else {
-                        refitSingleZoneAtWidth(blk, parseFloat(savedW) || g.width, sp);
-                      }
-                    }
-                  }
-                  if (closedAny) break;
-                }
-                if (!closedAny) break;
-              }
-            }
-
-            // =========================================================================
-            // PASS 2C: RESERVE SHORT-NEWS POCKET FILLER
-            // Scans real open rectangular column pockets (>= 92px) across all sheets
-            // and drops genuine short/unused stories from #server-reserve-pool BEFORE
-            // stretching boxes or placing editorial almanac/quote snippets!
-            // =========================================================================
-            const collectFreePocketsOnSheet = (sheet, minH) => {
-              const st = sheetStates.get(sheet);
-              if (!st) return [];
-              const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
-              const items = [
-                ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
-                ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
-                ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
-              ].map(getGeom);
-              const intervals = [];
-              for (let c = 0; c < colCount; c++) {
-                const cx = colX(c);
-                const cw = spanW(1);
-                const occ = [];
-                for (const r of items) {
-                  if (r.left < cx + cw - 3 && r.left + r.width > cx + 3) {
-                    occ.push([Math.max(sheetStartY, r.top), Math.min(sheetEndY, r.top + r.height)]);
-                  }
-                }
-                occ.sort((a, b) => a[0] - b[0]);
-                let cur = sheetStartY;
-                for (const [oTop, oBot] of occ) {
-                  if (oTop - cur >= minH) intervals.push({ col: c, top: Math.round(cur), bot: Math.round(oTop) });
-                  if (oBot > cur) cur = oBot;
-                }
-                if (sheetEndY - cur >= minH) intervals.push({ col: c, top: Math.round(cur), bot: Math.round(sheetEndY) });
-              }
-              intervals.sort((a, b) => a.top - b.top || a.col - b.col);
-              const used = new Array(intervals.length).fill(false);
-              const pockets = [];
-              for (let i = 0; i < intervals.length; i++) {
-                if (used[i]) continue;
-                used[i] = true;
-                let colStart = intervals[i].col;
-                let colEnd = colStart;
-                let top = intervals[i].top;
-                let bot = intervals[i].bot;
-                let extended = true;
-                while (extended) {
-                  extended = false;
-                  for (let j = 0; j < intervals.length; j++) {
-                    if (used[j]) continue;
-                    if (intervals[j].col === colEnd + 1 && Math.abs(intervals[j].top - top) <= 14 && Math.abs(intervals[j].bot - bot) <= 14) {
-                      used[j] = true;
-                      colEnd = intervals[j].col;
-                      top = Math.max(top, intervals[j].top);
-                      bot = Math.min(bot, intervals[j].bot);
-                      extended = true;
-                    }
-                  }
-                }
-                if (bot - top >= minH) {
-                  pockets.push({ colStart, colSpan: colEnd - colStart + 1, top, bot });
-                }
-              }
-              pockets.sort((a, b) => (b.bot - b.top) * b.colSpan - (a.bot - a.top) * a.colSpan);
-              return pockets;
-            };
-
-            // =========================================================================
-            // PASS 2B-COMPACT: TRUE UPWARD GRAVITY COMPACTION
-            // Eliminates trapped white slack BELOW/BETWEEN stacked stories (e.g. Page 4
-            // Amruth/Gutta Jwala, Page 8 every box) by tightening each unlocked block
-            // strictly to its real HarfBuzz ink height (+6px) and sliding blocks upward
-            // so all freed space consolidates into clean fillable bottom pockets!
-            // =========================================================================
-            // Helper: eliminate huge white side voids in portrait/wide-hero side-photo blocks
-            // (e.g. Page 7 Tirumala/DSC/PV Sindhu, Page 8 Fertility Control Room!)
-            // Chooses the uncropped photo column span (3 -> 2 -> 1) that minimizes |figH - textH|
-            // and never crops faces or logos.
-            const balanceSidePhotoToText = (blk) => {
-              const sideRow = blk.querySelector('[data-portrait-side-row="true"]');
-              if (!sideRow) return false;
-              const figEl = sideRow.querySelector('[data-server-photo-wrap="true"]');
-              const imgEl = figEl ? figEl.querySelector('[data-server-photo="true"]') : null;
-              const bodyEl = sideRow.querySelector('[data-server-story-body="true"]');
-              if (!figEl || !imgEl || !bodyEl || !imgEl.complete || imgEl.naturalWidth <= 16 || imgEl.naturalHeight <= 16) return false;
-              if (blk.dataset.isLocked === 'true') return false;
-
-              const spanCols = Math.max(2, parseInt(blk.dataset.colSpan || '2', 10) || 2);
-              const blkW = blk.clientWidth || parseFloat(blk.style.width || '0') || 0;
-              if (blkW < 230) return false;
-              const photoRatio = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
-              const singleColW = Math.max(92, Math.round((blkW - 12 - Math.max(0, spanCols - 1) * 10) / spanCols));
-              const captionEl = figEl.querySelector('figcaption');
-              const captionH = captionEl ? Math.ceil(captionEl.getBoundingClientRect().height || 16) : 0;
-
-              const measureBodyH = () => {
-                let top = bodyEl.getBoundingClientRect().top;
-                let maxB = top;
-                try {
-                  const tw = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT);
-                  let node;
-                  while ((node = tw.nextNode())) {
-                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                    const r = document.createRange();
-                    r.selectNodeContents(node);
-                    const rects = r.getClientRects();
-                    for (let i = 0; i < rects.length; i++) {
-                      if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
-                    }
-                  }
-                } catch {}
-                return Math.ceil(maxB - top);
-              };
-
-              const savedH = blk.style.height;
-              const maxProbeH = Math.max(parseFloat(savedH || '600') || 600, 760);
-              blk.style.height = maxProbeH + 'px';
-              bodyEl.style.height = 'auto';
-
-              const maxTryCols = Math.min(spanCols - 1, spanCols >= 5 ? 3 : spanCols >= 3 ? 2 : 1);
-              let bestChoice = null;
-              for (let pCols = maxTryCols; pCols >= 1; pCols--) {
-                const sCols = Math.max(1, spanCols - pCols);
-                const targetW = pCols * singleColW + (pCols - 1) * 10;
-                const natH = Math.round(targetW / Math.max(0.4, photoRatio));
-                const capH = pCols >= 2 ? Math.min(340, natH) : Math.min(250, natH);
-                const effW = capH < natH ? Math.max(84, Math.round(capH * photoRatio)) : targetW;
-                figEl.style.width = effW + 'px';
-                applyUncroppedPhotoSize(imgEl, capH);
-                bodyEl.style.columnCount = String(sCols);
-                bodyEl.style.columnGap = '10px';
-                bodyEl.style.columnFill = sCols > 1 ? 'balance' : 'auto';
-                bodyEl.style.textAlign = 'justify';
-                bodyEl.style.hyphens = 'manual';
-                const txtH = measureBodyH();
-                const figH = capH + captionH;
-                const totalRowH = Math.max(figH, txtH);
-                const voidPx = Math.abs(figH - txtH);
-                // Prefer compact row height AND low empty void beside photo
-                const score = totalRowH + voidPx * 0.45;
-                if (!bestChoice || score < bestChoice.score) {
-                  bestChoice = { pCols, sCols, effW, capH, txtH, figH, totalRowH, voidPx, score };
-                }
-              }
-
-              if (bestChoice) {
-                let finalCapH = bestChoice.capH;
-                let finalW = bestChoice.effW;
-                // If even 1-col photo is still > 32px taller than text, shrink proportionally (0 crop!)
-                if (bestChoice.figH > bestChoice.txtH + 32 && bestChoice.txtH >= 78) {
-                  const targetImgH = Math.max(96, Math.round(bestChoice.txtH - captionH + 8));
-                  if (targetImgH < finalCapH) {
-                    finalCapH = targetImgH;
-                    finalW = Math.max(84, Math.round(finalCapH * photoRatio));
-                  }
-                }
-                figEl.style.width = finalW + 'px';
-                applyUncroppedPhotoSize(imgEl, finalCapH);
-                bodyEl.style.columnCount = String(bestChoice.sCols);
-                bodyEl.style.columnGap = '10px';
-                bodyEl.style.columnFill = bestChoice.sCols > 1 ? 'balance' : 'auto';
-                bodyEl.style.textAlign = 'justify';
-                bodyEl.style.hyphens = 'manual';
-                bodyEl.style.height = '100%';
-              }
-              blk.style.height = savedH;
-              // Re-tighten cleanly only if shrinking photo reduced total ink below current box height
-              const newInk = Math.max(74, Math.ceil(measureActualInkHeight(blk) + 2));
-              const curH = parseFloat(savedH || String(blk.offsetHeight || 0)) || 0;
-              if (newInk < curH - 6) {
-                blk.style.height = newInk + 'px';
-                if (!allTextZonesFit(blk)) {
-                  blk.style.height = savedH;
-                } else {
-                  return true;
-                }
-              }
-              return false;
-            };
-
-            // Helper: eliminate empty cavities inside TWO-ZONE (TZ) blocks where underEl is empty
-            // and side text finishes far above the photo bottom (e.g. 5-col / 4-col TZ blocks).
-            // Shrinks photo proportionally (zero crop!) and tightens box height to real ink.
-            const rebalanceTwoZoneToText = (blk) => {
-              const tz = blk.querySelector('[data-server-twozone="true"]');
-              if (!tz || blk.dataset.isLocked === 'true') return false;
-              const figEl = tz.querySelector('[data-server-photo-wrap="true"]');
-              const imgEl = tz.querySelector('[data-server-photo="true"]');
-              const sideEl = tz.querySelector('[data-tz-side-col="true"]');
-              const underEl = tz.querySelector('[data-tz-under="true"]');
-              const photoColEl = tz.querySelector('[data-tz-photo-col="true"]');
-              if (!figEl || !imgEl || !sideEl || !underEl || !photoColEl) return false;
-              if (!imgEl.complete || imgEl.naturalWidth <= 16 || imgEl.naturalHeight <= 16) return false;
-
-              const measureZoneBot = (el) => {
-                if (!el || el.style.display === 'none' || !el.textContent || !el.textContent.trim()) return 0;
-                let maxB = 0;
-                try {
-                  const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-                  let node;
-                  while ((node = tw.nextNode())) {
-                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                    const r = document.createRange();
-                    r.selectNodeContents(node);
-                    const rects = r.getClientRects();
-                    for (let i = 0; i < rects.length; i++) {
-                      if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
-                    }
-                  }
-                } catch {}
-                return maxB;
-              };
-
-              const underEmpty = underEl.style.display === 'none' || !underEl.textContent || !underEl.textContent.trim();
-              if (!underEmpty) return false;
-              const sideBot = measureZoneBot(sideEl);
-              const figBot = figEl.getBoundingClientRect().bottom;
-              if (sideBot <= 0 || figBot <= sideBot + 26) return false;
-
-              const curImgH = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 180)) || 180;
-              const capEl = figEl.querySelector('figcaption');
-              const capH = capEl ? Math.ceil(capEl.getBoundingClientRect().height || 16) : 0;
-              const sideTop = sideEl.getBoundingClientRect().top;
-              const sideInkH = Math.max(96, Math.ceil(sideBot - sideTop));
-              const targetImgH = Math.max(96, Math.round(sideInkH - capH + 6));
-              if (targetImgH >= curImgH - 8) return false;
-
-              const prevH = blk.style.height;
-              const prevFigW = figEl.style.width;
-              const prevFigMl = figEl.style.marginLeft;
-              const prevFigMr = figEl.style.marginRight;
-              const prevImgH = imgEl.style.height;
-              const prevImgMaxH = imgEl.style.maxHeight;
-
-              const natR = imgEl.naturalWidth / Math.max(1, imgEl.naturalHeight);
-              const colW = photoColEl.clientWidth || parseFloat(photoColEl.style.width || '0') || 260;
-              const newW = Math.min(colW, Math.max(96, Math.round(targetImgH * natR)));
-              figEl.style.width = newW < colW - 4 ? newW + 'px' : '100%';
-              figEl.style.marginLeft = newW < colW - 4 ? 'auto' : '0';
-              figEl.style.marginRight = newW < colW - 4 ? 'auto' : '0';
-              imgEl.style.height = targetImgH + 'px';
-              imgEl.style.maxHeight = targetImgH + 'px';
-              imgEl.style.objectFit = 'cover';
-
-              const newInk = Math.max(82, Math.ceil(measureActualInkHeight(blk) + 2));
-              const curH = parseFloat(prevH || String(blk.offsetHeight || 0)) || 0;
-              if (newInk < curH - 6) {
-                blk.style.height = newInk + 'px';
-                if (allTextZonesFit(blk)) return true;
-              }
-              blk.style.height = prevH;
-              figEl.style.width = prevFigW;
-              figEl.style.marginLeft = prevFigMl;
-              figEl.style.marginRight = prevFigMr;
-              imgEl.style.height = prevImgH;
-              imgEl.style.maxHeight = prevImgMaxH;
-              return false;
-            };
-
-            const compactSheetUpward = (sheet, lightPass) => {
-              const st = sheetStates.get(sheet);
-              if (!st) return;
-              const { sheetStartY, sheetEndY, colCount } = st;
-              const fixedItems = [
-                ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
-                ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
-              ];
-              const maxPasses = lightPass ? 1 : 2;
-              for (let cPass = 0; cPass < maxPasses; cPass++) {
-                const blocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
-                // Step 0: Balance oversized side photos & two-zone cavities against adjacent text height (zero crop!)
-                for (const blk of blocks) {
-                  if (blk.dataset.isLocked === 'true' || blk.dataset.isContinuation === 'true') continue;
-                  if (!lightPass && blk.querySelector('[data-portrait-side-row="true"]')) {
-                    balanceSidePhotoToText(blk);
-                  } else if (blk.querySelector('[data-server-twozone="true"]')) {
-                    rebalanceTwoZoneToText(blk);
-                  }
-                }
-                // Step 1: Tighten each unlocked block vertically to its true ink height (+2px crisp clearance)
-                for (const blk of blocks) {
-                  if (blk.dataset.isLocked === 'true') continue;
-                  const curH = parseFloat(blk.style.height || String(blk.offsetHeight || 0)) || 0;
-                  if (curH <= 82) continue;
-                  const tightH = Math.max(74, Math.ceil(measureActualInkHeight(blk) + 2));
-                  if (tightH < curH - 8) {
-                    const prevH = blk.style.height;
-                    blk.style.height = tightH + 'px';
-                    if (!allTextZonesFit(blk)) {
-                      // Step back gently in +6px increments so zero text clips
-                      let safeH = curH;
-                      for (let tryH = tightH + 6; tryH < curH; tryH += 6) {
-                        blk.style.height = tryH + 'px';
-                        if (allTextZonesFit(blk)) {
-                          safeH = tryH;
-                          break;
-                        }
-                      }
-                      blk.style.height = safeH < curH ? safeH + 'px' : prevH;
-                    }
-                  }
-                }
-
-                // Step 2: Slide every unlocked block strictly upward to eliminate inter-story gaps
-                const ordered = blocks
-                  .slice()
-                  .sort((a, b) => (parseFloat(a.style.top || '0') || 0) - (parseFloat(b.style.top || '0') || 0));
-                const placedGeoms = fixedItems.map(getGeom);
-                for (const blk of ordered) {
-                  const g = getGeom(blk);
-                  if (blk.dataset.isLocked === 'true') {
-                    placedGeoms.push(g);
-                    continue;
-                  }
-                  let ceilingY = sheetStartY;
-                  for (const ob of placedGeoms) {
-                    if (ob.el === blk) continue;
-                    if (horizOverlaps(g, ob) && ob.top + ob.height <= g.top + 3) {
-                      ceilingY = Math.max(ceilingY, Math.ceil(ob.top + ob.height));
-                    }
-                  }
-                  if (g.top - ceilingY >= 6) {
-                    const newTop = Math.max(sheetStartY, Math.round(ceilingY));
-                    blk.style.top = newTop + 'px';
-                    const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
-                    const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
-                    updateBlockGridBorders(blk, c0, sp, colCount, newTop + g.height, sheetEndY);
-                    placedGeoms.push(getGeom(blk));
-                  } else {
-                    placedGeoms.push(g);
-                  }
-                }
-              }
-            };
-            for (const sheet of sheets) {
-              compactSheetUpward(sheet);
-            }
-
-            const reservePoolEl = document.getElementById('server-reserve-pool');
-            if (reservePoolEl) {
-              const svStop = new Set(['the','and','for','with','from','that','this','into','over','after','amid','news','report','state','india','govt','minister','chief','police','today','మరియు','నుంచి','నుండి','కోసం','మీద','ద్వారా','వద్ద','వ్యాఖ్యలు','సంచలన','ప్రకటన','విడుదల','ఏర్పాట్లు','విషయాలు','జిల్లాలో','రాష్ట్రంలో','భారీ','కొత్త','సమీక్ష','ప్రభుత్వ','ప్రభుత్వం','అధికారులు','నాయకులు','మంత్రులు','పోలీసులు','నివేదిక','కథనం','వార్త','కేసు','ఘటన','ఆందోళన','సమావేశం','విమర్శలు','ఆరోపణలు','నిర్ణయం','తెలంగాణ','ఆంధ్రప్రదేశ్','హైదరాబాద్','విజయవాడ','అమరావతి','తిరుపతి','విశాఖ','గుంటూరు','వరంగల్','కడప','నెల్లూరు','కర్నూలు','అనంతపురం','సీఎం','మంత్రి','ఎమ్మెల్యే','ఎంపీ','ప్రధాని','కేంద్ర','రాష్ట్ర']);
-              const svStrip = (t) => t.replace(/\p{M}+/gu, '');
-              const svSkel = (t) =>
-                t.replace(/\p{M}+/gu, '')
-                  .replace(/[\u0C00-\u0C04\u0C3E-\u0C56\u0C62\u0C63\u0900-\u0903\u093A-\u094F]/g, '')
-                  .replace(/ష/g, 'శ').replace(/ణ/g, 'న').replace(/ళ/g, 'ల')
-                  .replace(/ఖ/g, 'క').replace(/ఘ/g, 'గ').replace(/ఛ/g, 'చ').replace(/ఝ/g, 'జ')
-                  .replace(/ఠ/g, 'ట').replace(/ఢ/g, 'డ').replace(/థ/g, 'త').replace(/ధ/g, 'ద')
-                  .replace(/ఫ/g, 'ప').replace(/భ/g, 'బ').replace(/య(?=[మనరలవ])/g, '');
-              const svAcronymMap = {
-                'బీసీసీఐ': 'bcci', 'ఐపీఎల్': 'ipl', 'ఏపీఎస్ఆర్టీసీ': 'apsrtc', 'ఆర్టీసీ': 'apsrtc',
-                'ఏపీపీఎస్సీ': 'appsc', 'డీఎస్సీ': 'dsc', 'టీడీపీ': 'tdp', 'వైఎస్సార్సీపీ': 'ysrcp',
-                'వైఎస్ఆర్సీపీ': 'ysrcp', 'బీఆర్ఎస్': 'brs', 'బీజేపీ': 'bjp', 'ఆర్బీఐ': 'rbi',
-                'సెబీ': 'sebi', 'ఇస్రో': 'isro', 'జీఎస్టీ': 'gst', 'యూపీఐ': 'upi',
-                'ఎన్టీఆర్': 'ntr', 'సీబీఐ': 'cbi', 'ఎన్ఐఏ': 'nia', 'ఓటీటీ': 'ott',
-                'ఎన్‌సీపీసీఆర్': 'ncpcr', 'ఎన్సీపీసీఆర్': 'ncpcr', 'ఐవీఎఫ్': 'ivf',
-              };
-              const svTok = (el) => {
-                const hl = (el.querySelector('[data-server-headline="true"]')?.textContent || '').toLowerCase().normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[^\p{L}\p{M}\p{N}\s]/gu, ' ');
-                return Array.from(new Set(hl.split(/\s+/).map((w) => svAcronymMap[w] || w).filter((w) => w && !svStop.has(w) && (svStrip(w).length >= 2 && w.length >= 3 || /^\d{2,}$/.test(w)))));
-              };
-              const svTokMatch = (a, b) => {
-                if (a === b) return true;
-                if (/[\u0900-\u0D7F]/.test(a) && /[\u0900-\u0D7F]/.test(b)) {
-                  const ba = svStrip(a), bb = svStrip(b);
-                  if (Math.min(ba.length, bb.length) >= 3 && (ba === bb || (Math.abs(ba.length - bb.length) <= 3 && (a.startsWith(b) || b.startsWith(a) || ba.startsWith(bb) || bb.startsWith(ba))))) return true;
-                  const sa = svSkel(a), sb = svSkel(b);
-                  if (Math.min(sa.length, sb.length) >= 2 && Math.abs(sa.length - sb.length) <= 2 && (sa === sb || (Math.min(sa.length, sb.length) >= 3 && (sa.startsWith(sb) || sb.startsWith(sa))))) return true;
-                  if (Math.min(sa.length, sb.length) >= 4 && sa.slice(0, 4) === sb.slice(0, 4)) return true;
-                  return false;
-                }
-                const ml = Math.min(a.length, b.length);
-                return ml >= 5 && a.slice(0, ml >= 6 ? 5 : ml) === b.slice(0, ml >= 6 ? 5 : ml);
-              };
-              const svAcronymSet = new Set(Object.values(svAcronymMap));
-              const svIsTopicDup = (toks, existingSets) => {
-                if (toks.length < 2) return false;
-                return existingSets.some((ex) => {
-                  if (ex.length < 2) return false;
-                  const exExp = [...ex];
-                  for (let i = 0; i < ex.length - 1; i++) exExp.push(ex[i] + ex[i + 1]);
-                  let shared = 0, longShared = 0, numShared = 0, acrShared = 0;
-                  for (const ta of toks) {
-                    if (exExp.some((tb) => svTokMatch(ta, tb))) {
-                      shared++;
-                      if (/^\d{2,}$/.test(ta)) numShared++;
-                      const isAcr = svAcronymSet.has(ta);
-                      if (isAcr) acrShared++;
-                      if (ta.length >= 5 || isAcr || (/[\u0900-\u0D7F]/.test(ta) && svStrip(ta).length >= 3)) longShared++;
-                    }
-                  }
-                  if (shared < 2) {
-                    const tExp = [];
-                    for (let i = 0; i < toks.length - 1; i++) tExp.push(toks[i] + toks[i + 1]);
-                    if (tExp.some((bg) => ex.some((tb) => svTokMatch(bg, tb)))) {
-                      shared += 2;
-                      longShared += 1;
-                    }
-                  }
-                  if (shared < 2) return false;
-                  const overlap = shared / Math.max(1, Math.min(toks.length, ex.length));
-                  const jacc = shared / Math.max(1, toks.length + ex.length - shared);
-                  return shared >= 3 || (shared >= 2 && longShared >= 2 && (overlap >= 0.36 || jacc >= 0.25)) || (shared >= 2 && numShared >= 1 && longShared >= 1) || (acrShared >= 1 && shared >= 2);
-                });
-              };
-
-              const placedNewsIdsNow = new Set(
-                Array.from(document.querySelectorAll('[data-server-block-root="true"]'))
-                  .map((b) => (b.dataset.newsId || '').trim())
-                  .filter(Boolean)
-              );
-              const placedTopicSetsNow = Array.from(document.querySelectorAll('[data-server-block-root="true"]'))
-                .map(svTok)
-                .filter((t) => t.length >= 2);
-              const availReserve = Array.from(reservePoolEl.querySelectorAll('[data-reserve-block="true"]'))
-                .filter((el) => {
-                  if (placedNewsIdsNow.has((el.dataset.newsId || '').trim())) return false;
-                  const toks = svTok(el);
-                  return !svIsTopicDup(toks, placedTopicSetsNow);
-                });
-
-              // =========================================================================
-              // PASS 2C-v2: TRUE 2-PASS GLOBAL WORST-GAP-FIRST SKYLINE NEWS FILLER
-              // Always selects the sheet with the largest remaining bottom/open gap first
-              // so Pages 1-4 never starve Pages 5-8. Combines exact interior pockets with
-              // skyline bottom bands (tolerating staggered column bottoms) and picks the
-              // best-sized unused unique story using real loaded font metrics.
-              // =========================================================================
-              const measureSheetSkyline = (sheet) => {
-                const st = sheetStates.get(sheet);
-                if (!st) return null;
-                const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
-                const obstacles = [
-                  ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
-                  ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
-                  ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
-                ].map(getGeom);
-
-                const colBot = new Array(colCount).fill(sheetStartY);
-                const colLeftX = [];
-                const colRightX = [];
-                for (let c = 0; c < colCount; c++) {
-                  const lx = colX(c);
-                  colLeftX.push(lx);
-                  colRightX.push(lx + spanW(1));
-                }
-                for (const ob of obstacles) {
-                  const obR = ob.left + ob.width;
-                  const obB = ob.top + ob.height;
-                  for (let c = 0; c < colCount; c++) {
-                    if (obR > colLeftX[c] + 3 && ob.left < colRightX[c] - 3) {
-                      if (obB > colBot[c]) colBot[c] = Math.min(sheetEndY, Math.round(obB));
-                    }
-                  }
-                }
-                const colGaps = colBot.map((b) => Math.max(0, Math.round(sheetEndY - b)));
-                const avgGap = colGaps.reduce((s, v) => s + v, 0) / Math.max(1, colCount);
-                const maxGap = Math.max(...colGaps, 0);
-
-                // Build candidate skyline bottom slots (avoid skipping huge single-column holes!)
-                const skylineSlots = [];
-                const seenSlotKeys = new Set();
-                const pushSlot = (c, span, top, bot, isBottom) => {
-                  const h = Math.round(bot - top);
-                  if (h < 72 || span < 1) return;
-                  const key = `${c}:${span}:${Math.round(top / 8)}:${Math.round(bot / 8)}`;
-                  if (seenSlotKeys.has(key)) return;
-                  seenSlotKeys.add(key);
-                  skylineSlots.push({ c, span, top: Math.round(top), bot: Math.round(bot), h, isBottom });
-                };
-
-                for (let c = 0; c < colCount; c++) {
-                  for (const sp of [3, 2, 1]) {
-                    if (c + sp > colCount) continue;
-                    const botsSlice = colBot.slice(c, c + sp);
-                    const minB = Math.min(...botsSlice);
-                    const maxB = Math.max(...botsSlice);
-                    const stagger = maxB - minB;
-                    if (sp > 1 && stagger > 88) continue;
-                    const availH = sheetEndY - maxB;
-                    if (availH < 72) continue;
-                    // Confirm clear rectangle against obstacles
-                    const slL = colX(c);
-                    const slR = slL + spanW(sp);
-                    let blocked = false;
-                    for (const ob of obstacles) {
-                      if (ob.left + ob.width > slL + 3 && ob.left < slR - 3 && ob.top + ob.height > maxB + 2 && ob.top < sheetEndY - 2) {
-                        blocked = true;
-                        break;
-                      }
-                    }
-                    if (!blocked) {
-                      pushSlot(c, sp, maxB, sheetEndY, true);
-                    }
-                  }
-                }
-
-                // Also include exact interior pockets (e.g. above ads or between boxes)
-                const pockets = collectFreePocketsOnSheet(sheet, 72);
-                for (const pk of pockets) {
-                  let cCur = pk.colStart;
-                  let remC = pk.colSpan;
-                  if (remC <= 3) {
-                    pushSlot(cCur, remC, pk.top, pk.bot, pk.bot >= sheetEndY - 12);
-                  } else {
-                    while (remC > 0) {
-                      const take = remC >= 6 ? 3 : remC === 5 ? 3 : remC === 4 ? 2 : remC;
-                      pushSlot(cCur, take, pk.top, pk.bot, pk.bot >= sheetEndY - 12);
-                      cCur += take;
-                      remC -= take;
-                    }
-                  }
-                }
-
-                // Prefer deeper/wider open slots first (lower stagger, larger fillable area)
-                skylineSlots.sort((a, b) => {
-                  const scoreA = a.h * a.span + (a.isBottom ? 45 : 0) - a.top * 0.08 + (a.span === 2 ? 40 : a.span === 3 ? 65 : 0);
-                  const scoreB = b.h * b.span + (b.isBottom ? 45 : 0) - b.top * 0.08 + (b.span === 2 ? 40 : b.span === 3 ? 65 : 0);
-                  return scoreB - scoreA;
-                });
-
-                const bestSlot = skylineSlots[0] || null;
-                const totalFreePx = colGaps.reduce((s, v) => s + v, 0);
-                return { avgGap, maxGap, totalFreePx, skylineSlots, bestSlot };
-              };
-
-              const usedReserveEls = new Set();
-              const exhaustedSheets = new Set();
-              const sheetAddedCount = new Map();
-              const maxGlobalRounds = Math.min(availReserve.length + 12, 64);
-
-              for (let gRound = 0; gRound < maxGlobalRounds; gRound++) {
-                // Rank all non-exhausted sheets by largest remaining blank space (worst-gap-first)
-                const ranked = [];
-                for (const sheet of sheets) {
-                  if (exhaustedSheets.has(sheet)) continue;
-                  const prof = measureSheetSkyline(sheet);
-                  if (!prof || prof.skylineSlots.length === 0) {
-                    exhaustedSheets.add(sheet);
-                    continue;
-                  }
-                  const hasInteriorLarge = prof.skylineSlots.some((sl) => !sl.isBottom && sl.h >= 96);
-                  if (prof.avgGap <= 40 && prof.maxGap <= 96 && !hasInteriorLarge) {
-                    exhaustedSheets.add(sheet);
-                    continue;
-                  }
-                  ranked.push({ sheet, prof, added: sheetAddedCount.get(sheet) || 0 });
-                }
-                if (ranked.length === 0) break;
-
-                ranked.sort((a, b) => {
-                  const diffAvg = b.prof.avgGap - a.prof.avgGap;
-                  if (Math.abs(diffAvg) > 16) return diffAvg;
-                  const diffMax = b.prof.maxGap - a.prof.maxGap;
-                  if (Math.abs(diffMax) > 20) return diffMax;
-                  return a.added - b.added;
-                });
-
-                const target = ranked[0];
-                const { sheet, prof } = target;
-                const st = sheetStates.get(sheet);
-                const { sheetEndY, colCount, colX, spanW } = st;
-                let placedOnTarget = false;
-
-                for (const sl of prof.skylineSlots.slice(0, 5)) {
-                  const slLeft = colX(sl.c);
-                  const slW = spanW(sl.span);
-                  const idealBodyLen =
-                    sl.h >= 380 && sl.span >= 2
-                      ? Math.min(2000, Math.round(sl.h * sl.span * 1.15))
-                      : sl.h >= 210
-                      ? Math.min(1250, Math.round(sl.h * sl.span * 0.95))
-                      : Math.min(520, Math.round(sl.h * sl.span * 0.85));
-
-                  const candidates = availReserve
-                    .filter((el) => {
-                      if (usedReserveEls.has(el)) return false;
-                      const toks = svTok(el);
-                      return !svIsTopicDup(toks, placedTopicSetsNow);
-                    })
-                    .map((el) => {
-                      const bLen = parseInt(el.dataset.bodyLen || '600', 10) || 600;
-                      const hasPhoto = Boolean(el.querySelector('[data-server-photo-wrap="true"]'));
-                      const dist = Math.abs(bLen - idealBodyLen) - (hasPhoto && sl.h >= 210 && sl.span >= 2 ? 180 : 0);
-                      return { el, dist, bLen };
-                    })
-                    .sort((a, b) => a.dist - b.dist)
-                    .slice(0, 8);
-
-                  let bestChoice = null;
-                  for (const cand of candidates) {
-                    const resEl = cand.el;
-                    const figEl = resEl.querySelector('[data-server-photo-wrap="true"]');
-                    const origFigDisp = figEl ? figEl.style.display : 'none';
-                    const photoCapForSlot = Math.min(190, Math.max(104, Math.round(sl.h * 0.38)));
-                    const tryPhotoModes = figEl && origFigDisp !== 'none' && sl.h >= 200 && sl.span >= 2 ? [true, false] : [false];
-
-                    for (const keepPhoto of tryPhotoModes) {
-                      if (figEl) figEl.style.display = keepPhoto ? '' : 'none';
-                      sheet.appendChild(resEl);
-                      resEl.style.left = slLeft + 'px';
-                      resEl.style.top = sl.top + 'px';
-                      refitSingleZoneAtWidth(resEl, slW, sl.span, keepPhoto ? photoCapForSlot : undefined);
-                      const fitRes = measureExactFitHeight(resEl, sl.h, sl.span);
-                      // Always detach after trial measurement; we commit only the best choice
-                      reservePoolEl.appendChild(resEl);
-                      if (figEl) figEl.style.display = origFigDisp;
-
-                      if (fitRes.fits && fitRes.exactH <= sl.h) {
-                        const score = fitRes.exactH + (keepPhoto ? 34 : 0);
-                        if (!bestChoice || score > bestChoice.score) {
-                          bestChoice = { resEl, keepPhoto, photoCapForSlot, exactH: fitRes.exactH, score };
-                        }
-                        // Early accept if this story fills >= 82% of the slot height!
-                        if (fitRes.exactH >= sl.h * 0.82) break;
-                      }
-                    }
-                    if (bestChoice && bestChoice.exactH >= sl.h * 0.82) break;
-                  }
-
-                  if (bestChoice) {
-                    const { resEl, keepPhoto, photoCapForSlot } = bestChoice;
-                    const figEl = resEl.querySelector('[data-server-photo-wrap="true"]');
-                    if (figEl) figEl.style.display = keepPhoto ? '' : 'none';
-                    sheet.appendChild(resEl);
-                    resEl.style.left = slLeft + 'px';
-                    resEl.style.top = sl.top + 'px';
-                    refitSingleZoneAtWidth(resEl, slW, sl.span, keepPhoto ? photoCapForSlot : undefined);
-                    let commitH = Math.min(sl.h, bestChoice.exactH);
-                    resEl.style.height = commitH + 'px';
-                    if (!allTextZonesFit(resEl)) {
-                      const finalFit = measureExactFitHeight(resEl, sl.h, sl.span);
-                      commitH = finalFit.fits ? Math.min(sl.h, finalFit.exactH) : sl.h;
-                      resEl.style.height = commitH + 'px';
-                    }
-                    resEl.dataset.colStart = String(sl.c);
-                    resEl.dataset.colSpan = String(sl.span);
-                    resEl.removeAttribute('data-reserve-block');
-                    resEl.setAttribute('data-server-block-root', 'true');
-                    updateBlockGridBorders(resEl, sl.c, sl.span, colCount, sl.top + commitH, sheetEndY);
-                    usedReserveEls.add(resEl);
-                    placedNewsIdsNow.add((resEl.dataset.newsId || '').trim());
-                    const resToksNow = svTok(resEl);
-                    if (resToksNow.length >= 2) placedTopicSetsNow.push(resToksNow);
-                    sheetAddedCount.set(sheet, (sheetAddedCount.get(sheet) || 0) + 1);
-                    placedOnTarget = true;
-                    break;
-                  }
-                }
-
-                if (!placedOnTarget) {
-                  exhaustedSheets.add(sheet);
-                }
-              }
-            }
-
-            // =========================================================================
-            // PASS 2D-WIDER-EXPAND: UPWARD-ONLY 2-COL -> 3-COL / 1-COL -> 2-COL EXPANSION
-            // When no more reserve stories fit, widen adjacent unlocked photo/text blocks
-            // into open neighboring vertical column strips (NEVER shrinking column spans!).
-            // Gives landscape photos 50% more face-safe height and eliminates side chutes.
-            // =========================================================================
-            for (const sheet of sheets) {
-              const st = sheetStates.get(sheet);
-              if (!st) continue;
-              const { sheetEndY, colCount, colX, spanW } = st;
-              for (let wPass = 0; wPass < 3; wPass++) {
-                const pockets = collectFreePocketsOnSheet(sheet, 96).filter((pk) => pk.colSpan === 1);
-                if (pockets.length === 0) break;
-                const blocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
-                const ads = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
-                const fillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none');
-                const allObs = [...blocks, ...ads, ...fillers].map(getGeom);
-                let widenedAny = false;
-                for (const pk of pockets) {
-                  const adj = blocks
-                    .filter((b) => {
-                      if (b.dataset.isLocked === 'true' || b.dataset.isContinuation === 'true') return false;
-                      const c0 = parseInt(b.dataset.colStart || '0', 10) || 0;
-                      const sp = parseInt(b.dataset.colSpan || '1', 10) || 1;
-                      if (sp >= 3) return false;
-                      const rightEdge = c0 + sp;
-                      if (!(rightEdge === pk.colStart || c0 === pk.colStart + 1)) return false;
-                      const g = getGeom(b);
-                      if (g.top < pk.top - 12 || g.top + g.height > pk.bot + 12) return false;
-                      const testL = colX(pk.colStart);
-                      const testR = testL + spanW(1);
-                      for (const obs of allObs) {
-                        if (obs.el === b) continue;
-                        if (obs.left < testR - 3 && obs.left + obs.width > testL + 3 && obs.top < g.top + g.height - 2 && obs.top + obs.height > g.top + 2) {
-                          return false;
-                        }
-                      }
-                      return true;
-                    })
-                    .sort((a, b) => (parseInt(b.dataset.colSpan || '1', 10) || 1) - (parseInt(a.dataset.colSpan || '1', 10) || 1));
-
-                  for (const blk of adj) {
-                    const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
-                    const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
-                    const newC = Math.min(c0, pk.colStart);
-                    const newSp = sp + 1;
-                    const newLeft = colX(newC);
-                    const newW = spanW(newSp);
-                    const g = getGeom(blk);
-                    let clearBot = sheetEndY;
-                    const testRect = { left: newLeft, width: newW };
-                    for (const obs of allObs) {
-                      if (obs.el === blk) continue;
-                      if (horizOverlaps(testRect, obs) && obs.top >= g.top + g.height - 1.5) {
-                        clearBot = Math.min(clearBot, Math.floor(obs.top));
-                      }
-                    }
-                    const availH = Math.round(clearBot - g.top);
-                    if (availH < 84) continue;
-
-                    const savedLeft = blk.style.left;
-                    const savedW = blk.style.width;
-                    const savedH = blk.style.height;
-                    const isTz = Boolean(blk.querySelector('[data-server-twozone="true"]'));
-                    blk.style.left = newLeft + 'px';
-                    if (isTz) {
-                      blk.style.width = newW + 'px';
-                    } else {
-                      refitSingleZoneAtWidth(blk, newW, newSp);
-                    }
-                    const fitRes = measureExactFitHeight(blk, availH, newSp);
-                    if (fitRes.fits && fitRes.exactH <= availH) {
-                      blk.style.height = fitRes.exactH + 'px';
-                      blk.dataset.colStart = String(newC);
-                      blk.dataset.colSpan = String(newSp);
-                      updateBlockGridBorders(blk, newC, newSp, colCount, g.top + fitRes.exactH, sheetEndY);
-                      widenedAny = true;
-                      break;
-                    } else {
-                      blk.style.left = savedLeft;
-                      blk.style.width = savedW;
-                      blk.style.height = savedH;
-                      if (isTz) {
-                        layoutTwoZoneLossless(blk, parseFloat(savedW) || g.width, parseFloat(savedH) || g.height, sp);
-                      } else {
-                        refitSingleZoneAtWidth(blk, parseFloat(savedW) || g.width, sp);
-                      }
-                    }
-                  }
-                  if (widenedAny) break;
-                }
-                if (!widenedAny) break;
-              }
-            }
-
-            // =========================================================================
-            // POST-PASS B: UNIFORM-COLUMN BOTTOM-FLUSH EQUALIZATION
-            // 1) Headline size growth (single-line scale-up OR crisp 2-line wrap!)
-            // 2) Face-safe full-fill photo expansion
-            // 3) Body line-height / paragraph margin rhythm
-            // 4) Balanced bottom-flush snap (up to 165px) preserving uniform columns
-            // =========================================================================
-            for (const sheet of sheets) {
-              const st = sheetStates.get(sheet);
-              if (!st) continue;
-              const sheetPageNum = parseInt(sheet.dataset.pageNum || '1', 10) || 1;
-              const { sheetEndY, colCount } = st;
-              const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
-              const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
-                (f) => f.style.display !== 'none'
-              );
-
-              for (let eqPass = 0; eqPass < 3; eqPass++) {
-                const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'))
-                  .sort((a, b) => {
-                    const ga = getGeom(a);
-                    const gb = getGeom(b);
-                    return (gb.top + gb.height) - (ga.top + ga.height);
-                  });
-                const allItems = [...sheetBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
-
-                for (const blk of sheetBlocks) {
-                  if (blk.dataset.isLocked === 'true') continue;
-                  const g = getGeom(blk);
-                  const blkBottom = g.top + g.height;
-                  let limitY = sheetEndY;
-                  for (const other of allItems) {
-                    if (other.el === blk) continue;
-                    if (horizOverlaps(g, other) && other.top >= blkBottom - 1.5) {
-                      limitY = Math.min(limitY, Math.floor(other.top));
-                    }
-                  }
-                  let gapBelow = Math.round(limitY - blkBottom);
-                  if (gapBelow < 8) continue;
-
-                  const bodyEl = blk.querySelector('[data-server-story-body="true"]');
-                  const tzEl = blk.querySelector('[data-server-twozone="true"]');
-                  const imgEl = blk.querySelector('[data-server-photo="true"]');
-                  const isPortraitSide = Boolean(imgEl && imgEl.closest('[data-portrait-side-row="true"]'));
-                  const blkColSpan = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
-
-                  // Preserve STRICT uniform broadsheet column width (NEVER step down columnCount into giant single columns!)
-
-                  // Strategy 1 (Image First!): Expand photo inside its strict Face-Safe Smart-Crop Envelope (up to 1.28x vertical, ZERO cut faces, ZERO phantom air!)
-                  if (imgEl && !isPortraitSide && gapBelow >= 12 && imgEl.complete && imgEl.naturalWidth > 16 && imgEl.naturalHeight > 16) {
-                    const curG = getGeom(blk);
-                    const figEl = imgEl.closest('[data-server-photo-wrap="true"]');
-                    const hostEl = figEl?.parentElement || imgEl.parentElement;
-                    const hostW = hostEl?.clientWidth || curG.width - 12;
-                    const curImgH = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || 130)) || 130;
-                    const photoHardCap = blkColSpan >= 5 ? 540 : blkColSpan >= 3 ? 490 : 460;
-                    const maxSafePhotoH = getMaxFaceSafePhotoH(imgEl, hostW, photoHardCap, true);
-                    const targetAdd = Math.min(gapBelow, Math.max(0, maxSafePhotoH - curImgH));
-                    if (targetAdd >= 8) {
-                      const prevH = curG.height;
-                      const maxBoxH = Math.floor(limitY - curG.top);
-                      if (tzEl) {
-                        const sp = parseInt(blk.dataset.colSpan || '4', 10) || 4;
-                        const prevImgH = curImgH;
-                        const res = layoutTwoZoneLossless(blk, curG.width, maxBoxH, sp, curImgH + targetAdd);
-                        const postInk = measureActualInkHeight(blk);
-                        const postH = parseFloat(blk.style.height || String(res.exactH || prevH)) || prevH;
-                        const newImgHNow = parseFloat(imgEl.style.height || String(imgEl.offsetHeight || prevImgH)) || prevImgH;
-                        if (!res.fits || res.exactH > maxBoxH || newImgHNow <= prevImgH + 2 || postH - postInk > 14) {
-                          layoutTwoZoneLossless(blk, curG.width, prevH, sp, prevImgH);
-                        }
-                      } else {
-                        const tryBoxH = Math.min(maxBoxH, Math.round(prevH + targetAdd));
-                        blk.style.height = tryBoxH + 'px';
-                        const actualImgH = applyUncroppedPhotoSize(imgEl, curImgH + targetAdd, true);
-                        if (actualImgH <= curImgH + 2 || !allTextZonesFit(blk)) {
-                          blk.style.height = prevH + 'px';
-                          applyUncroppedPhotoSize(imgEl, curImgH, false);
-                        } else {
-                          const newInk = measureActualInkHeight(blk);
-                          const snapH = Math.min(maxBoxH, Math.max(prevH, newInk + 2));
-                          blk.style.height = snapH + 'px';
-                          if (!allTextZonesFit(blk)) {
-                            // Never dump tryBoxH as an inflated white cavity — revert cleanly!
-                            blk.style.height = prevH + 'px';
-                            applyUncroppedPhotoSize(imgEl, curImgH, false);
-                          }
-                        }
-                      }
-                    }
-                  }
-
-                  // Strategy 2 (Headline Second!): Grow Headline Size slightly (single-line step-up or crisp 2-line wrap) if slack remains!
-                  const afterImgG = getGeom(blk);
-                  gapBelow = Math.round(limitY - (afterImgG.top + afterImgG.height));
-                  if (gapBelow >= 12) {
-                    const maxHlExtra = Math.min(gapBelow, Math.max(0, Math.floor(limitY - (afterImgG.top + afterImgG.height))));
-                    if (maxHlExtra >= 12) {
-                      tryGrowBlockHeadlines(blk, maxHlExtra, sheetPageNum);
-                      // Hard clamp against limitY so ZERO overlap is mathematically possible
-                      const postHlG = getGeom(blk);
-                      if (postHlG.top + postHlG.height > limitY) {
-                        blk.style.height = Math.max(74, Math.floor(limitY - postHlG.top)) + 'px';
-                      }
-                    }
-                  }
-
-                  // Strategy 3: STRICTLY LOCKED body line-height (zero per-box line-spacing drift!)
-                  // Only allow gentle paragraph/top-bottom micro-balance padding (<= 24px total) to align cleanly with neighbors.
-                  const afterG = getGeom(blk);
-                  gapBelow = Math.round(limitY - (afterG.top + afterG.height));
-                  if (gapBelow >= 6 && gapBelow <= 180) {
-                    const prevH = afterG.height;
-                    const maxBoxH = Math.floor(limitY - afterG.top);
-                    const inkNow = measureActualInkHeight(blk);
-                    const maxTightFlushH = Math.min(maxBoxH, Math.round(inkNow + 8));
-                    if (maxTightFlushH > prevH) {
-                      blk.style.height = maxTightFlushH + 'px';
-                      const leftoverAir = Math.max(0, maxTightFlushH - inkNow);
-                      if (leftoverAir >= 8) {
-                        const padTopExtra = Math.min(5, Math.round(leftoverAir * 0.35));
-                        const padBotExtra = Math.min(5, Math.round(leftoverAir * 0.35));
-                        const curPadTop = parseFloat(window.getComputedStyle(blk).paddingTop || '5') || 5;
-                        const curPadBot = parseFloat(window.getComputedStyle(blk).paddingBottom || '5') || 5;
-                        blk.style.paddingTop = Math.round(curPadTop + padTopExtra) + 'px';
-                        blk.style.paddingBottom = Math.round(curPadBot + padBotExtra) + 'px';
-                        if (!allTextZonesFit(blk)) {
-                          blk.style.paddingTop = Math.round(curPadTop) + 'px';
-                          blk.style.paddingBottom = Math.round(curPadBot) + 'px';
-                        }
-                      }
-                    }
-                    const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
-                    const sp = parseInt(blk.dataset.colSpan || '1', 10) || 1;
-                    const endG = getGeom(blk);
-                    updateBlockGridBorders(blk, c0, sp, colCount, endG.top + endG.height, sheetEndY);
-                  }
-                }
-              }
-
-              // Vertical Stack Cascade: if a bottom block still leaves >55px open to footer/ad,
-              // allow unlocked upper blocks inside the exact same horizontal column band to grow
-              // cleanly (column step-down, uncropped photo growth, gentle leading) and shift the
-              // lower stack down by addH so columns land flush with zero white voids.
-              for (let cascPass = 0; cascPass < 2; cascPass++) {
-                const curBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
-                const curAll = [...curBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
-                const bottomCandidates = curBlocks
-                  .filter((b) => b.dataset.isLocked !== 'true')
-                  .sort((a, b) => {
-                    const ga = getGeom(a);
-                    const gb = getGeom(b);
-                    return (gb.top + gb.height) - (ga.top + ga.height);
-                  });
-
-                for (const botBlk of bottomCandidates) {
-                  const bg = getGeom(botBlk);
-                  const botEnd = bg.top + bg.height;
-                  let limitY = sheetEndY;
-                  for (const other of curAll) {
-                    if (other.el === botBlk) continue;
-                    if (horizOverlaps(bg, other) && other.top >= botEnd - 1.5) {
-                      limitY = Math.min(limitY, Math.floor(other.top));
-                    }
-                  }
-                  let remGap = Math.round(limitY - botEnd);
-                  if (remGap <= 55) continue;
-
-                  // Find unlocked blocks strictly above botBlk contained inside botBlk's horizontal band
-                  const upperBand = curBlocks
-                    .filter((u) => {
-                      if (u === botBlk || u.dataset.isLocked === 'true') return false;
-                      const ug = getGeom(u);
-                      return (
-                        ug.top + ug.height <= bg.top + 6 &&
-                        ug.left >= bg.left - 4 &&
-                        ug.left + ug.width <= bg.left + bg.width + 4
-                      );
-                    })
-                    .sort((a, b) => getGeom(b).top - getGeom(a).top);
-
-                  for (const upBlk of upperBand) {
-                    if (remGap <= 28) break;
-                    const ug = getGeom(upBlk);
-                    // Ensure shifting everything under upBlk inside ug's band won't collide with outside blocks/ads
-                    const dependents = curBlocks.filter((d) => {
-                      if (d === upBlk) return false;
-                      const dg = getGeom(d);
-                      return dg.top >= ug.top + ug.height - 1.5 && horizOverlaps(ug, dg);
-                    });
-                    // Only cascade if every dependent lies completely within ug's horizontal band and isn't locked
-                    const safeCascade =
-                      dependents.length > 0 &&
-                      dependents.every((d) => {
-                        if (d.dataset.isLocked === 'true') return false;
-                        const dg = getGeom(d);
-                        return dg.left >= ug.left - 4 && dg.left + dg.width <= ug.left + ug.width + 4;
-                      });
-                    if (!safeCascade) continue;
-
-                    // Compute tightest clearance below the lowest dependent
-                    let stackClearance = remGap;
-                    for (const d of dependents) {
-                      const dg = getGeom(d);
-                      const dEnd = dg.top + dg.height;
-                      let dLimit = sheetEndY;
-                      for (const o of curAll) {
-                        if (o.el === d || dependents.includes(o.el) || o.el === upBlk) continue;
-                        if (horizOverlaps(dg, o) && o.top >= dEnd - 1.5) {
-                          dLimit = Math.min(dLimit, Math.floor(o.top));
-                        }
-                      }
-                      stackClearance = Math.min(stackClearance, Math.round(dLimit - dEnd));
-                    }
-                    if (stackClearance <= 24) continue;
-
-                    const prevUpH = ug.height;
-                    const upBody = upBlk.querySelector('[data-server-story-body="true"]');
-                    const upTz = upBlk.querySelector('[data-server-twozone="true"]');
-                    const upImg = upBlk.querySelector('[data-server-photo="true"]');
-                    const upIsPSide = Boolean(upImg && upImg.closest('[data-portrait-side-row="true"]'));
-
-                    // Grow upper block cleanly: ONLY real uncropped photo/headline growth snapped strictly to true ink!
-                    // NEVER inflate upBlk.style.height with phantom addPhoto air!
-                    let grownH = prevUpH;
-                    if (upImg && !upIsPSide && !upTz && upImg.complete && upImg.naturalWidth > 16 && upImg.naturalHeight > 16) {
-                      const figEl = upImg.closest('[data-server-photo-wrap="true"]');
-                      const hostW = (figEl?.parentElement || upImg.parentElement)?.clientWidth || ug.width - 12;
-                      const curImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || 120)) || 120;
-                      const maxSafeUpH = getMaxFaceSafePhotoH(upImg, hostW, 460);
-                      const addPhoto = Math.min(stackClearance, Math.max(0, maxSafeUpH - curImgH));
-                      if (addPhoto >= 10) {
-                        upBlk.style.height = Math.round(prevUpH + addPhoto) + 'px';
-                        const actualImgH = applyUncroppedPhotoSize(upImg, Math.round(curImgH + addPhoto));
-                        if (actualImgH > curImgH + 2 && allTextZonesFit(upBlk)) {
-                          const inkAfter = Math.min(Math.round(prevUpH + stackClearance), Math.max(prevUpH, measureActualInkHeight(upBlk) + 2));
-                          upBlk.style.height = inkAfter + 'px';
-                          if (allTextZonesFit(upBlk) && inkAfter > prevUpH + 2) {
-                            grownH = inkAfter;
-                          } else {
-                            applyUncroppedPhotoSize(upImg, Math.round(curImgH));
-                            upBlk.style.height = prevUpH + 'px';
-                          }
-                        } else {
-                          applyUncroppedPhotoSize(upImg, Math.round(curImgH));
-                          upBlk.style.height = prevUpH + 'px';
-                        }
-                      }
-                    } else if (upTz && upImg && upImg.complete && upImg.naturalWidth > 16 && upImg.naturalHeight > 16) {
-                      const figEl = upImg.closest('[data-server-photo-wrap="true"]');
-                      const hostW = (figEl?.parentElement || upImg.parentElement)?.clientWidth || Math.round(ug.width * 0.5);
-                      const curImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || 150)) || 150;
-                      const maxSafeUpH = getMaxFaceSafePhotoH(upImg, hostW, 460);
-                      const addPhoto = Math.min(stackClearance, Math.max(0, maxSafeUpH - curImgH));
-                      if (addPhoto >= 10) {
-                        const upSp = parseInt(upBlk.dataset.colSpan || '4', 10) || 4;
-                        const maxTryTzH = Math.round(prevUpH + stackClearance);
-                        const res = layoutTwoZoneLossless(upBlk, ug.width, maxTryTzH, upSp, Math.round(curImgH + addPhoto));
-                        const postImgH = parseFloat(upImg.style.height || String(upImg.offsetHeight || curImgH)) || curImgH;
-                        const postInk = measureActualInkHeight(upBlk);
-                        const postH = Math.round(getGeom(upBlk).height);
-                        if (res.fits && postImgH > curImgH + 2 && postH > prevUpH + 2 && postH <= maxTryTzH && postH - postInk <= 14) {
-                          grownH = postH;
-                        } else {
-                          layoutTwoZoneLossless(upBlk, ug.width, prevUpH, upSp, curImgH);
-                        }
-                      }
-                    }
-                    if (grownH === prevUpH && stackClearance >= 18) {
-                      tryGrowBlockHeadlines(upBlk, stackClearance, sheetPageNum);
-                      const postHlInk = Math.min(Math.round(prevUpH + stackClearance), Math.max(prevUpH, measureActualInkHeight(upBlk) + 2));
-                      const postHlH = Math.round(getGeom(upBlk).height);
-                      if (postHlH > postHlInk + 4) {
-                        upBlk.style.height = postHlInk + 'px';
-                      }
-                      const finalHlH = Math.round(getGeom(upBlk).height);
-                      if (finalHlH > prevUpH && finalHlH - prevUpH <= stackClearance && allTextZonesFit(upBlk)) {
-                        grownH = finalHlH;
-                      } else if (finalHlH > prevUpH + stackClearance) {
-                        upBlk.style.height = Math.round(prevUpH + stackClearance) + 'px';
-                        grownH = Math.round(prevUpH + stackClearance);
-                      }
-                    }
-
-                    const deltaH = Math.round(grownH - prevUpH);
-                    if (deltaH > 0 && deltaH <= stackClearance) {
-                      for (const d of dependents) {
-                        const dg = getGeom(d);
-                        d.style.top = Math.round(dg.top + deltaH) + 'px';
-                        const dc0 = parseInt(d.dataset.colStart || '0', 10) || 0;
-                        const dsp = parseInt(d.dataset.colSpan || '1', 10) || 1;
-                        updateBlockGridBorders(d, dc0, dsp, colCount, dg.top + deltaH + dg.height, sheetEndY);
-                      }
-                      remGap -= deltaH;
-                    }
-                  }
-                }
-              }
-
-              // Hard zero-overlap invariant: clamp any block whose bottom crept past a neighbor's top
-              {
-                const postAll = [
-                  ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
-                  ...sheetFillers,
-                  ...sheetAds,
-                ].map(getGeom);
-                for (const a of postAll) {
-                  if (a.el.dataset.isLocked === 'true' || a.el.getAttribute('data-server-block-root') !== 'true') continue;
-                  let ceiling = sheetEndY;
-                  for (const b of postAll) {
-                    if (b.el === a.el) continue;
-                    if (horizOverlaps(a, b) && b.top > a.top + 8) {
-                      ceiling = Math.min(ceiling, Math.floor(b.top));
-                    }
-                  }
-                  if (a.top + a.height > ceiling) {
-                    a.el.style.height = Math.max(74, Math.floor(ceiling - a.top)) + 'px';
-                    a.height = Math.max(74, Math.floor(ceiling - a.top));
-                  }
-                }
-              }
-
-              // Final Zero-IntraBox-Gap Sweep (lightweight 1-pass): guarantee NO block on any sheet retains > ~10px white void
-              // above its bottom rule (rebalances TZ cavities & slides freed air cleanly to page bottom!)
-              compactSheetUpward(sheet, true);
-            }
-
-            // =========================================================================
-            // PASS 2E: STRICT 2 CM x 1 COL MICRO-FILLER SEAL (MAX 76px x 1 COLUMN!)
-            // Large/medium spaces (> 76px or >= 2 cols) NEVER receive neeti vakyalu or
-            // quotes — they are filled strictly by real news, headline growth, photos,
-            // and clean bottom-flush alignment above. Only tiny <= 76px x 1-col pockets
-            // may hold a crisp 1-2 line proverb/maxim in the edition's true script!
-            // =========================================================================
-            {
-              const MAX_MICRO_FILLER_H_PX = 76;
-              let fillerCatalogList = [];
-              const catNode = document.getElementById('server-filler-catalog');
-              if (catNode) {
-                try {
-                  fillerCatalogList = JSON.parse(catNode.textContent || '[]').filter(
-                    (f) => f && f.title && f.body && f.kind !== 'promo'
-                  );
-                } catch {}
-              }
-              if (fillerCatalogList.length > 0) {
-                const editionUsedFillerTitles = new Set();
-                sheets.forEach((sheet, sIdx) => {
-                  const st = sheetStates.get(sheet);
-                  if (!st) return;
-                  const { colX, spanW } = st;
-                  const existingFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
-                    (f) => f.style.display !== 'none'
-                  );
-                  let placedFillerCount = existingFillers.length;
-                  if (placedFillerCount >= 2) return;
-                  const usedTitles = new Set(
-                    existingFillers.map((el) => (el.dataset.fillerTitle || '').trim()).filter(Boolean)
-                  );
-                  for (const t of usedTitles) editionUsedFillerTitles.add(t);
-                  const isIndicSheet = Boolean(sheet.querySelector('[data-server-block-root="true"][data-indic="true"]'));
-                  const folioFontFam = isIndicSheet
-                    ? "'Ramabhadra', 'Noto Sans Telugu', sans-serif"
-                    : "'Georgia', 'Times New Roman', serif";
-                  const bodyFontFallback = isIndicSheet
-                    ? "'Mallanna', sans-serif"
-                    : "'Nunito', sans-serif";
-
-                  const pockets = collectFreePocketsOnSheet(sheet, 46);
-                  for (const pk of pockets) {
-                    if (placedFillerCount >= 2) break;
-                    const pkH = pk.bot - pk.top;
-                    // STRICT USER RULE: NEVER place neeti vakyalu/quotes in medium or large spaces (> 2cm or >= 2 cols)!
-                    if (pk.colSpan !== 1 || pkH < 46 || pkH > 84) continue;
-
-                    let pick = null;
-                    const startIdx = (sIdx * 2 + placedFillerCount) % fillerCatalogList.length;
-                    for (let att = 0; att < fillerCatalogList.length; att++) {
-                      const cand = fillerCatalogList[(startIdx + att) % fillerCatalogList.length];
-                      if (!usedTitles.has(cand.title) && !editionUsedFillerTitles.has(cand.title)) {
-                        pick = cand;
-                        break;
-                      }
-                    }
-                    if (!pick) {
-                      for (let att = 0; att < fillerCatalogList.length; att++) {
-                        const cand = fillerCatalogList[(startIdx + att) % fillerCatalogList.length];
-                        if (!usedTitles.has(cand.title)) {
-                          pick = cand;
-                          break;
-                        }
-                      }
-                    }
-                    if (!pick) pick = fillerCatalogList[startIdx];
-                    usedTitles.add(pick.title);
-                    editionUsedFillerTitles.add(pick.title);
-
-                    const fx = colX(pk.colStart);
-                    const fw = spanW(1);
-                    const fh = Math.min(MAX_MICRO_FILLER_H_PX, Math.max(46, Math.round(pkH)));
-                    const accent =
-                      pick.accentHex && /^#(0f172a|991b1b|1e3a8a|334155|7f1d1d)$/i.test(pick.accentHex)
-                        ? pick.accentHex
-                        : '#0f172a';
-                    const bgSurface = pick.bgHex === '#f8fafc' ? '#f8fafc' : '#ffffff';
-
-                    const div = document.createElement('div');
-                    div.setAttribute('data-server-filler', 'true');
-                    div.setAttribute('data-filler-title', pick.title);
-                    div.style.cssText = `position:absolute;top:${Math.round(pk.top)}px;left:${Math.round(fx)}px;width:${Math.round(fw)}px;height:${Math.round(fh)}px;box-sizing:border-box;border:1px solid #0f172a;border-top:2px solid ${accent};background:${bgSurface};display:flex;flex-direction:column;justify-content:space-between;overflow:hidden;font-family:${bodyFontFallback};`;
-
-                    const hdr = document.createElement('div');
-                    hdr.style.cssText = `background:#ffffff;color:${accent};font-family:${folioFontFam};font-size:8.5px;font-weight:700;letter-spacing:0.01em;text-align:center;padding:2px 5px;line-height:1.18;border-bottom:0.75px solid #cbd5e1;flex-shrink:0;white-space:nowrap;overflow:hidden;`;
-                    hdr.textContent = pick.title;
-                    div.appendChild(hdr);
-
-                    const rawMicroBody = String(pick.shortBody || pick.body || '').trim();
-                    const hasInlineDashAttr = /\s*[—–]\s*\S+/.test(rawMicroBody);
-                    const cleanMicroBody = pick.attribution && hasInlineDashAttr
-                      ? rawMicroBody.replace(/\s*[—–]\s*[^—–]+$/, '').trim()
-                      : rawMicroBody;
-                    const bd = document.createElement('div');
-                    bd.style.cssText = `flex:1;min-height:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:2.5px 6px;font-size:${fh >= 64 ? '9.1px' : '8.5px'};line-height:1.22;color:#0f172a;font-weight:400;overflow:hidden;`;
-                    bd.textContent = cleanMicroBody || rawMicroBody;
-                    div.appendChild(bd);
-
-                    if (pick.attribution && fh >= 70 && (cleanMicroBody || !hasInlineDashAttr)) {
-                      const attEl = document.createElement('div');
-                      attEl.style.cssText = 'font-size:7.4px;color:#475569;text-align:right;padding:1px 5px;border-top:0.5px solid #e2e8f0;background:#ffffff;flex-shrink:0;line-height:1.15;';
-                      attEl.textContent = pick.attribution;
-                      div.appendChild(attEl);
-                    }
-                    sheet.appendChild(div);
-                    // Shrink body slightly if tight inside <= 76px box; drop rather than clipping!
-                    if (bd.scrollHeight > bd.clientHeight + 2) {
-                      bd.style.fontSize = '8px';
-                      bd.style.lineHeight = '1.16';
-                    }
-                    if (bd.scrollHeight > bd.clientHeight + 3) {
-                      sheet.removeChild(div);
-                    } else {
-                      placedFillerCount++;
-                    }
-                  }
-                });
-              }
-            }
-
-            // Always remove hidden reserve pool before overflow checks, JPEG baking & PDF export
-            const deadReserveNode = document.getElementById('server-reserve-pool');
-            if (deadReserveNode && deadReserveNode.parentNode) {
-              deadReserveNode.parentNode.removeChild(deadReserveNode);
-            }
-
-            // =========================================================================
-            // POST-PASS C: OVERFLOW-FIRST BOX EXPANSION & ZERO MID-SENTENCE CLIPPING
-            // Priority 1: Expand box into open space below (or shift unlocked stack down)
-            //             so 100% of hidden trailing Telugu lines render WITHOUT trimming!
-            // Priority 2: Handle BOTH single-zone and two-zone stories cleanly.
-            // Priority 3: Only if physically locked against footer/ad with 0px clearance,
-            //             gently compact photo/headline/leading before sentence-safe trim.
-            // =========================================================================
-            for (const sheet of sheets) {
-              const st = sheetStates.get(sheet);
-              const sheetEndY = st ? st.sheetEndY : parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
-              const colCount = st ? st.colCount : Math.max(4, parseInt(sheet.dataset.colCount || '8', 10) || 8);
-              const sheetAds = Array.from(sheet.querySelectorAll('[data-server-ad="true"]'));
-              const sheetFillers = Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter(
-                (f) => f.style.display !== 'none'
-              );
-              const sheetBlocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'))
-                .sort((a, b) => (parseFloat(b.style.top || '0') || 0) - (parseFloat(a.style.top || '0') || 0));
-
-              const hasTzFlexOverflow = (b) => {
-                const tzC = b.querySelector('[data-server-twozone="true"]');
-                if (!tzC) return false;
-                const pc = tzC.querySelector('[data-tz-photo-col="true"]');
-                const un = tzC.querySelector('[data-tz-under="true"]');
-                const fg = tzC.querySelector('[data-server-photo-wrap="true"]');
-                if (!pc || !un || un.style.display === 'none' || !fg) return false;
-                return fg.offsetHeight + un.scrollHeight > pc.clientHeight + 1;
-              };
-
-              for (const blk of sheetBlocks) {
-                if (allTextZonesFit(blk) && !hasTzFlexOverflow(blk)) continue;
-
-                const bodyEl = blk.querySelector('[data-server-story-body="true"]');
-                const tzEl = blk.querySelector('[data-server-twozone="true"]');
-                const imgEl = blk.querySelector('[data-server-photo="true"]');
-                const g = getGeom(blk);
-                const blkBottom = g.top + g.height;
-                const sp = Math.max(1, parseInt(blk.dataset.colSpan || '1', 10) || 1);
-                const c0 = parseInt(blk.dataset.colStart || '0', 10) || 0;
-
-                // Measure exact open vertical clearance directly below blk
-                const allObstacles = [...sheetBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
-                let limitY = sheetEndY;
-                for (const other of allObstacles) {
-                  if (other.el === blk) continue;
-                  if (horizOverlaps(g, other) && other.top >= blkBottom - 1.5) {
-                    limitY = Math.min(limitY, Math.floor(other.top));
-                  }
-                }
-                let gapBelow = Math.round(limitY - blkBottom);
-
-                // Priority 1A: Expand directly into open gap below (simultaneously fixes truncation + bottom gap!)
-                if (gapBelow >= 6 && blk.dataset.isLocked !== 'true') {
-                  if (tzEl) {
-                    const expanded = layoutTwoZoneLossless(blk, g.width, g.height + gapBelow, sp);
-                    if (expanded.fits && expanded.exactH <= g.height + gapBelow) {
-                      blk.style.height = expanded.exactH + 'px';
-                      updateBlockGridBorders(blk, c0, sp, colCount, g.top + expanded.exactH, sheetEndY);
-                    }
-                  } else {
-                    const maxExpH = Math.round(g.height + gapBelow);
-                    blk.style.height = maxExpH + 'px';
-                    if (allTextZonesFit(blk)) {
-                      const exactInk = Math.max(g.height, measureActualInkHeight(blk) + 4);
-                      const snapH = Math.min(maxExpH, exactInk);
-                      blk.style.height = snapH + 'px';
-                      if (!allTextZonesFit(blk)) blk.style.height = maxExpH + 'px';
-                      updateBlockGridBorders(blk, c0, sp, colCount, g.top + parseFloat(blk.style.height), sheetEndY);
-                    }
-                  }
-                }
-
-                // Priority 1B: If still overflowing and unlocked blocks sit underneath with footer clearance, shift stack down!
-                if (!allTextZonesFit(blk) && blk.dataset.isLocked !== 'true') {
-                  const curG = getGeom(blk);
-                  const curBot = curG.top + curG.height;
-                  const dependents = sheetBlocks.filter((d) => {
-                    if (d === blk) return false;
-                    const dg = getGeom(d);
-                    return dg.top >= curBot - 1.5 && horizOverlaps(curG, dg);
-                  });
-                  const canShiftStack =
-                    dependents.length > 0 &&
-                    dependents.every((d) => {
-                      if (d.dataset.isLocked === 'true') return false;
-                      const dg = getGeom(d);
-                      return dg.left >= curG.left - 4 && dg.left + dg.width <= curG.left + curG.width + 4;
-                    });
-                  if (canShiftStack) {
-                    const latestAll = [...sheetBlocks, ...sheetFillers, ...sheetAds].map(getGeom);
-                    let stackClearance = sheetEndY;
-                    for (const d of dependents) {
-                      const dg = getGeom(d);
-                      const dEnd = dg.top + dg.height;
-                      let dLimit = sheetEndY;
-                      for (const o of latestAll) {
-                        if (o.el === d || dependents.includes(o.el) || o.el === blk) continue;
-                        if (horizOverlaps(dg, o) && o.top >= dEnd - 1.5) {
-                          dLimit = Math.min(dLimit, Math.floor(o.top));
-                        }
-                      }
-                      stackClearance = Math.min(stackClearance, Math.round(dLimit - dEnd));
-                    }
-                    if (stackClearance >= 14) {
-                      const prevH = curG.height;
-                      const tryMax = Math.round(prevH + stackClearance);
-                      let neededH = prevH;
-                      if (tzEl) {
-                        const res = layoutTwoZoneLossless(blk, curG.width, tryMax, sp);
-                        if (res.fits && res.exactH > prevH && res.exactH <= tryMax) {
-                          neededH = res.exactH;
-                        } else {
-                          layoutTwoZoneLossless(blk, curG.width, prevH, sp);
-                        }
-                      } else {
-                        blk.style.height = tryMax + 'px';
-                        if (allTextZonesFit(blk)) {
-                          const inkH = Math.min(tryMax, Math.max(prevH + 6, measureActualInkHeight(blk) + 4));
-                          blk.style.height = inkH + 'px';
-                          neededH = allTextZonesFit(blk) ? inkH : tryMax;
-                          blk.style.height = neededH + 'px';
-                        } else {
-                          blk.style.height = prevH + 'px';
-                        }
-                      }
-                      const addDelta = Math.round(neededH - prevH);
-                      if (addDelta >= 4 && addDelta <= stackClearance) {
-                        for (const d of dependents) {
-                          const dg = getGeom(d);
-                          d.style.top = Math.round(dg.top + addDelta) + 'px';
-                          const dc0 = parseInt(d.dataset.colStart || '0', 10) || 0;
-                          const dsp = parseInt(d.dataset.colSpan || '1', 10) || 1;
-                          updateBlockGridBorders(d, dc0, dsp, colCount, dg.top + addDelta + dg.height, sheetEndY);
-                        }
-                        updateBlockGridBorders(blk, c0, sp, colCount, curG.top + neededH, sheetEndY);
-                      }
-                    }
-                  }
-                }
-
-                if (allTextZonesFit(blk) && !hasTzFlexOverflow(blk)) continue;
-
-                // Priority 3: Physically bounded fallback (never cuts faces, never distorts locked body line-height!)
-                if (bodyEl && !tzEl) {
-                  if (imgEl && !imgEl.closest('[data-portrait-side-row="true"]')) {
-                    const curH = parseFloat(imgEl.style.height || '140') || 140;
-                    for (const scale of [0.90, 0.82]) {
-                      applyUncroppedPhotoSize(imgEl, Math.max(82, Math.round(curH * scale)));
-                      if (fitsColBox(bodyEl)) break;
-                    }
-                  }
-                  if (!fitsColBox(bodyEl)) {
-                    tryCompactHeadlines(blk, () => fitsColBox(bodyEl), 13.5);
-                  }
-                  if (!fitsColBox(bodyEl)) {
-                    bodyEl.style.columnFill = 'auto';
-                  }
-                  if (!fitsColBox(bodyEl)) {
-                    trimBodyToCompleteSentences(blk, bodyEl);
-                  }
-                } else if (tzEl) {
-                  const curG = getGeom(blk);
-                  const curImgH = imgEl ? parseFloat(imgEl.style.height || '165') || 165 : 150;
-                  for (const scale of [0.88, 0.80]) {
-                    const res = layoutTwoZoneLossless(blk, curG.width, curG.height, sp, Math.max(92, Math.round(curImgH * scale)));
-                    if (res.fits && !hasTzFlexOverflow(blk)) break;
-                  }
-                  if (!allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
-                    tryCompactHeadlines(
-                      blk,
-                      () =>
-                        layoutTwoZoneLossless(blk, curG.width, curG.height, sp, Math.max(92, Math.round(curImgH * 0.80))).fits &&
-                        !hasTzFlexOverflow(blk),
-                      13.5
-                    );
-                  }
-                  const compactPhotoCap = Math.max(92, Math.round(curImgH * 0.80));
-                  if (!allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
-                    const trimmedOk = trimTwoZoneToCompleteSentences(blk, tzEl, curG.width, curG.height, sp, compactPhotoCap);
-                    if (!trimmedOk || !allTextZonesFit(blk) || hasTzFlexOverflow(blk)) {
-                      // Emergency zero-overflow fallback: convert to clean text-only single-zone & trim to complete sentences!
-                      const fallbackBody = convertTwoZoneToSingleZone(blk, tzEl, sp);
-                      if (fallbackBody && !fitsColBox(fallbackBody)) {
-                        fallbackBody.style.columnFill = 'auto';
-                        trimBodyToCompleteSentences(blk, fallbackBody);
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            // =========================================================================
-            // POST-PASS D: EXACT CONTINUATION PAGE-NUMBER BADGE SYNC
-            // Guarantees 100% accurate "Continued on Page X" / "Continued from Page Y"
-            // after all cross-page balancing, spillover, and pullback!
-            // =========================================================================
-            const formatContOn = (script, pNum) => {
-              if (script === 'te') return `${pNum}వ పేజీలో... ▸`;
-              if (script === 'hi') return `पृष्ठ ${pNum} पर... ▸`;
-              return `Page ${pNum} ▸`;
-            };
-            const formatContFrom = (script, pNum) => {
-              if (script === 'te') return `${pNum}వ పేజీ తరువాయి`;
-              if (script === 'hi') return `पृष्ठ ${pNum} से आगे`;
-              return `Continued from Page ${pNum}`;
-            };
-
-            const storySheetMap = new Map();
-            sheets.forEach((sheet, idx) => {
-              const pNum = idx + 1;
-              for (const blk of sheet.querySelectorAll('[data-server-block-root="true"]')) {
-                const nid = (blk.dataset.newsId || '').trim();
-                if (!nid) continue;
-                if (!storySheetMap.has(nid)) storySheetMap.set(nid, { main: null, cont: null });
-                const entry = storySheetMap.get(nid);
-                if (blk.dataset.isContinuation === 'true') {
-                  entry.cont = { blk, pNum };
-                } else {
-                  entry.main = { blk, pNum };
-                }
-              }
-            });
-
-            for (const entry of storySheetMap.values()) {
-              if (entry.main && entry.cont) {
-                const mainScript = entry.main.blk.dataset.script || 'te';
-                const contScript = entry.cont.blk.dataset.script || mainScript;
-                const jumpBadge = entry.main.blk.querySelector('[data-jump-badge="true"]');
-                const contBadge = entry.cont.blk.querySelector('[data-cont-from-badge="true"]');
-                if (entry.main.pNum === entry.cont.pNum) {
-                  if (jumpBadge) jumpBadge.style.display = 'none';
-                  if (contBadge) contBadge.style.display = 'none';
-                } else {
-                  if (jumpBadge) {
-                    jumpBadge.style.display = 'flex';
-                    const spEl = jumpBadge.querySelector('span') || jumpBadge;
-                    spEl.textContent = formatContOn(mainScript, entry.cont.pNum);
-                  }
-                  if (contBadge) {
-                    contBadge.style.display = '';
-                    contBadge.textContent = formatContFrom(contScript, entry.main.pNum);
-                  }
-                }
-              } else if (entry.main && !entry.cont) {
-                const jumpBadge = entry.main.blk.querySelector('[data-jump-badge="true"]');
-                if (jumpBadge) jumpBadge.style.display = 'none';
-              }
-            }
-
-            // Collect genuinely remaining stubborn white gaps for Option B exact-fit briefs
-            const remainingSlots = [];
-            const placedNewsIdsFinal = [];
-            for (const sheet of sheets) {
-              for (const blk of sheet.querySelectorAll('[data-server-block-root="true"]')) {
-                const nid = (blk.dataset.newsId || '').trim();
-                if (nid) placedNewsIdsFinal.push(nid);
-              }
-            }
-            const candidateSlotsAll = [];
-            sheets.forEach((sheet, sIdx) => {
-              const st = sheetStates.get(sheet);
-              if (!st) return;
-              const { sheetStartY, sheetEndY, colCount, colX, spanW } = st;
-              const obstacles = [
-                ...Array.from(sheet.querySelectorAll('[data-server-block-root="true"]')),
-                ...Array.from(sheet.querySelectorAll('[data-server-ad="true"]')),
-                ...Array.from(sheet.querySelectorAll('[data-server-filler="true"]')).filter((f) => f.style.display !== 'none'),
-              ].map(getGeom);
-
-              const colBot = new Array(colCount).fill(sheetStartY);
-              const colLeftX = [];
-              const colRightX = [];
-              for (let c = 0; c < colCount; c++) {
-                const lx = colX(c);
-                colLeftX.push(lx);
-                colRightX.push(lx + spanW(1));
-              }
-              for (const ob of obstacles) {
-                const obR = ob.left + ob.width;
-                const obB = ob.top + ob.height;
-                for (let c = 0; c < colCount; c++) {
-                  if (obR > colLeftX[c] + 3 && ob.left < colRightX[c] - 3) {
-                    if (obB > colBot[c]) colBot[c] = Math.min(sheetEndY, Math.round(obB));
-                  }
-                }
-              }
-
-              const localSlots = [];
-              const seenL = new Set();
-              const tryPush = (c, sp, top, bot) => {
-                const h = Math.round(bot - top);
-                if (h < 82 || sp < 1 || sp > 3) return;
-                const left = Math.round(colX(c));
-                const width = Math.round(spanW(sp));
-                const key = `${c}:${sp}:${Math.round(top / 10)}`;
-                if (seenL.has(key)) return;
-                seenL.add(key);
-                localSlots.push({
-                  pageIndex: sIdx,
-                  pageNumber: sIdx + 1,
-                  colStart: c,
-                  colSpan: sp,
-                  colCount,
-                  left,
-                  top: Math.round(top),
-                  width,
-                  height: h,
-                  bottom: Math.round(bot),
-                  sheetEndY: Math.round(sheetEndY),
-                  area: h * sp,
-                });
-              };
-
-              // Bottom skyline spans (prefer wider uniform gaps up to 3 cols)
-              let c = 0;
-              while (c < colCount) {
-                const avail = sheetEndY - colBot[c];
-                if (avail < 82) {
-                  c++;
-                  continue;
-                }
-                let runEnd = c;
-                while (
-                  runEnd + 1 < colCount &&
-                  runEnd - c + 1 < 3 &&
-                  sheetEndY - colBot[runEnd + 1] >= 82 &&
-                  Math.abs(colBot[runEnd + 1] - colBot[c]) <= 28
-                ) {
-                  runEnd++;
-                }
-                const sp = runEnd - c + 1;
-                const maxB = Math.max(...colBot.slice(c, runEnd + 1));
-                if (sheetEndY - maxB >= 82) {
-                  tryPush(c, sp, maxB, sheetEndY);
-                }
-                c = runEnd + 1;
-              }
-
-              // Also check interior pockets (non-overlapping with bottom slots above)
-              const pockets = collectFreePocketsOnSheet(sheet, 82);
-              for (const pk of pockets) {
-                let cCur = pk.colStart;
-                let remC = pk.colSpan;
-                while (remC > 0) {
-                  const take = remC >= 3 ? 3 : remC;
-                  const candL = Math.round(colX(cCur));
-                  const candR = candL + Math.round(spanW(take));
-                  const overlapsLocal = localSlots.some(
-                    (ex) =>
-                      ex.left + ex.width > candL + 4 &&
-                      ex.left < candR - 4 &&
-                      ex.top + ex.height > pk.top + 4 &&
-                      ex.top < pk.bot - 4
-                  );
-                  if (!overlapsLocal) {
-                    tryPush(cCur, take, pk.top, pk.bot);
-                  }
-                  cCur += take;
-                  remC -= take;
-                }
-              }
-
-              for (const sl of localSlots) candidateSlotsAll.push(sl);
-            });
-
-            // Round-robin by page so every page with blank space gets filled before any single page takes extra slots
-            const slotsByPage = new Map();
-            for (const sl of candidateSlotsAll) {
-              if (!slotsByPage.has(sl.pageIndex)) slotsByPage.set(sl.pageIndex, []);
-              slotsByPage.get(sl.pageIndex).push(sl);
-            }
-            for (const arr of slotsByPage.values()) {
-              arr.sort((a, b) => b.area - a.area);
-            }
-            const fairOrderedSlots = [];
-            const pageKeys = Array.from(slotsByPage.keys()).sort((a, b) => a - b);
-            const maxSlotsPerPage = Math.max(0, ...pageKeys.map((pk) => slotsByPage.get(pk).length));
-            for (let round = 0; round < maxSlotsPerPage && fairOrderedSlots.length < 32; round++) {
-              for (const pk of pageKeys) {
-                if (fairOrderedSlots.length >= 32) break;
-                const arr = slotsByPage.get(pk);
-                if (round < arr.length) fairOrderedSlots.push(arr[round]);
-              }
-            }
-            for (const sl of fairOrderedSlots) {
-              const slotScript =
-                sheets[sl.pageIndex]?.querySelector('[data-server-block-root="true"]')?.dataset?.script ||
-                'te';
-              const isIndicSlot = slotScript !== 'en';
-              const hlReserveH = sl.colSpan >= 2 ? 32 : 42;
-              const bodyAvailH = Math.max(26, sl.height - hlReserveH - 22);
-              const lineH = isIndicSlot ? 15.23 : 12.77;
-              const linesPerCol = Math.max(2, Math.floor(bodyAvailH / lineH));
-              const colW = (sl.width - (sl.colSpan - 1) * 10) / sl.colSpan;
-              const wordsPerLine = isIndicSlot ? Math.max(2.4, colW / 37) : Math.max(4.4, colW / 24);
-              const targetWords = Math.max(20, Math.min(460, Math.round(linesPerCol * sl.colSpan * wordsPerLine * 1.06)));
-              remainingSlots.push({
-                ...sl,
-                slotId: `gap-p${sl.pageNumber}-c${sl.colStart}-t${sl.top}`,
-                script: slotScript,
-                targetWords,
-              });
-            }
-
-            window.__npPhotoMetaMap = photoMetaMap;
-            window.__npComputeFaceSafeFrameServer = computeFaceSafeFrameServer;
-            return { remainingSlots, placedNewsIds: placedNewsIdsFinal };
-          }, Boolean(fastRender));
-
-          // =========================================================================
-          // OPTION B: EXACT-FIT GAP BRIEF DESK (Priority 1: Real Reserve News Condense,
-          // Priority 2: Evergreen Public-Interest Brief — zero fake breaking news!)
-          // =========================================================================
-          let injectedBriefs = [];
-          const detectedEditionScript = detectServerScript(
-            pages
-              .slice(0, 2)
-              .flatMap((p) => (Array.isArray(p?.blocks) ? p.blocks : []))
-              .slice(0, 6)
-              .map((b) => `${b?.articleTitle || ''} ${b?.leadParagraph || ''}`)
-              .join(' '),
-            brandLanguage
-          );
-
-          if (autoFillExactGaps && Array.isArray(layoutGapReport?.remainingSlots) && layoutGapReport.remainingSlots.length > 0) {
-            const placedSet = new Set(layoutGapReport.placedNewsIds || []);
-            const unusedReserve = (Array.isArray(reserveStories) ? reserveStories : [])
-              .filter((r) => {
-                const rid = String(r?.newsId || r?.id || '').trim();
-                const bodyLen = String(r?.bodyContent || r?.leadParagraph || '').trim().length;
-                return rid && !placedSet.has(rid) && r?.articleTitle && bodyLen >= 100;
-              })
-              .map((r) => ({
-                newsId: String(r?.newsId || r?.id || '').trim(),
-                articleTitle: String(r?.articleTitle || '').trim(),
-                bodyContent: mergeServerLeadAndBody(r?.leadParagraph || '', r?.bodyContent || '', detectedEditionScript),
-                wordCount: String(r?.bodyContent || r?.leadParagraph || '').trim().split(/\s+/).filter(Boolean).length,
-              }));
-
-            const usedReserveIdsForCondense = new Set();
-            const usedTopicIndexes = new Set();
-            const dateDigits = String(editionDate || '').replace(/\D/g, '');
-            const topicSeed = dateDigits
-              ? Number(dateDigits.slice(-3)) % EVERGREEN_PUBLIC_INTEREST_TOPICS.length
-              : 0;
-            let topicCursor = 0;
-            const pickUniqueTopic = () => {
-              const total = EVERGREEN_PUBLIC_INTEREST_TOPICS.length;
-              for (let att = 0; att < total; att++) {
-                const ti = (topicSeed + topicCursor + att) % total;
-                if (!usedTopicIndexes.has(ti)) {
-                  usedTopicIndexes.add(ti);
-                  topicCursor += att + 1;
-                  return EVERGREEN_PUBLIC_INTEREST_TOPICS[ti];
-                }
-              }
-              const fallbackIdx = (topicSeed + topicCursor++) % total;
-              return EVERGREEN_PUBLIC_INTEREST_TOPICS[fallbackIdx];
-            };
-
-            const batchRequests = layoutGapReport.remainingSlots.map((sl) => {
-              // Pick best unused real reserve story closest to (and preferably >=) targetWords
-              let chosen = null;
-              let bestScore = Infinity;
-              for (const cand of unusedReserve) {
-                if (usedReserveIdsForCondense.has(cand.newsId)) continue;
-                const diff = cand.wordCount - sl.targetWords;
-                const score = diff >= 0 ? diff : Math.abs(diff) * 2.5 + 120;
-                if (score < bestScore) {
-                  bestScore = score;
-                  chosen = cand;
-                }
-              }
-              if (chosen) {
-                usedReserveIdsForCondense.add(chosen.newsId);
-                return {
-                  slotId: sl.slotId,
-                  mode: 'condense',
-                  targetWords: sl.targetWords,
-                  sourceNewsId: chosen.newsId,
-                  sourceHeadline: chosen.articleTitle,
-                  sourceBody: chosen.bodyContent,
-                  slot: sl,
-                };
-              }
-              return {
-                slotId: sl.slotId,
-                mode: 'public_interest',
-                targetWords: sl.targetWords,
-                topic: pickUniqueTopic(),
-                slot: sl,
-              };
-            });
-
-            // Batch into parallel chunks of up to 8 slots so large multi-page editions fill fast without token truncation
-            const reqChunks = [];
-            for (let i = 0; i < batchRequests.length; i += 8) {
-              reqChunks.push(batchRequests.slice(i, i + 8));
-            }
-            const chunkResults = await Promise.all(
-              reqChunks.map((chunk) =>
-                generateExactFitGapBriefs(chunk, brandLanguage, detectedEditionScript)
-              )
-            );
-            const aiResults = chunkResults.flat();
-            const resultById = new Map(aiResults.map((x) => [x.slotId, x]));
-            const usedBriefHeadlines = new Set();
-            injectedBriefs = batchRequests
-              .map((reqItem) => {
-                const resItem = resultById.get(reqItem.slotId);
-                if (!resItem) return null;
-                const cleanHl = sanitizeServerForeignScriptGlitches(resItem.headline, reqItem.slot.script || detectedEditionScript);
-                const hlNorm = String(cleanHl || '').toLowerCase().replace(/\s+/g, ' ').trim();
-                if (reqItem.mode === 'public_interest' && hlNorm && usedBriefHeadlines.has(hlNorm)) {
-                  return null;
-                }
-                if (hlNorm) usedBriefHeadlines.add(hlNorm);
-                const slScript = reqItem.slot.script || detectedEditionScript;
-                const isIndicSlot = slScript !== 'en';
-                return {
-                  slot: reqItem.slot,
-                  mode: reqItem.mode,
-                  sourceNewsId: reqItem.sourceNewsId || '',
-                  script: slScript,
-                  isIndic: isIndicSlot,
-                  eyebrow: reqItem.mode === 'public_interest' ? getServerBriefEyebrow(slScript) : '',
-                  headline: cleanHl,
-                  headlineFont: getServerHeadlineFont(slScript, reqItem.slot.pageNumber + reqItem.slot.colStart),
-                  bodyFont: getServerBodyFont(slScript),
-                  bodyHtml: formatServerParagraphsHtml(
-                    hyphenateServerTextForJustify(
-                      sanitizeServerForeignScriptGlitches(resItem.body, slScript)
-                    ),
-                    '',
-                    false
-                  ),
-                  rawBody: hyphenateServerTextForJustify(
-                    sanitizeServerForeignScriptGlitches(resItem.body, slScript)
-                  ),
-                };
-              })
-              .filter(Boolean);
-          }
-
-          // Inject Option B exact-fit briefs (with loaded-font fit/fill balancing) + JPEG bake pass
-          const injectSummary = await page.evaluate(async (briefsToInject) => {
-            const photoMetaMap = window.__npPhotoMetaMap || new WeakMap();
-            const computeFaceSafeFrameServer = window.__npComputeFaceSafeFrameServer || null;
-            const escLocal = (s) =>
-              String(s || '')
-                .replace(/&/g, '&amp;')
-                .replace(/</g, '&lt;')
-                .replace(/>/g, '&gt;')
-                .replace(/"/g, '&quot;');
-            const sheets = Array.from(document.querySelectorAll('.sheet'));
-            let injectedCount = 0;
-            const trimToCompleteSentencesLocal = (bodyEl) => {
-              if (!bodyEl) return;
-              const raw = (bodyEl.innerText || bodyEl.textContent || '').replace(/\s+/g, ' ').trim();
-              const parts = raw.split(/(?<=[.!?।])\s+/).filter(Boolean);
-              if (parts.length <= 1) return;
-              let kept = parts.length;
-              while (
-                kept > 1 &&
-                (bodyEl.scrollHeight > bodyEl.clientHeight + 2 || bodyEl.scrollWidth > bodyEl.clientWidth + 2)
-              ) {
-                kept--;
-                bodyEl.textContent = parts.slice(0, kept).join(' ');
-              }
-            };
-
-            for (const br of Array.isArray(briefsToInject) ? briefsToInject : []) {
-              const sheet =
-                sheets[br.slot.pageIndex] ||
-                document.querySelector(`.sheet[data-page-num="${br.slot.pageNumber}"]`);
-              if (!sheet) continue;
-              injectedCount++;
-              const sl = br.slot;
-              const card = document.createElement('div');
-              card.setAttribute('data-server-block-root', 'true');
-              card.setAttribute('data-exact-fit-brief', 'true');
-              card.setAttribute('data-brief-mode', br.mode);
-              card.setAttribute('data-news-id', br.sourceNewsId || br.slot.slotId);
-              card.setAttribute('data-script', br.script);
-              card.setAttribute('data-col-start', String(sl.colStart));
-              card.setAttribute('data-col-span', String(sl.colSpan));
-              card.setAttribute('data-is-continuation', 'false');
-              card.setAttribute('data-role', 'BRIEF');
-
-              const isRightEdge = sl.colStart + sl.colSpan >= sl.colCount;
-              const isBottom = sl.bottom >= sl.sheetEndY - 6;
-              card.style.cssText = [
-                'position:absolute',
-                `left:${sl.left}px`,
-                `top:${sl.top}px`,
-                `width:${sl.width}px`,
-                `height:${sl.height}px`,
-                'box-sizing:border-box',
-                'display:flex',
-                'flex-direction:column',
-                'overflow:hidden',
-                'padding:5px 7px 4px',
-                'background:#ffffff',
-                `border-top:1px solid ${br.mode === 'public_interest' ? '#1e3a8a' : '#94a3b8'}`,
-                `border-right:${isRightEdge ? 'none' : '1px solid #cbd5e1'}`,
-                `border-bottom:${isBottom ? 'none' : '1px solid #cbd5e1'}`,
-                'font-weight:400',
-                'font-synthesis:none',
-              ].join(';');
-
-              const hlWeight = !br.isIndic ? 700 : /Ramabhadra/i.test(br.headlineFont) ? 400 : 700;
-              let hlSize = sl.colSpan >= 2 ? 17.5 : 14.5;
-              const bodySize = br.isIndic ? 11.2 : 9.6;
-              const bodyLh = br.isIndic ? 1.36 : 1.33;
-
-              const eyebrowHtml = br.eyebrow
-                ? `<div style="font-family:${escLocal(br.bodyFont)};font-size:${br.isIndic ? '8.5px' : '7.5px'};line-height:1.15;font-weight:700;letter-spacing:${br.isIndic ? '0.02em' : '0.08em'};text-transform:${br.isIndic ? 'none' : 'uppercase'};color:#1e3a8a;margin-bottom:2px;flex-shrink:0;">${escLocal(br.eyebrow)}</div>`
-                : '';
-
-              card.innerHTML =
-                eyebrowHtml +
-                `<div data-server-headline="true" style="width:100%;margin-bottom:${br.isIndic ? '3px' : '2px'};flex-shrink:0;text-align:left;padding:0 1px 1px;">` +
-                `<span data-exact-hl="true" style="display:block;font-family:${escLocal(br.headlineFont)};font-size:${hlSize}px;line-height:${br.isIndic ? '1.26' : '1.15'};font-weight:${hlWeight};color:#0f172a;font-synthesis:none;">${escLocal(br.headline)}</span>` +
-                `</div>` +
-                `<div data-server-story-body="true" lang="${escLocal(br.script)}" style="flex:1;min-height:0;column-count:${sl.colSpan};column-fill:balance;column-gap:10px;font-family:${escLocal(br.bodyFont)};font-size:${bodySize}px;line-height:${bodyLh};color:#0f172a;text-align:justify;text-align-last:left;text-justify:inter-word;word-spacing:0em;word-break:normal;overflow-wrap:normal;-webkit-hyphens:manual;hyphens:manual;overflow:hidden;">${br.bodyHtml}</div>`;
-
-              sheet.appendChild(card);
-
-              const hlEl = card.querySelector('[data-exact-hl="true"]');
-              const bodyEl = card.querySelector('[data-server-story-body="true"]');
-              if (hlEl && bodyEl) {
-                const measureInkSlack = () => {
-                  const bRect = bodyEl.getBoundingClientRect();
-                  let maxInkBot = bRect.top;
-                  const walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT);
-                  let node;
-                  while ((node = walker.nextNode())) {
-                    if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                    const rg = document.createRange();
-                    rg.selectNodeContents(node);
-                    const rects = rg.getClientRects();
-                    for (let ri = 0; ri < rects.length; ri++) {
-                      const rc = rects[ri];
-                      if (rc.height > 2 && rc.bottom > maxInkBot) maxInkBot = rc.bottom;
-                    }
-                  }
-                  return bRect.bottom - maxInkBot;
-                };
-
-                const briefOverflows = (tol = 1) =>
-                  bodyEl.scrollHeight > bodyEl.clientHeight + tol ||
-                  bodyEl.scrollWidth > bodyEl.clientWidth + tol;
-
-                // Step 1: If overflowing, gently shrink headline first, then switch to auto-fill & trim at sentence boundary
-                while (hlSize > 11.5 && briefOverflows(2)) {
-                  hlSize -= 0.75;
-                  hlEl.style.fontSize = hlSize + 'px';
-                }
-                if (briefOverflows(2)) {
-                  bodyEl.style.columnFill = 'auto';
-                  trimToCompleteSentencesLocal(bodyEl);
-                }
-
-                // Step 2: If slightly short, gently bump headline to absorb slack cleanly
-                const maxHl = sl.colSpan >= 2 ? 22 : 18;
-                while (hlSize < maxHl) {
-                  const slack = measureInkSlack();
-                  if (slack < 14) break;
-                  const nextHl = Math.min(maxHl, hlSize + 1.0);
-                  hlEl.style.fontSize = nextHl + 'px';
-                  if (briefOverflows(1)) {
-                    hlEl.style.fontSize = hlSize + 'px';
-                    break;
-                  }
-                  hlSize = nextHl;
-                }
-
-                // Step 3: Strictly inside exact-fit brief cards only (never touching real news stories),
-                // ease line-height & paragraph gap gently if noticeable bottom slack remains.
-                let curLh = bodyLh;
-                const maxBriefLh = br.isIndic ? 1.58 : 1.52;
-                while (curLh < maxBriefLh && measureInkSlack() >= 16) {
-                  const nextLh = Math.min(maxBriefLh, Math.round((curLh + 0.03) * 100) / 100);
-                  bodyEl.style.lineHeight = String(nextLh);
-                  if (briefOverflows(1)) {
-                    bodyEl.style.lineHeight = String(curLh);
-                    break;
-                  }
-                  curLh = nextLh;
-                }
-                const briefParas = Array.from(bodyEl.querySelectorAll('p'));
-                if (briefParas.length > 1 && measureInkSlack() >= 16) {
-                  let curGap = 3;
-                  while (curGap < 7 && measureInkSlack() >= 14) {
-                    const nextGap = curGap + 1;
-                    briefParas.forEach((pEl, pi) => {
-                      if (pi < briefParas.length - 1) pEl.style.marginBottom = nextGap + 'px';
-                    });
-                    if (briefOverflows(1)) {
-                      briefParas.forEach((pEl, pi) => {
-                        if (pi < briefParas.length - 1) pEl.style.marginBottom = curGap + 'px';
-                      });
-                      break;
-                    }
-                    curGap = nextGap;
-                  }
-                }
-              }
-            }
-
-            // =========================================================================
-            // AUTOMATIC 120 DPI FACE-SAFE FULL-BLEED JPEG BAKE PASS
-            // - Photos: bakes the EXACT face-safe crop window (sx, sy, sw, sh) directly
-            //   to the display aspect ratio (dispW x dispH) -> 100% edge-to-edge full fill,
-            //   ZERO white top/bottom/side bars, ZERO sliced faces/heads!
-            // - Logos / Graphics / Ads: draws 100% uncropped natural aspect -> ZERO slicing!
-            // =========================================================================
-            const allImgs = Array.from(document.querySelectorAll('img'));
-            const redecodePromises = [];
-            for (const im of allImgs) {
-              try {
-                if (!im.complete || !im.naturalWidth || !im.naturalHeight) continue;
-                const srcStr = String(im.getAttribute('src') || '');
-                if (srcStr.startsWith('data:image/svg+xml')) continue;
-                const rect = im.getBoundingClientRect();
-                const dispW = Math.max(1, rect.width || im.clientWidth || 0);
-                const dispH = Math.max(1, rect.height || im.clientHeight || 0);
-                if (dispW < 12 || dispH < 12) continue;
-
-                const natW = im.naturalWidth;
-                const natH = im.naturalHeight;
-                const isServerPhoto = im.getAttribute('data-server-photo') === 'true';
-                const meta = isServerPhoto ? photoMetaMap.get(im) : null;
-                const isCoverPhoto = isServerPhoto && (!meta || meta.kind !== 'logo');
-
-                let targetW, targetH, sx = 0, sy = 0, sw = natW, sh = natH;
-                if (isCoverPhoto) {
-                  const frame = computeFaceSafeFrameServer(
-                    meta || {
-                      kind: 'photo',
-                      natW,
-                      natH,
-                      natRatio: natW / natH,
-                      hasFaces: false,
-                      minHeadY: 0.04,
-                      maxFaceY: 0.62,
-                      minFaceX: 0.16,
-                      maxFaceX: 0.84,
+                const thumbPath = `edition_pdfs/thumbs/${safeEditionId}_${hash}.jpg`;
+                const thumbFile = bucket.file(thumbPath);
+                const thumbToken = crypto.randomUUID();
+                await thumbFile.save(thumbBuffer, {
+                  contentType: 'image/jpeg',
+                  metadata: {
+                    cacheControl: 'public, max-age=604800, immutable',
+                    metadata: {
+                      firebaseStorageDownloadTokens: thumbToken,
                     },
-                    dispW,
-                    dispH,
-                    Math.round(dispH),
-                    Math.round(dispH)
-                  );
-                  sx = frame.sx;
-                  sy = frame.sy;
-                  sw = frame.sw;
-                  sh = frame.sh;
-                  const dpiScale = Math.min(1.45, Math.min(960 / Math.max(1, dispW), 960 / Math.max(1, dispH)));
-                  targetW = Math.max(48, Math.round(dispW * dpiScale));
-                  targetH = Math.max(48, Math.round(dispH * dpiScale));
-                } else {
-                  const maxSide = Math.min(960, Math.max(Math.round(dispW * 1.35), Math.round(dispH * 1.35), 240));
-                  const scaleDown = Math.min(1, maxSide / Math.max(natW, natH));
-                  targetW = Math.max(48, Math.round(natW * scaleDown));
-                  targetH = Math.max(48, Math.round(natH * scaleDown));
-                }
-
-                const canvas = document.createElement('canvas');
-                canvas.width = targetW;
-                canvas.height = targetH;
-                const ctx = canvas.getContext('2d');
-                if (!ctx) continue;
-
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, targetW, targetH);
-                ctx.imageSmoothingEnabled = true;
-                ctx.imageSmoothingQuality = 'high';
-                ctx.drawImage(im, sx, sy, sw, sh, 0, 0, targetW, targetH);
-
-                const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.88);
-                if (jpegDataUrl && jpegDataUrl.startsWith('data:image/jpeg;base64,')) {
-                  im.style.objectFit = isCoverPhoto ? 'cover' : 'contain';
-                  im.style.objectPosition = '50% 50%';
-                  im.src = jpegDataUrl;
-                  redecodePromises.push(
-                    typeof im.decode === 'function'
-                      ? im.decode().catch(() => {})
-                      : new Promise((resDec) => {
-                          im.addEventListener('load', resDec, { once: true });
-                          im.addEventListener('error', resDec, { once: true });
-                        })
-                  );
-                }
-              } catch {
-                // Keep original image if canvas draw fails
+                  },
+                });
+                thumbnailUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(thumbPath)}?alt=media&token=${thumbToken}`;
+              } catch (thumbErr) {
+                console.warn('[renderEditionPdf] Front-page thumbnail capture skipped:', thumbErr?.message || thumbErr);
               }
             }
-            if (redecodePromises.length > 0) {
-              await Promise.race([
-                Promise.all(redecodePromises),
-                new Promise((resolve) => setTimeout(resolve, 2000)),
-              ]);
-            }
-            return { sheetsCount: sheets.length, injectedCount };
-          }, injectedBriefs);
-          console.log(
-            `[renderEditionPdf] Exact-fit gap desk injected ${injectSummary?.injectedCount || 0}/${injectedBriefs.length} briefs onto ${injectSummary?.sheetsCount || 0} sheets`
-          );
 
-          // Auto-map exact article clip bounding boxes from live DOM before PDF capture
-          let extractedPageClipMap = [];
-          try {
-            extractedPageClipMap = await page.evaluate(() => {
-              const sheetEls = Array.from(document.querySelectorAll('.sheet[data-page-num]'));
-              return sheetEls.map((sheetEl, sIdx) => {
-                const pageNum = Number(sheetEl.getAttribute('data-page-num')) || sIdx + 1;
-                const sRect = sheetEl.getBoundingClientRect();
-                const sw = Math.max(1, sRect.width);
-                const sh = Math.max(1, sRect.height);
-                const blocks = Array.from(sheetEl.querySelectorAll('[data-server-block-root="true"]'));
-                const clips = blocks
-                  .map((blk, bIdx) => {
-                    const r = blk.getBoundingClientRect();
-                    const x = r.left - sRect.left;
-                    const y = r.top - sRect.top;
-                    if (r.width < 32 || r.height < 32) return null;
-                    const hlSpans = Array.from(blk.querySelectorAll('[data-server-headline-line="true"]'))
-                      .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim())
-                      .filter(Boolean);
-                    const rawHeadline =
-                      blk.getAttribute('data-headline') ||
-                      (hlSpans.length > 0 ? hlSpans.join(' ') : '') ||
-                      (blk.querySelector('[data-server-headline="true"], [data-cont-headline="true"], h1, h2, h3')?.textContent || '').trim() ||
-                      (blk.textContent || '').trim().split(/\n+/)[0] ||
-                      `Story ${bIdx + 1}`;
-                    const cleanHeadline = rawHeadline.replace(/\s+/g, ' ').trim().slice(0, 200);
-                    const rawNewsId = String(blk.getAttribute('data-news-id') || '').trim();
-                    const summaryText = (
-                      blk.querySelector('[data-server-subhead="true"]')?.textContent ||
-                      blk.querySelector('[data-server-story-body="true"]')?.textContent ||
-                      ''
-                    )
-                      .replace(/\s+/g, ' ')
-                      .trim()
-                      .slice(0, 280);
-                    const xPct = Math.max(0, Math.min(99, (x / sw) * 100));
-                    const yPct = Math.max(0, Math.min(99, (y / sh) * 100));
-                    const wPct = Math.max(1, Math.min(100 - xPct, (r.width / sw) * 100));
-                    const hPct = Math.max(1, Math.min(100 - yPct, (r.height / sh) * 100));
-                    return {
-                      clipId: `p${pageNum}-s${bIdx + 1}`,
-                      pageNum,
-                      newsId: rawNewsId || undefined,
-                      headline: cleanHeadline,
-                      summary: summaryText || undefined,
-                      layoutRole: blk.getAttribute('data-role') || 'STANDARD',
-                      isContinuation: blk.getAttribute('data-is-continuation') === 'true',
-                      bbox: {
-                        xPct: Number(xPct.toFixed(3)),
-                        yPct: Number(yPct.toFixed(3)),
-                        wPct: Number(wPct.toFixed(3)),
-                        hPct: Number(hPct.toFixed(3)),
-                      },
-                    };
-                  })
-                  .filter(Boolean);
-                return {
-                  pageNum,
-                  width: Math.round(sw),
-                  height: Math.round(sh),
-                  clips,
-                };
-              });
-            });
-          } catch (mapErr) {
-            console.warn('[renderEditionPdf] Auto clip map extraction skipped:', mapErr?.message || mapErr);
-          }
-
-          const pdfUint8 = await page.pdf({
-            printBackground: true,
-            preferCSSPageSize: true,
-          });
-          const pdfBuffer = Buffer.from(pdfUint8);
-
-          let pdfUrl = '';
-          try {
-            const downloadToken = crypto.randomUUID();
-            await file.save(pdfBuffer, {
-              contentType: 'application/pdf',
-              metadata: {
-                cacheControl: 'public, max-age=604800, immutable',
-                metadata: {
-                  firebaseStorageDownloadTokens: downloadToken,
-                },
-              },
-            });
-            pdfUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(storagePath)}?alt=media&token=${downloadToken}`;
-          } catch {
-            // Non-fatal if bucket write fails
-          }
-
-          let thumbnailUrl = '';
-          try {
-            const thumbBuffer = await page.screenshot({
-              type: 'jpeg',
-              quality: 74,
-              clip: {
-                x: 0,
-                y: 0,
-                width: safePageW,
-                height: Math.min(safePageH, Math.round(safePageW * 1.15)),
-              },
-            });
-            const thumbPath = `edition_pdfs/thumbs/${safeEditionId}_${hash}.jpg`;
-            const thumbFile = bucket.file(thumbPath);
-            const thumbToken = crypto.randomUUID();
-            await thumbFile.save(Buffer.from(thumbBuffer), {
-              contentType: 'image/jpeg',
-              metadata: {
-                cacheControl: 'public, max-age=604800, immutable',
-                metadata: {
-                  firebaseStorageDownloadTokens: thumbToken,
-                },
-              },
-            });
-            thumbnailUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(thumbPath)}?alt=media&token=${thumbToken}`;
-          } catch (thumbErr) {
-            console.warn('[renderEditionPdf] Front-page thumbnail capture skipped:', thumbErr?.message || thumbErr);
-          }
-
-          let portalPublishedMeta = null;
-          if (pdfUrl && pdfGuard.caller?.uid) {
-            try {
-              const safeUidForArch = String(pdfGuard.caller.uid).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
-              const safeDateForArch = String(editionDate || '').replace(/[^0-9-]/g, '').slice(0, 16) || new Date().toISOString().slice(0, 10);
-              const safeBrandForArch = String(req.body?.brandId || safeEditionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
-              const archiveDocId = `${safeUidForArch}_${safeBrandForArch}_${safeDateForArch}`.slice(0, 128);
-              const formattedArchDate = (() => {
-                const m = safeDateForArch.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-                return m ? `${m[3]}/${m[2]}/${m[1]}` : safeDateForArch;
-              })();
-              await admin.firestore().collection('userEpaperArchives').doc(archiveDocId).set(
-                {
-                  id: archiveDocId,
-                  uid: pdfGuard.caller.uid,
-                  tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
-                  editionId: safeEditionId,
-                  brandId: String(req.body?.brandId || safeBrandForArch).slice(0, 128),
-                  brandName: String(brandName || 'Newspaper').slice(0, 200),
-                  editionTitle: `${String(brandName || 'Newspaper').slice(0, 160)} — ${formattedArchDate}`,
-                  editionDate: safeDateForArch,
-                  language: String(brandLanguage || 'en').toUpperCase().slice(0, 16),
-                  frequency: String(req.body?.frequency || 'daily').slice(0, 24),
-                  pageCount: pages.length,
-                  storyCount,
-                  sizeKb: Math.max(1, Math.round(pdfBuffer.byteLength / 1024)),
-                  pdfDownloadUrl: pdfUrl,
-                  ...(thumbnailUrl ? { thumbnailUrl } : {}),
-                  source: 'manual',
-                  isNightPressLocked: true,
-                  generatedAt,
-                  updatedAt: generatedAt,
-                },
-                { merge: true }
-              );
-            } catch (archErr) {
-              console.warn('[renderEditionPdf] Archive record write skipped:', archErr?.message || archErr);
-            }
-
-            // Auto-publish mapped page rasters & clickable story regions if publisher has an active e-Paper portal
-            portalPublishedMeta = null;
-            try {
-              const fsDb = admin.firestore();
-              const pubSnap = await fsDb
-                .collection('epaperPublications')
-                .where('ownerUid', '==', pdfGuard.caller.uid)
-                .limit(1)
-                .get();
-              if (!pubSnap.empty && extractedPageClipMap.length > 0) {
-                const pubDoc = pubSnap.docs[0];
-                const pub = pubDoc.data() || {};
-                const slug = String(pub.slug || pubDoc.id).toLowerCase().replace(/[^a-z0-9-]/g, '');
-                if (slug && pub.published !== false) {
-                  const safeDateForPortal =
-                    String(editionDate || '').replace(/[^0-9-]/g, '').slice(0, 10) ||
-                    new Date().toISOString().slice(0, 10);
-                  const portalEditionId = `${slug}_${safeDateForPortal}_${safeEditionId}`
-                    .replace(/[^a-zA-Z0-9_-]/g, '_')
-                    .slice(0, 120);
-
-                  const sheetHandles = await page.$$('.sheet[data-page-num]');
-                  const renderedPages = [];
-                  const allClips = [];
-
-                  for (let i = 0; i < extractedPageClipMap.length; i++) {
-                    const pInfo = extractedPageClipMap[i];
-                    let pageImgUrl = thumbnailUrl && i === 0 ? thumbnailUrl : '';
-                    const handle = sheetHandles[i];
-                    if (handle) {
-                      try {
-                        const pageBuf = await handle.screenshot({ type: 'jpeg', quality: 82 });
-                        const pageStoragePath = `public_epapers/${slug}/${safeDateForPortal}/${portalEditionId}/pages/p${pInfo.pageNum}.jpg`;
-                        const pageFile = bucket.file(pageStoragePath);
-                        const pageToken = crypto.randomUUID();
-                        await pageFile.save(Buffer.from(pageBuf), {
-                          contentType: 'image/jpeg',
-                          metadata: {
-                            cacheControl: 'public, max-age=604800, immutable',
-                            metadata: { firebaseStorageDownloadTokens: pageToken },
-                          },
+            if (pdfUrl && pdfGuard.caller?.uid) {
+              try {
+                const safeUidForArch = String(pdfGuard.caller.uid).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+                const safeDateForArch = String(editionDate || '').replace(/[^0-9-]/g, '').slice(0, 16) || new Date().toISOString().slice(0, 10);
+                const safeBrandForArch = String(req.body?.brandId || safeEditionId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 60);
+                const archiveDocId = `${safeUidForArch}_${safeBrandForArch}_${safeDateForArch}`.slice(0, 128);
+                const formattedArchDate = (() => {
+                  const m = safeDateForArch.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                  return m ? `${m[3]}/${m[2]}/${m[1]}` : safeDateForArch;
+                })();
+                await admin.firestore().collection('userEpaperArchives').doc(archiveDocId).set(
+                  {
+                    id: archiveDocId,
+                    uid: pdfGuard.caller.uid,
+                    tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
+                    editionId: safeEditionId,
+                    brandId: String(req.body?.brandId || safeBrandForArch).slice(0, 128),
+                    brandName: String(brandName || 'Newspaper').slice(0, 200),
+                    editionTitle: `${String(brandName || 'Newspaper').slice(0, 160)} — ${formattedArchDate}`,
+                    editionDate: safeDateForArch,
+                    language: String(brandLanguage || 'en').toUpperCase().slice(0, 16),
+                    frequency: String(req.body?.frequency || 'daily').slice(0, 24),
+                    pageCount: pages.length,
+                    storyCount,
+                    sizeKb: Math.max(1, Math.round(pdfBuffer.byteLength / 1024)),
+                    pdfDownloadUrl: pdfUrl,
+                    ...(thumbnailUrl ? { thumbnailUrl } : {}),
+                    source: 'manual',
+                    isNightPressLocked: true,
+                    generatedAt,
+                    updatedAt: generatedAt,
+                  },
+                  { merge: true }
+                );
+              } catch (archErr) {
+                console.warn('[renderEditionPdf] Archive record write skipped:', archErr?.message || archErr);
+              }
+  
+              // Auto-publish mapped page rasters & clickable story regions if publisher has an active e-Paper portal
+              portalPublishedMeta = null;
+              try {
+                const fsDb = admin.firestore();
+                const pubSnap = await fsDb
+                  .collection('epaperPublications')
+                  .where('ownerUid', '==', pdfGuard.caller.uid)
+                  .limit(1)
+                  .get();
+                if (!pubSnap.empty && extractedPageClipMap.length > 0) {
+                  const pubDoc = pubSnap.docs[0];
+                  const pub = pubDoc.data() || {};
+                  const slug = String(pub.slug || pubDoc.id).toLowerCase().replace(/[^a-z0-9-]/g, '');
+                  if (slug && pub.published !== false) {
+                    const safeDateForPortal =
+                      String(editionDate || '').replace(/[^0-9-]/g, '').slice(0, 10) ||
+                      new Date().toISOString().slice(0, 10);
+                    const portalEditionId = `${slug}_${safeDateForPortal}_${safeEditionId}`
+                      .replace(/[^a-zA-Z0-9_-]/g, '_')
+                      .slice(0, 120);
+  
+                    const sheetHandles = await page.$$('.sheet[data-page-num]');
+                    const renderedPages = [];
+                    const allClips = [];
+  
+                    for (let i = 0; i < extractedPageClipMap.length; i++) {
+                      const pInfo = extractedPageClipMap[i];
+                      let pageImgUrl = thumbnailUrl && i === 0 ? thumbnailUrl : '';
+                      const handle = sheetHandles[i];
+                      if (handle) {
+                        try {
+                          const pageBuf = await handle.screenshot({ type: 'jpeg', quality: 82 });
+                          const pageStoragePath = `public_epapers/${slug}/${safeDateForPortal}/${portalEditionId}/pages/p${pInfo.pageNum}.jpg`;
+                          const pageFile = bucket.file(pageStoragePath);
+                          const pageToken = crypto.randomUUID();
+                          await pageFile.save(Buffer.from(pageBuf), {
+                            contentType: 'image/jpeg',
+                            metadata: {
+                              cacheControl: 'public, max-age=604800, immutable',
+                              metadata: { firebaseStorageDownloadTokens: pageToken },
+                            },
+                          });
+                          pageImgUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(pageStoragePath)}?alt=media&token=${pageToken}`;
+                        } catch (shotErr) {
+                          console.warn(`[renderEditionPdf] Page ${pInfo.pageNum} raster capture skipped:`, shotErr?.message || shotErr);
+                        }
+                      }
+  
+                      renderedPages.push({
+                        pageNum: pInfo.pageNum,
+                        label: pInfo.pageNum === 1 ? 'Front Page' : `Page ${pInfo.pageNum}`,
+                        imageUrl: pageImgUrl,
+                        width: pInfo.width,
+                        height: pInfo.height,
+                        clipCount: (pInfo.clips || []).length,
+                      });
+  
+                      for (const c of pInfo.clips || []) {
+                        const clipDocId = `${portalEditionId}__${c.clipId}`.slice(0, 128);
+                        allClips.push({
+                          id: clipDocId,
+                          clipId: c.clipId,
+                          publicationId: slug,
+                          slug,
+                          editionId: portalEditionId,
+                          editionDate: safeDateForPortal,
+                          pageNum: c.pageNum,
+                          ...(c.newsId ? { newsId: c.newsId } : {}),
+                          headline: c.headline,
+                          ...(c.summary ? { summary: c.summary } : {}),
+                          layoutRole: c.layoutRole || 'STANDARD',
+                          isContinuation: Boolean(c.isContinuation),
+                          bbox: c.bbox,
+                          createdAt: generatedAt,
                         });
-                        pageImgUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(pageStoragePath)}?alt=media&token=${pageToken}`;
-                      } catch (shotErr) {
-                        console.warn(`[renderEditionPdf] Page ${pInfo.pageNum} raster capture skipped:`, shotErr?.message || shotErr);
                       }
                     }
-
-                    renderedPages.push({
-                      pageNum: pInfo.pageNum,
-                      label: pInfo.pageNum === 1 ? 'Front Page' : `Page ${pInfo.pageNum}`,
-                      imageUrl: pageImgUrl,
-                      width: pInfo.width,
-                      height: pInfo.height,
-                      clipCount: (pInfo.clips || []).length,
-                    });
-
-                    for (const c of pInfo.clips || []) {
-                      const clipDocId = `${portalEditionId}__${c.clipId}`.slice(0, 128);
-                      allClips.push({
-                        id: clipDocId,
-                        clipId: c.clipId,
+  
+                    const retentionDays = Number(pub.retentionDays) === 365 ? 365 : Number(pub.retentionDays) === 90 ? 90 : 30;
+                    const expiresAt = new Date(Date.now() + retentionDays * 86400 * 1000).toISOString();
+  
+                    await fsDb.collection('epaperEditions').doc(portalEditionId).set(
+                      {
+                        id: portalEditionId,
                         publicationId: slug,
                         slug,
-                        editionId: portalEditionId,
+                        tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
+                        ownerUid: pdfGuard.caller.uid,
                         editionDate: safeDateForPortal,
-                        pageNum: c.pageNum,
-                        ...(c.newsId ? { newsId: c.newsId } : {}),
-                        headline: c.headline,
-                        ...(c.summary ? { summary: c.summary } : {}),
-                        layoutRole: c.layoutRole || 'STANDARD',
-                        isContinuation: Boolean(c.isContinuation),
-                        bbox: c.bbox,
+                        editionLabel: String(pub.defaultEditionLabel || 'Main Edition').slice(0, 60),
+                        editionTitle: `${String(pub.brandName || brandName || 'Newspaper').slice(0, 120)} — ${safeDateForPortal}`,
+                        language: String(brandLanguage || pub.language || 'en').slice(0, 16),
+                        status: 'published',
+                        pdfUrl,
+                        thumbnailUrl: renderedPages[0]?.imageUrl || thumbnailUrl || '',
+                        sizeKb: Math.max(1, Math.round(pdfBuffer.byteLength / 1024)),
+                        pages: renderedPages,
+                        pageCount: renderedPages.length,
+                        clipCount: allClips.length,
+                        source: 'manual',
+                        publishedAt: generatedAt,
+                        expiresAt,
                         createdAt: generatedAt,
-                      });
+                        updatedAt: generatedAt,
+                      },
+                      { merge: true }
+                    );
+  
+                    // Batch-write mapped clip hotspot documents (chunks of 400)
+                    for (let offset = 0; offset < allClips.length; offset += 400) {
+                      const chunk = allClips.slice(offset, offset + 400);
+                      const batch = fsDb.batch();
+                      for (const clipObj of chunk) {
+                        batch.set(fsDb.collection('epaperClips').doc(clipObj.id), clipObj, { merge: true });
+                      }
+                      await batch.commit();
                     }
+  
+                    const nextLatestDate =
+                      !pub.latestEditionDate || safeDateForPortal > pub.latestEditionDate
+                        ? safeDateForPortal
+                        : pub.latestEditionDate;
+                    await pubDoc.ref.set(
+                      {
+                        latestEditionDate: nextLatestDate,
+                        updatedAt: generatedAt,
+                      },
+                      { merge: true }
+                    );
+  
+                    const portalHost =
+                      pub.customDomain && pub.domainStatus === 'verified'
+                        ? pub.customDomain
+                        : `${slug}.youpress.in`;
+                    portalPublishedMeta = {
+                      epaperPortalPublished: true,
+                      mappedClipCount: allClips.length,
+                      portalUrl: `https://${portalHost}/${safeDateForPortal}`,
+                    };
                   }
-
-                  const retentionDays = Number(pub.retentionDays) === 365 ? 365 : Number(pub.retentionDays) === 90 ? 90 : 30;
-                  const expiresAt = new Date(Date.now() + retentionDays * 86400 * 1000).toISOString();
-
-                  await fsDb.collection('epaperEditions').doc(portalEditionId).set(
-                    {
-                      id: portalEditionId,
-                      publicationId: slug,
-                      slug,
-                      tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
-                      ownerUid: pdfGuard.caller.uid,
-                      editionDate: safeDateForPortal,
-                      editionLabel: String(pub.defaultEditionLabel || 'Main Edition').slice(0, 60),
-                      editionTitle: `${String(pub.brandName || brandName || 'Newspaper').slice(0, 120)} — ${safeDateForPortal}`,
-                      language: String(brandLanguage || pub.language || 'en').slice(0, 16),
-                      status: 'published',
-                      pdfUrl,
-                      thumbnailUrl: renderedPages[0]?.imageUrl || thumbnailUrl || '',
-                      sizeKb: Math.max(1, Math.round(pdfBuffer.byteLength / 1024)),
-                      pages: renderedPages,
-                      pageCount: renderedPages.length,
-                      clipCount: allClips.length,
-                      source: 'manual',
-                      publishedAt: generatedAt,
-                      expiresAt,
-                      createdAt: generatedAt,
-                      updatedAt: generatedAt,
-                    },
-                    { merge: true }
-                  );
-
-                  // Batch-write mapped clip hotspot documents (chunks of 400)
-                  for (let offset = 0; offset < allClips.length; offset += 400) {
-                    const chunk = allClips.slice(offset, offset + 400);
-                    const batch = fsDb.batch();
-                    for (const clipObj of chunk) {
-                      batch.set(fsDb.collection('epaperClips').doc(clipObj.id), clipObj, { merge: true });
-                    }
-                    await batch.commit();
-                  }
-
-                  const nextLatestDate =
-                    !pub.latestEditionDate || safeDateForPortal > pub.latestEditionDate
-                      ? safeDateForPortal
-                      : pub.latestEditionDate;
-                  await pubDoc.ref.set(
-                    {
-                      latestEditionDate: nextLatestDate,
-                      updatedAt: generatedAt,
-                    },
-                    { merge: true }
-                  );
-
-                  const portalHost =
-                    pub.customDomain && pub.domainStatus === 'verified'
-                      ? pub.customDomain
-                      : `${slug}.youpress.in`;
-                  portalPublishedMeta = {
-                    epaperPortalPublished: true,
-                    mappedClipCount: allClips.length,
-                    portalUrl: `https://${portalHost}/${safeDateForPortal}`,
-                  };
                 }
+              } catch (portalErr) {
+                console.warn('[renderEditionPdf] Auto portal publish skipped:', portalErr?.message || portalErr);
               }
-            } catch (portalErr) {
-              console.warn('[renderEditionPdf] Auto portal publish skipped:', portalErr?.message || portalErr);
-            }
-
-            // Automatically dispatch generated PDF via WhatsApp Cloud API / Telegram Bot API (non-blocking)
-            try {
-              await dispatchEditionDeliveries({
-                db: getBillingDb(),
-                uid: pdfGuard.caller.uid,
-                tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
-                brandId: String(req.body?.brandId || safeEditionId).slice(0, 128),
-                brandName: String(brandName || 'Newspaper').slice(0, 200),
-                editionDate: String(editionDate || '').slice(0, 16) || new Date().toISOString().slice(0, 10),
-                pdfUrl,
-                pageCount: pages.length,
-                storyCount,
-                source: 'manual',
-              });
-            } catch (dlvErr) {
-              console.warn('[renderEditionPdf] Edition delivery dispatch skipped:', dlvErr?.message || dlvErr);
-            }
-          }
-
-          if (!pdfGuard.caller.isPlatformAdmin) {
-            await recordCloudFunctionConsumption(
-              pdfGuard.caller.uid,
-              pdfGuard.entitlement.tenantId,
-              'edition',
-              {
-                referenceId: safeEditionId,
-                description: `${String(brandName || 'Newspaper').slice(0, 80)} (${String(editionDate || '').slice(0, 16) || new Date().toISOString().slice(0, 10)})`,
+  
+              // Automatically dispatch generated PDF via WhatsApp Cloud API / Telegram Bot API (non-blocking)
+              try {
+                await dispatchEditionDeliveries({
+                  db: getBillingDb(),
+                  uid: pdfGuard.caller.uid,
+                  tenantId: pdfGuard.entitlement?.tenantId || `tenant_${pdfGuard.caller.uid}`,
+                  brandId: String(req.body?.brandId || safeEditionId).slice(0, 128),
+                  brandName: String(brandName || 'Newspaper').slice(0, 200),
+                  editionDate: String(editionDate || '').slice(0, 16) || new Date().toISOString().slice(0, 10),
+                  pdfUrl,
+                  pageCount: pages.length,
+                  storyCount,
+                  source: 'manual',
+                });
+              } catch (dlvErr) {
+                console.warn('[renderEditionPdf] Edition delivery dispatch skipped:', dlvErr?.message || dlvErr);
               }
-            );
-          }
+            }
+          },
+        });
 
-          const shouldOmitBase64 = Boolean(pdfUrl) && !returnBase64;
-          return res.json({
-            success: true,
-            cached: false,
-            editionId: safeEditionId,
-            storyCount,
-            generatedAt,
-            sizeBytes: pdfBuffer.byteLength,
-            pageCount: pages.length,
-            pdfUrl,
-            ...(thumbnailUrl ? { thumbnailUrl } : {}),
-            ...(portalPublishedMeta || {}),
-            ...(shouldOmitBase64 ? {} : { pdfBase64: pdfBuffer.toString('base64') }),
-          });
-        } finally {
-          await browser.close();
+        const { pdfBuffer } = renderOut;
+
+        if (!pdfGuard.caller.isPlatformAdmin) {
+          await recordCloudFunctionConsumption(
+            pdfGuard.caller.uid,
+            pdfGuard.entitlement.tenantId,
+            'edition',
+            {
+              referenceId: safeEditionId,
+              description: `${String(brandName || 'Newspaper').slice(0, 80)} (${String(editionDate || '').slice(0, 16) || new Date().toISOString().slice(0, 10)})`,
+            }
+          );
         }
+
+        const shouldOmitBase64 = Boolean(pdfUrl) && !returnBase64;
+        return res.json({
+          success: true,
+          cached: false,
+          editionId: safeEditionId,
+          storyCount,
+          generatedAt,
+          sizeBytes: pdfBuffer.byteLength,
+          pageCount: pages.length,
+          pdfUrl,
+          ...(thumbnailUrl ? { thumbnailUrl } : {}),
+          ...(portalPublishedMeta || {}),
+          ...(shouldOmitBase64 ? {} : { pdfBase64: pdfBuffer.toString('base64') }),
+        });
       } catch (err) {
         console.error('[renderEditionPdf] Failed:', err);
         return res.status(500).json({ error: err?.message || 'PDF rendering failed on server.' });
@@ -13016,7 +13693,7 @@ async function fetchStoriesForNightlyPublication(db, pub) {
     if (tok.length >= 2) usedTopics.push(tok);
   }
 
-  return deduped.slice(0, 84);
+  return deduped.slice(0, 110);
 }
 
 function evaluateNightlyLeaderAndPriority(st) {
@@ -13392,6 +14069,7 @@ function buildNightlyEditionPages(stories, pub) {
       }
     }
 
+    const pageStyleUsage = new Map();
     for (let gIdx = 0; gIdx < deckGroups.length; gIdx++) {
       const grp = deckGroups[gIdx];
       const isLastRow = gIdx === deckGroups.length - 1;
@@ -13415,27 +14093,55 @@ function buildNightlyEditionPages(stories, pub) {
           ? safeBoxTemplates[(specialTplIdxBase + (specialTargets.size > 1 && localIdx > 3 ? 2 : 0)) % safeBoxTemplates.length]
           : null;
 
-        let hlVariant = 'classic_editorial';
-        if (isFront && slot.role === 'LEAD') {
-          hlVariant = leadRotationFront[daySeed % leadRotationFront.length];
-        } else if (!isFront && slot.role === 'SECONDARY_LEAD' && !isSpecial) {
-          hlVariant = 'framed_banner';
-        } else if (isSpecial) {
-          hlVariant = spTpl.boxVariant === 'inverted_header_banner' ? 'classic_editorial' : (localIdx % 2 === 0 ? 'top_double_rule' : 'left_accent_rule');
-        } else if (slot.role === 'FEATURE') {
-          hlVariant = 'top_double_rule';
-        } else if (String(st.headline || '').includes(':') && slot.colSpan >= 2) {
-          hlVariant = 'dual_tone_contrast';
-        } else {
-          const cleanRot = ['classic_editorial', 'left_accent_rule', 'top_double_rule', 'strap_punchline'];
-          hlVariant = cleanRot[(localIdx + pNum + daySeed) % cleanRot.length];
+        let hlVariant = selectServerBeatHeadlineVariant({
+          title: st.headline,
+          subheadline: st.subheadline,
+          category: st.category,
+          role: slot.role,
+          cols: slot.colSpan,
+          blockIdx: localIdx,
+          pageNum: pNum,
+          isSpecial,
+          daySeed,
+          usage: pageStyleUsage,
+        });
+        if (spTpl && spTpl.boxVariant === 'inverted_header_banner') {
+          hlVariant = 'classic_editorial';
         }
+        pageStyleUsage.set(hlVariant, (pageStyleUsage.get(hlVariant) || 0) + 1);
+
+        const targetHlSize = computeServerBroadsheetHeadlineSize({
+          role: slot.role,
+          cols: slot.colSpan,
+          height: rowH,
+          blockIdx: localIdx,
+          pageNum: pNum,
+          isFront,
+        });
+        const balancedHl = computeServerBalancedHeadline({
+          headlineText: st.headline,
+          availWidthPx: Math.max(96, w - 18),
+          targetFontSizePx: targetHlSize,
+          script: scriptBucket,
+          maxLines: slot.colSpan <= 2 && String(st.headline || '').length >= 38 ? 3 : slot.colSpan === 1 ? 3 : 2,
+          role: slot.role,
+          cols: slot.colSpan,
+        });
+        const inkPair = SERVER_EDITORIAL_INK_PAIRS[(localIdx + pNum + daySeed) % SERVER_EDITORIAL_INK_PAIRS.length];
+        const hlFontFam = getServerHeadlineFontForVariant(scriptBucket, hlVariant, localIdx + pNum * 2);
 
         const effectivePlacement = !hasPhoto ? 'none' : (slot.colSpan >= 4 && rowH >= 380 ? ((pNum + daySeed) % 2 === 1 ? 'left' : 'right') : 'top');
         blocks.push({
           placementId: `nightly-p${pNum}-b${localIdx}`,
           newsId: st.id,
           articleTitle: st.headline,
+          headlineLines: balancedHl.lines,
+          headlineLineSizes: balancedHl.lineFontSizesPx,
+          headlineLineHeights: balancedHl.lineHeights,
+          headlineCoreLineIndex: balancedHl.coreLineIndex,
+          headlineFontFamily: hlFontFam,
+          headlineBaseInk: spTpl ? spTpl.headlineColor : slot.role === 'LEAD' ? '#0f2b5b' : inkPair[0],
+          headlineContrastInk: spTpl ? (spTpl.accentRuleColor || '#991b1b') : slot.role === 'LEAD' ? '#dc2626' : inkPair[1],
           subheadline: st.subheadline || undefined,
           leadParagraph: st.leadParagraph || undefined,
           bodyContent: st.bodyContent,
@@ -13446,7 +14152,7 @@ function buildNightlyEditionPages(stories, pub) {
           imagePlacement: effectivePlacement,
           effectivePhotoPlacement: effectivePlacement,
           photoColumnSpan: slot.colSpan >= 5 ? 3 : slot.colSpan >= 4 ? 2 : slot.colSpan,
-          columnStart: slot.colStart,
+          columnStart: Math.max(0, slot.colStart - 1),
           columnSpan: slot.colSpan,
           x,
           y: curY,
@@ -13456,8 +14162,7 @@ function buildNightlyEditionPages(stories, pub) {
           headlineVariant: hlVariant,
           subheadlineVariant: subRotation[(localIdx + pNum + daySeed) % subRotation.length],
           specialBlockStyle: spTpl || undefined,
-          headlineSize:
-            slot.role === 'LEAD' ? 35 : slot.role === 'SECONDARY_LEAD' ? 25 : slot.role === 'FEATURE' ? 21 : slot.role === 'BRIEF' ? 15 : 18,
+          headlineSize: balancedHl.calibratedFontSizePx,
           isLocked: false,
         });
         localIdx++;
@@ -13477,7 +14182,15 @@ function buildNightlyEditionPages(stories, pub) {
   }
 
   // Collect unused unique stories as reserve pool so Puppeteer fills any remaining pocket with real news!
-  const reserveStories = stories.filter((st) => st && st.id && !usedStoryIds.has(st.id)).slice(0, 28);
+  const reserveStories = stories
+    .filter((st) => st && st.id && !usedStoryIds.has(st.id))
+    .slice(0, 48)
+    .map((st) => ({
+      ...st,
+      newsId: st.id,
+      articleTitle: st.headline,
+      datelineText: st.district || undefined,
+    }));
 
   return {
     pages,
@@ -13567,28 +14280,6 @@ async function runSingleNightlyEditionJob(jobId) {
       return;
     }
 
-    const imageDataUriMap = await prefetchPublicImagesAsDataUris(layout.pages, true, []);
-    const chromiumMod = await import('@sparticuz/chromium');
-    const chromium =
-      typeof chromiumMod?.executablePath === 'function'
-        ? chromiumMod
-        : typeof chromiumMod?.default?.executablePath === 'function'
-          ? chromiumMod.default
-          : chromiumMod?.default?.default || chromiumMod?.default || chromiumMod;
-    const puppeteerRaw = require('puppeteer-core');
-    const puppeteer = typeof puppeteerRaw?.launch === 'function' ? puppeteerRaw : puppeteerRaw?.default || puppeteerRaw;
-    const executablePath =
-      typeof chromium?.executablePath === 'function' ? await chromium.executablePath() : chromium?.executablePath;
-
-    const browser = await puppeteer.launch({
-      args: chromium.args,
-      defaultViewport: { width: layout.pageWidthPx, height: layout.pageHeightPx },
-      executablePath,
-      headless: chromium.headless !== undefined ? chromium.headless : 'shell',
-    });
-
-    let pdfBuffer;
-    let thumbBuffer = null;
     let nightlyActivePub = null;
     let nightlyClipMap = [];
     let nightlyPageBuffers = [];
@@ -13597,321 +14288,53 @@ async function runSingleNightlyEditionJob(jobId) {
     } catch {
       nightlyActivePub = null;
     }
-    try {
-      const page = await browser.newPage();
-      await page.setRequestInterception(true);
-      const allowedTypes = new Set(['document', 'stylesheet', 'font', 'image']);
-      page.on('request', (intercepted) => {
-        if (!allowedTypes.has(intercepted.resourceType())) return intercepted.abort();
-        const url = intercepted.url();
-        if (url === 'about:blank' || url.startsWith('data:')) return intercepted.continue();
-        try {
-          const parsed = new URL(url);
-          if ((parsed.protocol === 'https:' || parsed.protocol === 'http:') && !isPrivateOrLocalHostname(parsed.hostname)) {
-            return intercepted.continue();
-          }
-        } catch {
-          // block malformed URL
-        }
-        return intercepted.abort();
-      });
 
-      const publisherLabel = String(claimed.publisherName || claimed.brandName || 'YouPress Media Network');
-      const rniClean = String(claimed.rniNumber || '').trim();
-      const imprintText = rniClean
-        ? `${claimed.brandName} • Printed & Published by ${publisherLabel} • RNI No: ${rniClean}`
-        : `${claimed.brandName} • Printed & Published by ${publisherLabel}`;
+    const publisherLabel = String(claimed.publisherName || claimed.brandName || 'YouPress Media Network');
+    const rniClean = String(claimed.rniNumber || '').trim();
+    const imprintText = rniClean
+      ? `${claimed.brandName} • Printed & Published by ${publisherLabel} • RNI No: ${rniClean}`
+      : `${claimed.brandName} • Printed & Published by ${publisherLabel}`;
 
-      const html = buildServerPrintHtml({
-        brandId,
-        tenantId: uid,
-        brandName: claimed.brandName || 'Daily Press Dispatch',
-        brandLanguage: claimed.language || 'en',
-        brandMasthead: claimed.masthead || null,
-        brandColors: claimed.colors || null,
-        editionsList: claimed.editionsList || null,
-        rniNumber: rniClean,
-        editionDate,
-        widthMm: layout.widthMm,
-        heightMm: layout.heightMm,
-        pageWidthPx: layout.pageWidthPx,
-        pageHeightPx: layout.pageHeightPx,
-        gridMargins: layout.gridMargins,
-        gridColumnCount: layout.gridColumnCount,
-        gridGutterWidth: layout.gridGutterWidth,
-        pages: layout.pages,
-        reserveStories: layout.reserveStories || [],
-        fillerCatalog: [],
-        smartCropFocusMap: {},
-        imprintText,
-        imageDataUriMap,
-      });
-
-      await page.setContent(html, { waitUntil: 'load', timeout: 35000 }).catch(() => {});
-      await page.emulateMediaType('print').catch(() => {});
-      // Wait for Google Fonts & run tight upward compaction + reserve story fill + bottom-flush balance
-      await page.evaluate(async () => {
-        try {
-          if (document.fonts && document.fonts.ready) {
-            await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 4000))]);
-          }
-        } catch {}
-        const sheets = Array.from(document.querySelectorAll('.sheet'));
-        const getGeom = (el) => ({
-          el,
-          left: parseFloat(el.style.left || '0') || 0,
-          top: parseFloat(el.style.top || '0') || 0,
-          width: parseFloat(el.style.width || String(el.offsetWidth || 0)) || 0,
-          height: parseFloat(el.style.height || String(el.offsetHeight || 0)) || 0,
-        });
-        const horizOverlaps = (a, b) => a.left < b.left + b.width - 3 && a.left + a.width > b.left + 3;
-        const measureInkH = (blk) => {
-          const rect = blk.getBoundingClientRect();
-          let maxB = rect.top + 48;
-          const hl = blk.querySelector('[data-server-headline="true"]');
-          if (hl) maxB = Math.max(maxB, hl.getBoundingClientRect().bottom);
-          const sub = blk.querySelector('[data-server-subhead="true"]');
-          if (sub) maxB = Math.max(maxB, sub.getBoundingClientRect().bottom);
-          const figs = blk.querySelectorAll('[data-server-photo-wrap="true"]');
-          for (const fig of figs) {
-            if (fig.style.display === 'none') continue;
-            const fr = fig.getBoundingClientRect();
-            if (fr.height > 2) maxB = Math.max(maxB, fr.bottom);
-          }
-          const zones = blk.querySelectorAll('[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]');
-          for (const z of zones) {
+    const { pdfBuffer, thumbBuffer } = await compileEditionPdfWithFullEngine({
+      brandId,
+      tenantId: uid,
+      brandName: claimed.brandName || 'Daily Press Dispatch',
+      brandLanguage: claimed.language || 'en',
+      brandMasthead: claimed.masthead || null,
+      brandColors: claimed.colors || null,
+      editionsList: claimed.editionsList || null,
+      rniNumber: rniClean,
+      editionDate,
+      widthMm: layout.widthMm,
+      heightMm: layout.heightMm,
+      safePageW: layout.pageWidthPx,
+      safePageH: layout.pageHeightPx,
+      gridMargins: layout.gridMargins,
+      gridColumnCount: layout.gridColumnCount,
+      gridGutterWidth: layout.gridGutterWidth,
+      pages: layout.pages,
+      reserveStories: layout.reserveStories || [],
+      fillerCatalog: [],
+      smartCropFocusMap: {},
+      imprintText,
+      fastRender: false,
+      autoFillExactGaps: true,
+      logPrefix: '[nightlyEpaper]',
+      onAfterPdfCapture: nightlyActivePub
+        ? async ({ page }) => {
             try {
-              const tw = document.createTreeWalker(z, NodeFilter.SHOW_TEXT);
-              let node;
-              while ((node = tw.nextNode())) {
-                if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                const r = document.createRange();
-                r.selectNodeContents(node);
-                const rects = r.getClientRects();
-                for (let i = 0; i < rects.length; i++) {
-                  if (rects[i].height > 0.5 && rects[i].width > 0.5 && rects[i].bottom > maxB) maxB = rects[i].bottom;
-                }
+              nightlyClipMap = await extractPageClipMapFromPage(page);
+              if (Array.isArray(nightlyClipMap) && nightlyClipMap.length > 0) {
+                nightlyPageBuffers = await captureSheetBuffers(page, nightlyClipMap);
               }
-            } catch {}
-          }
-          const cs = window.getComputedStyle(blk);
-          const padB = parseFloat(cs.paddingBottom || '6') || 6;
-          return Math.max(96, Math.ceil(maxB - rect.top + padB + 6));
-        };
-        const zoneFits = (blk) => {
-          const zones = Array.from(blk.querySelectorAll('[data-server-story-body="true"], [data-tz-under="true"], [data-tz-side-col="true"]'))
-            .filter((z) => z.style.display !== 'none' && z.textContent && z.textContent.trim().length > 0);
-          return zones.every((z) => z.scrollHeight <= z.clientHeight + 3 && z.scrollWidth <= z.clientWidth + 4);
-        };
-        const reservePool = document.getElementById('server-reserve-pool');
-        const availReserve = reservePool
-          ? Array.from(reservePool.querySelectorAll('[data-reserve-block="true"]'))
-          : [];
-        const usedReserve = new Set();
-
-        for (const sheet of sheets) {
-          const sheetStartY = parseFloat(sheet.dataset.sheetStartY || '70') || 70;
-          const sheetEndY = parseFloat(sheet.dataset.sheetEndY || '1960') || 1960;
-          const colCount = Math.max(4, parseInt(sheet.dataset.colCount || '8', 10) || 8);
-          const marginL = parseFloat(sheet.dataset.marginL || '28') || 28;
-          const contentW = parseFloat(sheet.dataset.contentW || '1267') || 1267;
-          const gutterW = parseFloat(sheet.dataset.gutterW || '10') || 10;
-          const colW = (contentW - (colCount - 1) * gutterW) / colCount;
-          const colX = (c) => marginL + c * (colW + gutterW);
-          const spanW = (sp) => sp * colW + Math.max(0, sp - 1) * gutterW;
-
-          // 1. Tighten every block vertically to real ink height (eliminates ALL 150-260px empty voids!)
-          const blocks = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
-          for (const blk of blocks) {
-            if (blk.dataset.isLocked === 'true') continue;
-            const curH = parseFloat(blk.style.height || String(blk.offsetHeight || 0)) || 0;
-            const tightH = measureInkH(blk);
-            if (tightH < curH - 8) {
-              blk.style.height = tightH + 'px';
-              if (!zoneFits(blk)) {
-                let safeH = curH;
-                for (let th = tightH + 8; th < curH; th += 8) {
-                  blk.style.height = th + 'px';
-                  if (zoneFits(blk)) { safeH = th; break; }
-                }
-                blk.style.height = safeH + 'px';
-              }
+            } catch (mapErr) {
+              console.warn(`[nightlyEpaper] Clip map extraction skipped for ${jobId}:`, mapErr?.message || mapErr);
+              nightlyClipMap = [];
+              nightlyPageBuffers = [];
             }
           }
-
-          // 2. Slide every row strictly upward to close inter-row gaps
-          const ordered = blocks.slice().sort((a, b) => getGeom(a).top - getGeom(b).top);
-          const placed = [];
-          for (const blk of ordered) {
-            const g = getGeom(blk);
-            let ceilY = sheetStartY;
-            for (const ob of placed) {
-              if (horizOverlaps(g, ob) && ob.top + ob.height <= g.top + 6) {
-                ceilY = Math.max(ceilY, Math.ceil(ob.top + ob.height));
-              }
-            }
-            if (g.top - ceilY >= 4) {
-              blk.style.top = Math.round(ceilY) + 'px';
-            }
-            placed.push(getGeom(blk));
-          }
-
-          // 3. Pull real unplaced reserve stories into any open bottom gap (>= 145px)
-          const curBlocksAfter = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
-          let lowestY = sheetStartY;
-          for (const b of curBlocksAfter) {
-            const bg = getGeom(b);
-            lowestY = Math.max(lowestY, bg.top + bg.height);
-          }
-          let remBot = Math.round(sheetEndY - lowestY);
-          while (remBot >= 155 && availReserve.length > 0) {
-            const nextRes = availReserve.find((el) => !usedReserve.has(el));
-            if (!nextRes) break;
-            usedReserve.add(nextRes);
-            const secondRes = remBot >= 180 ? availReserve.find((el) => !usedReserve.has(el)) : null;
-            if (secondRes) {
-              usedReserve.add(secondRes);
-              const pair = [
-                { el: nextRes, c: 0, sp: Math.ceil(colCount / 2) },
-                { el: secondRes, c: Math.ceil(colCount / 2), sp: Math.floor(colCount / 2) },
-              ];
-              let pairMaxH = 0;
-              for (const it of pair) {
-                const fig = it.el.querySelector('[data-server-photo-wrap="true"]');
-                if (fig && remBot < 280) fig.style.display = 'none';
-                sheet.appendChild(it.el);
-                it.el.style.left = Math.round(colX(it.c)) + 'px';
-                it.el.style.top = Math.round(lowestY) + 'px';
-                it.el.style.width = Math.round(spanW(it.sp)) + 'px';
-                it.el.style.height = Math.round(Math.min(remBot, 420)) + 'px';
-                it.el.dataset.colStart = String(it.c);
-                it.el.dataset.colSpan = String(it.sp);
-                it.el.removeAttribute('data-reserve-block');
-                it.el.setAttribute('data-server-block-root', 'true');
-                const nh = Math.min(remBot, measureInkH(it.el));
-                it.el.style.height = Math.max(110, nh) + 'px';
-                pairMaxH = Math.max(pairMaxH, Math.max(110, nh));
-              }
-              lowestY += pairMaxH;
-            } else {
-              const fig = nextRes.querySelector('[data-server-photo-wrap="true"]');
-              if (fig && remBot < 260) fig.style.display = 'none';
-              sheet.appendChild(nextRes);
-              nextRes.style.left = Math.round(colX(0)) + 'px';
-              nextRes.style.top = Math.round(lowestY) + 'px';
-              nextRes.style.width = Math.round(spanW(colCount)) + 'px';
-              nextRes.style.height = Math.round(Math.min(remBot, 320)) + 'px';
-              nextRes.dataset.colStart = '0';
-              nextRes.dataset.colSpan = String(colCount);
-              nextRes.removeAttribute('data-reserve-block');
-              nextRes.setAttribute('data-server-block-root', 'true');
-              const nh = Math.min(remBot, measureInkH(nextRes));
-              nextRes.style.height = Math.max(110, nh) + 'px';
-              lowestY += Math.max(110, nh);
-            }
-            remBot = Math.round(sheetEndY - lowestY);
-          }
-
-          // 4. Gently grow photos (face-safe aspect ratio) inside remaining slack & align bottom row edges flush
-          const allNow = Array.from(sheet.querySelectorAll('[data-server-block-root="true"]'));
-          for (const blk of allNow) {
-            const g = getGeom(blk);
-            let limitY = sheetEndY;
-            for (const o of allNow) {
-              if (o === blk) continue;
-              const og = getGeom(o);
-              if (horizOverlaps(g, og) && og.top >= g.top + g.height - 2) {
-                limitY = Math.min(limitY, Math.floor(og.top));
-              }
-            }
-            const gap = Math.round(limitY - (g.top + g.height));
-            if (gap >= 10) {
-              const img = blk.querySelector('[data-server-photo="true"]');
-              if (img && img.complete && img.naturalWidth > 16 && img.naturalHeight > 16 && !blk.querySelector('[data-server-twozone="true"]')) {
-                const curIh = parseFloat(img.style.height || String(img.offsetHeight || 130)) || 130;
-                const hostW = img.parentElement?.clientWidth || g.width - 14;
-                const natR = img.naturalWidth / Math.max(1, img.naturalHeight);
-                const maxSafeIh = Math.min(420, Math.round((hostW / Math.max(0.55, natR)) * 1.18));
-                const grow = Math.min(gap, Math.max(0, maxSafeIh - curIh));
-                if (grow >= 8) {
-                  const prevH = blk.style.height;
-                  const prevIh = img.style.height;
-                  const prevMaxH = img.style.maxHeight;
-                  blk.style.height = Math.round(g.height + grow) + 'px';
-                  img.style.height = Math.round(curIh + grow) + 'px';
-                  img.style.maxHeight = Math.round(curIh + grow) + 'px';
-                  if (!zoneFits(blk)) {
-                    blk.style.height = prevH;
-                    img.style.height = prevIh;
-                    img.style.maxHeight = prevMaxH;
-                  }
-                }
-              }
-            }
-          }
-
-          // Final small bottom-flush snap for sibling row alignment (<= 48px) & crisp borders
-          for (const blk of allNow) {
-            const g = getGeom(blk);
-            let limitY = sheetEndY;
-            for (const o of allNow) {
-              if (o === blk) continue;
-              const og = getGeom(o);
-              if (horizOverlaps(g, og) && og.top >= g.top + g.height - 2) {
-                limitY = Math.min(limitY, Math.floor(og.top));
-              }
-            }
-            const gap = Math.round(limitY - (g.top + g.height));
-            if (gap > 0 && gap <= 48) {
-              blk.style.height = Math.round(g.height + gap) + 'px';
-            }
-            const isSpecial = blk.dataset.isSpecial === 'true';
-            if (!isSpecial) {
-              const fg = getGeom(blk);
-              blk.style.borderBottom = fg.top + fg.height >= sheetEndY - 6 ? 'none' : '1.25px solid #64748b';
-            }
-          }
-        }
-        if (reservePool && reservePool.parentNode) reservePool.parentNode.removeChild(reservePool);
-      }).catch((evalErr) => {
-        console.warn('[nightlyEpaper] Page compaction warning:', evalErr?.message || evalErr);
-      });
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      try {
-        const shot = await page.screenshot({
-          type: 'jpeg',
-          quality: 74,
-          clip: {
-            x: 0,
-            y: 0,
-            width: layout.pageWidthPx,
-            height: Math.min(layout.pageHeightPx, Math.round(layout.pageWidthPx * 1.15)),
-          },
-        });
-        thumbBuffer = Buffer.from(shot);
-      } catch {
-        thumbBuffer = null;
-      }
-      if (nightlyActivePub) {
-        try {
-          nightlyClipMap = await extractPageClipMapFromPage(page);
-          if (Array.isArray(nightlyClipMap) && nightlyClipMap.length > 0) {
-            nightlyPageBuffers = await captureSheetBuffers(page, nightlyClipMap);
-          }
-        } catch (mapErr) {
-          console.warn(`[nightlyEpaper] Clip map extraction skipped for ${jobId}:`, mapErr?.message || mapErr);
-          nightlyClipMap = [];
-          nightlyPageBuffers = [];
-        }
-      }
-      const pdfUint8 = await page.pdf({
-        printBackground: true,
-        preferCSSPageSize: true,
-      });
-      pdfBuffer = Buffer.from(pdfUint8);
-    } finally {
-      await browser.close();
-    }
+        : null,
+    });
 
     const storagePath = `edition_pdfs/${safeUid}/${safeBrand}/${editionDate}.pdf`;
     const bucket = admin.storage().bucket('alfa-news-service-test-project.firebasestorage.app');

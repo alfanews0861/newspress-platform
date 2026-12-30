@@ -1062,23 +1062,23 @@ export function computeVariedHeadlineSize(
   const stepCycle = [0, 2, -1, 2.5, 1, -0.5, 1.5];
   const delta = stepCycle[(blockIndex + pageNumber * 3) % stepCycle.length];
 
-  let rawSize = 19.5;
+  let rawSize = 21;
   if (isLead && cols >= 5) {
-    rawSize = pageNumber === 1 ? 42 : 36;
+    rawSize = pageNumber === 1 ? 46 : 39;
   } else if (cols >= 5) {
-    rawSize = Math.round((34 + delta) * 2) / 2;
+    rawSize = Math.round((36 + delta) * 2) / 2;
   } else if (cols === 4) {
-    const base = isLead ? 33 : h >= 440 ? 30 : 27;
+    const base = isLead ? (pageNumber === 1 ? 42 : 35) : h >= 440 ? 33 : 30;
     rawSize = Math.round((base + delta) * 2) / 2;
   } else if (cols === 3) {
-    const base = isSecondaryLead ? 29.5 : h >= 420 ? 28.5 : h >= 300 ? 26.5 : 24.5;
+    const base = isSecondaryLead ? 31 : h >= 420 ? 30 : h >= 300 ? 28 : 26;
     rawSize = Math.round((base + delta) * 2) / 2;
   } else if (cols === 2) {
-    const base = isSecondaryLead ? 26.5 : h >= 360 ? 24.5 : 22;
+    const base = isSecondaryLead ? 27.5 : h >= 360 ? 25.5 : 23.5;
     rawSize = Math.round((base + delta * 0.8) * 2) / 2;
   } else {
     // 1-column brief / rail
-    rawSize = h >= 260 ? 19.5 : 17;
+    rawSize = h >= 260 ? 20.5 : 18;
   }
 
   // Height-aware ceiling: ensure headline NEVER crowds out body text on shallow/compact blocks
